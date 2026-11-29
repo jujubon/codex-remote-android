@@ -388,6 +388,15 @@
 .process-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 .turn-process .tool-call-group-items > .message-row { padding-block: 4px; border: 0; }
 .turn-process .tool-call-group-items > .is-progress { padding-block: 9px; }
+.process-compaction {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.5;
+}
 .turn-process .message-detail-card > summary { min-height: 44px; grid-template-columns: 13px auto minmax(0, 1fr) auto; gap: 6px; }
 .turn-process .message-detail-card > summary .event-kind {
   width: auto; min-width: 0; padding: 2px 5px; border-color: var(--line); border-radius: 6px;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { agentStatePresentation, conversationEntryWindow, DEFAULT_RENDERED_ENTRY_LIMIT, groupConversationMessages, processLabel, resolveConversationEntryAgentNames, subagentsFromMessages, visibleConversationContentKey } from '../src/components/ConversationScreen';
-import { normalizeThreadPayload } from '../src/hooks/useRemote';
+import { agentStatePresentation, conversationEntryWindow, DEFAULT_RENDERED_ENTRY_LIMIT, groupConversationMessages, processLabel, resolveConversationEntryAgentNames, subagentsFromMessages, visibleConversationContentKey, withCompletedCompaction } from '../src/components/ConversationScreen';
+import { normalizeThreadPayload, orderConversationTurns } from '../src/hooks/useRemote';
 import { latestReasoning } from '../src/components/ConversationContextPanel';
 import type { RemoteMessage, RemoteThread } from '../src/types/protocol';
 
@@ -240,6 +240,34 @@ describe('turn process disclosure', () => {
     const reasoning = { id: 'reasoning', type: 'reasoning', summary: ['可见的思考梗概'] };
     expect(layout(snapshot({ items: [items[0], reasoning, ...items.slice(1)] })))
       .toEqual(['user', ['reasoning', 'progress', 'tool'], 'answer']);
+  });
+
+  it('keeps historical and cached context compaction in its original place inside the same process', () => {
+    const compaction = { id: 'compact', type: 'contextCompaction' };
+    const nextTool = { ...items[2], id: 'next-tool' };
+    const messages = snapshot({
+      durationMs: 559_000,
+      items: [...items.slice(0, 3), compaction, nextTool, items[3]],
+    }).map(({ detail, ...message }) => message);
+    expect(layout(messages)).toEqual(['user', ['progress', 'tool', 'compact', 'next-tool'], 'answer']);
+    expect(labels(messages)).toEqual(['用时 9 分钟 19 秒']);
+  });
+
+  it('shows a live completion in the same process and replaces it with the desktop item once synced', () => {
+    const messages = snapshot().map((message, index) => ({ ...message, createdAt: index * 1000 }));
+    const completed = { threadId: 'thread', turnId: 'turn', phase: 'succeeded' as const, startedAt: 1200, updatedAt: 1500 };
+    const live = orderConversationTurns(withCompletedCompaction(messages, completed));
+    expect(layout(live)).toEqual(['user', ['progress', 'compaction:1200', 'tool'], 'answer']);
+
+    const canonical = snapshot({ items: [...items.slice(0, 2), { type: 'contextCompaction', id: 'compact' }, ...items.slice(2)] });
+    const synced = withCompletedCompaction(canonical, completed);
+    expect(layout(synced)).toEqual(['user', ['progress', 'compact', 'tool'], 'answer']);
+    expect(synced.find(message => message.id === 'compact')?.content).toBe('上下文压缩完成');
+  });
+
+  it('keeps a compaction with no turn separate from the surrounding turns', () => {
+    const completed = { threadId: 'thread', phase: 'succeeded' as const, startedAt: 1, updatedAt: 2 };
+    expect(layout(withCompletedCompaction([], completed))).toEqual(['compaction:1']);
   });
 
   it('keeps failed commands in the same collapsed process with their original details', () => {

@@ -212,6 +212,23 @@ export type ConversationEntry =
   | { type: 'message'; message: RemoteMessage; agentTargets: AgentTarget[] }
   | ConversationGroup;
 
+export function withCompletedCompaction(messages: RemoteMessage[], compaction: CompactionStatus | null): RemoteMessage[] {
+  if (compaction?.phase !== 'succeeded') return messages;
+  const visible = [...messages];
+  const existing = visible.map(message =>
+    message.turnId === compaction.turnId && isContextCompactionItem({ type: message.itemType })).lastIndexOf(true);
+  if (existing >= 0) {
+    visible[existing] = { ...visible[existing]!, role: 'system', status: 'complete', collapsible: false, content: '上下文压缩完成' };
+  } else {
+    const next = visible.findIndex(message => message.createdAt > compaction.updatedAt);
+    visible.splice(next === -1 ? visible.length : next, 0, {
+      id: 'compaction:' + compaction.startedAt, threadId: compaction.threadId, turnId: compaction.turnId,
+      role: 'system', status: 'complete', itemType: 'contextCompaction', content: '上下文压缩完成', createdAt: compaction.updatedAt,
+    });
+  }
+  return visible;
+}
+
 export function groupConversationMessages(messages: RemoteMessage[]): ConversationEntry[] {
   const entries: ConversationEntry[] = [];
   const lastProcessByTurn = new Map<string, ConversationGroup>();
@@ -250,7 +267,8 @@ export function groupConversationMessages(messages: RemoteMessage[]): Conversati
     }
     if (pending.length && pending[0]!.turnId !== message.turnId) flush();
     const isProcess = message.role === 'tool' || Boolean(message.turnId &&
-      (isContextMessage(message) || (message.role === 'assistant' && message.assistantPhase === 'commentary')));
+      (isContextMessage(message) || isContextCompactionItem({ type: message.itemType }) ||
+        (message.role === 'assistant' && message.assistantPhase === 'commentary')));
     if (isProcess) pending.push(message);
     else { flush(); entries.push(messageEntry(message)); }
   }
@@ -416,22 +434,11 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
 
   const antigravity = thread.assistant === 'antigravity';
   const assistantName = antigravity ? 'Antigravity' : 'Codex';
-  const visibleMessages = useMemo(() => {
-    const visible = messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
-      && (!thread.mobileManaged || selectedAgentId || !isAsyncQuestionTranscript(message)));
-    if (compaction?.phase !== 'succeeded') return visible;
-    const existing = visible.map(message => message.turnId === compaction.turnId && isContextCompactionItem({ type: message.itemType })).lastIndexOf(true);
-    if (existing >= 0) {
-      visible[existing] = { ...visible[existing]!, role: 'system', collapsible: false, content: '上下文压缩完成' };
-    } else {
-      const next = visible.findIndex(message => message.createdAt > compaction.updatedAt);
-      visible.splice(next === -1 ? visible.length : next, 0, {
-        id: 'compaction:' + compaction.startedAt, threadId: thread.id, turnId: compaction.turnId,
-        role: 'system', status: 'complete', content: '上下文压缩完成', createdAt: compaction.updatedAt,
-      });
-    }
-    return visible;
-  }, [messages, compaction, thread.id, thread.mobileManaged, selectedAgentId]);
+  const visibleMessages = useMemo(() => withCompletedCompaction(
+    messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
+      && (!thread.mobileManaged || selectedAgentId || !isAsyncQuestionTranscript(message))),
+    compaction,
+  ), [messages, compaction, thread.mobileManaged, selectedAgentId]);
   const executing = phase === 'connected' && thread.state === 'running';
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
   const conversationEntries = useMemo(
@@ -838,7 +845,9 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
                     tabIndex={entry.type === 'process' ? 0 : undefined}
                     role={entry.type === 'process' ? 'region' : undefined}
                     aria-label={entry.type === 'process' ? '本轮执行过程' : undefined}>
-                    {entry.messages.map((message) => <MessageBubble key={message.id} message={message} agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
+                    {entry.messages.map((message) => isContextCompactionItem({ type: message.itemType })
+                      ? <p className="process-compaction" key={message.id}>{message.content}</p>
+                      : <MessageBubble key={message.id} message={message} agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
                   </div>
                 )}
               </details>
