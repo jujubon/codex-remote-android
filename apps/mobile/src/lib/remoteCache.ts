@@ -67,13 +67,22 @@ export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot
   const messagesByThread: Record<string, RemoteMessage[]> = {};
   for (const [threadId, messages] of Object.entries(sanitized.messagesByThread)) {
     if (!allowed.has(threadId)) continue;
-    messagesByThread[threadId] = messages
+    const durable = messages
       .filter(message => message.deliveryState !== 'uploading')
       // Reasoning shown in TransientActivity is turn-scoped live state. Persisting a
       // streaming summary lets a long-running task revive hours-old activity after an
       // app restart before the fresh snapshot arrives.
-      .filter((message) => !(message.status === 'streaming' && message.itemType?.toLowerCase().includes('reasoning')))
-      .slice(-MAX_MESSAGES_PER_THREAD)
+      .filter((message) => !(message.status === 'streaming' && message.itemType?.toLowerCase().includes('reasoning')));
+    let start = Math.max(0, durable.length - MAX_MESSAGES_PER_THREAD);
+    // Trim older turns together. Retain the latest turn intact even when its execution log exceeds the cache budget.
+    if (start > 0) {
+      const boundary = durable[start]?.turnId;
+      if (boundary && durable[start - 1]?.turnId === boundary) {
+        const next = durable.findIndex((message, index) => index >= start && message.turnId && message.turnId !== boundary);
+        start = next < 0 ? durable.findIndex(message => message.turnId === boundary) : next;
+      }
+    }
+    messagesByThread[threadId] = durable.slice(start)
       .map(({ detail, ...message }) => {
         if (message.deliveryState === 'sending') message.deliveryState = 'unconfirmed';
         const question = asyncQuestionDetail({ ...message, detail });

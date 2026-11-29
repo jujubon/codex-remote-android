@@ -338,6 +338,7 @@
 .message-row.is-progress .message-bubble { color: var(--muted); }
 .message-row.is-progress .markdown-content, .message-row.is-progress .markdown-content p { font-size: 13px; line-height: 1.6; }
 .markdown-content a { color: var(--blue); }
+.markdown-content .message-image-trigger { max-width: 100%; min-height: 44px; overflow-wrap: anywhere; text-align: start; white-space: normal; }
 .code-block { border-color: var(--line); border-radius: 12px; }
 .turn-process > summary {
   display: grid;
@@ -357,6 +358,16 @@
   .turn-process > summary:hover { background: var(--surface-pressed); }
 }
 .turn-process .tool-call-group-items { margin-top: 4px; padding-inline-start: 10px; border-color: var(--line); }
+.turn-process .process-scroll {
+  max-height: min(48dvh, 400px);
+  padding-inline-end: 6px;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scroll-behavior: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted-light) transparent;
+}
+.process-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 .turn-process .tool-call-group-items > .message-row { padding-block: 4px; border: 0; }
 .turn-process .tool-call-group-items > .is-progress { padding-block: 9px; }
 .turn-process .message-detail-card > summary { min-height: 44px; grid-template-columns: 13px auto minmax(0, 1fr) auto; gap: 6px; }

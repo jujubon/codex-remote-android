@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown } from './Markdown';
@@ -63,16 +63,18 @@ interface LoadedAttachment {
 
 type AttachmentLoader = (path: string, signal?: AbortSignal) => Promise<LoadedAttachment>;
 
-function AttachmentView({ attachment, onLoad, onDownload }: {
+function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false }: {
   attachment: RemoteAttachment;
   onLoad?: AttachmentLoader;
   onDownload?: (path: string) => void;
+  loadOnRequest?: boolean;
 }) {
   const [loaded, setLoaded] = useState<LoadedAttachment | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [requested, setRequested] = useState(!loadOnRequest);
   useEffect(() => {
-    if (attachment.type !== 'image' || !onLoad) return;
+    if (!requested || attachment.type !== 'image' || !onLoad) return;
     const controller = new AbortController();
     let objectUrl = '';
     setLoaded(null);
@@ -85,7 +87,10 @@ function AttachmentView({ attachment, onLoad, onDownload }: {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '图片加载失败');
     });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [attachment.path, attachment.type, onLoad, attempt]);
+  }, [attachment.path, attachment.type, onLoad, attempt, requested]);
+
+  if (!requested) return <button type="button" className="secondary-button message-image-trigger" disabled={!onLoad}
+    onClick={() => setRequested(true)}>预览图片 · {attachment.name}</button>;
 
   if (attachment.type === 'image') {
     return (
@@ -169,6 +174,9 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
 
 export const MessageBubble = memo(function MessageBubble({ message, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const renderLocalImage = useCallback((path: string, label: string) => <AttachmentView key={path}
+    attachment={{ type: 'image', path, name: label }} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} loadOnRequest />,
+  [onLoadAttachment, onDownloadAttachment]);
 
   const isUser = message.role === 'user';
   const sending = isUser && (message.deliveryState === 'uploading' || message.deliveryState === 'sending');
@@ -185,7 +193,8 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
   const duration = formatDuration(message.durationMs);
   const isDiff = message.toolName === '本轮 Diff' || /^diff --git /m.test(message.content);
   const isFileChange = isTool && (message.toolName === '文件修改' || normalizedType.includes('file'));
-  const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更' : author === '命令' ? '命令' : '工具';
+  const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更'
+    : !isTool || author === '计划' || author === '命令' ? author : '工具';
   const inspectable = message.collapsible || isTool || isSubagent;
   const rawPreview = inspectable && !isSubagent ? firstLine(message.content) : '';
   const eventPreview = isSubagent
@@ -196,7 +205,8 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
       ? <DiffView diff={message.content} />
       : isTool
         ? <pre><code>{message.content}</code></pre>
-        : <Markdown content={message.content} hideDesktopDirectives={message.role === 'assistant'} />}
+        : <Markdown content={message.content} hideDesktopDirectives={message.role === 'assistant'}
+          renderLocalImage={message.role === 'assistant' ? renderLocalImage : undefined} />}
     <AttachmentGallery message={message} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} />
   </>;
 

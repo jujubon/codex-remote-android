@@ -215,6 +215,16 @@ describe("Desktop IPC canonical history", () => {
       },
     })).toEqual([canonical, liveTail]);
   });
+
+  it("retains the start of a turn when the Desktop history entity contains only its tail", () => {
+    const early = { id: "first", type: "agentMessage", phase: "commentary" };
+    const middle = { id: "tool", type: "commandExecution" };
+    const late = { id: "last", type: "agentMessage", phase: "commentary" };
+    const canonical = { id: "turn", items: [middle, late] };
+    expect(canonicalTurns({ turns: [{ id: "turn", items: [early, middle] }], turnHistory: { history: {
+      entitiesByKey: { turn: canonical }, islands: [{ entries: [{ value: "turn" }] }],
+    } } })).toEqual([{ id: "turn", items: [early, middle, late] }]);
+  });
   it("classifies only explicit inactive steer failures as safe start fallbacks", () => {
     expect(isExplicitInactiveSteerError(new Error("SteerTurnInactiveError: active turn already ended"))).toBe(true);
     expect(isExplicitInactiveSteerError(new Error("NoActiveTurn(thread-1)"))).toBe(true);

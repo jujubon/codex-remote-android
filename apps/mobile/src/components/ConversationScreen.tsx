@@ -194,6 +194,11 @@ function nearBottom(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= 3;
 }
 
+function isInsideScrollableProcess(target: EventTarget): boolean {
+  const process = target instanceof Element ? target.closest<HTMLElement>('.process-scroll') : null;
+  return Boolean(process && process.scrollHeight > process.clientHeight + 1);
+}
+
 type ConversationGroup = {
   type: 'tool-group' | 'process';
   id: string;
@@ -244,7 +249,8 @@ export function groupConversationMessages(messages: RemoteMessage[]): Conversati
       durationByTurn.set(message.turnId, message.turnDurationMs);
     }
     if (pending.length && pending[0]!.turnId !== message.turnId) flush();
-    const isProcess = message.role === 'tool' || (message.role === 'assistant' && message.assistantPhase === 'commentary' && !!message.turnId);
+    const isProcess = message.role === 'tool' || Boolean(message.turnId &&
+      (isContextMessage(message) || (message.role === 'assistant' && message.assistantPhase === 'commentary')));
     if (isProcess) pending.push(message);
     else { flush(); entries.push(messageEntry(message)); }
   }
@@ -411,7 +417,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const antigravity = thread.assistant === 'antigravity';
   const assistantName = antigravity ? 'Antigravity' : 'Codex';
   const visibleMessages = useMemo(() => {
-    const visible = messages.filter(message => (message.status === 'failed' || !isContextMessage(message))
+    const visible = messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
       && (!thread.mobileManaged || selectedAgentId || !isAsyncQuestionTranscript(message)));
     if (compaction?.phase !== 'succeeded') return visible;
     const existing = visible.map(message => message.turnId === compaction.turnId && isContextCompactionItem({ type: message.itemType })).lastIndexOf(true);
@@ -713,6 +719,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           className="message-stream"
           aria-live="off"
           onWheel={event => {
+            if (isInsideScrollableProcess(event.target)) { pauseFollowing(); return; }
             if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) noteUserScroll(event.deltaY < 0 ? 'older' : 'newer');
           }}
           onKeyDown={event => {
@@ -721,6 +728,11 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) noteUserScroll('newer');
           }}
           onTouchStart={event => {
+            if (isInsideScrollableProcess(event.target)) {
+              touchOriginRef.current = null;
+              pauseFollowing();
+              return;
+            }
             const touch = event.touches.length === 1 ? event.touches[0] : undefined;
             touchOriginRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
             olderRequestedRef.current = false;
@@ -792,7 +804,9 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
                 key={entry.id}
                 open={expandedToolGroupIds.has(entry.id)}
                 onToggle={(event) => {
+                  if (event.target !== event.currentTarget) return;
                   const open = event.currentTarget.open;
+                  if (open && !expandedToolGroupIds.has(entry.id) && entry.type === 'process') pauseFollowing();
                   setExpandedToolGroupIds((current) => {
                     if (current.has(entry.id) === open) return current;
                     suppressNextContentNotificationRef.current = true;
@@ -820,7 +834,10 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
                   </>}
                 </summary>
                 {expandedToolGroupIds.has(entry.id) && (
-                  <div className="tool-call-group-items">
+                  <div className={`tool-call-group-items${entry.type === 'process' ? ' process-scroll' : ''}`}
+                    tabIndex={entry.type === 'process' ? 0 : undefined}
+                    role={entry.type === 'process' ? 'region' : undefined}
+                    aria-label={entry.type === 'process' ? '本轮执行过程' : undefined}>
                     {entry.messages.map((message) => <MessageBubble key={message.id} message={message} agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
                   </div>
                 )}

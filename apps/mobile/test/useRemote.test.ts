@@ -469,6 +469,15 @@ describe('Desktop/mobile reconciliation', () => {
     ).map((message) => message.id)).toEqual(['user-latest', 'assistant-latest', 'tool-later']);
   });
 
+  it('keeps an early process prefix ahead of a later shared item in a partial Desktop snapshot', () => {
+    const prompt = { ...user('prompt', '执行任务', 0), turnId: 'turn-1' };
+    const early = { ...prompt, id: 'first-comment', role: 'assistant' as const, assistantPhase: 'commentary' as const };
+    const command = { ...prompt, id: 'command', role: 'tool' as const };
+    const late = { ...early, id: 'last-comment' };
+    expect(reconcileThreadSnapshot([prompt, early, command], [command, late]).map(message => message.id))
+      .toEqual(['prompt', 'first-comment', 'command', 'last-comment']);
+  });
+
   it('reorders only turns covered by the Desktop snapshot', () => {
     const old: RemoteMessage = { ...user('old', '旧 turn', 0), turnId: 'turn-0' };
     const canonicalUser = { ...user('user-latest', '刚发送的消息', 0), turnId: 'turn-1' };

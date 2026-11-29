@@ -973,8 +973,9 @@ export function reconcileThreadSnapshot(
       mergedByTurn.set(turnId, canonical);
       continue;
     }
-    // Keep event-only items between known neighbors. If there are no two
-    // ordered anchors, the snapshot remains the prefix and the events stay in its tail.
+    // A Desktop snapshot can cover only the latter portion of a long turn. A
+    // shared later item also anchors the live items that precede it, even when
+    // the snapshot omits the first item of the turn.
     const positions = new Map(canonical.map((message, index) => [message.id, index]));
     const insertions = new Map<number, RemoteMessage[]>();
     let previousPosition: number | undefined;
@@ -985,7 +986,9 @@ export function reconcileThreadSnapshot(
         if (unmatched.has(message)) pending.push(message);
         continue;
       }
-      if (previousPosition !== undefined && position > previousPosition && pending.length) {
+      const ordered = previousPosition !== undefined ? position > previousPosition
+        : position > 0 || canonical[0]?.role !== 'user';
+      if (ordered && pending.length) {
         const bucket = insertions.get(position) ?? [];
         bucket.push(...pending);
         insertions.set(position, bucket);
@@ -3242,6 +3245,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (signal?.aborted) throw error;
       if (error instanceof Error && /file does not exist|no longer available/i.test(error.message))
         throw new Error('电脑上的原文件已移除。');
+      if (error instanceof Error && /outside the allowed roots/i.test(error.message))
+        throw new Error('这张图片保存在电脑上，当前手机连接没有该文件的访问权限。');
       throw new Error('图片暂时无法加载，请重试。');
     }
   }, [config]);

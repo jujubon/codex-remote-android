@@ -6,13 +6,22 @@ interface InlineOptions {
 
 const createdThreadDirective = /^::created-thread\{(?:threadId|clientThreadId)="[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}"\}\s*$/i;
 const localFileTarget = /^(?:\/?[a-z]:[/\\]|\/(?!\/)|file:\/\/\/)/i;
+const imageSyntax = /^!\[([^\]]*)\]\((?:<([^<>\n]+)>|([^\s)]+))\)\s*$/;
+
+function localImagePath(target: string): string | undefined {
+  if (!localFileTarget.test(target)) return;
+  const path = target.replace(/^file:\/\//i, '').replace(/^\/(?=[a-z]:[/\\])/i, '');
+  let decoded = path;
+  try { decoded = decodeURI(path); } catch { /* Keep a literal host filename. */ }
+  return /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(decoded) ? decoded : undefined;
+}
 
 /**
  * Deliberately small, safe Markdown renderer for Codex turn output.
  * It produces React nodes only: HTML in model output is rendered as text.
  */
 function renderInline(source: string, { keyPrefix }: InlineOptions): ReactNode[] {
-  const expression = /\[(?<label>[^\]]+)\]\((?:<(?<wrappedTarget>[^<>\n]+)>|(?<target>[^\s)]+))\)|`(?<code>[^`]+)`|\*\*(?<strong>[^*]+)\*\*|__(?<strongUnderscores>[^_]+)__|\*(?<emphasis>[^*]+)\*|_(?<emphasisUnderscores>[^_]+)_/g;
+  const expression = /(?<image>!)?\[(?<label>[^\]]*)\]\((?:<(?<wrappedTarget>[^<>\n]+)>|(?<target>[^\s)]+))\)|`(?<code>[^`]+)`|\*\*(?<strong>[^*]+)\*\*|__(?<strongUnderscores>[^_]+)__|\*(?<emphasis>[^*]+)\*|_(?<emphasisUnderscores>[^_]+)_/g;
   const nodes: ReactNode[] = [];
   let index = 0;
   let last = 0;
@@ -20,10 +29,12 @@ function renderInline(source: string, { keyPrefix }: InlineOptions): ReactNode[]
     const position = match.index ?? 0;
     if (position > last) nodes.push(source.slice(last, position));
     const key = `${keyPrefix}-${index++}`;
-    const { label, wrappedTarget, target, code, strong, strongUnderscores, emphasis, emphasisUnderscores } = match.groups!;
+    const { image, label, wrappedTarget, target, code, strong, strongUnderscores, emphasis, emphasisUnderscores } = match.groups!;
     const destination = wrappedTarget ?? target ?? '';
     if (/^https?:\/\/\S+$/i.test(destination)) {
-      nodes.push(<a key={key} href={destination} target="_blank" rel="noreferrer">{label}</a>);
+      nodes.push(<a key={key} href={destination} target="_blank" rel="noreferrer">{label || (image ? '查看图片' : destination)}</a>);
+    } else if (image) {
+      nodes.push(<span key={key}>{label || '图片'}</span>);
     } else if (localFileTarget.test(destination)) {
       nodes.push(<code key={key}>{label}</code>);
     } else if (code) {
@@ -66,7 +77,11 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   </div>;
 }
 
-export const Markdown = memo(function Markdown({ content, hideDesktopDirectives = false }: { content: string; hideDesktopDirectives?: boolean }) {
+export const Markdown = memo(function Markdown({ content, hideDesktopDirectives = false, renderLocalImage }: {
+  content: string;
+  hideDesktopDirectives?: boolean;
+  renderLocalImage?: (path: string, label: string) => ReactNode;
+}) {
   const lines = content.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let cursor = 0;
@@ -76,6 +91,14 @@ export const Markdown = memo(function Markdown({ content, hideDesktopDirectives 
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (!line.trim() || isDesktopDirective(line)) {
+      cursor += 1;
+      continue;
+    }
+
+    const image = imageSyntax.exec(line.trim());
+    const hostPath = image && localImagePath(image[2] ?? image[3] ?? '');
+    if (image && hostPath && renderLocalImage) {
+      blocks.push(<Fragment key={`block-${blockIndex++}`}>{renderLocalImage(hostPath, image[1] || '图片预览')}</Fragment>);
       cursor += 1;
       continue;
     }
@@ -153,7 +176,7 @@ export const Markdown = memo(function Markdown({ content, hideDesktopDirectives 
 
     const paragraph: string[] = [line];
     cursor += 1;
-    while (cursor < lines.length && lines[cursor]?.trim() && !isDesktopDirective(lines[cursor] ?? '') && !/^```/.test(lines[cursor] ?? '') && !/^(#{1,4})\s+/.test(lines[cursor] ?? '') && !/^\s*>\s?/.test(lines[cursor] ?? '') && !isListLine(lines[cursor] ?? '')) {
+    while (cursor < lines.length && lines[cursor]?.trim() && !isDesktopDirective(lines[cursor] ?? '') && !/^```/.test(lines[cursor] ?? '') && !/^(#{1,4})\s+/.test(lines[cursor] ?? '') && !/^\s*>\s?/.test(lines[cursor] ?? '') && !isListLine(lines[cursor] ?? '') && !imageSyntax.test(lines[cursor]!.trim())) {
       paragraph.push(lines[cursor] ?? '');
       cursor += 1;
     }

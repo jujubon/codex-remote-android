@@ -36,6 +36,15 @@ it("maps account limits without duplicate buckets or inventing missing windows",
 });
 
 describe("Desktop live turn projection", () => {
+  it("uses the newer Desktop ordering when both projections contain the same item IDs", () => {
+    const early = { id: "first", type: "agentMessage", phase: "commentary" };
+    const late = { id: "later", type: "agentMessage", phase: "commentary" };
+    const projected = projectDesktopLiveThread({ id: "thread-1", turns: [
+      { id: "turn", status: "inProgress", items: [late, early] },
+      { id: "turn", status: "inProgress", items: [early, late] },
+    ] });
+    expect(projected.turns).toMatchObject([{ id: "turn", items: [early, late] }]);
+  });
   it("deduplicates the same active turn when Desktop exposes turnId without id", () => {
     const projected = projectDesktopLiveThread({
       id: "thread-1",
@@ -793,16 +802,12 @@ describe("MobileGateway", () => {
     await waitFor(() => messages.some((message) => message.type === "thread.history" && message.requestId === "older-page"));
     expect(bridge.calls).toContainEqual({ method: "thread/turns/list", params: { threadId: "thread-1", cursor: "older", limit: 20, sortDirection: "desc", itemsView: "full" } });
     expect(messages.find((message) => message.requestId === "older-page")?.history).toMatchObject({ nextCursor: null, hasMore: false });
-    expect(messages.find(message => message.requestId === "older-page")?.turns).toEqual([]);
-    expect(messages).toContainEqual({
-      type: "event", method: "item/completed",
-      params: { threadId: "thread-1", turnId: "turn-old", item: { id: "image-old", type: "userMessage", content: [{ type: "localImage", path: imagePath }] } },
-    });
+    expect(messages.find(message => message.requestId === "older-page")?.turns).toMatchObject([{ id: "turn-old", items: [
+      { id: "image-old", type: "userMessage", content: [{ type: "localImage", path: imagePath }] },
+      { id: "progress-old", type: "agentMessage", phase: "commentary", text: "Working" },
+      { id: "reply-old", type: "agentMessage", phase: "final_answer", text: "Earlier final reply" },
+    ] }]);
     await expect(files.createDownloadTicket(imagePath)).resolves.toMatchObject({ fileName: "clip.png", mimeType: "image/png" });
-    expect(messages).toContainEqual({
-      type: "event", method: "item/completed",
-      params: { threadId: "thread-1", turnId: "turn-old", item: { id: "reply-old", type: "agentMessage", phase: "final_answer", text: "Earlier final reply" } },
-    });
     expect(messages.some(message => (message.params as { item?: { id: string } } | undefined)?.item?.id === "progress-old")).toBe(false);
     ws.close();
   });

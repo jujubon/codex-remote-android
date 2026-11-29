@@ -1061,13 +1061,20 @@ export function canonicalTurns(
 
   const turns: unknown[] = [];
   const seenKeys = new Set<string>();
-  const seenTurns = new Set<string>();
-  const append = (value: unknown) => {
+  const seenTurns = new Map<string, number>();
+  const append = (value: unknown, fromLegacy = false) => {
     const entity = record(value);
     if (!entity || !Array.isArray(entity.items)) return;
     const identity = stringField(entity.id) ?? stringField(entity.turnId);
-    if (identity && seenTurns.has(identity)) return;
-    if (identity) seenTurns.add(identity);
+    const existing = identity ? seenTurns.get(identity) : undefined;
+    if (existing !== undefined) {
+      const canonical = record(turns[existing]);
+      if (fromLegacy && canonical && canonical !== entity) {
+        turns[existing] = { ...canonical, items: mergeDesktopTurnItems(entity.items, canonical.items) };
+      }
+      return;
+    }
+    if (identity) seenTurns.set(identity, turns.length);
     turns.push(value);
   };
 
@@ -1083,10 +1090,47 @@ export function canonicalTurns(
     }
   }
 
-  // Desktop may expose the live tail in `turns` before it lands in canonical
-  // history. Keep canonical order, then append only genuinely new live turns.
-  for (const turn of legacy) append(turn);
+  // The legacy projection can also carry items missing from a partial history entity.
+  for (const turn of legacy) append(turn, true);
   return turns.length > 0 ? turns : legacy;
+}
+
+function desktopItemId(value: unknown) {
+  const item = record(value);
+  return stringField(item?.id) ?? stringField(item?.itemId);
+}
+
+export function mergeDesktopTurnItems(previousValue: unknown, nextValue: unknown): unknown[] {
+  const previous = Array.isArray(previousValue) ? previousValue : [];
+  const next = Array.isArray(nextValue) ? nextValue : [];
+  if (!next.length || previousValue === nextValue) return previous;
+  const previousById = new Map(previous.flatMap(item => {
+    const id = desktopItemId(item);
+    return id ? [[id, item] as const] : [];
+  }));
+  const ordered = new Map<string | number, unknown>();
+  next.forEach((item, index) => {
+    const id = desktopItemId(item);
+    const cached = id ? record(ordered.get(id) ?? previousById.get(id)) : null;
+    ordered.set(id ?? index, cached ? { ...cached, ...record(item), id } : item);
+  });
+  const before = new Map<string, unknown[]>();
+  let pending: unknown[] = [];
+  let lastShared: string | null = null;
+  for (const item of previous) {
+    const id = desktopItemId(item);
+    if (!id || !ordered.has(id)) {
+      pending.push(item);
+      continue;
+    }
+    lastShared = id;
+    if (pending.length) before.set(id, [...(before.get(id) ?? []), ...pending]);
+    pending = [];
+  }
+  const items = [...ordered].flatMap(([id, item]) => [
+    ...(typeof id === "string" ? before.get(id) ?? [] : []), item, ...(id === lastShared ? pending : []),
+  ]);
+  return lastShared ? items : [...pending, ...items];
 }
 
 function errorText(error: unknown): string {

@@ -236,6 +236,12 @@ describe('turn process disclosure', () => {
     expect(processLabel(expandedHistory!, 'turn', 'waiting_input')).toBe('等待输入');
   });
 
+  it('includes Desktop reasoning summaries and keeps them in order alongside progress and tools', () => {
+    const reasoning = { id: 'reasoning', type: 'reasoning', summary: ['可见的思考梗概'] };
+    expect(layout(snapshot({ items: [items[0], reasoning, ...items.slice(1)] })))
+      .toEqual(['user', ['reasoning', 'progress', 'tool'], 'answer']);
+  });
+
   it('keeps failed commands in the same collapsed process with their original details', () => {
     const failures = [542, 1500, 237].map((durationMs, index) => ({
       type: 'commandExecution', id: `failed-${index}`, command: 'check build', status: 'failed', durationMs,

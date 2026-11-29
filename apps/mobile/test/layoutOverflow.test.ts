@@ -81,10 +81,15 @@ describe('conversation horizontal overflow constraints', () => {
     expect(css).toMatch(/\.composer-shell\s*\{\s*padding-inline:\s*calc\(var\(--app-safe-left\) \+ 22px\)\s+calc\(var\(--app-safe-right\) \+ 22px\)/);
   });
 
-  it('uses one explicit bottom anchor instead of letting every message row compete', () => {
+  it('allows the visible row to stay anchored as earlier cached rows resolve their heights', () => {
     expect(declarations('.message-stream')).toMatch(/overflow-anchor:\s*auto/);
-    expect(declarations('.message-row')).toMatch(/overflow-anchor:\s*none/);
-    expect(declarations('.message-stream-content > :last-child')).toMatch(/overflow-anchor:\s*auto/);
+    expect(declarations('.message-row')).not.toMatch(/overflow-anchor:\s*none/);
+  });
+
+  it('keeps expanded process logs scrollable independently of the conversation', () => {
+    expect(declarations('.turn-process .process-scroll')).toMatch(/max-height:/);
+    expect(declarations('.turn-process .process-scroll')).toMatch(/overflow:\s*auto/);
+    expect(declarations('.turn-process .process-scroll')).toMatch(/overscroll-behavior-y:\s*contain/);
   });
 });
 

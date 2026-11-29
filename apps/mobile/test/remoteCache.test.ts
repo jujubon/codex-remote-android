@@ -101,6 +101,15 @@ describe("remote cache", () => {
     expect(compacted.messagesByThread["t-0"]?.[0]).not.toHaveProperty("detail");
   });
 
+  it("does not cut the beginning off a single long recent turn", () => {
+    const thread = { id: "t", title: "T", preview: "", updatedAt: 1, state: "idle" as const, unread: 0 };
+    const items = Array.from({ length: 600 }, (_, index) => ({ id: String(index), threadId: "t", turnId: "long",
+      role: "tool" as const, content: "processed", createdAt: index, status: "complete" as const }));
+    const snapshot: RemoteCacheSnapshot = { schema: 4, savedAt: 1, syncCursor: 2, threadIndexVersion: 3,
+      selectedThreadId: "t", threads: [thread], messagesByThread: { t: items }, historyByThread: {} };
+    expect(compactCache(snapshot).messagesByThread.t).toEqual(items);
+  });
+
   it("clears fallback caches from every schema version while preserving unrelated storage", async () => {
     const values = new Map<string, string>([
       ["codex-mobile.remote-cache.v2.old", "old"],

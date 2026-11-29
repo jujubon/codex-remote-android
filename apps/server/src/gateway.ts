@@ -30,6 +30,7 @@ import {
   conversationIsActive,
   isExplicitInactiveSteerError,
   isUncertainDesktopSubmissionError,
+  mergeDesktopTurnItems,
 } from "./desktop-ipc-bridge.js";
 import type { FileTransferManager, StoredUpload } from "./file-transfer.js";
 import { GitDiffError, readGitDiff, type GitDiffSnapshot } from "./git-diff.js";
@@ -2465,7 +2466,13 @@ export class MobileGateway {
     history: { nextCursor: string | null; backwardsCursor: string | null; hasMore: boolean; legacyFullHistory?: boolean };
   }> {
     const known = new Set((knownTurnIds ?? []).slice(0, 500));
-    const cached = (turn: Record<string, unknown>) => known.has(String(turn.id ?? "")) && !turnInProgress(turn);
+    // The phone's old cache could contain the prompt and reply without the complete process.
+    const cached = (turn: Record<string, unknown>) => known.has(String(turn.id ?? "")) && !turnInProgress(turn)
+      && !(Array.isArray(turn.items) && turn.items.some(value => {
+        const item = asRecord(value);
+        return item && (item.type === "agentMessage" ? item.phase === "commentary"
+          : item.type !== "userMessage" && item.type !== "steeringUserMessage");
+      }));
     try {
       const result = (await this.bridge.request("thread/turns/list", {
         threadId,
@@ -2877,40 +2884,12 @@ function mergeTurns(...groups: unknown[][]): Array<Record<string, unknown>> {
         ...turn,
         id: canonicalId,
         ...(previous || Array.isArray(turn.items)
-          ? { items: mergeTurnItems(previous?.items, turn.items) }
+          ? { items: mergeDesktopTurnItems(previous?.items, turn.items) }
           : {}),
       });
     }
   }
   return [...byId.values()].sort((a, b) => turnTimestamp(a) - turnTimestamp(b));
-}
-
-function mergeTurnItems(previousValue: unknown, nextValue: unknown): unknown[] {
-  const previous = Array.isArray(previousValue) ? previousValue : [];
-  const next = Array.isArray(nextValue) ? nextValue : [];
-  const merged: unknown[] = [];
-  const indexById = new Map<string, number>();
-  for (const value of [...previous, ...next]) {
-    const item = asRecord(value);
-    const id = typeof item?.id === "string"
-      ? item.id
-      : typeof item?.itemId === "string"
-        ? item.itemId
-        : undefined;
-    if (!id) {
-      merged.push(value);
-      continue;
-    }
-    const existingIndex = indexById.get(id);
-    if (existingIndex == null) {
-      indexById.set(id, merged.length);
-      merged.push(value);
-      continue;
-    }
-    const existing = asRecord(merged[existingIndex]);
-    merged[existingIndex] = existing && item ? { ...existing, ...item, id } : value;
-  }
-  return merged;
 }
 
 function turnTimestamp(turn: Record<string, unknown>): number {
