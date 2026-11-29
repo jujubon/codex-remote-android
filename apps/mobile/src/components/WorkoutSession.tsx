@@ -106,7 +106,7 @@ export function WorkoutSession({ workout, previous, onChange, onPatchSet, onTogg
             <small className="training-exercise-count">{completed}/{item.sets.length} 组</small>
             <ChevronDownIcon aria-hidden="true" />
           </button>
-          <div className="training-disclosure" id={panelId} data-expanded={expanded} inert={!expanded}>
+          <div className="training-disclosure disclosure-motion" id={panelId} data-expanded={expanded} inert={!expanded}>
             <div className="training-disclosure-content">
               {disclosure.visited.has(item.id) && <div className="training-sets">
                 <div className="training-set-line training-set-head" aria-hidden="true">

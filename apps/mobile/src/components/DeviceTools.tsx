@@ -1,6 +1,6 @@
 import { AssistantSelect } from './AssistantSelect';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
@@ -8,7 +8,7 @@ import type { RemoteConfig } from '../lib/configStore';
 import type { ConnectionPhase } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, shareFileToComputer, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
-import { ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
+import { ChevronDownIcon, ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { SheetGrip } from './SheetGrip';
 
@@ -25,6 +25,8 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   const [minutes, setMinutes] = useState<HoldDuration>(runningThreadId ? 'task' : 60);
   const [quickShare, setQuickShare] = useState(false);
   const [savingQuickShare, setSavingQuickShare] = useState(false);
+  const [receiveSettingsOpen, setReceiveSettingsOpen] = useState(false);
+  const receiveSettingsId = useId();
   const [feedback, setFeedback] = useState<{ tool: DeviceTool; text: string; error?: boolean }>();
   const [muted, setMuted] = useState<boolean>();
   const [displayOff, setDisplayOff] = useState<boolean>();
@@ -196,24 +198,31 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         <button type="button" className="secondary-button" disabled={disabled}
           onClick={() => sharePicker.current?.click()}>分享文件到电脑</button>
         {status?.shareError && <p className="computer-feedback" data-tone="error" role="alert">{status.shareError}</p>}
-        {(status?.receiveFolder || Capacitor.isNativePlatform()) && <details className="computer-disclosure">
-          <summary>接收设置</summary>
-          <div className="computer-receive-settings">
-        {status?.receiveFolder && <div className="computer-setting-row"><span><strong>保存位置</strong><small>{status.receiveFolder}{status.autoOpen ? ' · 接收后打开' : ''}</small></span></div>}
-        {Capacitor.isNativePlatform() && <label className="computer-setting-row computer-switch">
-          <span><strong>系统分享后直接发送</strong><small>在手机分享菜单中选择「发送到电脑」。</small></span>
-          <input type="checkbox" role="switch" checked={quickShare} disabled={savingQuickShare} onChange={event => {
-            const enabled = event.target.checked;
-            setSavingQuickShare(true);
-            setFeedback(undefined);
-            void Preferences.set({ key: QUICK_SHARE_KEY, value: enabled ? '1' : '0' })
-              .then(() => setQuickShare(enabled))
-              .catch(error => setFeedback({ tool: 'share', text: message(error), error: true }))
-              .finally(() => setSavingQuickShare(false));
-          }} />
-        </label>}
+        {(status?.receiveFolder || Capacitor.isNativePlatform()) && <div className="computer-disclosure">
+          <button className="computer-disclosure-trigger" type="button" aria-expanded={receiveSettingsOpen}
+            aria-controls={receiveSettingsId} onClick={() => setReceiveSettingsOpen(open => !open)}>
+            接收设置<ChevronDownIcon aria-hidden="true" />
+          </button>
+          <div className="computer-disclosure-panel disclosure-motion" id={receiveSettingsId} inert={!receiveSettingsOpen}>
+            <div className="computer-disclosure-content">
+              <div className="computer-receive-settings">
+                {status?.receiveFolder && <div className="computer-setting-row"><span><strong>保存位置</strong><small>{status.receiveFolder}{status.autoOpen ? ' · 接收后打开' : ''}</small></span></div>}
+                {Capacitor.isNativePlatform() && <label className="computer-setting-row computer-switch">
+                  <span><strong>系统分享后直接发送</strong><small>在手机分享菜单中选择「发送到电脑」。</small></span>
+                  <input type="checkbox" role="switch" checked={quickShare} disabled={savingQuickShare} onChange={event => {
+                    const enabled = event.target.checked;
+                    setSavingQuickShare(true);
+                    setFeedback(undefined);
+                    void Preferences.set({ key: QUICK_SHARE_KEY, value: enabled ? '1' : '0' })
+                      .then(() => setQuickShare(enabled))
+                      .catch(error => setFeedback({ tool: 'share', text: message(error), error: true }))
+                      .finally(() => setSavingQuickShare(false));
+                  }} />
+                </label>}
+              </div>
+            </div>
           </div>
-        </details>}
+        </div>}
         {feedbackFor('share')}
       </section>}
   </div>;

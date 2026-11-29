@@ -194,7 +194,6 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: opacity var(--motion-press) var(--ease-out);
 }
 .training-disclosure[data-expanded=true] { grid-template-rows: 1fr; opacity: 1; }
 .training-disclosure-content { min-height: 0; overflow: clip; }

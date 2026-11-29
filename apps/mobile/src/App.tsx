@@ -390,7 +390,7 @@ export function App() {
     ? !remote.codexReady ? '已连接电脑，Codex App Server 尚未就绪'
       : remote.compatibility?.desktopIpc === 'incompatible'
         ? `桌面协议版本 ${remote.compatibility.streamVersion ?? '未知'} 尚未适配，部分桌面操作不可用`
-        : remote.compatibility?.desktopIpc === 'offline' ? '已连接电脑，Codex 桌面通道尚未连接' : ''
+        : ''
     : '');
   const draftKey = composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), remote.selectedThread?.id ?? '');
 

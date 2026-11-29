@@ -65,7 +65,7 @@
   transition: scale 90ms var(--ease-out);
 }
 :where(.thread-card, .mail-row, .inbox-image-entry, .management-row, .advanced-toggle, .subagent-toggle, .prompt-queue-summary,
-  .context-toggle, .computer-disclosure > summary, .tool-call-group > summary, .turn-process > summary):active:not(:disabled) {
+  .context-toggle, .computer-disclosure-trigger, .tool-call-group > summary, .turn-process > summary):active:not(:disabled) {
   background-color: var(--surface-pressed);
 }
 .app-screen select, .session-dialog select {
@@ -666,6 +666,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Only short panels resize across frames so the controls below stay attached to the accordion. */
+  .disclosure-motion {
+    transition: grid-template-rows 215ms var(--ease-out), opacity 155ms var(--ease-out);
+  }
+  .disclosure-motion[inert] { transition-duration: 175ms, 110ms; }
   .thread-screen, .computer-screen, .setup-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
   .thread-screen[data-returning-from-thread] { animation: thread-list-return 225ms var(--ease-settle) backwards; }
   .conversation-screen { animation: conversation-enter 260ms var(--ease-out) backwards; }
@@ -722,7 +727,7 @@
     }
   }
   @supports selector(details::details-content) {
-    :is(.account-usage, .tool-call-group, .turn-process, .git-diff-panel > details, .diff-file, .computer-disclosure,
+    :is(.account-usage, .tool-call-group, .turn-process, .git-diff-panel > details, .diff-file,
       .raw-event, .inbox-preview details, .mail-detail-disclosure)[open]::details-content {
       animation: shade-in 140ms var(--ease-out) backwards;
     }
@@ -737,7 +742,8 @@
   :where(button, summary, .new-thread-attachments > label):active:not(:disabled) { scale: none; transition-duration: 0ms; }
   .swipe-shell > .swipe-options .swipe-action-label { scale: none !important; }
   :is(.typing-caret, .activity-wave i) { animation: none; }
-  :is(.diff-file-disclosure, .inbox-disclosure svg, .advanced-toggle svg, .subagent-chevron) { transition: none; }
+  :is(.diff-file-disclosure, .inbox-disclosure svg, .advanced-toggle svg, .subagent-chevron, .project-chevron,
+    .computer-disclosure-trigger svg) { transition: none; }
   :is(.composer-send-indicator, .confirmation-spinner, .computer-control-spinner, .update-check-spinner) {
     animation: none;
     border-style: dotted;
@@ -1765,11 +1771,28 @@
 .device-duration.computer-setting-row { justify-content: space-between; flex-wrap: nowrap; }
 .device-duration select { padding-block: 6px; min-height: 40px; }
 .computer-scroll .device-actions .device-release { grid-column: 1 / -1; }
-.computer-disclosure > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding-inline: 10px; border-radius: 10px; background: var(--surface-subtle); color: var(--muted); font-size: .8125rem; font-weight: 600; list-style: none; cursor: pointer; }
-.computer-disclosure > summary::-webkit-details-marker { display: none; }
-.computer-disclosure > summary::after { content: ''; width: 7px; height: 7px; margin-inline-end: 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-fade) var(--ease-out); }
-.computer-disclosure[open] > summary::after { transform: translateY(2px) rotate(225deg); }
-.computer-receive-settings { display: grid; gap: 8px; margin-top: 8px; }
+.computer-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  text-align: start;
+}
+.computer-disclosure-trigger:active { background: var(--surface-pressed); }
+.computer-disclosure-trigger svg { width: 16px; height: 16px; transition: transform var(--motion-fade) var(--ease-out); }
+.computer-disclosure-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
+.computer-disclosure-panel { display: grid; grid-template-rows: 1fr; opacity: 1; }
+.computer-disclosure-panel[inert] { grid-template-rows: 0fr; opacity: 0; }
+.computer-disclosure-content { min-height: 0; overflow: clip; }
+.computer-receive-settings { display: grid; gap: 8px; padding-top: 8px; }
 @media (max-width: 340px) {
   .computer-card-title { gap: 7px; }
   .computer-card-icon { width: 30px; height: 30px; flex-basis: 30px; }

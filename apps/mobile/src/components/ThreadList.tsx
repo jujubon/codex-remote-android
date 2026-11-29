@@ -296,7 +296,8 @@ function ProjectThreads({ collapsed, count, children }: { collapsed: boolean; co
   const compact = count <= 8;
   const [opened, setOpened] = useState(!collapsed);
   if (!collapsed && !opened) setOpened(true);
-  return <div className="project-disclosure" data-compact={compact} inert={collapsed} aria-hidden={collapsed}>
+  return <div className={compact ? 'project-disclosure disclosure-motion' : 'project-disclosure'} data-compact={compact}
+    inert={collapsed} aria-hidden={collapsed}>
     <div className="project-threads">{!collapsed || (compact && opened) ? children : null}</div>
   </div>;
 }
