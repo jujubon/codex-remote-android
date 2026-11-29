@@ -33,6 +33,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
   const panel = useRef<HTMLDivElement>(null);
   const foreground = useRef<HTMLDivElement>(null);
   const gesture = useRef<SwipeGesture | null>(null);
+  const actionPress = useRef<{ button: HTMLButtonElement; id: number; x: number; y: number } | null>(null);
   const preventClick = useRef(false);
   const [direction, setDirection] = useState<-1 | 1>(-1);
   const isForeground = (target: EventTarget | null, root: HTMLElement) =>
@@ -40,6 +41,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || !isForeground(event.target, event.currentTarget)) return;
+    actionPress.current = null;
     preventClick.current = false;
     const width = panel.current?.offsetWidth ?? 0;
     if (!width) return;
@@ -99,7 +101,14 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     if (!pointer || pointer.id !== event.pointerId) return;
     gesture.current = null;
     if (!pointer.horizontal) return;
-    if (pointer.frame !== undefined) cancelAnimationFrame(pointer.frame);
+    if (pointer.frame !== undefined) {
+      cancelAnimationFrame(pointer.frame);
+      if (foreground.current) {
+        foreground.current.style.transform = `translate3d(${pointer.offset}px, 0, 0)`;
+        // Start the settling transition at the last drag position, even between frames.
+        foreground.current.getBoundingClientRect();
+      }
+    }
     if (!cancelled) {
       const dx = event.clientX - pointer.x;
       const flick = Math.abs(dx) > 23 && event.timeStamp - pointer.lastAt < 90 && Math.abs(pointer.velocity) > 0.4;
@@ -148,7 +157,21 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
       }}>
       <div className="swipe-options" ref={panel} inert={!open} aria-hidden={!open}>
         {actions.map(action => <button key={action.tone} type="button" className={`swipe-action swipe-action-${action.tone}`}
-          onClick={() => { onChange(null); action.onSelect(); }}>
+          onPointerDown={event => {
+            if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
+            actionPress.current = { button: event.currentTarget, id: event.pointerId, x: event.clientX, y: event.clientY };
+          }}
+          onPointerCancel={() => { actionPress.current = null; }}
+          onPointerUp={event => {
+            const press = actionPress.current;
+            actionPress.current = null;
+            if (!open || !press || press.button !== event.currentTarget || press.id !== event.pointerId ||
+                Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10 ||
+                document.elementFromPoint(event.clientX, event.clientY)?.closest('button') !== press.button) return;
+            // Chromium can suppress the compatibility click on the first tap after a swipe.
+            event.currentTarget.click();
+          }}
+          onClick={() => { if (open) { onChange(null); action.onSelect(); } }}>
           <span className="swipe-action-label">{action.icon}<span>{action.label}</span></span>
         </button>)}
       </div>

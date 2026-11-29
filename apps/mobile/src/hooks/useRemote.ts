@@ -46,6 +46,8 @@ function stringValue(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === 'string' && value.length > 0);
 }
 
+export class HostAttachmentUnavailableError extends Error {}
+
 export function shouldNotifyThreadCompletion(thread: Pick<RemoteThread, 'parentThreadId'> | undefined): boolean {
   return !thread?.parentThreadId;
 }
@@ -3244,9 +3246,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof Error && /file does not exist|no longer available/i.test(error.message))
-        throw new Error('电脑上的原文件已移除。');
+        throw new HostAttachmentUnavailableError('电脑上的原文件已移除。');
       if (error instanceof Error && /outside the allowed roots/i.test(error.message))
-        throw new Error('这张图片保存在电脑上，当前手机连接没有该文件的访问权限。');
+        throw new HostAttachmentUnavailableError('这张图片需要从电脑重新分享。');
       throw new Error('图片暂时无法加载，请重试。');
     }
   }, [config]);

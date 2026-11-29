@@ -35,7 +35,7 @@
 :where(.primary-button, .secondary-button, .nav-icon-button, .top-actions .icon-button, .home-nav button, .segmented-controls button,
   .project-heading button, .new-thread-button, .manage-button, .attach-button, .send-button, .new-content-button,
   .delivery-mode-picker button, .command-palette button, .management-restore, .session-summary, .search-field button,
-  .swipe-action, .conversation-action-row, .computer-control-button, .new-thread-attachments > label):active:not(:disabled) {
+  .conversation-action-row, .computer-control-button, .new-thread-attachments > label):active:not(:disabled) {
   scale: .965;
   transition-duration: 85ms;
 }
@@ -186,7 +186,7 @@
   z-index: 1;
   min-width: 0;
   background: var(--surface);
-  transition: transform 260ms var(--ease-settle);
+  transition: transform 200ms var(--ease-settle);
 }
 .swipe-shell[data-swipe-open] > .swipe-content { transform: translate3d(calc(-1 * var(--swipe-reveal)), 0, 0); }
 .swipe-shell[data-swipe-open][data-swipe-side="left"] > .swipe-content { transform: translate3d(var(--swipe-reveal), 0, 0); }
@@ -212,8 +212,15 @@
   cursor: pointer;
   transition: background-color var(--motion-press) var(--ease-out);
 }
-.swipe-action-label { display: flex; flex-direction: column; align-items: center; align-self: center; gap: 5px; }
-.swipe-action-label { transition: scale var(--motion-fade) var(--ease-spring); }
+.swipe-action-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  pointer-events: none;
+  transition: scale var(--motion-fade) var(--ease-spring);
+}
 .swipe-action:active .swipe-action-label { scale: .91; }
 .swipe-action svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .swipe-action:focus-visible { outline: 2px solid white; outline-offset: -5px; }
@@ -339,6 +346,17 @@
 .message-row.is-progress .markdown-content, .message-row.is-progress .markdown-content p { font-size: 13px; line-height: 1.6; }
 .markdown-content a { color: var(--blue); }
 .markdown-content .message-image-trigger { max-width: 100%; min-height: 44px; overflow-wrap: anywhere; text-align: start; white-space: normal; }
+.message-image-unavailable {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.message-image-unavailable strong { font-size: 13px; font-weight: 650; }
+.message-image-unavailable small { color: var(--muted); font-size: 12px; }
 .code-block { border-color: var(--line); border-radius: 12px; }
 .turn-process > summary {
   display: grid;

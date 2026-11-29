@@ -3,7 +3,7 @@ import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown } from './Markdown';
 import { ChevronRightIcon } from './Icons';
-import { canDiscardLocalMessage } from '../hooks/useRemote';
+import { canDiscardLocalMessage, HostAttachmentUnavailableError } from '../hooks/useRemote';
 
 const messageTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
@@ -70,7 +70,7 @@ function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false 
   loadOnRequest?: boolean;
 }) {
   const [loaded, setLoaded] = useState<LoadedAttachment | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [requested, setRequested] = useState(!loadOnRequest);
   useEffect(() => {
@@ -78,13 +78,13 @@ function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false 
     const controller = new AbortController();
     let objectUrl = '';
     setLoaded(null);
-    setError('');
+    setError(null);
     onLoad(attachment.path, controller.signal).then((result) => {
       if (controller.signal.aborted) { URL.revokeObjectURL(result.url); return; }
       objectUrl = result.url;
       setLoaded(result);
     }).catch((reason) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '图片加载失败');
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason : new Error('图片加载失败'));
     });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [attachment.path, attachment.type, onLoad, attempt, requested]);
@@ -92,12 +92,17 @@ function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false 
   if (!requested) return <button type="button" className="secondary-button message-image-trigger" disabled={!onLoad}
     onClick={() => setRequested(true)}>预览图片 · {attachment.name}</button>;
 
+  if (error instanceof HostAttachmentUnavailableError) return <div className="message-image-unavailable" role="status">
+    <strong>{attachment.name}</strong>
+    <small>{error.message}</small>
+  </div>;
+
   if (attachment.type === 'image') {
     return (
       <figure className="message-attachment message-image-attachment">
-        {error ? <div className="attachment-loading" role="status"><span>{error}</span>
+        {error ? <div className="attachment-loading" role="status"><span>{error.message}</span>
           <button type="button" className="secondary-button" onClick={() => setAttempt(value => value + 1)}>重试</button>
-        </div> : loaded ? <img src={loaded.url} alt={attachment.name} onError={() => setError('无法显示这张图片。')} />
+        </div> : loaded ? <img src={loaded.url} alt={attachment.name} onError={() => setError(new Error('无法显示这张图片。'))} />
           : <div className="attachment-loading" role="status">{onLoad ? '正在加载图片…' : '图片预览不可用。'}</div>}
         <figcaption><span>{attachment.name}</span><button type="button" onClick={() => onDownload?.(attachment.path)}>下载</button></figcaption>
       </figure>
