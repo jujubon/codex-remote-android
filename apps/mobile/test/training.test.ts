@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { beginWorkout, bestTrainingSet, completedSets, completeTrainingSet, defaultTrainingTemplates,
-  finishWorkout, nextTrainingPart, trainingParts, updateWorkoutSet, validTrainingSet, workStats,
+  finishWorkout, nextTrainingPart, trainingParts, updateWorkoutSet, upgradeTrainingTemplateGroups, validTrainingSet, workStats,
   type SavedWorkout, type TrainingPart, type TrainingSet } from '../src/lib/training';
 
 const at = (day: number) => new Date(2026, 10, day, 12).getTime();
@@ -14,23 +14,37 @@ describe('offline training', () => {
     for (const part of trainingParts) {
       const routine = defaultTrainingTemplates[part];
       expect(routine).toHaveLength(6);
+      expect(routine.slice(0, -1).map(item => item.sets)).toEqual([4, 4, 4, 4, 4]);
       expect(routine.at(-1)).toMatchObject({ name: '悬垂举腿', sets: 1, bodyweight: true });
     }
     expect(defaultTrainingTemplates.back.map(item => item.name)).toContain('直杆直臂下压');
     expect(defaultTrainingTemplates.legs.map(item => item.name)).toContain('器械腿弯举');
   });
 
-  it('keeps the recommendation after a missed or manual off-cycle session and then includes a rest day', () => {
-    const history = [train('chest', 22, [])];
-    history.push(train('shoulders', 24, history));
-    expect(history.at(-1)?.followsCycle).toBe(false);
-    expect(nextTrainingPart(history, '2026-11-25')).toBe('back');
-    history.push(train('back', 25, history));
+  it('recommends the part after the most recently logged workout, including older off-cycle records', () => {
+    expect(nextTrainingPart([], '2026-11-22')).toBe('chest');
+    const manuallyLoggedBack = { ...train('back', 22, []), followsCycle: false };
+    const history = [manuallyLoggedBack];
+    expect(nextTrainingPart(history, '2026-11-22')).toBe('shoulders');
+    expect(nextTrainingPart(history, '2026-11-25')).toBe('shoulders');
     history.push(train('shoulders', 26, history));
+    expect(nextTrainingPart(history, '2026-11-26')).toBe('legs');
     history.push(train('legs', 27, history));
     expect(nextTrainingPart(history, '2026-11-27')).toBe('rest');
     expect(nextTrainingPart(history, '2026-11-28')).toBe('rest');
     expect(nextTrainingPart(history, '2026-11-29')).toBe('chest');
+  });
+
+  it('upgrades old stock groups while preserving edited exercises and the one-set abs finisher', () => {
+    const [bench, press, fly, incline, dip, abs] = defaultTrainingTemplates.chest;
+    const previous = { ...defaultTrainingTemplates, chest: [
+      { ...bench!, sets: 3 }, { ...press!, sets: 2 }, { ...fly!, sets: 3, rest: 55 },
+      { ...incline!, id: 'my-incline', sets: 3 }, { ...dip!, sets: 3 }, abs!,
+    ] };
+    const upgraded = upgradeTrainingTemplateGroups(previous);
+    expect(upgraded.chest.map(item => item.sets)).toEqual([4, 2, 3, 3, 4, 1]);
+    expect(upgraded.chest[2]?.rest).toBe(55);
+    expect(previous.chest[0]?.sets).toBe(3);
   });
 
   it('starts a rest deadline on completion and copies only matching completed sets to the next session', () => {
@@ -43,7 +57,7 @@ describe('offline training', () => {
     const completed = completeTrainingSet(changed, exercise, set, at(25) + 5000);
     expect(completed.rest).toEqual({ setId: set.id, seconds: 120, endsAt: at(25) + 125_000 });
     const saved = finishWorkout(completed, at(25) + 60_000);
-    expect(saved.exercises[0]?.sets).toHaveLength(3);
+    expect(saved.exercises[0]?.sets).toHaveLength(4);
     expect(completedSets(saved.exercises)).toHaveLength(1);
     const next = beginWorkout('chest', defaultTrainingTemplates.chest, [saved], at(29));
     expect(next.exercises[0]?.sets[0]).toMatchObject({ weight: 42.5, reps: 8, completedAt: null });

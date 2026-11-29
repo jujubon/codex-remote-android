@@ -1,13 +1,21 @@
-import { defaultTrainingTemplates, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
+import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
 
 let database: Promise<IDBDatabase> | undefined;
 
 function openTrainingDatabase() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('codex-mobile-training', 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('settings');
-      request.result.createObjectStore('history', { keyPath: 'id' });
+    const request = indexedDB.open('codex-mobile-training', 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) {
+        request.result.createObjectStore('settings');
+        request.result.createObjectStore('history', { keyPath: 'id' });
+        return;
+      }
+      const settings = request.transaction!.objectStore('settings');
+      const read = settings.get('templates');
+      read.onsuccess = () => {
+        if (read.result) settings.put(upgradeTrainingTemplateGroups(read.result), 'templates');
+      };
     };
     request.onsuccess = () => {
       const db = request.result;

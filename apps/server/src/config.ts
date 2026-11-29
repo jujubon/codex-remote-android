@@ -7,7 +7,7 @@ import {
   type PackagedNodeReplRuntime,
 } from "./codex-runtime.js";
 
-export const HOST_VERSION = "1.7.0";
+export const HOST_VERSION = "1.7.1";
 
 export interface ServerConfig {
   host: string;

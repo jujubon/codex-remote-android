@@ -30,6 +30,10 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
     const date = new Date(year, monthNumber + delta, 1);
     setMonth(date);
     const first = trainingDateKey(date);
+    if (first.slice(0, 7) === today.slice(0, 7)) {
+      setSelected(today);
+      return;
+    }
     const latest = history.filter(item => item.date.slice(0, 7) === first.slice(0, 7)).at(-1);
     setSelected(latest?.date ?? first);
   }

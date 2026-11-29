@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { type ExerciseTemplate } from '../lib/training';
+import { defaultTrainingSets, type ExerciseTemplate } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ChevronDownIcon, ChevronUpIcon, PlusIcon, TrashIcon } from './Icons';
 
@@ -79,7 +79,7 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="training-template-actions">
         <button className="secondary-button" type="button" disabled={saving} onClick={() => setDraft(current => [
-          ...current, { id: crypto.randomUUID(), name: '', sets: '3', reps: '', rest: '90', bodyweight: false },
+          ...current, { id: crypto.randomUUID(), name: '', sets: String(defaultTrainingSets), reps: '', rest: '90', bodyweight: false },
         ])}><PlusIcon />添加动作</button>
         <button className="primary-button" type="submit" disabled={saving}>{saving ? '正在保存…' : '保存模板'}</button>
       </div>

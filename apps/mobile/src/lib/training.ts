@@ -28,13 +28,14 @@ export type Workout = {
   part: TrainingPart;
   date: string;
   startedAt: number;
-  followsCycle: boolean;
   exercises: TrainingExercise[];
   rest: TrainingRest | null;
 };
 export type SavedWorkout = Omit<Workout, 'rest'> & { endedAt: number };
 
-function exercise(id: string, name: string, rest: number, bodyweight = false, sets = 3): ExerciseTemplate {
+export const defaultTrainingSets = 4;
+
+function exercise(id: string, name: string, rest: number, bodyweight = false, sets = defaultTrainingSets): ExerciseTemplate {
   return { id, name, rest, bodyweight, sets, reps: null };
 }
 
@@ -62,6 +63,19 @@ export const defaultTrainingTemplates: TrainingTemplates = {
   ],
 };
 
+export function upgradeTrainingTemplateGroups(templates: TrainingTemplates): TrainingTemplates {
+  const updated = { ...templates };
+  for (const part of trainingParts) {
+    updated[part] = templates[part].map(item => {
+      const seeded = defaultTrainingTemplates[part].find(candidate => candidate.id === item.id);
+      if (seeded?.sets !== defaultTrainingSets || item.sets !== 3 || item.name !== seeded.name
+        || item.rest !== seeded.rest || item.reps !== seeded.reps || item.bodyweight !== seeded.bodyweight) return item;
+      return { ...item, sets: seeded.sets };
+    });
+  }
+  return updated;
+}
+
 export function trainingDateKey(date: Date): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((value, index) => index ? String(value).padStart(2, '0') : String(value)).join('-');
 }
@@ -72,7 +86,7 @@ function dayAfter(date: string): string {
 }
 
 export function nextTrainingPart(history: SavedWorkout[], day: string): TrainingPart | 'rest' {
-  const last = history.filter(item => item.followsCycle).at(-1);
+  const last = history.at(-1);
   if (!last) return 'chest';
   if (last.part === 'legs') return day <= dayAfter(last.date) ? 'rest' : 'chest';
   return trainingParts[trainingParts.indexOf(last.part) + 1]!;
@@ -98,7 +112,7 @@ export function makeTrainingSet(bodyweight: boolean, defaults?: Pick<TrainingSet
 export function beginWorkout(part: TrainingPart, template: ExerciseTemplate[], history: SavedWorkout[], now: number): Workout {
   const date = trainingDateKey(new Date(now));
   return {
-    id: crypto.randomUUID(), revision: 0, part, date, startedAt: now, followsCycle: nextTrainingPart(history, date) === part, rest: null,
+    id: crypto.randomUUID(), revision: 0, part, date, startedAt: now, rest: null,
     exercises: template.map(item => {
       const last = lastExercise(history, item.id);
       return { ...item, sets: Array.from({ length: item.sets }, (_, index) => {
