@@ -21,7 +21,8 @@ const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 
 
 export function TrainingScreen({ onBack }: { onBack?: () => void }) {
   const [view, setView] = useState<TrainingView>('today');
-  const [selection, selectPart] = useState<TrainingPart>();
+  const [today, setToday] = useState(() => trainingDateKey(new Date()));
+  const [selection, selectPart] = useState<{ date: string; part: TrainingPart }>();
   const [data, setData] = useState<TrainingData>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -55,6 +56,22 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
     finally { setLoading(false); }
   }, [notify, receive]);
   useEffect(() => { void read(); }, [read]);
+  useEffect(() => {
+    let timer: number;
+    function syncDate() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setToday(trainingDateKey(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(syncDate, midnight.getTime() - now.getTime());
+    }
+    syncDate();
+    document.addEventListener('visibilitychange', syncDate);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', syncDate);
+    };
+  }, []);
   useEffect(() => {
     if (!notificationSupported) return;
     const check = () => {
@@ -165,8 +182,13 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
     } catch { setNotificationError(true); }
   }
 
-  const recommended = nextTrainingPart(data?.history ?? [], trainingDateKey(new Date()));
-  const part = selection ?? (recommended === 'rest' ? undefined : recommended);
+  const lastWorkout = data?.history.at(-1);
+  const completedToday = lastWorkout?.date === today ? lastWorkout.part : undefined;
+  const selectedPart = selection?.date === today ? selection.part : undefined;
+  const recommended = completedToday ? undefined : nextTrainingPart(data?.history ?? [], today);
+  const part = selectedPart ?? (recommended === 'rest' ? undefined : recommended);
+  const todayTitle = part ? `今天练${trainingPartLabel[part]}`
+    : completedToday ? `今天已练${trainingPartLabel[completedToday]}` : '今天休息';
   const plan = part && data ? data.templates[part] : undefined;
   const didComplete = data?.active && completedSets(data.active.exercises).length > 0;
   return <main className="app-screen training-screen">
@@ -203,12 +225,15 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
           <button type="button" onClick={() => { setView('calendar'); setSaved(false); }}>查看日历</button></div>}
         <section className="training-today">
           <div className="training-today-heading">
-            <h2>{recommended === 'rest' ? '轮到休息日' : `下一次练${trainingPartLabel[recommended]}`}</h2>
-            <p>{trainingDayLabel.format(new Date())}</p>
+            <h2>{todayTitle}</h2>
+            <p>{trainingDayLabel.format(new Date(`${today}T00:00:00`))}</p>
           </div>
           <div className="segmented-controls training-part-picker" role="group" aria-label="今天训练部位"
             data-selected={part ? trainingParts.indexOf(part) : -1}>
-            {trainingParts.map(value => <button key={value} type="button" aria-pressed={part === value} onClick={() => { selectPart(value); setSaved(false); }}>
+            {trainingParts.map(value => <button key={value} type="button" aria-pressed={part === value} onClick={() => {
+              selectPart(selectedPart === value ? undefined : { date: today, part: value });
+              setSaved(false);
+            }}>
               {trainingPartLabel[value]}
             </button>)}
           </div>
