@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
@@ -62,7 +63,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const request = useRef(0);
   const detailSheet = useRef<HTMLDialogElement>(null);
   const settingsSheet = useRef<HTMLDialogElement>(null);
-  const consentSheet = useRef<HTMLDialogElement>(null);
+  const [confirmConsent, setConfirmConsent] = useState(false);
   const accountSheet = useRef<HTMLDialogElement>(null);
   const activeMailbox = useRef<string | undefined>(undefined);
 
@@ -110,7 +111,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
       setSelected(undefined);
       setDetail(undefined);
     }
-    consentSheet.current?.close();
+    setConfirmConsent(false);
     settingsSheet.current?.close();
     rememberMailbox(id);
     setInbox(undefined);
@@ -167,7 +168,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
     settingsSheet.current?.showModal();
   }
 
-  async function saveSettings(values: { provider?: Provider; cloudConsent?: boolean; prioritySenders?: string[] }) {
+  async function saveSettings(values: { provider?: Provider; cloudConsent?: boolean; prioritySenders?: string[] }, showErrorInDialog = false) {
     if (settingsBusy || !connected) return false;
     const id = activeMailbox.current;
     setSettingsBusy(true);
@@ -179,6 +180,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
       setInbox(result);
       return true;
     } catch (failure) {
+      if (showErrorInDialog) throw failure;
       if (activeMailbox.current === id) setSettingsError(failure instanceof Error ? failure.message : '无法保存邮箱设置。');
       return false;
     } finally { setSettingsBusy(false); }
@@ -377,7 +379,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
                 aria-pressed={provider === id} disabled={!allowSettings || (id === 'ollama' && !inbox.model && provider !== id)}
                 onClick={() => {
                   if (provider === id) return;
-                  if (id === 'antigravity') { setSettingsError(''); consentSheet.current?.showModal(); }
+                  if (id === 'antigravity') { setSettingsError(''); setConfirmConsent(true); }
                   else void saveSettings({ provider: id });
                 }}>
                 <span className="mail-row-icon"><Icon /></span>
@@ -420,18 +422,13 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           {inbox?.model && <p>摘要模型 <strong>{inbox.model}</strong>{inbox.modelReady === false ? ' · 未连接' : ''}</p>}</>}
       </section>
     </AssistantSettingsSheet>
-    <AssistantSettingsSheet className="mail-sheet" dialogRef={consentSheet} title="开启 Antigravity 自动分析" titleId="mail-consent-title" closeLabel="关闭授权确认" onClosed={() => undefined}>
-      <section className="mail-settings-card">
-        <p>开启后，电脑会把已同步邮件的标题和所需正文发送给 Google Antigravity，用于摘要、分类、提取待办和中文翻译，并使用你已登录账号的额度。</p>
-        <p>邮箱凭据与附件留在电脑上。你随时可以在邮箱设置里关闭自动分析。</p>
-        {settingsError && <p className="computer-feedback" role="alert" data-tone="error">{settingsError}</p>}
-        <div className="mail-action-buttons">
-          <button className="secondary-button" type="button" onClick={() => consentSheet.current?.close()}>取消</button>
-          <button className="primary-button" type="button" disabled={!connected || settingsBusy} onClick={async () => {
-            if (await saveSettings({ provider: 'antigravity', cloudConsent: true })) consentSheet.current?.close();
-          }}>确认开启</button>
-        </div>
-      </section>
-    </AssistantSettingsSheet>
+    {confirmConsent && <ConfirmationDialog title="开启 Antigravity 邮件分析？" icon={<MailIcon />}
+      confirmLabel="开启邮件分析" pendingLabel="正在保存…" disabled={!connected || settingsBusy} onClose={() => setConfirmConsent(false)}
+      onConfirm={async () => {
+        if (!await saveSettings({ provider: 'antigravity', cloudConsent: true }, true)) throw new Error('邮箱设置暂未保存，请重试。');
+      }}>
+      <p>电脑会把该邮箱已同步邮件的标题和所需正文发送给 Google Antigravity，用于摘要、分类、待办和翻译，并使用你已登录账号的额度。</p>
+      <p>邮箱凭据与附件留在电脑上。你可以在邮箱设置里关闭自动分析。</p>
+    </ConfirmationDialog>}
   </main>;
 }

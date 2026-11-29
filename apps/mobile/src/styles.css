@@ -701,8 +701,6 @@ html { -webkit-text-size-adjust: 100%; }
 .code-block .markdown-code, .code-block .markdown-code code { white-space: pre; word-break: normal; overflow-wrap: normal; }
 
 
-.archive-sheet { display: grid; gap: 12px; }
-.archive-sheet p { margin: 0; overflow-wrap: anywhere; }
 
 .turn-process { border-bottom: 0; }
 .turn-process > summary { display: flex; width: fit-content; min-height: 44px; gap: 6px; padding: 6px 8px 6px 0; color: #63635d; font-size: 12px; }

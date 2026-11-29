@@ -2326,6 +2326,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           updateCompactionStatus(message.threadId, { phase: 'requested', message: '上下文压缩请求已受理' });
           break;
         case 'thread.settings.updated': {
+          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
           const change = modelRequest.current;
           if (change && message.requestId === change.id && change.threadId === message.threadId) {
             modelRequest.current = null;
@@ -3186,9 +3187,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     changeModelSettings(undefined, effort);
   }, [changeModelSettings]);
 
-  const selectPermissionMode = useCallback((permissionMode: PermissionMode) => {
+  const selectPermissionMode = useCallback(async (permissionMode: PermissionMode) => {
     const threadId = selectedThreadRef.current;
-    if (!threadId) return;
+    if (!threadId) return false;
     const previous = selectedPermissionModeRef.current;
     const requestId = createRequestId('permission-settings');
     setSelectedPermissionMode(permissionMode);
@@ -3199,6 +3200,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       expiresAt: Date.now() + 15_000,
     };
     showPermissionModeStatus(`正在应用“${permissionModeLabel(permissionMode)}”…`, false);
+    const rollBackUnconfirmedMode = () => {
+      if (!pendingPermissionSettingsRef.current.delete(requestId)) return;
+      if (permissionModeOverridesRef.current[threadId]?.requestId !== requestId) return;
+      delete permissionModeOverridesRef.current[threadId];
+      if (selectedThreadRef.current === threadId) setSelectedPermissionMode(previous);
+    };
+    const receipt = permissionMode === 'full-access' ? waitForSendReceipt(requestId, () => {
+      rollBackUnconfirmedMode();
+      showPermissionModeStatus('电脑未确认权限变更，请核对当前设置。');
+    }) : undefined;
     const sent = socketRef.current?.send({
       type: 'thread.settings',
       requestId,
@@ -3206,12 +3217,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       permissionMode,
     });
     if (!sent) {
-      pendingPermissionSettingsRef.current.delete(requestId);
-      delete permissionModeOverridesRef.current[threadId];
-      setSelectedPermissionMode(previous);
+      sendReceipts.current.get(requestId)?.(false);
+      rollBackUnconfirmedMode();
       showPermissionModeStatus('权限设置失败：当前未连接');
     }
-  }, [setSelectedPermissionMode, showPermissionModeStatus]);
+    const accepted = receipt ? await receipt : Boolean(sent);
+    if (!accepted) rollBackUnconfirmedMode();
+    return accepted;
+  }, [setSelectedPermissionMode, showPermissionModeStatus, waitForSendReceipt]);
 
   const loadHostAttachment = useCallback(async (path: string, signal?: AbortSignal) => {
     if (!config) throw new Error('尚未配置 Host 连接。');

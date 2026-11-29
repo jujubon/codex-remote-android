@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { openAntigravityPortal } from '../lib/antigravityPortal';
@@ -80,14 +81,11 @@ export function AssistantDesktopAction({ assistant, config, connectionUrl, conne
   }
 
   async function closeDesktop() {
-    setConfirmClose(false);
     setRequest('close');
     setError('');
     try {
       const result = await deviceRequest<{ closing: boolean }>(deviceConfig, `${assistant}/close`);
       if (result.closing || windowOpen === true) setPending('close');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '暂时无法关闭桌面，请重试。');
     } finally {
       setRequest(undefined);
     }
@@ -111,21 +109,20 @@ export function AssistantDesktopAction({ assistant, config, connectionUrl, conne
           <span className="desktop-status-dot" aria-hidden="true" />
         </div>
         {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
-        {confirmClose && opened ? <>
-          <div className="assistant-close-warning"><strong>关闭 {title}？</strong><p>正在桌面运行的任务可能会中断。</p></div>
-          <div className="desktop-sheet-actions">
-            <button className="secondary-button" type="button" onClick={() => setConfirmClose(false)}>取消</button>
-            <button className="primary-button assistant-desktop-close" type="button" onClick={() => void closeDesktop()}>确认关闭</button>
-          </div>
-        </> : <div className="desktop-sheet-actions">
+        <div className="desktop-sheet-actions">
           {available && !opened && <button className="primary-button" type="button"
             disabled={Boolean(motion)} onClick={() => void start()}><PowerIcon aria-hidden="true" />启动</button>}
           {!codex && <button className={opened ? 'primary-button' : 'secondary-button'} type="button"
             disabled={motion === 'close'} onClick={() => void openPortal()}>进入桌面对话</button>}
           {opened && status?.desktopCloseSupported && <button className="secondary-button assistant-desktop-close" type="button"
             disabled={Boolean(motion)} onClick={() => setConfirmClose(true)}><PowerIcon aria-hidden="true" />关闭桌面</button>}
-        </div>}
+        </div>
       </div>
+      {confirmClose && <ConfirmationDialog title={'关闭 ' + title + '？'} icon={<PowerIcon />}
+        confirmLabel="关闭桌面" pendingLabel="正在请求关闭…" disabled={!opened || Boolean(motion)}
+        onConfirm={closeDesktop} onClose={() => setConfirmClose(false)}>
+        <p>正在桌面运行的任务可能中断，未保存的工作也可能受影响。</p>
+      </ConfirmationDialog>}
     </AssistantSettingsSheet>
   </>;
 }

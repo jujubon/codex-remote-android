@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
@@ -66,15 +67,12 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   }
 
   async function switchAccount(account: Account) {
-    if (busy || switching) return;
+    if (busy || switching) throw new Error('请等待当前账号操作结束。');
     setBusy(true);
     setError('');
     try {
-      const result = await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true });
-      setJob(result);
-      setSelected(undefined);
-    } catch (failure) { setAccountError(failure); }
-    finally { setBusy(false); }
+      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true }));
+    } finally { setBusy(false); }
   }
 
   async function refreshAccountQuota(account: Account) {
@@ -130,7 +128,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     <div className="usage-heading">
       <div className="cockpit-heading"><h3>Codex 账号</h3><small>Cockpit Tools</small></div>
       <div className="cockpit-actions">
-        {expanded && !selected && <button className="nav-icon-button usage-icon-button" type="button" aria-label="刷新账号列表"
+        {expanded && <button className="nav-icon-button usage-icon-button" type="button" aria-label="刷新账号列表"
           disabled={controlsDisabled} onClick={() => void refresh()}><UpdateIcon aria-hidden="true" /></button>}
         <button className="nav-icon-button usage-icon-button cockpit-toggle" type="button" aria-expanded={expanded}
           aria-label={expanded ? '收起 Codex 账号' : '展开 Codex 账号'} onClick={() => setExpanded(value => !value)}>
@@ -140,13 +138,6 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     </div>
     {expanded && <div className="cockpit-accounts-body">
       {(error || status) && <p className="computer-feedback" data-tone={error || job?.stage === 'failed' ? 'error' : undefined} role="status">{error || status}</p>}
-      {selected ? <div className="cockpit-confirm">
-        <p>切换到 <strong>{selected.label}</strong>？切换后将自动打开 Codex 桌面，请先结束正在运行的任务。</p>
-        <div className="startup-update-buttons">
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => setSelected(undefined)}>取消</button>
-          <button type="button" className="primary-button" disabled={busy} onClick={() => void switchAccount(selected)}>确认切换</button>
-        </div>
-      </div> : <>
         {accounts?.length ? <ul className="cockpit-account-list">{accounts.map(account => <li key={account.key}>
           <div className="cockpit-account-heading">
             <div className="cockpit-account-identity"><strong>{account.label}</strong>{account.plan && <small>{account.plan.toUpperCase()}</small>}</div>
@@ -162,7 +153,10 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
           </div>
           <AccountQuota quota={account.quota} error={quotaError?.key === account.key ? quotaError.message : undefined} loading={quotaReading === account.key} />
         </li>)}</ul> : !error && <p className="usage-note" role="status">{busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
-      </>}
     </div>}
+    {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="切换账号" pendingLabel="正在请求切换…"
+      disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
+      <p>切换到 <strong>{selected.label}</strong>，随后自动打开 Codex 桌面。请先结束正在运行的任务。</p>
+    </ConfirmationDialog>}
   </section>;
 }

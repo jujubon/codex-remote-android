@@ -296,7 +296,7 @@ export function App() {
           await remote.fullRefresh();
           setShowSettings(false);
         } : undefined}
-        onForget={config ? () => void forgetConnection() : undefined}
+        onForget={config ? forgetConnection : undefined}
       />
     );
   }

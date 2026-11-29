@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -140,7 +141,7 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
   const [phoneStatus, setPhoneStatus] = useState('');
   const [phoneProgress, setPhoneProgress] = useState<PhoneUpdateProgress>();
   const [dismissed, setDismissed] = useState(false);
-  const confirmation = useRef<HTMLDialogElement>(null);
+  const [confirmation, setConfirmation] = useState<RemoteRelease>();
   const card = useRef<HTMLElement>(null);
   const appliedRequest = useRef<StartupUpdate | undefined>(undefined);
   const native = Capacitor.getPlatform() === 'android';
@@ -226,21 +227,13 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
     }
   }
 
-  async function updateHost(target = release): Promise<boolean> {
-    if (!target) return false;
-    confirmation.current?.close();
+  async function updateHost(target: RemoteRelease) {
     setInstalling('host');
     setError('');
     try {
       setHostUpdate(await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version }));
       setPhoneStatus('');
-      return true;
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '电脑更新请求失败，请重试。');
-      return false;
-    } finally {
-      setInstalling(undefined);
-    }
+    } finally { setInstalling(undefined); }
   }
 
   useEffect(() => {
@@ -253,7 +246,13 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
     async function apply(update: StartupUpdate) {
       if (update.host && connected) {
         const supported = hostUpdateSupported ?? (await deviceRequest<DeviceStatus>(config, 'status').catch(() => undefined))?.hostUpdateSupported;
-        if (supported && !await updateHost(update.release)) return;
+        if (supported) {
+          try { await updateHost(update.release); }
+          catch (failure) {
+            setError(failure instanceof Error ? failure.message : '电脑更新请求失败，请重试。');
+            return;
+          }
+        }
       }
       if (update.phone && native) await updatePhone(update.release);
     }
@@ -308,21 +307,15 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
           ? <button className="primary-button" type="button" onClick={() => void updatePhone()}>更新手机</button>
           : release?.android && <a className="primary-button" href={release.android} target="_blank" rel="noreferrer">下载 APK</a>)}
         {showActions && computerUpdate && (connected && hostUpdateSupported && release?.windows
-          ? <button className="primary-button" type="button" onClick={() => confirmation.current?.showModal()}>更新电脑</button>
+          ? <button className="primary-button" type="button" onClick={() => setConfirmation(release)}>更新电脑</button>
           : release?.windows && <a className="primary-button" href={release.windows} target="_blank" rel="noreferrer">下载 Windows ZIP</a>)}
         <a className="update-release-link" href={release?.url ?? releasePage} target="_blank" rel="noreferrer">发布说明</a>
       </>}
     </UpdateToast>}
-    <dialog className="session-dialog" ref={confirmation} aria-labelledby="computer-update-title"
-      onClick={event => { if (event.target === event.currentTarget) confirmation.current?.close(); }}>
-      <div className="session-sheet">
-        <header className="sheet-title-row"><h2 id="computer-update-title">更新电脑配套服务</h2></header>
-        <p>安装 {release?.version} 时，配套服务会短暂重启，完成后手机会自动重连。</p>
-        <div className="device-actions">
-          <button className="secondary-button" type="button" onClick={() => confirmation.current?.close()}>取消</button>
-          <button className="primary-button" type="button" onClick={() => void updateHost()}>确认更新</button>
-        </div>
-      </div>
-    </dialog>
+    {confirmation && <ConfirmationDialog title="更新电脑配套服务？" icon={<UpdateIcon />}
+      confirmLabel="更新电脑" pendingLabel="正在请求更新…" disabled={!connected}
+      onConfirm={() => updateHost(confirmation)} onClose={() => setConfirmation(undefined)}>
+      <p>安装 <strong>{confirmation.version}</strong> 时电脑配套服务会短暂重启，完成后手机会自动重连。</p>
+    </ConfirmationDialog>}
   </section>;
 }

@@ -1,12 +1,13 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { ConfirmationDialog } from './ConfirmationDialog';
+import { useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
-import { CloseIcon, EyeIcon, ShieldIcon, UpdateIcon } from './Icons';
+import { EyeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
 interface SetupScreenProps {
   initialConfig?: RemoteConfig | null;
   onSaved: (config: RemoteConfig) => void;
   onCancel?: () => void;
-  onForget?: () => void;
+  onForget?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
 }
 
@@ -16,22 +17,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onForget, onFull
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
   const [showToken, setShowToken] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const refreshDialog = useRef<HTMLDialogElement>(null);
-
-  async function refreshCache() {
-    if (!onFullRefresh || refreshing) return;
-    refreshDialog.current?.close();
-    setRefreshing(true);
-    setError('');
-    try {
-      await onFullRefresh();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '全量刷新失败');
-      setRefreshing(false);
-    }
-  }
+  const [confirmation, setConfirmation] = useState<'refresh' | 'forget'>();
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -121,17 +108,17 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onForget, onFull
               <button
                 className="secondary-button"
                 type="button"
-                disabled={refreshing}
+                disabled={saving}
                 aria-haspopup="dialog"
-                onClick={() => refreshDialog.current?.showModal()}
+                onClick={() => setConfirmation('refresh')}
               >
-                {refreshing ? '正在全量刷新…' : '清空缓存并全量刷新'}
+                清空缓存并全量刷新
               </button>
               <small>删除所有版本的本地任务缓存，保留连接信息，并重新下载任务索引和当前会话。</small>
             </div>
           )}
           {onForget && (
-            <button className="danger-text-button" type="button" onClick={onForget}>清除本机连接信息</button>
+            <button className="danger-text-button" type="button" aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>清除本机连接信息</button>
           )}
         </form>
 
@@ -140,23 +127,14 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onForget, onFull
           <p>{storageDescription()}</p>
         </div>
       </section>
-      {onFullRefresh && <dialog className="session-dialog cache-confirm-dialog" ref={refreshDialog} aria-labelledby="cache-confirm-title"
-        onClick={event => { if (event.target === event.currentTarget) refreshDialog.current?.close(); }}>
-        <div className="session-sheet">
-          <header className="sheet-title-row">
-            <div className="archive-title">
-              <span className="management-icon" aria-hidden="true"><UpdateIcon /></span>
-              <h2 id="cache-confirm-title">清空缓存并刷新</h2>
-            </div>
-            <button className="nav-icon-button" type="button" aria-label="关闭" onClick={() => refreshDialog.current?.close()}><CloseIcon /></button>
-          </header>
-          <p className="cache-confirm-note">清空这部手机的任务缓存，再从电脑同步最新列表。连接地址和配对令牌会保留。</p>
-          <div className="sheet-actions balanced-sheet-actions">
-            <button className="secondary-button" type="button" onClick={() => refreshDialog.current?.close()}>取消</button>
-            <button className="primary-button" type="button" onClick={() => void refreshCache()}>清空并刷新</button>
-          </div>
-        </div>
-      </dialog>}
+      {confirmation === 'refresh' && onFullRefresh && <ConfirmationDialog title="清空缓存并刷新？" icon={<UpdateIcon />}
+        confirmLabel="清空并刷新" pendingLabel="正在刷新…" onConfirm={onFullRefresh} onClose={() => setConfirmation(undefined)}>
+        <p>清空这部手机的任务缓存，再从电脑同步最新列表。连接地址和配对令牌会保留。</p>
+      </ConfirmationDialog>}
+      {confirmation === 'forget' && onForget && <ConfirmationDialog title="清除本机连接信息？" icon={<TrashIcon />} tone="danger"
+        confirmLabel="清除连接" pendingLabel="正在清除…" onConfirm={onForget} onClose={() => setConfirmation(undefined)}>
+        <p>此手机将与电脑解除配对，同时清除这台电脑对应的本地对话草稿。再次连接时需要重新填写地址和配对令牌。</p>
+      </ConfirmationDialog>}
     </main>
   );
 }

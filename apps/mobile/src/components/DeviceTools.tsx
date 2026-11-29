@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { Capacitor } from '@capacitor/core';
@@ -26,7 +27,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   const [muted, setMuted] = useState<boolean>();
   const [displayOff, setDisplayOff] = useState<boolean>();
   const sharePicker = useRef<HTMLInputElement>(null);
-  const shutdownDialog = useRef<HTMLDialogElement>(null);
+  const [confirmShutdown, setConfirmShutdown] = useState(false);
   const computerControls = !runningThreadId && status?.computerControls === true;
   const displayControl = computerControls && status?.displayControl === true;
 
@@ -92,7 +93,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
     })} />;
   const shutdownButton = <button type="button" className="computer-control-button computer-shutdown-button"
     disabled={controlsDisabled || status?.shutdownPending} aria-haspopup="dialog"
-    onClick={() => shutdownDialog.current?.showModal()}>
+    onClick={() => setConfirmShutdown(true)}>
     <PowerIcon /><span>{status?.shutdownPending ? '已请求关机' : '关闭电脑'}</span>
   </button>;
   const releaseHold = () => void run('screen', async () => {
@@ -162,24 +163,16 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         {computerControls && status?.shutdownError
           ? <p className="computer-feedback" data-tone="error" role="alert">{status.shutdownError}</p>
           : feedbackFor('screen')}
-        {computerControls && <dialog ref={shutdownDialog} className="session-dialog" aria-labelledby="computer-shutdown-title"
-          onClick={event => { if (event.target === event.currentTarget) shutdownDialog.current?.close(); }}>
-          <div className="session-sheet archive-sheet computer-shutdown-sheet">
-            <header className="sheet-title-row"><h2 id="computer-shutdown-title">关闭电脑？</h2></header>
-            <p>Windows 将正常关机，手机连接会断开。请先保存工作，下次使用时需要在电脑上开机并登录。</p>
-            <div className="sheet-actions balanced-sheet-actions">
-              <button type="button" className="secondary-button" autoFocus onClick={() => shutdownDialog.current?.close()}>取消</button>
-              <button type="button" className="swipe-delete-confirm" disabled={disabled || !connected} onClick={() => {
-                shutdownDialog.current?.close();
-                void run('screen', async () => {
-                  const result = await deviceRequest<{ requested: boolean }>(config, 'power/shutdown', { confirm: true });
-                  if (!result.requested) throw new Error('电脑未确认关机请求。');
-                  return '已请求 Windows 关机。';
-                });
-              }}>确认关机</button>
-            </div>
-          </div>
-        </dialog>}
+        {confirmShutdown && computerControls && <ConfirmationDialog title="关闭电脑？" icon={<PowerIcon />} tone="danger"
+          confirmLabel="关闭电脑" pendingLabel="正在请求关机…" disabled={controlsDisabled || status?.shutdownPending}
+          onClose={() => setConfirmShutdown(false)} onConfirm={async () => {
+            const result = await deviceRequest<{ requested: boolean }>(config, 'power/shutdown', { confirm: true });
+            if (!result.requested) throw new Error('电脑未确认关机请求。');
+            if (status) updateStatus({ ...status, shutdownPending: true, shutdownError: undefined });
+          }}>
+          <p>Windows 将正常关机，正在运行的任务和手机连接会中断。请先保存工作。</p>
+          <p>下次使用时需要在电脑上开机并登录。</p>
+        </ConfirmationDialog>}
       </section>
       {!runningThreadId && <section className="computer-utility" aria-busy={activeTool === 'share'}>
         <ComputerCardHeading title="发送到电脑" icon={<UploadIcon />} />

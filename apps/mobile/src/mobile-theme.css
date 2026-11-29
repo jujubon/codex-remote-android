@@ -560,12 +560,12 @@
   .activity-wave i:nth-child(2) { animation-delay: .12s; }
   .activity-wave i:nth-child(3) { animation-delay: .24s; }
   .activity-status-slot[data-playing="true"] .activity-wave i { animation-play-state: running; }
-  :is(.session-dialog, .inbox-preview, .usage-reset-dialog)[open], .agent-sheet {
+  :is(.session-dialog, .inbox-preview)[open], .agent-sheet {
     animation: sheet-enter var(--motion-panel) var(--ease-spring) both;
   }
-  :is(.session-dialog, .inbox-preview, .usage-reset-dialog)::backdrop { animation: shade-in var(--motion-fade) var(--ease-out); }
+  :is(.session-dialog, .inbox-preview)::backdrop { animation: shade-in var(--motion-fade) var(--ease-out); }
   @supports (overlay: auto) and (transition-behavior: allow-discrete) {
-    :is(.session-dialog, .inbox-preview, .usage-reset-dialog) {
+    :is(.session-dialog, .inbox-preview) {
       opacity: 0;
       translate: 0 16px;
       scale: .987;
@@ -573,7 +573,7 @@
       transition: opacity 170ms ease, translate 195ms var(--ease-settle), scale 195ms var(--ease-settle),
         display 195ms allow-discrete, overlay 195ms allow-discrete;
     }
-    :is(.session-dialog, .inbox-preview, .usage-reset-dialog)[open] {
+    :is(.session-dialog, .inbox-preview)[open] {
       animation: none;
       opacity: 1;
       translate: 0 0;
@@ -581,15 +581,15 @@
       transition: opacity 195ms ease, translate 240ms var(--ease-spring), scale 240ms var(--ease-spring),
         display 240ms allow-discrete, overlay 240ms allow-discrete;
     }
-    :is(.session-dialog, .inbox-preview, .usage-reset-dialog)::backdrop {
+    :is(.session-dialog, .inbox-preview)::backdrop {
       animation: none;
       opacity: 0;
       transition: opacity 170ms ease, display 195ms allow-discrete, overlay 195ms allow-discrete;
     }
-    :is(.session-dialog, .inbox-preview, .usage-reset-dialog)[open]::backdrop { opacity: 1; }
+    :is(.session-dialog, .inbox-preview)[open]::backdrop { opacity: 1; }
     @starting-style {
-      :is(.session-dialog, .inbox-preview, .usage-reset-dialog)[open] { opacity: 0; translate: 0 21px; scale: .982; }
-      :is(.session-dialog, .inbox-preview, .usage-reset-dialog)[open]::backdrop { opacity: 0; }
+      :is(.session-dialog, .inbox-preview)[open] { opacity: 0; translate: 0 21px; scale: .982; }
+      :is(.session-dialog, .inbox-preview)[open]::backdrop { opacity: 0; }
     }
   }
   @supports selector(details::details-content) {
@@ -714,8 +714,6 @@
 .desktop-sheet-actions button svg { flex: none; width: 16px; height: 16px; }
 .desktop-sheet-actions .secondary-button.assistant-desktop-close { color: #8b3045; background: #fff4f6; border-color: #efcfd6; }
 .desktop-sheet-actions .primary-button.assistant-desktop-close { color: white; background: #9a304c; }
-.assistant-close-warning { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: #fff1f4; color: #8b3045; font-size: .875rem; }
-.assistant-close-warning p { margin: 0; font-size: .8125rem; }
 .session-dialog.startup-update-dialog {
   inset: 0;
   width: min(360px, calc(100% - 36px - var(--app-safe-left) - var(--app-safe-right)));
@@ -730,6 +728,29 @@
 .startup-update-sheet p { margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.55; }
 .startup-update-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
 .startup-update-buttons button { min-height: 44px; border-radius: 11px; padding-inline: 6px; }
+.session-dialog.confirmation-dialog { width: min(370px, calc(100% - 32px - var(--app-safe-left) - var(--app-safe-right))); }
+.confirmation-copy { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.confirmation-copy strong { color: var(--ink); }
+.confirmation-dialog[data-tone=danger] .startup-update-icon { background: #fff0f3; color: #8b3045; }
+.confirmation-dialog .confirmation-error {
+  margin-top: 12px; padding: 7px 9px; border-radius: 8px; overflow-wrap: anywhere; background: #fff0f3; color: #8b3045;
+}
+.confirmation-dialog .startup-update-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.confirmation-dialog .startup-update-buttons > button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px;
+  font-size: .875rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere;
+}
+.confirmation-spinner { width: 13px; height: 13px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: update-spin .8s linear infinite; }
+.confirmation-progress { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (overlay: auto) and (transition-behavior: allow-discrete) {
+    .session-dialog.confirmation-dialog { translate: 0 6px; scale: .98; }
+    .session-dialog.confirmation-dialog[open] { translate: 0; scale: 1; }
+    @starting-style {
+      .session-dialog.confirmation-dialog[open] { opacity: 0; translate: 0 8px; scale: .955; }
+    }
+  }
+}
 .account-usage { display: grid; gap: 10px; min-width: 0; }
 .usage-card, .usage-resets, .cockpit-accounts {
   display: grid;
@@ -790,27 +811,14 @@
 .cockpit-quota-window strong { color: var(--accent); font-variant-numeric: tabular-nums; flex: none; }
 .cockpit-quota-window small { font-size: .6875rem; }
 .cockpit-account-list .secondary-button, .usage-reset-row .secondary-button { flex: none; min-height: 44px; padding-inline: 12px; font-size: .8125rem; }
-.cockpit-accounts .computer-feedback, .cockpit-confirm p { margin: 0; font-size: .8125rem; overflow-wrap: anywhere; }
+.cockpit-accounts .computer-feedback { margin: 0; font-size: .8125rem; overflow-wrap: anywhere; }
 .usage-resets { padding-block: 12px; }
 .usage-reset-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .8125rem; }
 .usage-reset-row > div { min-width: 0; overflow-wrap: anywhere; }
-.usage-reset-row strong, .usage-reset-row small, .usage-reset-confirmation small { display: block; }
+.usage-reset-row strong, .usage-reset-row small { display: block; }
 .usage-reset-row button { flex: none; }
-.usage-reset-dialog {
-  width: min(380px, calc(100% - 36px));
-  max-height: calc(100dvh - 48px);
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 19px;
-  background: var(--surface);
-  color: var(--ink);
-}
-.usage-reset-dialog::backdrop { background: rgb(22 24 21 / 38%); }
-.usage-reset-confirmation { display: grid; gap: 12px; padding: 18px; }
-.usage-reset-confirmation h2 { margin: 0; font-size: 1rem; }
-.usage-reset-confirmation p, .usage-resets p { margin: 0; color: var(--muted); font-size: .875rem; }
+.usage-resets p { margin: 0; color: var(--muted); font-size: .875rem; }
 .usage-resets p { margin-top: 8px; }
-.usage-reset-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .git-diff-panel { min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .git-diff-panel > details > summary {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
@@ -908,7 +916,7 @@
 .archive-message { margin: 0; color: var(--muted); font-size: .8125rem; text-align: center; }
 .archive-more { justify-self: center; padding-inline: 18px; }
 
-.conversation-actions-dialog, .archive-confirm-dialog, .cache-confirm-dialog, .rename-thread-dialog { width: min(100%, 470px); }
+.conversation-actions-dialog, .rename-thread-dialog { width: min(100%, 470px); }
 .rename-thread-form { display: grid; gap: 10px; padding-top: 12px; }
 .rename-thread-form label { display: grid; gap: 6px; font-size: .8125rem; font-weight: 650; }
 .rename-thread-form input { min-height: 46px; padding: 10px 12px; border-radius: 12px; font-size: .9375rem; }
@@ -951,24 +959,8 @@
 .conversation-action-row strong { font-size: .875rem; }
 .conversation-action-row small { color: var(--muted); font-size: .75rem; line-height: 1.35; }
 .conversation-action-row > svg { width: 16px; height: 16px; color: var(--muted); }
-.archive-confirm-body { display: grid; gap: 11px; }
-.archive-target {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  padding: 10px 11px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--surface-subtle);
-}
-.archive-target strong { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.archive-target-icon { color: var(--accent); flex: none; }
-.archive-target-icon svg { display: block; width: 19px; height: 19px; }
-.archive-recovery-note { color: var(--muted); font-size: .8125rem; line-height: 1.45; }
 .balanced-sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .balanced-sheet-actions button { min-height: 46px; border-radius: 12px; }
-.cache-confirm-note { margin: 12px 0 16px; color: var(--muted); font-size: .875rem; line-height: 1.5; }
 
 .agy-model-picker { display: grid; gap: 6px; min-width: 0; }
 .agy-model-controls { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: end; gap: 7px; }
@@ -1214,6 +1206,27 @@
   .mail-body p > span { animation: reveal-content var(--motion-fade) var(--ease-settle) both; }
 }
 .home-notice .error-toast { bottom: calc(var(--app-safe-bottom) + 65px); }
+.hidden-undo-toast {
+  position: fixed;
+  z-index: 30;
+  inset: auto calc(var(--app-safe-right) + 12px) calc(var(--app-safe-bottom) + 72px) calc(var(--app-safe-left) + 12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: auto;
+  max-width: 320px;
+  margin-inline: auto;
+  padding: 2px 4px 2px 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(32 22 68 / 15%);
+  font-size: .875rem;
+  animation: update-toast-in var(--motion-panel) var(--ease-out) both;
+}
+.hidden-undo-toast button { min-height: 44px; padding-inline: 12px; border: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .error-toast.receipt-toast { align-items: center; border-color: #d4e4da; border-left-color: #397351; background: #f1f9f4; color: #285b3e; }
 .receipt-toast button { color: inherit; }
 .error-toast .nav-icon-button { width: 32px; height: 32px; min-width: 32px; flex-basis: 32px; }
@@ -1338,8 +1351,6 @@
 .computer-hold-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }
 .computer-hold-status button { min-height: 44px; }
 .computer-utility .computer-shutdown-button { color: #8b3045; }
-.computer-shutdown-sheet .sheet-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.computer-shutdown-sheet .sheet-actions > button { min-height: 44px; }
 .computer-scroll .device-tools section > button,
 .computer-reader > div > button { width: 100%; min-height: 44px; }
 .device-power-sheet .device-tools section { border-bottom: 0; }
@@ -1408,9 +1419,6 @@
 .inbox-file-copy small { line-height: 1.35; margin-top: 3px; }
 .inbox-show-more { justify-self: center; }
 .inbox-feedback { margin: 0; color: #8b3045; overflow-wrap: anywhere; }
-.inbox-delete-sheet p, .inbox-delete-sheet small { overflow-wrap: anywhere; }
-.inbox-delete-sheet .sheet-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.inbox-delete-sheet .sheet-actions > button { min-height: 44px; }
 .inbox-list-actions { display: flex; align-items: center; gap: 8px; }
 .inbox-list-actions .inbox-clear-button { color: #8b3045; }
 @media (max-width: 365px) {

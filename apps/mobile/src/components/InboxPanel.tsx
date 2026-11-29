@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import type { RemoteConfig } from '../lib/configStore';
@@ -96,8 +97,6 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
 }) {
   const bodyId = useId();
-  const deleteTitleId = useId();
-  const deleteDialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<InboxFile[]>();
   const [loading, setLoading] = useState(false);
@@ -107,17 +106,22 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const [pendingSetting, setPendingSetting] = useState(false);
   const [settingError, setSettingError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<InboxFile | 'clear'>();
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [clearReceipt, setClearReceipt] = useState('');
   const [preview, setPreview] = useState<{ file: InboxFile; url?: string }>();
 
-  async function changeAttachmentCleanup(enabled: boolean) {
+  async function disableAttachmentCleanup() {
     setPendingSetting(true);
     setSettingError('');
-    try { await onChangeAttachmentCleanup(enabled); }
+    try { await onChangeAttachmentCleanup(false); }
     catch { setSettingError('附件设置未保存，请重试。'); }
     finally { setPendingSetting(false); }
+  }
+
+  function changeAttachmentCleanup(enabled: boolean) {
+    setSettingError('');
+    if (enabled) setConfirmCleanup(true);
+    else void disableAttachmentCleanup();
   }
 
   async function refresh() {
@@ -134,37 +138,23 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
     }
   }
 
-  function confirmDelete(file: InboxFile | 'clear') {
-    setDeleteTarget(file);
-    setDeleteError('');
-    deleteDialog.current?.showModal();
-  }
-
   async function deleteFile(file: InboxFile | 'clear') {
-    if (deleting) return;
-    setDeleting(true);
-    setDeleteError('');
     setClearReceipt('');
-    try {
-      if (file === 'clear') {
-        const result = await deviceRequest<{ deleted: number; inUse: number; failed: number }>(config, 'inbox/clear', { confirm: true });
-        const summary = [
-          `已删除 ${result.deleted} 项`,
-          result.inUse > 0 ? `${result.inUse} 项正在使用，已保留` : '',
-          result.failed > 0 ? `${result.failed} 项未删除，可刷新后重试` : '',
-        ].filter(Boolean).join('，');
-        setClearReceipt(`${summary}。`);
-        setVisibleCount(INBOX_PAGE_SIZE);
-        await refresh();
-      } else {
-        const result = await deviceRequest<{ id: string; deleted: boolean }>(config, 'inbox/delete', { id: file.id });
-        if (result.id !== file.id || !result.deleted) throw new Error('电脑未确认删除，请刷新收件箱。');
-        setFiles(current => current?.filter(entry => entry.id !== file.id));
-      }
-      deleteDialog.current?.close();
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : '删除失败，请重试。');
-    } finally { setDeleting(false); }
+    if (file === 'clear') {
+      const result = await deviceRequest<{ deleted: number; inUse: number; failed: number }>(config, 'inbox/clear', { confirm: true });
+      const summary = [
+        `已删除 ${result.deleted} 项`,
+        result.inUse > 0 ? `${result.inUse} 项正在使用，已保留` : '',
+        result.failed > 0 ? `${result.failed} 项未删除，可刷新后重试` : '',
+      ].filter(Boolean).join('，');
+      setClearReceipt(`${summary}。`);
+      setVisibleCount(INBOX_PAGE_SIZE);
+      await refresh();
+    } else {
+      const result = await deviceRequest<{ id: string; deleted: boolean }>(config, 'inbox/delete', { id: file.id });
+      if (result.id !== file.id || !result.deleted) throw new Error('电脑未确认删除，请刷新收件箱。');
+      setFiles(current => current?.filter(entry => entry.id !== file.id));
+    }
   }
 
   return <section className="computer-utility computer-inbox">
@@ -187,8 +177,8 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
         <span className="utility-muted">{loading ? '正在读取…' : files ? `最近 ${files.length} 项` : ''}</span>
         <div className="inbox-list-actions">
           {files && files.length > 0 && <button className="secondary-button inbox-clear-button" type="button"
-            disabled={loading || deleting} onClick={() => confirmDelete('clear')}>清空</button>}
-          <button className="secondary-button" type="button" disabled={loading || deleting} onClick={() => void refresh()}>刷新</button>
+            disabled={loading} onClick={() => setDeleteTarget('clear')}>清空</button>}
+          <button className="secondary-button" type="button" disabled={loading} onClick={() => void refresh()}>刷新</button>
         </div>
       </div>
       {clearReceipt && <p className="computer-feedback" role="status">{clearReceipt}</p>}
@@ -199,7 +189,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
         const label = fileLabel(file);
         return <li key={file.id}>
           <SwipeActions id={file.id} open={swiped === file.id} onChange={setSwiped} actions={[
-            { label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => confirmDelete(file) },
+            { label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => setDeleteTarget(file) },
           ]}>
             <div className="inbox-row">
               {image ? <InboxImageRow config={config} file={file} label={label} onPreview={url => setPreview({ file, url })} />
@@ -217,26 +207,22 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
         onClick={() => setVisibleCount(count => count + INBOX_PAGE_SIZE)}>显示更多 · 还剩 {files.length - visibleCount} 项</button>}
       </>}
     </div>
-    <dialog className="session-dialog" ref={deleteDialog} aria-labelledby={deleteTitleId} data-confirming={deleting || undefined}
-      onCancel={event => { if (deleting) event.preventDefault(); }} onClose={event => afterDialogClose(event, () => setDeleteTarget(undefined))}>
-      {deleteTarget && <div className="session-sheet archive-sheet inbox-delete-sheet">
-        <header className="sheet-title-row"><h2 id={deleteTitleId}>{deleteTarget === 'clear' ? '清空手机收件箱？' : '删除电脑上的文件？'}</h2>
-          <button className="nav-icon-button" type="button" aria-label="取消删除" disabled={deleting}
-            onClick={() => deleteDialog.current?.close()}><CloseIcon /></button>
-        </header>
-        {deleteTarget === 'clear' ? <p>这会删除电脑上已收录的手机分享和对话附件，包括列表里尚未展开的文件。正在发送、排队或被任务使用的附件会保留。已删除的附件无法从聊天记录打开。</p> : <>
-          <p>{deleteTarget.fileName}</p>
-          <small>文件将从电脑和收件箱移除。{deleteTarget.source === 'chat' ? '聊天记录中的这份附件也将无法打开。' : ''}</small>
-        </>}
-        {deleteError && <p className="inbox-feedback" role="alert">{deleteError}</p>}
-        <div className="sheet-actions">
-          <button className="secondary-button" type="button" autoFocus disabled={deleting}
-            onClick={() => deleteDialog.current?.close()}>取消</button>
-          <button className="swipe-delete-confirm" type="button" disabled={deleting}
-            onClick={() => void deleteFile(deleteTarget)}>{deleting ? '正在删除…' : deleteTarget === 'clear' ? '确认清空' : '确认删除'}</button>
-        </div>
-      </div>}
-    </dialog>
+    {deleteTarget && <ConfirmationDialog title={deleteTarget === 'clear' ? '清空手机收件箱？' : '删除电脑上的文件？'}
+      icon={<TrashIcon />} tone="danger" confirmLabel={deleteTarget === 'clear' ? '清空收件箱' : '删除文件'} pendingLabel="正在删除…"
+      onConfirm={() => deleteFile(deleteTarget)} onClose={() => setDeleteTarget(undefined)}>
+      {deleteTarget === 'clear' ? <>
+        <p>将删除电脑上已收录的手机分享和对话附件，包括列表中尚未展开的文件。</p>
+        <p>正在发送、排队或使用的附件会保留。已删除的附件将无法从聊天记录打开。</p>
+      </> : <>
+        <p><strong>{deleteTarget.fileName}</strong></p>
+        <p>文件将从电脑和收件箱移除。{deleteTarget.source === 'chat' && '聊天记录中的这份附件将无法打开。'}</p>
+      </>}
+    </ConfirmationDialog>}
+    {confirmCleanup && <ConfirmationDialog title="开启附件自动清理？" icon={<TrashIcon />}
+      confirmLabel="开启自动清理" pendingLabel="正在保存…" onConfirm={() => onChangeAttachmentCleanup(true)} onClose={() => setConfirmCleanup(false)}>
+      <p>之后上传到对话的附件会在任务结束时从电脑删除，聊天记录中的对应附件将无法打开。</p>
+      <p>你可以随时关闭自动清理。之前上传的附件会保留。</p>
+    </ConfirmationDialog>}
     {preview && <ImagePreview key={preview.file.id} config={config} file={preview.file} initialUrl={preview.url}
       onClose={() => setPreview(undefined)} onUse={() => onUse(preview.file)} />}
   </section>;

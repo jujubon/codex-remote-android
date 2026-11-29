@@ -19,6 +19,7 @@ import { approvalAttention, type AttentionTarget } from '../lib/attention';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { ConfirmationDialog } from './ConfirmationDialog';
 
 interface ConversationScreenProps {
   antigravityAttachments?: boolean;
@@ -69,7 +70,7 @@ interface ConversationScreenProps {
   onInterrupt: () => void;
   onSelectModel: (model: string) => void;
   onSelectEffort: (effort: string) => void;
-  onSelectPermissionMode: (mode: PermissionMode) => void;
+  onSelectPermissionMode: (mode: PermissionMode) => Promise<boolean>;
   onResolveApproval: (approvalId: string, decision: ApprovalDecision) => void;
   onDismissCompaction: () => void;
   onOpenThread: (threadId: string) => void;
@@ -396,6 +397,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const settingsRef = useRef<HTMLDialogElement>(null);
   const actionsRef = useRef<HTMLDialogElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmFullAccess, setConfirmFullAccess] = useState(false);
   function openSettings() {
     setSettingsOpen(true);
     settingsRef.current?.showModal();
@@ -846,7 +848,11 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </label>
               <label className="assistant-model-field">
                 <span>权限 / 审阅</span>
-                <AssistantSelect value={selectedPermissionMode} onChange={event => onSelectPermissionMode(event.target.value as PermissionMode)} disabled={phase !== 'connected'}>
+                <AssistantSelect value={selectedPermissionMode} onChange={event => {
+                  const mode = event.target.value as PermissionMode;
+                  if (mode === 'full-access' && mode !== selectedPermissionMode) setConfirmFullAccess(true);
+                  else void onSelectPermissionMode(mode);
+                }} disabled={phase !== 'connected'}>
                   <option value="auto">自动 · 工作区</option>
                   <option value="granular">严格确认</option>
                   <option value="read-only">严格审阅 · 只读</option>
@@ -863,6 +869,14 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           {notice}
         </>}
       </AssistantSettingsSheet>
+      {confirmFullAccess && settingsOpen && <ConfirmationDialog title="允许完全访问？" icon={<ShieldIcon />}
+        confirmLabel="允许完全访问" pendingLabel="正在应用…" disabled={phase !== 'connected'} onClose={() => setConfirmFullAccess(false)}
+        onConfirm={async () => {
+          if (!await onSelectPermissionMode('full-access')) throw new Error('电脑未确认权限变更，请检查连接或在桌面核对后重试。');
+        }}>
+        <p>Codex 在这段对话中可以访问工作区以外的文件、运行命令，执行时不会弹出常规审批。</p>
+        <p>你可以在对话设置里切回其他权限模式。</p>
+      </ConfirmationDialog>}
       <dialog className="session-dialog conversation-actions-dialog" ref={actionsRef} aria-labelledby="conversation-actions-title"
         onClick={event => { if (event.target === event.currentTarget) actionsRef.current?.close(); }}>
         <div className="session-sheet">

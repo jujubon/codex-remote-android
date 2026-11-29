@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { threadStateLabel } from '../hooks/useRemote';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
@@ -334,10 +335,15 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
   const manageRef = useRef<HTMLDialogElement>(null);
   const quotaRef = useRef<HTMLDialogElement>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
-  const removeRef = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState(position.current.query);
   const [swipe, setSwipe] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [hiddenAction, setHiddenAction] = useState<{ kind: 'project' | 'thread'; id: string }>();
+  useEffect(() => {
+    if (!hiddenAction) return;
+    const timer = window.setTimeout(() => setHiddenAction(undefined), 6500);
+    return () => window.clearTimeout(timer);
+  }, [hiddenAction]);
   const [filter, setFilter] = useState(position.current.filter);
   const assistantName = assistant === 'antigravity' ? 'Antigravity' : 'Codex';
   const quotaTitle = `${assistantName} 额度`;
@@ -400,7 +406,7 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
   const wrapThread = (thread: RemoteThread, card: React.ReactNode) => {
     const id = `thread:${thread.id}`;
     return <SwipeActions id={id} open={swipe === id} onChange={setSwipe} actions={[
-      { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => hiddenThreads.setHidden(thread.id, true) },
+      { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => { hiddenThreads.setHidden(thread.id, true); setHiddenAction({ kind: 'thread', id: thread.id }); } },
       ...(onArchive && thread.assistant !== 'antigravity' ? [{ label: '归档', tone: 'archive' as const, icon: <ArchiveIcon />, onSelect: () => onArchive(thread) }] : []),
       ...(onDelete && thread.assistant === 'antigravity' ? [{ label: '删除', tone: 'delete' as const, icon: <TrashIcon />, onSelect: () => onDelete(thread) }] : []),
     ]}>{card}</SwipeActions>;
@@ -494,19 +500,11 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
           </div>
         </div>
       </dialog>
-      <dialog className="session-dialog" ref={removeRef} aria-labelledby="remove-project-title" onClose={() => setRemoveTarget(null)}>
-        <div className="session-sheet archive-sheet">
-          <header className="sheet-title-row">
-            <h2 id="remove-project-title">删除项目卡片</h2>
-            <button type="button" className="icon-button nav-icon-button" aria-label="取消删除" onClick={() => removeRef.current?.close()}><CloseIcon /></button>
-          </header>
-          {removeTarget && <p>从手机列表移除「{projectName(removeTarget)}」的项目卡片。对话会显示在「无项目对话」，电脑上的项目目录会保留。</p>}
-          <button type="button" className="swipe-delete-confirm" onClick={() => {
-            if (removeTarget) removed.setHidden(removeTarget, true);
-            removeRef.current?.close();
-          }}>删除项目卡片</button>
-        </div>
-      </dialog>
+      {removeTarget && <ConfirmationDialog title="移除项目卡片？" icon={<ArchiveIcon />} confirmLabel="移除项目卡片"
+        onConfirm={() => removed.setHidden(removeTarget, true)} onClose={() => setRemoveTarget(null)}>
+        <p><strong>{projectName(removeTarget)}</strong> 的项目卡片将从手机列表移除。对话会显示在「无项目对话」，电脑目录会保留。</p>
+        <p>可在「管理 → 已移除项目卡片」恢复。</p>
+      </ConfirmationDialog>}
 
       <section ref={listRef} className="thread-list" aria-label="任务列表"
         onScroll={event => { position.current.scrollTop = event.currentTarget.scrollTop; }}>
@@ -568,12 +566,19 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
           );
           return cwd === NO_PROJECT ? <div key={cwd}>{group}</div> :
             <SwipeActions key={id} id={id} open={swipe === id} onChange={setSwipe} project actions={[
-              { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => hidden.setHidden(cwd, true) },
-              { label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => { setRemoveTarget(cwd); removeRef.current?.showModal(); } },
+              { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(cwd, true); setHiddenAction({ kind: 'project', id: cwd }); } },
+              { label: '移除', tone: 'archive', icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(cwd) },
             ]}>{group}</SwipeActions>;
         })}
       </section>
       {notice && <div className="home-notice">{notice}</div>}
+      {hiddenAction && <div className="hidden-undo-toast">
+        <span role="status">{hiddenAction.kind === 'project' ? '已隐藏项目' : '已隐藏对话'}</span>
+        <button type="button" onClick={() => {
+          (hiddenAction.kind === 'project' ? hidden : hiddenThreads).setHidden(hiddenAction.id, false);
+          setHiddenAction(undefined);
+        }}>撤销</button>
+      </div>}
     </main>
   );
 }

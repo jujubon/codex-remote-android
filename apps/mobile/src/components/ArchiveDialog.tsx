@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useRef, useState } from 'react';
 import type { ArchiveRequest, ArchiveResult, ThreadSummary } from '../types/protocol';
 import { ArchiveIcon, ChatIcon, CloseIcon } from './Icons';
@@ -17,18 +18,35 @@ export function ArchiveDialog({ target, connected, request, onClose }: {
   request: (input: ArchiveRequest) => Promise<ArchiveResult>;
   onClose: () => void;
 }) {
+  if (target === 'list') return <ArchivedThreads connected={connected} request={request} onClose={onClose} />;
+  return <ConfirmationDialog title="归档对话？" icon={<ArchiveIcon />} confirmLabel="归档对话" pendingLabel="正在归档…"
+    disabled={!connected} onClose={onClose} onConfirm={async () => {
+      const result = await request({ type: 'archive.set', threadId: target.id, archived: true });
+      if (result.threadId !== target.id || result.archived !== true) throw new Error('请刷新列表核对电脑上的状态。');
+    }}>
+    <p><strong>{target.title}</strong></p>
+    <p>可在 Codex 首页「管理 → 已归档对话」恢复。</p>
+    {!connected && <p role="status">电脑未连接。</p>}
+  </ConfirmationDialog>;
+}
+
+function ArchivedThreads({ connected, request, onClose }: {
+  connected: boolean;
+  request: (input: ArchiveRequest) => Promise<ArchiveResult>;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<ThreadSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageRequest, setPageRequest] = useState<{ after?: string }>({});
-  const [loading, setLoading] = useState(target === 'list');
+  const [loading, setLoading] = useState(true);
   const [changing, setChanging] = useState<string>();
   const [restored, setRestored] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
   useEffect(() => {
-    if (target !== 'list' || !connected) return;
+    if (!connected) return;
     let cancelled = false;
     setLoading(true);
     setError('');
@@ -43,37 +61,34 @@ export function ArchiveDialog({ target, connected, request, onClose }: {
     }).catch(reason => { if (!cancelled) setError(String(reason.message || reason)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [target, connected, pageRequest, request]);
+  }, [connected, pageRequest, request]);
 
-  async function change(id: string, archived: boolean) {
+  async function restore(id: string) {
     if (changing) return;
     setChanging(id);
     setError('');
     setRestored(false);
     try {
-      const result = await request({ type: 'archive.set', threadId: id, archived });
-      if (result.threadId !== id || result.archived !== archived) throw new Error('请刷新列表核对电脑上的状态。');
-      if (archived) dialog.current?.close();
-      else {
-        setRows(previous => previous.filter(row => row.id !== id));
-        setRestored(true);
-      }
+      const result = await request({ type: 'archive.set', threadId: id, archived: false });
+      if (result.threadId !== id || result.archived !== false) throw new Error('请刷新列表核对电脑上的状态。');
+      setRows(previous => previous.filter(row => row.id !== id));
+      setRestored(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally { setChanging(undefined); }
   }
 
-  return <dialog className={`session-dialog${target === 'list' ? ' management-dialog archive-browser' : ' archive-confirm-dialog'}`} ref={dialog} onClose={event => afterDialogClose(event, onClose)} aria-labelledby="archive-heading"
+  return <dialog className="session-dialog management-dialog archive-browser" ref={dialog} onClose={event => afterDialogClose(event, onClose)} aria-labelledby="archive-heading"
     onClick={event => { if (event.currentTarget === event.target) dialog.current?.close(); }}>
-    <div className={`session-sheet ${target === 'list' ? 'list-management' : 'archive-sheet'}`}>
+    <div className="session-sheet list-management">
       <header className="sheet-title-row">
         <div className="archive-title">
           <span className="management-icon" aria-hidden="true"><ArchiveIcon /></span>
-          <h2 id="archive-heading">{target === 'list' ? '已归档对话' : '归档对话'}</h2>
+          <h2 id="archive-heading">已归档对话</h2>
         </div>
         <button type="button" className="icon-button nav-icon-button" aria-label="关闭" onClick={() => dialog.current?.close()}><CloseIcon /></button>
       </header>
-      {target === 'list' ? <div className="management-body archive-browser-body" aria-busy={loading || Boolean(changing)}>
+      <div className="management-body archive-browser-body" aria-busy={loading || Boolean(changing)}>
         {rows.length > 0 && <ul className="management-card archive-thread-list">
           {rows.map(row => {
             const date = archiveDate(row.updatedAt);
@@ -85,7 +100,7 @@ export function ArchiveDialog({ target, connected, request, onClose }: {
                 <small title={row.projectless ? undefined : row.cwd}>{project}{date && <> · <time dateTime={date.toISOString()}>{date.toLocaleDateString()}</time></>}</small>
               </div>
               <button type="button" className="management-restore" aria-label={`恢复 ${row.name || row.preview || '未命名对话'}`}
-                disabled={Boolean(changing) || loading || !connected} onClick={() => void change(row.id, false)}>{changing === row.id ? '恢复中…' : '恢复'}</button>
+                disabled={Boolean(changing) || loading || !connected} onClick={() => void restore(row.id)}>{changing === row.id ? '恢复中…' : '恢复'}</button>
             </li>;
           })}
         </ul>}
@@ -99,19 +114,7 @@ export function ArchiveDialog({ target, connected, request, onClose }: {
         {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
         {error && connected && <button type="button" className="secondary-button archive-more" disabled={Boolean(changing)} onClick={() => setPageRequest({ after: pageRequest.after })}>重新读取</button>}
         {cursor && !loading && !error && <button type="button" className="secondary-button archive-more" disabled={!connected || Boolean(changing)} onClick={() => setPageRequest({ after: cursor })}>加载更多</button>}
-      </div> : <div className="archive-confirm-body" aria-busy={Boolean(changing)}>
-        <div className="archive-target">
-          <span className="archive-target-icon" aria-hidden="true"><ChatIcon /></span>
-          <strong>{target.title}</strong>
-        </div>
-        <p className="archive-recovery-note">归档后可在 Codex 首页「管理 → 已归档对话」恢复。</p>
-        {!connected && <p className="computer-feedback" role="status">电脑未连接。</p>}
-        {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
-        <div className="sheet-actions balanced-sheet-actions">
-          <button type="button" className="secondary-button" onClick={() => dialog.current?.close()}>取消</button>
-          <button type="button" className="primary-button" disabled={Boolean(changing) || !connected} onClick={() => void change(target.id, true)}>{changing ? '正在归档…' : '确认归档'}</button>
-        </div>
-      </div>}
+      </div>
     </div>
   </dialog>;
 }
