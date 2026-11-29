@@ -6,6 +6,7 @@ import { requestTrainingNotifications, supportsTrainingNotifications, trainingNo
   updateTrainingRestNotification } from '../lib/trainingNotifications';
 import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemplates } from '../lib/trainingStore';
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { useHomeNoticeClearance } from './HomeNoticeStack';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon } from './Icons';
 import { TrainingCalendar, TrainingTrends } from './TrainingHistory';
 import { TrainingTemplateSheet } from './TrainingTemplateSheet';
@@ -31,6 +32,8 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const current = useRef<TrainingData | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLElement>(null);
+  useHomeNoticeClearance(footer);
   const notificationSupported = supportsTrainingNotifications();
   const latest = useMemo(() => previousTrainingExercises(data?.history ?? []), [data?.history]);
 
@@ -76,7 +79,7 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
   }
 
   function saveChange(change: (workout: Workout) => Workout) {
-    void enqueue(async value => {
+    return enqueue(async value => {
       const active = value.active;
       if (!active) return;
       const changed = change(active);
@@ -224,13 +227,15 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
       {view === 'calendar' && data && <TrainingCalendar history={data.history} />}
       {view === 'trends' && data && <TrainingTrends history={data.history} />}
     </div>
-    {view === 'today' && part && plan && !data?.active && <footer className="training-start-bar">
-      <button className="primary-button training-start" type="button" onClick={() => start(part)}>
-        开始{trainingPartLabel[part]}日训练<ChevronRightIcon />
-      </button>
-    </footer>}
-    {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest} onAdjust={adjustRest}
-      onDismiss={() => saveChange(workout => ({ ...workout, rest: null }))} />}
+    <footer ref={footer}>
+      {view === 'today' && part && plan && !data?.active && <div className="training-start-bar">
+        <button className="primary-button training-start" type="button" onClick={() => start(part)}>
+          开始{trainingPartLabel[part]}日训练<ChevronRightIcon />
+        </button>
+      </div>}
+      {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest} onAdjust={adjustRest}
+        onDismiss={() => saveChange(workout => workout.rest?.setId === rest.setId ? { ...workout, rest: null } : workout)} />}
+    </footer>
     {editing && data && <TrainingTemplateSheet key={editing} title={`编辑${trainingPartLabel[editing]}日模板`}
       exercises={data.templates[editing]} onSave={exercises => saveTemplate(editing, exercises)} onClose={() => setEditing(undefined)} />}
     {confirming && <ConfirmationDialog title={didComplete ? '结束这次训练？' : '结束空白训练？'} icon={<CheckIcon />}

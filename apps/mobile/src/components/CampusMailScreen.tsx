@@ -1,3 +1,4 @@
+import { AssistantSelect } from './AssistantSelect';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
@@ -252,12 +253,13 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         </nav>}
         <SearchField label="搜索邮件" placeholder="搜索主题、发件人或摘要" value={query} onChange={setQuery} />
         <div className="mail-list-controls">
-          {view === 'tasks' ? <div className="mail-filters" aria-label="筛选待办">
+          {view === 'tasks' ? <div className="segmented-controls mail-filters mail-task-filters" role="group"
+            aria-label="筛选待办" data-selected={taskFilter === 'pending' ? 0 : taskFilter === 'review' ? 1 : 2}>
             <button type="button" aria-pressed={taskFilter === 'pending'} onClick={() => setTaskFilter('pending')}>待处理</button>
             <button type="button" aria-pressed={taskFilter === 'review'} onClick={() => setTaskFilter('review')}>待确认{reviewing ? ` ${reviewing}` : ''}</button>
             <button type="button" aria-pressed={taskFilter === 'done'} onClick={() => setTaskFilter('done')}>已完成</button>
           </div> : <>
-            <div className="mail-filters" aria-label="筛选邮件">
+            <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : 1}>
               <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
               <button type="button" aria-pressed={filter === 'important'} onClick={() => setFilter('important')}>{inbox.smartMail ? '重要' : '重点'}</button>
             </div>
@@ -343,11 +345,11 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
             {!detail.task && <button className="secondary-button" type="button" disabled={!canChange}
               onClick={() => void mailAction('add')}>加入待办</button>}
             <label className="mail-importance-control"><span>调整分类</span>
-              <select aria-label="调整分类" disabled={!canChange} value={detail.importanceOverride ?? 'automatic'}
+              <AssistantSelect aria-label="调整分类" disabled={!canChange} value={detail.importanceOverride ?? 'automatic'}
                 onChange={event => void mailAction(event.target.value)}>
                 <option value="automatic">AI 自动判断</option><option value="important">重要</option>
                 <option value="normal">普通</option><option value="promotion">静默处理</option>
-              </select>
+              </AssistantSelect>
             </label>
           </div>
         </details>}
@@ -400,7 +402,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
               <label htmlFor="mail-priority-senders">重点联系人</label>
               {savedSenders.length > 0 && <small>{savedSenders.length} 位</small>}
             </div>
-            <textarea id="mail-priority-senders" rows={3} value={senders} placeholder="输入邮箱地址，每行一个"
+            <textarea id="mail-priority-senders" rows={3} enterKeyHint="enter" value={senders} placeholder="输入邮箱地址，每行一个"
               autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={event => setSenders(event.target.value)} />
             <button className="secondary-button" type="submit" disabled={!allowSettings || !sendersChanged}>保存联系人</button>
           </form>

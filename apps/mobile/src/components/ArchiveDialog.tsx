@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ArchiveRequest, ArchiveResult, ThreadSummary } from '../types/protocol';
 import { ArchiveIcon, ChatIcon, CloseIcon } from './Icons';
 import { afterDialogClose } from '../lib/dialogMotion';
+import { SheetGrip } from './SheetGrip';
 
 export type ArchiveTarget = 'list' | { id: string; title: string };
 
@@ -80,8 +81,9 @@ function ArchivedThreads({ connected, request, onClose, readOnly }: {
     } finally { setChanging(undefined); }
   }
 
-  return <dialog className="session-dialog management-dialog archive-browser" ref={dialog} onClose={event => afterDialogClose(event, onClose)} aria-labelledby="archive-heading"
+  return <dialog className="session-dialog management-dialog archive-browser" ref={dialog} data-draggable-sheet onClose={event => afterDialogClose(event, onClose)} aria-labelledby="archive-heading"
     onClick={event => { if (event.currentTarget === event.target) dialog.current?.close(); }}>
+    <SheetGrip dialogRef={dialog} />
     <div className="session-sheet list-management">
       <header className="sheet-title-row">
         <div className="archive-title">

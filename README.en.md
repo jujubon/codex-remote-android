@@ -26,7 +26,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | **Mail** | Read messages from CSU and personal QQ Mail accounts synced in parallel, and switch between inboxes and to-dos. Use Antigravity or local Ollama for summaries, importance, action items, and Chinese translations. |
 | **Training** | Log weights and reps offline, time your rests, compare with your previous session, and follow your progress in a calendar and charts. |
 
-Switch between all four tabs from the bottom bar. Swipe project and conversation cards left for actions, or drag down to dismiss the model, usage, and mail detail sheets. The app respects the system's reduced-motion setting.
+Use the bottom tabs to switch between assistants, PC controls, mail, and training. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, usage, mail, and conversation sheets. The app respects the system's reduced-motion setting.
 
 ## Quick start
 

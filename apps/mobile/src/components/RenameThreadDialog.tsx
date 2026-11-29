@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { RemoteThread } from '../types/protocol';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { CloseIcon, EditIcon } from './Icons';
+import { SheetGrip } from './SheetGrip';
 
 export type RenameThreadTarget = Pick<RemoteThread, 'id' | 'title' | 'assistant'>;
 
@@ -45,10 +46,11 @@ export function RenameThreadDialog({ target, connected, onRename, onClose }: {
     }
   }
 
-  return <dialog className="session-dialog rename-thread-dialog" ref={dialog} data-confirming={busy || undefined}
+  return <dialog className="session-dialog rename-thread-dialog" ref={dialog} data-draggable-sheet data-confirming={busy || undefined}
     aria-labelledby="rename-thread-heading" onClose={event => afterDialogClose(event, onClose)}
     onCancel={event => { if (saving.current) event.preventDefault(); }}
     onClick={event => { if (event.target === event.currentTarget && !saving.current) dialog.current?.close(); }}>
+    <SheetGrip dialogRef={dialog} locked={busy} />
     <div className="session-sheet">
       <header className="sheet-title-row">
         <div className="archive-title">
@@ -60,7 +62,7 @@ export function RenameThreadDialog({ target, connected, onRename, onClose }: {
       <form className="rename-thread-form" aria-busy={busy} onSubmit={event => void save(event)}>
         <label>
           <span>新标题</span>
-          <input ref={input} autoFocus value={draft} maxLength={240} disabled={busy}
+          <input ref={input} autoFocus enterKeyHint="done" value={draft} maxLength={240} disabled={busy}
             aria-describedby="rename-thread-detail" onChange={event => { setDraft(event.target.value); setError(''); }} />
         </label>
         <div className="rename-thread-detail" id="rename-thread-detail">

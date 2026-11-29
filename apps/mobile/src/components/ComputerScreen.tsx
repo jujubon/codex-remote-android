@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo } from 'react';
 import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
 import type { CodexCompatibility, ConnectionPhase, DeviceAccess } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
@@ -15,7 +15,7 @@ import { ComputerCardHeading } from './ComputerCardHeading';
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
 
-export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersion, codexCompatibility, deviceAccess, canControl = true, canTransfer = true, requestedUpdate, onUpdateStarted, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, notice }: {
+export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersion, codexCompatibility, deviceAccess, canControl = true, canTransfer = true, requestedUpdate, onUpdateStarted, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings }: {
   config: RemoteConfig;
   connectionUrl?: string;
   phase: ConnectionPhase;
@@ -33,7 +33,6 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersi
   onSettings: () => void;
   deleteAttachmentsAfterTurn?: boolean;
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
-  notice: ReactNode;
 }) {
   const active = connectionUrl || config.serverUrl;
   const endpoint = URL.canParse(active) ? new URL(active).host : '';
@@ -90,6 +89,5 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersi
       <UpdatePanel hostVersion={hostVersion} config={deviceConfig} connected={connected}
         hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} />
     </div>
-    {notice && <div className="home-notice">{notice}</div>}
   </main>;
 }

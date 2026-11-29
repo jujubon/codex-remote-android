@@ -1,3 +1,4 @@
+import { AssistantSelect } from './AssistantSelect';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Assistant, ModelOption } from '../types/protocol';
 import { isAbsoluteHostPath } from '../lib/hostPath';
@@ -6,6 +7,7 @@ import { AttachmentDraftPreview } from './AttachmentDraftPreview';
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { afterDialogClose } from '../lib/dialogMotion';
+import { SheetGrip } from './SheetGrip';
 
 interface NewThreadSheetProps {
   initialDirectory?: string;
@@ -72,12 +74,14 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
 
   return <>
     <dialog className="session-dialog new-thread-dialog" ref={dialog} aria-labelledby="new-thread-title" onClose={event => afterDialogClose(event, onClose)}
-      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      data-draggable-sheet data-confirming={sending || undefined}
+      onCancel={event => { if (sendingRef.current) event.preventDefault(); }}
+      onClick={event => { if (event.target === event.currentTarget && !sendingRef.current) dialog.current?.close(); }}>
+      <SheetGrip dialogRef={dialog} locked={sending} />
       <div className="session-sheet">
-        <div className="sheet-handle" />
         <div className="sheet-title-row">
           <h2 id="new-thread-title">新聊天</h2>
-          <button className="icon-button nav-icon-button" type="button" onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
+          <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
           {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>}
@@ -102,20 +106,20 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             </div>}
           </div>}
           {usingAntigravity && <AntigravityModelPicker catalog={antigravityModels} value={model} onChange={setModel} disabled={sending} newThread />}
-          {hasProjectModes && <label><span>项目（可选）</span><select value={mode} onChange={event => {
+          {hasProjectModes && <label><span>项目（可选）</span><AssistantSelect value={mode} onChange={event => {
             setMode(event.target.value as typeof mode); setError('');
           }}>
             <option value="projectless">直接新聊天（无项目）</option>
             <option value="existing">在已有项目中聊天</option>
             {projectMenus && !usingAntigravity && <option value="newProject">新建项目并聊天</option>}
-          </select></label>}
+          </AssistantSelect></label>}
           {desktopOnly && !hasProjectModes && <small>更新 Windows 配套程序后，即可直接聊天或新建项目。</small>}
           {mode === 'existing' && <label>
             <span>电脑工作目录</span>
-            {(directories.length > 0 || projectMenus) && <select aria-label="选择已有项目" value={selectedDirectory ?? ''} onChange={(event) => setCwd(event.target.value)}>
+            {(directories.length > 0 || projectMenus) && <AssistantSelect aria-label="选择已有项目" value={selectedDirectory ?? ''} onChange={(event) => setCwd(event.target.value)}>
               <option value="">{projectMenus ? '选择电脑上的项目' : '选择已有项目或输入路径'}</option>
               {directories.map((path) => <option key={path} value={path}>{path}</option>)}
-            </select>}
+            </AssistantSelect>}
             {!projectMenus && <input value={cwd} onChange={(event) => setCwd(event.target.value)} placeholder="D:\Code\project" autoCapitalize="none" autoCorrect="off" />}
             {projectMenus && projectStatus && <small role="status">{projectStatus}</small>}
           </label>}
@@ -131,10 +135,10 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <div className="advanced-fields computer-reveal" id="new-thread-model-settings" hidden={!showAdvanced}>
               <label>
                 <span>模型（可选）</span>
-                <select value={model} onChange={(event) => setModel(event.target.value)}>
+                <AssistantSelect value={model} onChange={(event) => setModel(event.target.value)}>
                   <option value="">使用主机默认值</option>
                   {models.filter((option) => !option.hidden).map((option) => <option key={option.id} value={option.model}>{option.displayName || option.model}</option>)}
-                </select>
+                </AssistantSelect>
               </label>
               <label><span>模型提供方（自定义端点时可选）</span><input value={modelProvider} onChange={(event) => setModelProvider(event.target.value)} placeholder="使用主机默认值" autoCapitalize="none" /></label>
             </div>

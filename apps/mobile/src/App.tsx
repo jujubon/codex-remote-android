@@ -9,6 +9,7 @@ import { ComputerScreen } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
+import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
@@ -458,6 +459,7 @@ export function App() {
           onDiscardLocalMessage={remote.discardLocalMessage}
         />
       ) : <div className="home-shell">
+        <HomeNoticeStack notice={notice}>
         {homePage === 'training' ? (
           <Suspense fallback={trainingFallback}><TrainingScreen /></Suspense>
         ) : homePage === 'mail' ? (
@@ -489,8 +491,7 @@ export function App() {
             phase={remote.phase}
             detail={phaseDetail}
             onReconnect={remote.reconnect}
-            onSettings={() => setShowSettings(true)}
-            notice={notice} />
+            onSettings={() => setShowSettings(true)} />
         ) : (
           <ThreadList key={homePage}
             assistant={homePage}
@@ -515,11 +516,11 @@ export function App() {
             phaseDetail={phaseDetail}
             onSelect={openRootThread}
             onCreate={cwd => { setNewDirectory(cwd); setNewAssistant(homePage); setShowNewThread(true); if (remote.desktopProjectMenus) remote.refreshProjects(); }}
-            notice={notice}
             onSettings={() => setShowSettings(true)}
             onReconnect={remote.reconnect}
           />
         )}
+        </HomeNoticeStack>
         <HomeNav page={homePage} onNavigate={goToPage} mailAllowed={!pairedDevice} />
       </div>}
 

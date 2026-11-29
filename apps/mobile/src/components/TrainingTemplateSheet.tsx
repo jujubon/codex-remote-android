@@ -64,7 +64,7 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title={title}
-    closeLabel="关闭训练模板" onClosed={onClose} className="training-template-sheet"
+    closeLabel="关闭训练模板" onClosed={onClose} className="training-template-sheet" locked={saving}
     footer={<div className="training-template-actions">
       <button className="secondary-button" type="button" disabled={saving} onClick={addExercise}><PlusIcon />添加动作</button>
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存模板'}</button>

@@ -173,7 +173,7 @@ describe('Android system-bar safe areas', () => {
     expect(declarations('.composer-shell')).toMatch(/var\(--app-safe-bottom\)/);
     expect(declarations('.session-sheet')).toMatch(/var\(--app-safe-bottom\)/);
     expect(declarations('.error-toast')).toMatch(/var\(--app-safe-bottom\)/);
-    expect(declarations('.agent-sheet-backdrop')).toMatch(/var\(--app-safe-bottom\)/);
+    expect(conversationSource).toMatch(/className="session-dialog agent-sheet"[\s\S]+?<section className="session-sheet">/);
     expect(declarations('.message-stream')).toMatch(/var\(--app-safe-left\)/);
     expect(declarations('.message-stream')).toMatch(/var\(--app-safe-right\)/);
     expect(declarations('.assistant-sheet-header')).toMatch(/var\(--app-safe-left\)/);

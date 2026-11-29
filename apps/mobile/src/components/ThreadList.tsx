@@ -9,6 +9,8 @@ import { SearchField } from './SearchField';
 import { SwipeActions } from './SwipeActions';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { FloatingNotice } from './HomeNoticeStack';
+import { SheetGrip } from './SheetGrip';
 import type { useHiddenProjects } from '../lib/hiddenProjects';
 import type { AttentionTarget } from '../lib/attention';
 
@@ -157,7 +159,6 @@ interface ThreadListProps {
   phaseDetail: string;
   onSelect: (threadId: string, target?: AttentionTarget) => void;
   onCreate: (cwd?: string) => void;
-  notice?: React.ReactNode;
   onSettings: () => void;
   onReconnect: () => void;
 }
@@ -329,7 +330,7 @@ const historyFilters: { value: HistoryVisibility; label: string; hint: string }[
 ];
 const projectFilters = ['全部项目', '最近', '进行中', '待处理'];
 
-export function ThreadList({ assistant, returningFromThread, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, phaseDetail, onSelect, onCreate, onSettings, onReconnect, notice, hidden, hiddenThreads, removed }: ThreadListProps) {
+export function ThreadList({ assistant, returningFromThread, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, phaseDetail, onSelect, onCreate, onSettings, onReconnect, hidden, hiddenThreads, removed }: ThreadListProps) {
   const [visibility, setVisibility] = useState(readHistoryVisibility);
   const listRef = useRef<HTMLElement>(null);
   const manageRef = useRef<HTMLDialogElement>(null);
@@ -464,8 +465,9 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
 
       {quota && <AssistantSettingsSheet dialogRef={quotaRef} titleId="project-quota-title" title={quotaTitle} closeLabel="关闭额度"
         onClosed={() => setQuotaOpen(false)}>{quotaOpen && quota}</AssistantSettingsSheet>}
-      <dialog className="session-dialog management-dialog" ref={manageRef} aria-labelledby="project-management-title"
+      <dialog className="session-dialog management-dialog" ref={manageRef} data-draggable-sheet aria-labelledby="project-management-title"
         onClick={event => { if (event.target === event.currentTarget) manageRef.current?.close(); }}>
+        <SheetGrip dialogRef={manageRef} />
         <div className="session-sheet list-management">
           <header className="sheet-title-row">
             <h2 id="project-management-title">管理项目与对话</h2>
@@ -478,7 +480,8 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
             }}><span className="management-icon"><ArchiveIcon /></span><strong>已归档对话</strong><ChevronRightIcon /></button>}
             <fieldset className="management-filter">
               <legend>对话显示</legend>
-              <div className="management-segments">
+              <div className="management-segments"
+                data-selected={historyFilters.findIndex(item => item.value === visibility)}>
                 {historyFilters.map(({ value, label }) => <label key={value}>
                   <input type="radio" name="history-visibility" value={value} checked={visibility === value}
                     onChange={() => {
@@ -571,14 +574,13 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
             ]}>{group}</SwipeActions>;
         })}
       </section>
-      {notice && <div className="home-notice">{notice}</div>}
-      {hiddenAction && <div className="hidden-undo-toast">
+      {hiddenAction && <FloatingNotice><div className="hidden-undo-toast">
         <span role="status">{hiddenAction.kind === 'project' ? '已隐藏项目' : '已隐藏对话'}</span>
         <button type="button" onClick={() => {
           (hiddenAction.kind === 'project' ? hidden : hiddenThreads).setHidden(hiddenAction.id, false);
           setHiddenAction(undefined);
         }}>撤销</button>
-      </div>}
+      </div></FloatingNotice>}
     </main>
   );
 }

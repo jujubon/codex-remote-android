@@ -2,7 +2,7 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { FloatingNotice } from './HomeNoticeStack';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
 import { CompanionUpdate, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
@@ -89,7 +89,7 @@ function UpdateToast({ text, tone, transient, dismissible, progress, children, o
     return () => clearTimeout(timer);
   }, [leaving]);
   const Icon = tone === 'success' ? CheckIcon : tone === 'error' ? AlertIcon : UpdateIcon;
-  return createPortal(
+  return <FloatingNotice>
     <div className="update-toast" data-tone={tone} data-leaving={leaving || undefined} data-progress={Boolean(progress) || undefined} data-actions={Boolean(children) || undefined}>
       <span className="update-toast-icon"><Icon aria-hidden="true" /></span>
       <p role="status">{text}</p>
@@ -97,9 +97,8 @@ function UpdateToast({ text, tone, transient, dismissible, progress, children, o
         aria-label="关闭更新提示" onClick={() => setLeaving(true)}><CloseIcon /></button>}
       {progress && <div className="update-progress-list">{progress}</div>}
       {children && <div className="update-toast-actions">{children}</div>}
-    </div>,
-    document.body,
-  );
+    </div>
+  </FloatingNotice>;
 }
 
 function downloadSize(bytes: number): string {

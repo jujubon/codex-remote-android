@@ -11,19 +11,17 @@ const LABELS: Record<ConnectionPhase, string> = {
 
 export function ConnectionStatus({ phase, detail, onReconnect, compact = false }: { phase: ConnectionPhase; detail?: string; onReconnect: () => void; compact?: boolean }) {
   const canReconnect = phase === 'error' || phase === 'offline' || phase === 'reconnecting';
-  return (
-    <button
-      className={`connection-status connection-${phase}`}
-      onClick={canReconnect ? onReconnect : undefined}
-      type="button"
-      title={detail || LABELS[phase]}
-      aria-label={compact && canReconnect ? `${LABELS[phase]}，点击重连` : detail ? `${LABELS[phase]}：${detail}` : LABELS[phase]}
-    >
+  const className = `connection-status connection-${phase}`;
+  const label = detail ? `${LABELS[phase]}：${detail}` : LABELS[phase];
+  const content = <>
       <span className="status-dot" />
       <span className="status-copy">
         <span>{LABELS[phase]}</span>
         {!compact && detail ? <small>{detail}</small> : null}
       </span>
-    </button>
-  );
+  </>;
+  return canReconnect
+    ? <button className={className} type="button" title={detail || LABELS[phase]} aria-label={`${label}，点击重连`}
+      onClick={onReconnect}>{content}</button>
+    : <span className={className} role="status" aria-label={label} title={detail || LABELS[phase]}>{content}</span>;
 }

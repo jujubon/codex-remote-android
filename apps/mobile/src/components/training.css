@@ -194,7 +194,7 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows var(--training-disclosure) var(--ease-out), opacity var(--motion-press) var(--ease-out);
+  transition: opacity var(--motion-press) var(--ease-out);
 }
 .training-disclosure[data-expanded=true] { grid-template-rows: 1fr; opacity: 1; }
 .training-disclosure-content { min-height: 0; overflow: clip; }
@@ -255,7 +255,8 @@
 .training-set-line input::-webkit-inner-spin-button, .training-set-line input::-webkit-outer-spin-button { appearance: none; }
 .training-screen .training-set-line input:disabled { color: var(--ink); background: transparent; border-color: transparent; opacity: 1; }
 .training-set-input { display: grid; gap: 2px; min-width: 0; }
-.training-set-previous, .training-bodyweight { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.training-set-previous, .training-bodyweight { color: var(--muted); font-size: .8125rem; }
+.training-set-previous { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .training-set-check > span {
   display: grid;
   place-items: center;
@@ -269,10 +270,7 @@
 }
 .training-set-check svg { width: 16px; height: 16px; }
 .training-set-check[aria-pressed=true] > span { border-color: var(--accent); color: var(--surface); background: var(--accent); }
-.training-set-check:active, button.training-set-number:active, .training-text-button:active {
-  scale: .96;
-  transition-duration: 85ms;
-}
+.training-screen button.training-set-number:active { scale: .955; transition: scale 90ms var(--ease-out); }
 .training-set[data-complete=true] .training-set-line { background: var(--accent-soft); border-radius: 8px; }
 .training-set-options {
   display: flex;
@@ -448,13 +446,16 @@
   border-top: 1px solid var(--line);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.training-month-grid, .training-day-records, .training-set-options, .training-rest) {
+  .training-set-check[aria-pressed=true] > span { animation: training-check-in var(--spring-snappy-time) var(--spring-snappy); }
+  :is(.training-month-grid, .training-day-records, .training-set-options) {
     transition: translate var(--motion-fade) var(--ease-out), opacity var(--motion-fade) var(--ease-out);
   }
+  .training-rest { transition: translate 210ms var(--spring-snappy), opacity var(--motion-fade) var(--ease-out); }
   @starting-style {
     :is(.training-month-grid, .training-day-records, .training-set-options, .training-rest) { opacity: 0; translate: 0 4px; }
   }
 }
+@keyframes training-check-in { from { transform: scale(.84); } to { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
   .training-screen :is(button, .training-disclosure, .training-meter > span, .training-trend-meter > span, .training-column-track > span,
     .training-day-number, .training-record svg, .training-exercise-title > svg) { transition: none; }

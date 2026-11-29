@@ -1,3 +1,4 @@
+import { AssistantSelect } from './AssistantSelect';
 import { useMemo, useState } from 'react';
 import { bestTrainingSet, completedSets, trainingDateKey, trainingDuration, trainingPartLabel, trainingParts, trainingSetLabel,
   workStats, type SavedWorkout, type TrainingLoad } from '../lib/training';
@@ -198,12 +199,12 @@ export function TrainingTrends({ history }: { history: SavedWorkout[] }) {
       <h2>单动作表现</h2>
       {!catalog.size ? <p className="training-empty">完成工作组后，这里会显示动作趋势。</p> : <>
         <div className="training-trend-fields">
-          <label><span>选择动作</span><select value={selected ?? ''} onChange={event => { setExerciseId(event.target.value); setMode(undefined); }}>
+          <label><span>选择动作</span><AssistantSelect value={selected ?? ''} onChange={event => { setExerciseId(event.target.value); setMode(undefined); }}>
             {[...catalog].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select></label>
-          {modes.size > 1 && <label><span>记录方式</span><select value={activeMode ?? ''} onChange={event => setMode(event.target.value as TrainingLoad)}>
+          </AssistantSelect></label>
+          {modes.size > 1 && <label><span>记录方式</span><AssistantSelect value={activeMode ?? ''} onChange={event => setMode(event.target.value as TrainingLoad)}>
             {[...modes].map(value => <option key={value} value={value}>{modeLabel[value]}</option>)}
-          </select></label>}
+          </AssistantSelect></label>}
         </div>
         {points[0] && <>
           <div className="training-chart-stat">

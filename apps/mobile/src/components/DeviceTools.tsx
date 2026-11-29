@@ -1,3 +1,4 @@
+import { AssistantSelect } from './AssistantSelect';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
@@ -9,6 +10,7 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, shareFileToComputer, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
 import { ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
+import { SheetGrip } from './SheetGrip';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
@@ -141,12 +143,12 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
           </div>
         </div> : <div className="device-actions">
           <label className="device-duration computer-setting-row">保持唤醒
-            <select value={minutes} onChange={event => setMinutes(event.target.value === 'task' ? 'task' : Number(event.target.value) as HoldDuration)}>
+            <AssistantSelect value={minutes} onChange={event => setMinutes(event.target.value === 'task' ? 'task' : Number(event.target.value) as HoldDuration)}>
               <option value={30}>30 分钟</option>
               <option value={60}>1 小时</option>
               <option value={120}>2 小时</option>
               {runningThreadId && <option value="task">到当前任务结束（最多 2 小时）</option>}
-            </select>
+            </AssistantSelect>
           </label>
           {!runningThreadId && lockButton}
           <button type="button" className="primary-button" disabled={controlsDisabled} onClick={() => void run('screen', async () => {
@@ -248,8 +250,10 @@ export function DevicePowerDialog({ config, phase, threadId, onClose }: {
   const { status, updateStatus } = useDeviceStatus(config, phase === 'connected');
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
 
-  return <dialog className="session-dialog" ref={dialog} onClose={event => afterDialogClose(event, onClose)} aria-labelledby="device-power-title">
+  return <dialog className="session-dialog" ref={dialog} data-draggable-sheet
+    onClose={event => afterDialogClose(event, onClose)} aria-labelledby="device-power-title">
     <div className="session-sheet device-power-sheet">
+      <SheetGrip dialogRef={dialog} />
       <header className="sheet-title-row">
         <h2 id="device-power-title">熄屏挂机</h2>
         <button className="icon-button nav-icon-button" type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><CloseIcon /></button>

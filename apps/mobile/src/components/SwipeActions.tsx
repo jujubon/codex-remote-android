@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
 interface SwipeAction {
   label: string;
@@ -22,6 +22,15 @@ interface SwipeGesture {
   frame?: number;
 }
 
+const revealStretch = (width: number) => Math.min(16, width * .15);
+
+export function resistedReveal(distance: number, width: number): number {
+  if (distance <= width) return Math.max(0, distance);
+  const excess = distance - width;
+  const stretch = revealStretch(width);
+  return width + stretch * excess / (stretch + excess);
+}
+
 export function SwipeActions({ id, open, onChange, actions, project = false, children }: {
   id: string;
   open: boolean;
@@ -34,10 +43,28 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
   const foreground = useRef<HTMLDivElement>(null);
   const gesture = useRef<SwipeGesture | null>(null);
   const actionPress = useRef<{ button: HTMLButtonElement; id: number; x: number; y: number } | null>(null);
+  const actionSelected = useRef(false);
+  const labels = useRef<Array<HTMLSpanElement | null>>([]);
   const preventClick = useRef(false);
   const [direction, setDirection] = useState<-1 | 1>(-1);
   const isForeground = (target: EventTarget | null, root: HTMLElement) =>
     target instanceof Element && target.closest('[data-swipe-id]') === root && !target.closest('.swipe-options');
+
+  useEffect(() => { actionSelected.current = false; }, [open]);
+  useEffect(() => () => {
+    if (gesture.current?.frame !== undefined) cancelAnimationFrame(gesture.current.frame);
+  }, []);
+
+  function track(pointer: SwipeGesture) {
+    if (!foreground.current) return;
+    foreground.current.style.transform = `translate3d(${pointer.offset}px, 0, 0)`;
+    const progress = Math.min(1, Math.abs(pointer.offset) / pointer.width);
+    for (const label of labels.current) {
+      if (!label) continue;
+      label.style.scale = String(.92 + progress * .08);
+      label.style.opacity = String(.78 + progress * .22);
+    }
+  }
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || !isForeground(event.target, event.currentTarget)) return;
@@ -71,7 +98,14 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
       }
       const settling = Math.abs(offset - pointer.direction * pointer.start) > .5;
       pointer.direction = Math.abs(offset) > .5 ? (offset > 0 ? 1 : -1) : (dx > 0 ? 1 : -1);
-      pointer.start = Math.min(pointer.width, Math.abs(offset));
+      const shown = Math.abs(offset);
+      if (shown <= pointer.width) pointer.start = shown;
+      else {
+        // Reverse the rubber band so a re-grab starts where the surface is currently drawn.
+        const stretch = revealStretch(pointer.width);
+        const excess = Math.min(stretch - .5, shown - pointer.width);
+        pointer.start = pointer.width + stretch * excess / (stretch - excess);
+      }
       if (settling) {
         pointer.x = pointer.lastX = event.clientX;
         dx = 0;
@@ -87,12 +121,10 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     if (elapsed > 0) pointer.velocity = elapsed > 90 ? 0 : .35 * pointer.velocity + .65 * (event.clientX - pointer.lastX) / elapsed;
     pointer.lastX = event.clientX;
     pointer.lastAt = event.timeStamp;
-    pointer.offset = pointer.direction * Math.max(0, Math.min(pointer.width, pointer.start + pointer.direction * dx));
+    pointer.offset = pointer.direction * resistedReveal(pointer.start + pointer.direction * dx, pointer.width);
     if (pointer.frame === undefined) pointer.frame = requestAnimationFrame(() => {
       pointer.frame = undefined;
-      if (gesture.current === pointer && foreground.current) {
-        foreground.current.style.transform = `translate3d(${pointer.offset}px, 0, 0)`;
-      }
+      if (gesture.current === pointer) track(pointer);
     });
   }
 
@@ -104,7 +136,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     if (pointer.frame !== undefined) {
       cancelAnimationFrame(pointer.frame);
       if (foreground.current) {
-        foreground.current.style.transform = `translate3d(${pointer.offset}px, 0, 0)`;
+        track(pointer);
         // Start the settling transition at the last drag position, even between frames.
         foreground.current.getBoundingClientRect();
       }
@@ -117,6 +149,10 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     }
     delete event.currentTarget.dataset.swipeDragging;
     foreground.current?.style.removeProperty('transform');
+    for (const label of labels.current) {
+      label?.style.removeProperty('scale');
+      label?.style.removeProperty('opacity');
+    }
   }
 
   return (
@@ -156,7 +192,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
         }
       }}>
       <div className="swipe-options" ref={panel} inert={!open} aria-hidden={!open}>
-        {actions.map(action => <button key={action.tone} type="button" className={`swipe-action swipe-action-${action.tone}`}
+        {actions.map((action, index) => <button key={action.tone} type="button" className={`swipe-action swipe-action-${action.tone}`}
           onPointerDown={event => {
             if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
             actionPress.current = { button: event.currentTarget, id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -171,8 +207,13 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
             // Chromium can suppress the compatibility click on the first tap after a swipe.
             event.currentTarget.click();
           }}
-          onClick={() => { if (open) { onChange(null); action.onSelect(); } }}>
-          <span className="swipe-action-label">{action.icon}<span>{action.label}</span></span>
+          onClick={() => {
+            if (!open || actionSelected.current) return;
+            actionSelected.current = true;
+            onChange(null);
+            action.onSelect();
+          }}>
+          <span className="swipe-action-label" ref={node => { labels.current[index] = node; }}>{action.icon}<span>{action.label}</span></span>
         </button>)}
       </div>
       <div className="swipe-content" ref={foreground}>

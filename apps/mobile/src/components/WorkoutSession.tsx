@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ChangeEvent } from 'react';
+import { AssistantSelect } from './AssistantSelect';
+import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { completedSets, makeTrainingSet, trainingDuration, trainingPartLabel, trainingSetLabel, type SavedWorkout,
   type TrainingExercise, type TrainingLoad, type TrainingRest, type TrainingSet, type Workout } from '../lib/training';
 import { CheckIcon, ChevronDownIcon, MoreIcon, PlusIcon, TrashIcon } from './Icons';
@@ -39,11 +40,11 @@ function WorkoutSetRow({ item, set, number, previous, change, toggle, remove }: 
       {set.load === 'bodyweight' ? <span className="training-bodyweight">自重</span>
         : <div className="training-set-input" key={set.load}>
           {set.load !== 'weight' && <small>{set.load === 'added' ? '负重' : '辅助'}</small>}
-          <input type="number" min="0" step="any" inputMode="decimal" disabled={complete}
+          <input type="number" min="0" step="any" inputMode="decimal" enterKeyHint="next" disabled={complete}
           aria-label={`${item.name} 第 ${number} 组${loadLabels[set.load]}`}
           defaultValue={set.weight ?? ''} placeholder="—" onChange={event => change({ weight: parsedNumber(event) })} />
         </div>}
-      <input type="number" min="1" step="1" inputMode="numeric" disabled={complete}
+      <input type="number" min="1" step="1" inputMode="numeric" enterKeyHint="done" disabled={complete}
         aria-label={`${item.name} 第 ${number} 组次数`} defaultValue={set.reps ?? ''}
         placeholder="—" onChange={event => change({ reps: parsedNumber(event) })} />
       <button className="training-set-check" type="button"
@@ -55,10 +56,10 @@ function WorkoutSetRow({ item, set, number, previous, change, toggle, remove }: 
     {showOptions && canEditOptions && <div className="training-set-options" id={optionsId}>
       <label className="training-checkbox"><input type="checkbox" defaultChecked={set.warmup}
         onChange={event => change({ warmup: event.target.checked })} />热身组</label>
-      {item.bodyweight && <select aria-label={`第 ${number} 组负重方式`} defaultValue={set.load}
+      {item.bodyweight && <AssistantSelect aria-label={`第 ${number} 组负重方式`} defaultValue={set.load}
         onChange={event => change({ load: event.target.value as TrainingLoad, weight: null })}>
         {bodyweightModes.map(load => <option key={load} value={load}>{loadLabels[load]}</option>)}
-      </select>}
+      </AssistantSelect>}
       {item.sets.length > 1 && <button className="nav-icon-button" type="button" aria-label={`移除${item.name}第 ${number} 组`} onClick={remove}><TrashIcon /></button>}
     </div>}
   </div>;
@@ -142,8 +143,10 @@ function WorkoutElapsed({ start }: { start: number }) {
 export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
   rest: TrainingRest;
   onAdjust: (seconds: number) => void;
-  onDismiss: () => void;
+  onDismiss: () => Promise<void>;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  const dismissing = useRef(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     let timer: number;
@@ -158,7 +161,25 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
   }, [rest.endsAt]);
   const remaining = Math.max(0, Math.ceil((rest.endsAt - now) / 1000));
   const display = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
-  return <section className="training-rest" aria-label="组歇计时" data-finished={remaining === 0}>
+  function dismiss() {
+    if (dismissing.current) return;
+    const element = panel.current;
+    if (!element?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      void onDismiss();
+      return;
+    }
+    dismissing.current = true;
+    element.inert = true;
+    const animation = element.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 130, easing: 'ease-out', fill: 'forwards',
+    });
+    void animation.finished.catch(() => undefined).then(onDismiss).finally(() => {
+      animation.cancel();
+      element.inert = false;
+      dismissing.current = false;
+    });
+  }
+  return <section ref={panel} className="training-rest" aria-label="组歇计时" data-finished={remaining === 0}>
     <div className="training-meter training-rest-meter" aria-hidden="true">
       <span style={{ transform: `scaleX(${Math.min(1, remaining / rest.seconds)})` }} />
     </div>
@@ -169,7 +190,7 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
         <button type="button" className="secondary-button" aria-label="减少组歇 30 秒" onClick={() => onAdjust(-30)}>−30 秒</button>
         <button type="button" className="secondary-button" aria-label="增加组歇 30 秒" onClick={() => onAdjust(30)}>+30 秒</button>
       </>}
-      <button type="button" className="training-text-button" onClick={onDismiss}>{remaining ? '跳过' : '收起'}</button>
+      <button type="button" className="training-text-button" onClick={dismiss}>{remaining ? '跳过' : '收起'}</button>
     </div>
   </section>;
 }

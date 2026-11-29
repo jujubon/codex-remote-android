@@ -1,3 +1,4 @@
+import { AssistantSelect } from './AssistantSelect';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useEffect, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
@@ -132,10 +133,10 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
         </button>}
         <label className="computer-reader-target">
           阅读 App
-          <select value={target} disabled={pending} onChange={event => setTarget(event.target.value)}>
+          <AssistantSelect value={target} disabled={pending} onChange={event => setTarget(event.target.value)}>
             <option value="">选择阅读 App</option>
             {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
-          </select>
+          </AssistantSelect>
         </label>
       </div>}
     </div>}

@@ -8,7 +8,7 @@ export function SearchField({ label, placeholder, value, onChange }: {
 }) {
   return <div className="search-field">
     <SearchIcon aria-hidden="true" />
-    <input type="search" aria-label={label} placeholder={placeholder} value={value}
+    <input type="search" enterKeyHint="search" aria-label={label} placeholder={placeholder} value={value}
       onChange={event => onChange(event.target.value)} />
     {value && <button className="nav-icon-button" type="button" aria-label="清空搜索" onClick={() => onChange('')}>
       <CloseIcon aria-hidden="true" />

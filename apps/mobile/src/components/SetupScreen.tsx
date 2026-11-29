@@ -46,7 +46,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
     <main className="setup-screen">
       <section className="setup-card">
         <header className="setup-brand">
-          <img src="/logo.svg?v=3" alt="" className="product-logo" />
+          <img src="/logo.svg?v=4" alt="" className="product-logo" />
           <div>
             <strong>Codex Remote</strong>
             <span>Android 客户端</span>
@@ -71,6 +71,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
               autoCapitalize="none"
               autoCorrect="off"
               inputMode="url"
+              enterKeyHint="next"
               required
             />
             <small>同网可使用可信局域网地址。跨网请输入 HTTPS/WSS 地址。</small>
@@ -79,7 +80,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           <label>
             <span>手动局域网地址（可选）</span>
             <input value={localUrl} onChange={event => setLocalUrl(event.target.value)}
-              placeholder="http://192.168.0.103:18788" inputMode="url" autoCapitalize="none" autoCorrect="off" />
+              placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="next" autoCapitalize="none" autoCorrect="off" />
             <small>电脑启用可信局域网后，手机会自动发现已配对的电脑。也可在这里填写手动地址。</small>
           </label>
 
@@ -91,6 +92,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
                 onChange={(event) => setPairingToken(event.target.value)}
                 placeholder="粘贴主机端生成的令牌"
                 type={showToken ? 'text' : 'password'}
+                enterKeyHint="go"
                 autoCapitalize="none"
                 autoCorrect="off"
                 required

@@ -148,6 +148,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
 
   const deliveryMode = waitForIdle ? 'auto' : effectiveDeliveryMode(running, selectedDeliveryMode, canSteer);
   const waitingForTurn = waitForIdle && running;
+  const readyToSend = connected && draftReady && !modelSwitchPending && !sending && Boolean(content.trim() || hasAttachments);
 
   function changeContent(value: string) {
     setContent(value);
@@ -274,6 +275,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
         {allowAttachments && <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} disabled={!connected || sending || !draftReady} aria-label="上传图片或文件" title="可选择多个附件"><PlusIcon /></button>}
         <textarea
           ref={textareaRef}
+          enterKeyHint="enter"
           value={displayedContent}
           onChange={(event) => changeContent(event.target.value)}
           onKeyDown={(event) => {
@@ -304,9 +306,10 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           <StopIcon fill="currentColor" />
         </button> : <button
           className={`send-button send-mode-${deliveryMode}`}
+          data-ready={readyToSend || undefined}
           type="submit"
           onMouseDown={event => { if (document.activeElement === textareaRef.current) event.preventDefault(); }}
-          disabled={!connected || modelSwitchPending || sending || !draftReady || (!content.trim() && !hasAttachments)}
+          disabled={!readyToSend}
           aria-label={sending ? '正在发送' : sendLabel}
           title={deliveryMode === 'queue' ? '排队到下一轮' : deliveryMode === 'steer' ? '引导当前执行' : '发送'}
         >

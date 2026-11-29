@@ -5,6 +5,7 @@ import { encodeAsyncAnswer, isAsyncQuestionTranscript, pendingAsyncQuestions } f
 import { CompactionStatusBar } from './CompactionStatusBar';
 import { isContextCompactionItem } from '../hooks/remote-thread-state';
 import { orderConversationTurns } from '../hooks/remote-message-sync';
+import { SheetGrip } from './SheetGrip';
 import { Composer } from './Composer';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ConversationContextPanel, isContextMessage, latestReasoning } from './ConversationContextPanel';
@@ -17,7 +18,7 @@ import { PromptQueuePanel } from './PromptQueuePanel';
 import { TransientActivity } from './TransientActivity';
 import type { InboxFile } from '../lib/deviceTools';
 import { approvalAttention, type AttentionTarget } from '../lib/attention';
-import { closeDialogForHandoff } from '../lib/dialogMotion';
+import { afterDialogClose, closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
@@ -423,6 +424,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const olderRequestedRef = useRef(false);
   const settingsRef = useRef<HTMLDialogElement>(null);
   const actionsRef = useRef<HTMLDialogElement>(null);
+  const agentDialogRef = useRef<HTMLDialogElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmFullAccess, setConfirmFullAccess] = useState(false);
   function openSettings() {
@@ -490,6 +492,10 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const displayedSubagents = agentsExpanded ? subagents : subagents.slice(0, 6);
   const hiddenSubagentCount = Math.max(0, subagents.length - displayedSubagents.length);
   const selectedAgent = subagents.find((agent) => agent.id === selectedAgentId) ?? null;
+  useEffect(() => {
+    const dialog = agentDialogRef.current;
+    if (selectedAgent && dialog && !dialog.open) dialog.showModal();
+  }, [selectedAgent?.id]);
 
   const contentKey = useMemo(
     () => visibleConversationContentKey(renderedWindow.entries, expandedToolGroupIds, approvals),
@@ -926,8 +932,9 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
         <p>Codex 在这段对话中可以访问工作区以外的文件、运行命令，执行时不会弹出常规审批。</p>
         <p>你可以在对话设置里切回其他权限模式。</p>
       </ConfirmationDialog>}
-      <dialog className="session-dialog conversation-actions-dialog" ref={actionsRef} aria-labelledby="conversation-actions-title"
+      <dialog className="session-dialog conversation-actions-dialog" ref={actionsRef} data-draggable-sheet aria-labelledby="conversation-actions-title"
         onClick={event => { if (event.target === event.currentTarget) actionsRef.current?.close(); }}>
+        <SheetGrip dialogRef={actionsRef} />
         <div className="session-sheet">
           <header className="sheet-title-row">
             <div className="action-sheet-heading">
@@ -992,13 +999,16 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           return onSend(...args);
         }} onInterrupt={onInterrupt} />}
       {selectedAgent && (
-        <div className="agent-sheet-backdrop" role="presentation" onClick={() => onSelectAgent(null)}>
-          <section className="agent-sheet" role="dialog" aria-modal="true" aria-label={`${selectedAgent.label} Subagent 详情`} onClick={(event) => event.stopPropagation()}>
-            <div className="agent-sheet-handle" aria-hidden="true" />
-            <header>
+        <dialog ref={agentDialogRef} className="session-dialog agent-sheet" data-draggable-sheet
+          aria-label={`${selectedAgent.label} Subagent 详情`}
+          onClose={event => afterDialogClose(event, () => onSelectAgent(null))}
+          onClick={event => { if (event.target === event.currentTarget) agentDialogRef.current?.close(); }}>
+          <SheetGrip dialogRef={agentDialogRef} />
+          <section className="session-sheet">
+            <header className="agent-sheet-heading">
               <span className={`agent-detail-state agent-state-${agentStatePresentation(selectedAgent.state).className}`} />
               <div><strong>{selectedAgent.label}</strong><small>{agentStatePresentation(selectedAgent.state).label}</small></div>
-              <button type="button" onClick={() => onSelectAgent(null)} className="nav-icon-button" aria-label="关闭 Subagent 详情"><CloseIcon /></button>
+              <button type="button" onClick={() => agentDialogRef.current?.close()} className="nav-icon-button" aria-label="关闭 Subagent 详情"><CloseIcon /></button>
             </header>
             <dl>
               {selectedAgent.thread?.agentRole && <><dt>角色</dt><dd>{selectedAgent.thread.agentRole}</dd></>}
@@ -1006,14 +1016,17 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               {selectedAgent.thread?.model && <><dt>模型</dt><dd>{selectedAgent.thread.model}{selectedAgent.thread.effort ? ` · ${selectedAgent.thread.effort}` : ''}</dd></>}
               <dt>任务 ID</dt><dd><code>{selectedAgent.id}</code></dd>
             </dl>
-            <button className="agent-open-thread" type="button" onClick={() => onOpenThread(selectedAgent.id)}>
+            <button className="primary-button agent-open-thread" type="button" onClick={() => {
+              closeDialogForHandoff(agentDialogRef.current);
+              onOpenThread(selectedAgent.id);
+            }}>
               {selectedAgent.thread ? '打开 Subagent 任务' : '按任务 ID 直接打开'}
             </button>
             {!selectedAgent.thread && (
               <p className="agent-not-loaded">该 Subagent 尚未进入任务索引；客户端会使用活动记录中的任务 ID 直接向 Host 请求。</p>
             )}
           </section>
-        </div>
+        </dialog>
       )}
     </main>
   );

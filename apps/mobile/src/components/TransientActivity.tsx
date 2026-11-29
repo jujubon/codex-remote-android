@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ElapsedTime } from './ElapsedTime';
 
 interface TransientActivityProps {
@@ -18,8 +18,8 @@ function compact(content: string): string {
     .trim();
 }
 
-export function TransientActivity({ running, content = '', summaryId, startedAt, assistantName = 'Codex' }: TransientActivityProps) {
-  const summary = compact(content);
+export const TransientActivity = memo(function TransientActivity({ running, content = '', summaryId, startedAt, assistantName = 'Codex' }: TransientActivityProps) {
+  const summary = useMemo(() => compact(content), [content]);
   const slot = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -52,4 +52,4 @@ export function TransientActivity({ running, content = '', summaryId, startedAt,
       )}
     </div>
   );
-}
+});
