@@ -339,12 +339,35 @@
 .message-row.is-progress .markdown-content, .message-row.is-progress .markdown-content p { font-size: 13px; line-height: 1.6; }
 .markdown-content a { color: var(--blue); }
 .code-block { border-color: var(--line); border-radius: 12px; }
-.turn-process > summary { width: auto; padding-inline: 11px; border-radius: 11px; background: var(--surface-subtle); }
+.turn-process > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  width: 100%;
+  gap: 8px;
+  padding-inline: 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-subtle);
+}
+.process-label { color: var(--ink); font-weight: 650; }
+.process-label[data-active] { color: var(--accent); }
+.process-count { color: var(--muted); font-size: .6875rem; }
+.turn-process > summary .tool-group-disclosure { width: 15px; height: 15px; }
 @media (hover: hover) and (pointer: fine) {
   .turn-process > summary:hover { background: var(--surface-pressed); }
 }
-.turn-process .tool-call-group-items { margin-top: 6px; border-color: var(--line); }
-.new-content-button { border-color: var(--line); background: var(--surface); color: var(--accent); }
+.turn-process .tool-call-group-items { margin-top: 4px; padding-inline-start: 10px; border-color: var(--line); }
+.turn-process .tool-call-group-items > .message-row { padding-block: 4px; border: 0; }
+.turn-process .tool-call-group-items > .is-progress { padding-block: 9px; }
+.turn-process .message-detail-card > summary { min-height: 44px; grid-template-columns: 13px auto minmax(0, 1fr) auto; gap: 6px; }
+.turn-process .message-detail-card > summary .event-kind {
+  width: auto; min-width: 0; padding: 2px 5px; border-color: var(--line); border-radius: 6px;
+  background: var(--surface-subtle); color: var(--muted); font: inherit; font-size: .6875rem;
+}
+.turn-process .message-detail-card > summary .event-summary small { flex: 1 1 auto; }
+.new-content-button { min-height: 42px; gap: 5px; border-color: var(--line); background: var(--surface); color: var(--accent); backdrop-filter: none; }
+.new-content-button svg { width: 15px; height: 15px; }
+.new-content-button strong { font-size: .75rem; }
 .composer-shell { background: #fcfbfe; }
 .composer {
   --composer-control: 44px;

@@ -306,18 +306,16 @@ describe('Long conversation performance guards', () => {
     expect(window.entries[0]?.type === 'message' ? window.entries[0].message.id : '').toBe(`message-${1_000 - DEFAULT_RENDERED_ENTRY_LIMIT}`);
   });
 
-  it('keeps a frozen reading window bounded while new tail entries accumulate', () => {
-    const initial = groupConversationMessages(Array.from({ length: 80 }, (_, index) => (
+  it('keeps the reader’s existing window in place and makes newly arrived replies reachable', () => {
+    const initial = groupConversationMessages(Array.from({ length: 100 }, (_, index) => (
       performanceMessage(`frozen-${index}`, index % 2 === 0 ? 'user' : 'assistant')
     )));
-    const appended = groupConversationMessages([
-      ...Array.from({ length: 80 }, (_, index) => performanceMessage(`frozen-${index}`, index % 2 === 0 ? 'user' : 'assistant')),
-      ...Array.from({ length: 500 }, (_, index) => performanceMessage(`new-${index}`, index % 2 === 0 ? 'user' : 'assistant')),
-    ]);
-    const frozen = conversationEntryWindow(appended, DEFAULT_RENDERED_ENTRY_LIMIT, initial.length);
-    expect(frozen.entries).toHaveLength(DEFAULT_RENDERED_ENTRY_LIMIT);
-    expect(frozen.hiddenAfter).toBe(500);
-    expect(frozen.entries.at(-1)?.type === 'message' ? frozen.entries.at(-1)?.message.id : '').toBe('frozen-79');
+    const reply = groupConversationMessages([performanceMessage('final-answer', 'assistant')]);
+    const before = conversationEntryWindow(initial, DEFAULT_RENDERED_ENTRY_LIMIT);
+    const after = conversationEntryWindow([...initial, ...reply], DEFAULT_RENDERED_ENTRY_LIMIT, before.end);
+    expect(after.start).toBe(before.start);
+    expect(after.entries).toEqual([...before.entries, ...reply]);
+    expect(after.end).toBe(101);
   });
 
   it('detects a non-tail visible message replacement without scanning hidden history', () => {

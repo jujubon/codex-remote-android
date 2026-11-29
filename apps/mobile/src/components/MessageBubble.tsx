@@ -47,6 +47,12 @@ function firstLine(content: string): string {
   return content.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
 }
 
+function filePreview(line: string): string {
+  const path = /^(?:add|delete|update|modify|rename|remove) · (.+)$/.exec(line)?.[1]
+    ?? /^diff --git [^\s]+ b\/(.+)$/.exec(line)?.[1];
+  return path?.split(/[\\/]/).at(-1) || line;
+}
+
 
 interface LoadedAttachment {
   url: string;
@@ -178,10 +184,13 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
   const author = isProgress ? '进度说明' : isUser ? '你' : isTool ? message.toolName || '工具' : message.role === 'system' ? message.toolName || '系统' : assistantName;
   const duration = formatDuration(message.durationMs);
   const isDiff = message.toolName === '本轮 Diff' || /^diff --git /m.test(message.content);
+  const isFileChange = isTool && (message.toolName === '文件修改' || normalizedType.includes('file'));
+  const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更' : author === '命令' ? '命令' : '工具';
   const inspectable = message.collapsible || isTool || isSubagent;
+  const rawPreview = inspectable && !isSubagent ? firstLine(message.content) : '';
   const eventPreview = isSubagent
     ? (agentTargets.length > 0 ? '' : '查看 Subagent 活动')
-    : (firstLine(message.content) || '查看详情');
+    : ((isFileChange ? filePreview(rawPreview) : rawPreview) || '查看详情');
   const body = () => <>
     {isDiff
       ? <DiffView diff={message.content} />
@@ -203,10 +212,10 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
           >
             <summary>
               <ChevronRightIcon className="event-disclosure" />
-              <span className="event-kind">{isSubagent ? 'Agent' : isDiff ? 'Diff' : '工具'}</span>
+              <span className="event-kind">{eventKind}</span>
               <span className="event-summary">
-                <strong>{author}</strong>
-                {eventPreview && <small>{eventPreview}</small>}
+                {!isFileChange && author !== eventKind && <strong>{author}</strong>}
+                {eventPreview && <small title={rawPreview !== eventPreview ? rawPreview || undefined : undefined}>{eventPreview}</small>}
                 {agentTargets.length > 0 && (
                   <span className="message-agent-actions" aria-label="此工具调用关联的 Subagent">
                     {agentTargets.map((agent) => (

@@ -355,9 +355,7 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .conversation-body { position: relative; width: 100%; max-width: 100%; min-width: 0; flex: 1 1 auto; min-height: 0; overflow: hidden; background: #fbfbf9; }
 .message-stream { width: 100%; max-width: 100%; min-width: 0; height: 100%; min-height: 0; padding: 0 14px 30px; overflow-x: clip; overflow-y: auto; overscroll-behavior-y: contain; scroll-behavior: auto; overflow-anchor: auto; }
 .message-stream-content { width: min(100%, 760px); max-width: 100%; min-width: 0; min-height: 100%; margin: 0 auto; padding-top: 8px; }
-.message-stream-content > :last-child { overflow-anchor: auto; }
-
-.message-row { width: 100%; max-width: 100%; min-width: 0; display: block; margin: 0; padding: 16px 0; border-bottom: 1px solid #e7e7e2; overflow-anchor: none; }
+.message-row { width: 100%; max-width: 100%; min-width: 0; display: block; margin: 0; padding: 16px 0; border-bottom: 1px solid #e7e7e2; }
 .message-row:last-child { border-bottom-color: transparent; }
 .message-column,
 .role-user .message-column { width: 100%; max-width: 100%; min-width: 0; }
@@ -674,11 +672,15 @@ html { -webkit-text-size-adjust: 100%; }
 /* Long conversations: keep off-screen rows out of Android WebView layout/paint work.
    The intrinsic size is remembered after first layout, reducing scrollbar jumps. */
 @supports (content-visibility: auto) {
-  .message-row,
-  .tool-call-group,
+  .message-stream-content > .message-row:not(:nth-last-child(-n + 2)),
   .approval-card {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 132px;
+  }
+  .tool-call-group:not([open]),
+  .tool-call-group-items > .message-row {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 56px;
   }
 }
 
@@ -704,7 +706,6 @@ html { -webkit-text-size-adjust: 100%; }
 
 .turn-process { border-bottom: 0; }
 .turn-process > summary { display: flex; width: fit-content; min-height: 44px; gap: 6px; padding: 6px 8px 6px 0; color: #63635d; font-size: 12px; }
-.turn-process .process-label { order: -1; }
 .turn-process .tool-call-group-items { margin-bottom: 8px; }
 .message-row.is-progress .message-bubble { color: #63635d; }
 .message-row.is-progress .markdown-content, .message-row.is-progress .markdown-content p { font-size: 12px; line-height: 1.55; }

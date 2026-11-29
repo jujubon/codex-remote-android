@@ -331,22 +331,21 @@ function conversationEntryKey(entry: ConversationEntry) {
   return typeof clientId === 'string' && clientId ? `user:${clientId}` : message.id;
 }
 
-export function conversationEntryWindow(entries: ConversationEntry[], limit: number, end = entries.length): {
+export function conversationEntryWindow(entries: ConversationEntry[], limit: number, heldEnd = entries.length): {
   entries: ConversationEntry[];
   hiddenCount: number;
-  hiddenAfter: number;
   start: number;
   end: number;
 } {
   const safeLimit = Math.max(1, Math.floor(limit));
-  const safeEnd = Math.max(0, Math.min(entries.length, Math.floor(end)));
+  const safeEnd = Math.max(0, Math.min(entries.length, Math.floor(heldEnd)));
   const start = Math.max(0, safeEnd - safeLimit);
   return {
-    entries: start === 0 && safeEnd === entries.length ? entries : entries.slice(start, safeEnd),
+    // Hold the old start while reading, but keep newly arrived messages reachable by scrolling.
+    entries: start === 0 ? entries : entries.slice(start),
     hiddenCount: start,
-    hiddenAfter: entries.length - safeEnd,
     start,
-    end: safeEnd,
+    end: entries.length,
   };
 }
 
@@ -387,7 +386,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const followingRef = useRef(true);
   const initializedRef = useRef(false);
   const previousContentKeyRef = useRef('');
-  const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const historyAnchorRef = useRef<{ height: number; top: number; row?: Element; offset?: number } | null>(null);
   const suppressNextContentNotificationRef = useRef(false);
   const followScrollFrameRef = useRef<number | null>(null);
   const scrollTopRef = useRef(0);
@@ -487,10 +486,6 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
     }
   }, [anchoredEntryEnd, effectiveRenderedEntryLimit, frozenEntryEnd, renderedEntryLimit]);
 
-  useEffect(() => {
-    if (renderedWindow.hiddenAfter > 0) setHasNewContent(true);
-  }, [renderedWindow.hiddenAfter]);
-
   useLayoutEffect(() => {
     initializedRef.current = false;
     previousContentKeyRef.current = '';
@@ -513,6 +508,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const scrollToBottom = () => {
     const stream = streamRef.current;
     if (!stream) return;
+    historyAnchorRef.current = null;
+    scrollIntentRef.current = null;
     if (followScrollFrameRef.current != null) {
       window.cancelAnimationFrame(followScrollFrameRef.current);
       followScrollFrameRef.current = null;
@@ -537,15 +534,31 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   }
 
   function noteUserScroll(direction: 'older' | 'newer') {
-    scrollIntentRef.current = { direction, until: performance.now() + 450 };
+    scrollIntentRef.current = { direction, until: performance.now() + 900 };
     if (direction === 'older') pauseFollowing();
+    else if (!followingRef.current && streamRef.current && nearBottom(streamRef.current)) resumeFollowing();
+  }
+
+  function resumeFollowing() {
+    if (followingRef.current) return;
+    followingRef.current = true;
+    setHasNewContent(false);
+    if (frozenEntryEnd != null) {
+      // Preserve the mounted rows while a touch scroll settles at the end.
+      setRenderedEntryLimit(Math.max(DEFAULT_RENDERED_ENTRY_LIMIT, renderedWindow.entries.length));
+      setFrozenEntryEnd(null);
+    }
   }
 
   function loadOlder() {
     const stream = streamRef.current;
     if (!stream || historyAnchorRef.current || historyLoading || (renderedWindow.hiddenCount === 0 && !historyHasMore)) return;
     pauseFollowing();
-    historyAnchorRef.current = { height: stream.scrollHeight, top: stream.scrollTop };
+    const streamTop = stream.getBoundingClientRect().top;
+    const row = Array.from(contentRef.current?.children ?? []).find(child =>
+      child.matches('.message-row, .tool-call-group') && child.getBoundingClientRect().bottom > streamTop);
+    historyAnchorRef.current = { height: stream.scrollHeight, top: stream.scrollTop, row,
+      offset: row ? row.getBoundingClientRect().top - streamTop : undefined };
     if (renderedWindow.hiddenCount > 0) setRenderedEntryLimit(current => current + RENDERED_ENTRY_CHUNK);
     else if (!onLoadOlderHistory()) historyAnchorRef.current = null;
   }
@@ -571,7 +584,13 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
     suppressNextContentNotificationRef.current = false;
     const historyAnchor = historyAnchorRef.current;
     if (historyAnchor && !historyLoading) {
-      stream.scrollTop = historyAnchor.top + (stream.scrollHeight - historyAnchor.height);
+      if (historyAnchor.row?.isConnected && historyAnchor.offset !== undefined) {
+        // New replies may arrive during the history request. Only compensate for movement of the old row.
+        const offset = historyAnchor.row.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+        stream.scrollTop += offset - historyAnchor.offset;
+      } else {
+        stream.scrollTop = historyAnchor.top + (stream.scrollHeight - historyAnchor.height);
+      }
       scrollTopRef.current = stream.scrollTop;
       historyAnchorRef.current = null;
       return;
@@ -721,27 +740,21 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           }}
           onScroll={(event) => {
             const previousTop = scrollTopRef.current;
-            const top = event.currentTarget.scrollTop;
+            const stream = event.currentTarget;
+            const top = stream.scrollTop;
             scrollTopRef.current = top;
-            const follows = nearBottom(event.currentTarget);
             const intent = scrollIntentRef.current;
             const direction = intent && performance.now() < intent.until ? intent.direction : undefined;
-            if (direction === 'older' && top < previousTop - 1 && !follows) {
-              if (top <= 3 && !olderRequestedRef.current) {
-                olderRequestedRef.current = true;
-                loadOlder();
-              }
+            const historyAnchor = historyAnchorRef.current;
+            if (direction && historyLoading && historyAnchor?.row?.isConnected) {
+              historyAnchor.offset = historyAnchor.row.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+            }
+            if (direction === 'older' && top <= 3 && top < previousTop - 1 && !olderRequestedRef.current && !nearBottom(stream)) {
+              olderRequestedRef.current = true;
+              loadOlder();
             }
             if (top > 24) olderRequestedRef.current = false;
-            if (direction === 'newer' && follows && top > previousTop + 1 && !followingRef.current) {
-              followingRef.current = true;
-              setHasNewContent(false);
-              if (frozenEntryEnd != null || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT) {
-                setFrozenEntryEnd(null);
-                setRenderedEntryLimit(DEFAULT_RENDERED_ENTRY_LIMIT);
-                scheduleFollowScroll();
-              }
-            }
+            if (direction === 'newer' && !followingRef.current && top >= previousTop && nearBottom(stream)) resumeFollowing();
           }}
         >
           <div ref={contentRef} className="message-stream-content">
@@ -791,8 +804,14 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
                 }}
               >
                 <summary>
-                  <ChevronRightIcon className="tool-group-disclosure" />
-                  {entry.type === 'process' ? <span className="process-label">{processLabel(entry, phase === 'connected' ? currentTurnId : undefined, thread.state)}</span> : <>
+                  {entry.type === 'process' ? <>
+                    <span className="process-label" data-active={executing && entry.turnSummary?.turnId === currentTurnId || undefined}>
+                      {processLabel(entry, phase === 'connected' ? currentTurnId : undefined, thread.state)}
+                    </span>
+                    <span className="process-count">{entry.messages.length} 项</span>
+                    <ChevronRightIcon className="tool-group-disclosure" />
+                  </> : <>
+                    <ChevronRightIcon className="tool-group-disclosure" />
                     <strong>工具调用 · {entry.messages.length}</strong>
                     <small>{entry.messages.map((message) => message.toolName || '工具').slice(0, 3).join('、')}{entry.messages.length > 3 ? '…' : ''}</small>
                     <span className="tool-group-summary-actions">
@@ -813,8 +832,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
         </section>
         {(hasNewContent || frozenEntryEnd != null) && (
           <button className="new-content-button" type="button" onClick={scrollToBottom}>
-            {hasNewContent && <span>有新内容</span>}
-            <strong>↓ 回到最新</strong>
+            <ChevronDownIcon aria-hidden="true" />
+            <strong>{hasNewContent ? '查看新内容' : '回到最新'}</strong>
           </button>
         )}
       </div>
@@ -938,15 +957,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
         allowAttachments={!antigravity || antigravityAttachments === true} inboxFile={inboxFile} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {
-          if (args[2] !== 'queue' && !followingRef.current) {
-            historyAnchorRef.current = null;
-            scrollIntentRef.current = null;
-            followingRef.current = true;
-            setFrozenEntryEnd(null);
-            setRenderedEntryLimit(DEFAULT_RENDERED_ENTRY_LIMIT);
-            setHasNewContent(false);
-            scheduleFollowScroll();
-          }
+          if (args[2] !== 'queue' && (!followingRef.current || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT)) scrollToBottom();
           return onSend(...args);
         }} onInterrupt={onInterrupt} />
       {selectedAgent && (
