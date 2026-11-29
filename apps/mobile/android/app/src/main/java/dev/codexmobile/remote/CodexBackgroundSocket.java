@@ -63,6 +63,7 @@ final class CodexBackgroundSocket {
     private final Set<String> knownThreadIds = ConcurrentHashMap.newKeySet();
     private final Map<String, String> notifiedQueue = new ConcurrentHashMap<>();
     private final CodexNotificationLedger notificationLedger;
+    private final CodexCompletionCursor completionCursor;
     private final Map<String, String> recoveredApprovalEntries = new ConcurrentHashMap<>();
     private final Map<String, String> recoveredAttentionEntries = new ConcurrentHashMap<>();
     private final Map<String, String> recoveredNotificationEntries = new ConcurrentHashMap<>();
@@ -74,10 +75,14 @@ final class CodexBackgroundSocket {
     private volatile String credentialFingerprint = "";
     private long socketEpoch;
     private boolean recoveredNotificationsPending;
+    private boolean supportsCompletionReplay;
+    private boolean completionReplayBlocked;
+    private final Runnable retryCompletions = this::requestCompletionReplay;
 
     CodexBackgroundSocket(Context context) {
         this.context = context.getApplicationContext();
         notificationLedger = new CodexNotificationLedger(this.context);
+        completionCursor = new CodexCompletionCursor(this.context);
         credentialFingerprint = notificationLedger.fingerprint();
         recoveredApprovalEntries.putAll(notificationLedger.approvals());
         recoveredAttentionEntries.putAll(notificationLedger.attentions());
@@ -159,6 +164,9 @@ final class CodexBackgroundSocket {
         recoveredAttentionEntries.clear();
         recoveredNotificationEntries.clear();
         recoveredNotificationsPending = false;
+        supportsCompletionReplay = false;
+        completionReplayBlocked = false;
+        handler.removeCallbacks(retryCompletions);
         notificationLedger.clear();
     }
 
@@ -282,10 +290,16 @@ final class CodexBackgroundSocket {
         switch (type) {
             case "welcome":
                 WebSocket active = socket;
+                supportsCompletionReplay = message.optBoolean("completionReplay");
+                completionReplayBlocked = false;
                 if (active != null) {
                     active.send("{\"type\":\"threads.list\",\"requestId\":\"android-background-welcome\"}");
                     active.send("{\"type\":\"prompt.queue.list\",\"requestId\":\"android-background-queue\"}");
+                    requestCompletionReplay();
                 }
+                break;
+            case "completion.events":
+                handleCompletionReplay(message);
                 break;
             case "threads":
             case "threads.snapshot":
@@ -554,8 +568,66 @@ final class CodexBackgroundSocket {
         String eventId = turn == null ? "latest" : firstString(turn, "id", "turnId", "completedAt", "startedAt");
         if (eventId.isEmpty()) eventId = "latest";
         String threadTitle = threadTitles.getOrDefault(threadId, "Codex 任务");
-        post(notificationId("turn:" + threadId + ":" + eventId), CodexNotificationChannels.COMPLETIONS,
-                "completion", threadId, "openThread", title, threadTitle);
+        postCompletion(threadId, eventId, title, threadTitle);
+    }
+
+    private synchronized void requestCompletionReplay() {
+        WebSocket active = socket;
+        if (supportsCompletionReplay && active != null && !credentialFingerprint.isEmpty()) {
+            active.send(completionCursor.resume(credentialFingerprint).toString());
+        }
+    }
+
+    private synchronized void handleCompletionReplay(JSONObject message) {
+        if (!supportsCompletionReplay || credentialFingerprint.isEmpty()) return;
+        if (completionReplayBlocked && !message.optBoolean("replay")) return;
+        JSONArray events = message.optJSONArray("events");
+        String generation = message.optString("generation", "");
+        if (events == null || generation.isEmpty()) return;
+        completionReplayBlocked = false;
+        handler.removeCallbacks(retryCompletions);
+        long previous = completionCursor.acknowledged(credentialFingerprint, generation);
+        for (int index = 0; index < events.length(); index++) {
+            JSONObject event = events.optJSONObject(index);
+            if (event == null) continue;
+            long sequence = event.optLong("sequence", 0);
+            if (sequence <= previous) continue;
+            String threadId = event.optString("threadId", "");
+            String turnId = event.optString("turnId", "");
+            String status = event.optString("status", "");
+            if (threadId.isEmpty() || turnId.isEmpty()) continue;
+            cancelCompletionFallback(threadId);
+            String title;
+            switch (status) {
+                case "quota_limited": title = "Codex 额度达到上限"; break;
+                case "failed": title = "Codex 执行失败"; break;
+                case "interrupted": title = "Codex 已中断"; break;
+                case "completed": title = "Codex 已完成"; break;
+                default: continue;
+            }
+            if (!postCompletion(threadId, turnId, title, threadTitles.getOrDefault(threadId, "打开对话查看结果"))
+                    || !completionCursor.acknowledge(credentialFingerprint, generation, sequence)) {
+                completionReplayBlocked = true;
+                handler.postDelayed(retryCompletions, 30_000L);
+                return;
+            }
+            previous = sequence;
+        }
+    }
+
+    private boolean postCompletion(String threadId, String eventId, String title, String text) {
+        NotificationManagerCompat manager = NotificationManagerCompat.from(context);
+        if (!manager.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            CodexNotificationChannels.ensureCreated(context);
+            android.app.NotificationChannel channel = manager.getNotificationChannel(CodexNotificationChannels.COMPLETIONS);
+            if (channel != null && channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) return false;
+        }
+        int id = notificationId("turn:" + threadId + ":" + eventId);
+        if (!notificationLedger.claimCompletion(id)) return true;
+        if (post(id, CodexNotificationChannels.COMPLETIONS, "completion", threadId, "openThread", title, text)) return true;
+        notificationLedger.releaseCompletion(id);
+        return false;
     }
 
     private synchronized void observeThreadState(String threadId, String state) {
@@ -571,6 +643,7 @@ final class CodexBackgroundSocket {
 
     private synchronized void scheduleCompletionFallback(String threadId, String state) {
         cancelCompletionFallback(threadId);
+        if (supportsCompletionReplay && !threadId.startsWith("antigravity:")) return;
         if (threadParentIds.containsKey(threadId)) return;
         Runnable fallback = () -> {
             synchronized (CodexBackgroundSocket.this) {

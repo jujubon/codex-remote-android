@@ -127,6 +127,13 @@ public class CodexBackgroundService extends Service {
         context.startService(intent);
     }
 
+    static void clearRemoteState(Context context) {
+        context.stopService(new Intent(context, CodexBackgroundService.class));
+        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()) {
+            throw new IllegalStateException("Unable to clear foreground service settings");
+        }
+    }
+
     static boolean isMarkedRunning(Context context) {
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         if (manager != null) {

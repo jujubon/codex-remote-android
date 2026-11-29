@@ -7,7 +7,7 @@ import {
   type PackagedNodeReplRuntime,
 } from "./codex-runtime.js";
 
-export const HOST_VERSION = "1.7.4";
+export const HOST_VERSION = "1.8.0";
 
 export interface ServerConfig {
   host: string;
@@ -22,6 +22,7 @@ export interface ServerConfig {
   serverId: string;
   desktopIpc: boolean;
   desktopOnly?: boolean;
+  desktopVersion?: string;
   desktopIpcEndpoint?: string;
   fileRoots: string[];
   uploadDirectory: string;
@@ -77,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     serverId: env.CMR_SERVER_ID ?? `${hostname()}-${randomUUID().slice(0, 8)}`,
     desktopIpc: env.CMR_DESKTOP_IPC !== "0",
     desktopOnly: env.CMR_DESKTOP_ONLY === "1",
+    desktopVersion: env.CMR_CODEX_DESKTOP_VERSION?.trim() || undefined,
     desktopIpcEndpoint: env.CMR_DESKTOP_IPC_ENDPOINT?.trim() || undefined,
     fileRoots,
     uploadDirectory,

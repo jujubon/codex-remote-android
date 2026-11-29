@@ -51,19 +51,25 @@ export async function saveAttachmentDraft(key: string, draft: Draft) {
   });
 }
 
-export async function forgetAttachmentDrafts(prefix: string) {
-  for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key);
+export async function forgetAttachmentDrafts(prefix?: string) {
+  if (prefix === undefined) drafts.clear();
+  else for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key);
+  if (typeof indexedDB === 'undefined') return;
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('drafts', 'readwrite');
-    const cursor = transaction.objectStore('drafts').openKeyCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'));
-    cursor.onsuccess = () => {
-      const entry = cursor.result;
-      if (entry) {
-        entry.delete();
-        entry.continue();
-      }
-    };
+    const store = transaction.objectStore('drafts');
+    if (prefix === undefined) store.clear();
+    else {
+      const cursor = store.openKeyCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+      cursor.onsuccess = () => {
+        const entry = cursor.result;
+        if (entry) {
+          entry.delete();
+          entry.continue();
+        }
+      };
+    }
     transaction.oncomplete = () => resolve();
     transaction.onabort = () => reject(transaction.error);
   });

@@ -14,7 +14,7 @@ Android 原生 `CodexBackgroundService` 是用户主动启用的前台服务：
 
 - 从 Android Keystore 加密存储读取配对令牌；
 - 使用与 WebView 相同的 `codex-mobile-v1` + `token.<base64url>` WebSocket 子协议；
-- 只发送 `threads.list` 应用消息；连接保活使用 OkHttp WebSocket ping frame，不发送提示词、审批决定、任务启动/中断等控制消息；
+- 只发送只读任务列表、队列列表与完成通知游标请求。连接保活使用 OkHttp WebSocket ping frame，不发送提示词、审批决定、任务启动/中断等控制消息；
 - 监听主任务完成、显式审批、`waitingOnApproval`、`waitingOnUserInput`、任务列表快照和增量；Subagent 完成只更新状态，不发布“任务完成”通知；
 - 显式审批和完成事件与 WebView 使用相同通知 ID；粗粒度等待状态延迟 2 秒并在显式审批到达时取消；WebView 用 generation guard 阻止“取消后异步复活”；
 - WebView 被 HyperOS 冻结时，前台 Service 仍可独立重连并产生本地通知；审批/等待通知的最小索引持久化在本机，Service 进程重建后由 `approvals.snapshot` 和首个任务全量快照做差集清理。
@@ -38,7 +38,8 @@ codex_completions_v2  High  任务完成/失败/中断，内置 WAV + 震动
 - Android“强行停止”、设备断网、电脑/bridge 离线时不能实时收到事件；
 - 服务被系统终止后依赖 `START_STICKY` 重建，但厂商策略仍可能阻止；
 - 不在开机后偷偷重启；
-- 没有服务端离线推送队列，断线期间已经完成且重连后只剩 idle 的事件可能无法补发；
+- 1.8.0 起，Host 把它确实观察到的主任务完成结果记录在本地，最多保留最近 24 小时的 256 条。后台连接恢复后按本机游标补发，Host 重启后保留记录。旧 Host 仍使用实时通知路径；
+- Host 离线或没有观察到完成结果时，补发能力受限。审批按重连时的待审批快照恢复；
 - Doze、HyperOS 省电白名单、锁屏和长期后台行为必须在目标手机上验收。
 
 ## 自动验证

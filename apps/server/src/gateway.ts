@@ -14,6 +14,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type ClientMessage,
+  type CompletionEvent,
   type MessageAttachment,
   type ModelOption,
   type ServerMessage,
@@ -23,6 +24,8 @@ import {
 import { authenticateUpgrade, selectedProtocol } from "./auth.js";
 import { HOST_VERSION, type ServerConfig } from "./config.js";
 import { AppServerBridge } from "./app-server-bridge.js";
+import { codexCompatibility } from "./codex-compatibility.js";
+import type { CompletionJournal } from "./completion-journal.js";
 import {
   DesktopIpcBridge,
   activeConversationTurnId,
@@ -221,6 +224,9 @@ export class MobileGateway {
   private readonly mobileModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private threadIndexLoad: Promise<void> | null = null;
   private threadIndexLoadedAt = 0;
+  private readonly completionSubscribers = new WeakSet<WebSocket>();
+  private codexReadCheck: "checking" | "passed" | "failed" | undefined;
+  private codexReadCheckEpoch = 0;
 
   constructor(
     private readonly bridge: AppServerBridge,
@@ -230,6 +236,8 @@ export class MobileGateway {
     private readonly promptQueue?: PromptQueueStore,
     private readonly runDesktopAction = desktopAction,
     private readonly antigravity?: AntigravitySessions,
+    private readonly completions?: CompletionJournal,
+    private readonly cliVersion?: string,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
     this.wss = new WebSocketServer({
@@ -249,8 +257,11 @@ export class MobileGateway {
     bridge.on("ready", () => {
       this.threadIndexLoadedAt = 0;
       this.broadcast({ type: "status", codexReady: true });
+      this.publishCodexCompatibility();
     });
     bridge.on("offline", (error: Error) => {
+      this.codexReadCheckEpoch++;
+      this.codexReadCheck = undefined;
       for (const [requestId, approval] of this.approvals) {
         if (approval.params?._desktopOrigin === true) continue;
         this.approvals.delete(requestId);
@@ -269,6 +280,7 @@ export class MobileGateway {
         codexReady: false,
         detail: error.message,
       });
+      this.publishCodexCompatibility();
     });
     bridge.on(
       "notification",
@@ -325,6 +337,7 @@ export class MobileGateway {
           if (typeof turn?.id === "string") this.turnDiffs.delete(turnKey(params.threadId, turn.id));
           this.rememberAppServerCompletedTurn(params.threadId, turn);
           const completedStatus = String(turn?.status ?? params.status ?? "").toLowerCase();
+          void this.recordCompletion(params.threadId, turn);
           if (this.quotaFailedTurns.has(params.threadId)) {
             void this.pausePromptQueue(params.threadId, USAGE_LIMIT_MESSAGE);
           } else if (completedStatus.includes("interrupt")) {
@@ -338,6 +351,7 @@ export class MobileGateway {
         if (message.method === "error" && params?.willRetry === false && typeof params.threadId === "string" &&
             typeof params.turnId === "string" && isUsageLimitError(params.error) && this.rememberQuotaFailure(params.threadId, params.turnId)) {
           params.quotaLimited = true;
+          void this.recordCompletion(params.threadId, { id: params.turnId, quotaLimited: true });
           this.rememberAppServerCompletedTurn(params.threadId, { id: params.turnId });
           this.upsertThreadStatus(params.threadId, { type: "quotaLimited" });
           this.clearAppServerApprovals(params.threadId, { turnId: params.turnId });
@@ -401,6 +415,7 @@ export class MobileGateway {
       this.desktopThreads.set(id, thread);
       if (!conversationIsActive(thread)) {
         const latestTurn = asRecord(canonicalTurns(thread).at(-1));
+        if (wasDesktopActive) void this.recordCompletion(id, latestTurn, toThreadSummary(thread));
         const latestStatus = String(latestTurn?.status ?? "").toLowerCase();
         if (wasDesktopActive && latestStatus.includes("interrupt")) {
           void this.pausePromptQueue(id, "队列因当前 turn 被中断而暂停；确认后可恢复。");
@@ -428,6 +443,7 @@ export class MobileGateway {
       if (event.messages.length === 0) this.scheduleQueueDrain(event.conversationId);
     });
     desktopIpc?.on("ready", () => {
+      this.publishCodexCompatibility();
       if (this.config.desktopOnly) this.broadcast({ type: "status", codexReady: this.bridge.ready, desktopIpcReady: true });
       for (const socket of this.wss.clients)
         for (const threadId of this.socketThreads.get(socket) ?? [])
@@ -435,9 +451,11 @@ export class MobileGateway {
     });
     desktopIpc?.on("offline", () => {
       this.clearDesktopState();
+      this.publishCodexCompatibility();
       if (this.config.desktopOnly) this.broadcast({ type: "status", codexReady: this.bridge.ready, desktopIpcReady: false });
     });
     desktopIpc?.on("reset", () => this.clearDesktopState());
+    desktopIpc?.on("compatibility", () => this.publishCodexCompatibility());
     desktopIpc?.on("ownerLost", (threadId: string) => {
       this.desktopThreads.delete(threadId);
       this.desktopQueuedFollowUps.delete(threadId);
@@ -620,6 +638,8 @@ export class MobileGateway {
       version: HOST_VERSION,
       serverId: this.config.serverId,
       codexReady: this.bridge.ready,
+      codexCompatibility: this.codexCompatibilityStatus(),
+      completionReplay: Boolean(this.completions),
       syncVersion: this.syncJournal.version,
       latestCursor: this.syncJournal.latestCursor,
       threadIndexVersion: this.threadIndex.currentVersion,
@@ -689,6 +709,12 @@ export class MobileGateway {
         case "ping":
           this.send(socket, { type: "pong", id: message.id });
           break;
+        case "completion.resume": {
+          if (!this.completions) break;
+          this.completionSubscribers.add(socket);
+          this.send(socket, { type: "completion.events", ...this.completions.replay(message.generation, message.after), replay: true });
+          break;
+        }
         case "sync.resume": {
           const afterCursor = typeof message.cursor === "number" ? message.cursor : undefined;
           const threadIds = Array.isArray(message.threadIds)
@@ -1703,6 +1729,7 @@ export class MobileGateway {
               this.send(socket, { type: "thread", thread: { thread: projected } });
           }
           if (["completed", "failed", "interrupted", "cancelled"].includes(String(latest.status))) {
+            void this.recordCompletion(threadId, latest, toThreadSummary(projected));
             this.nativeDesktopTurns.delete(threadId);
             return;
           }
@@ -1747,6 +1774,7 @@ export class MobileGateway {
         if (this.subscribedMobileThreads.has(threadId)) continue;
         const metadata = threadMetadataFromPayload(stored, threadId);
         const projection = { ...metadata, ...projected, mobileRuntimeActive: false };
+        if (this.isThreadActive(threadId)) void this.recordCompletion(threadId, asRecord(snapshot.turns.at(-1)), toThreadSummary(projection));
         this.upsertThreadSummary(toThreadSummary(projection));
         for (const socket of this.wss.clients) {
           if (this.socketThreads.get(socket)?.has(threadId)) this.send(socket, { type: "thread", thread: { thread: projection } });
@@ -2684,6 +2712,55 @@ export class MobileGateway {
         approvalRequestId,
       };
       this.broadcast(notification);
+    }
+  }
+
+  async checkCodexReadContracts(): Promise<void> {
+    const epoch = ++this.codexReadCheckEpoch;
+    this.codexReadCheck = "checking";
+    this.publishCodexCompatibility();
+    const results = await Promise.allSettled([
+      this.bridge.request("thread/list", { limit: 1 }),
+      this.bridge.request("model/list", { limit: 1 }),
+    ]);
+    if (epoch !== this.codexReadCheckEpoch) return;
+    this.codexReadCheck = results.every(result => result.status === "fulfilled" && Array.isArray(asRecord(result.value)?.data))
+      ? "passed" : "failed";
+    this.publishCodexCompatibility();
+  }
+
+  private codexCompatibilityStatus() {
+    return { ...codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion),
+      readCheck: this.codexReadCheck };
+  }
+
+  private publishCodexCompatibility(): void {
+    const payload = JSON.stringify({ type: "codex.compatibility", status: this.codexCompatibilityStatus() } satisfies ServerMessage);
+    for (const socket of this.wss.clients) this.sendPayload(socket, payload);
+  }
+
+  private async recordCompletion(threadId: string, turn?: Record<string, unknown> | null, summary?: ThreadSummary): Promise<void> {
+    if (!this.completions || !turn) return;
+    const turnId = typeof turn.id === "string" ? turn.id : turn.turnId;
+    if (typeof turnId !== "string" || !turnId) return;
+    const rawStatus = typeof turn.status === "string" ? turn.status.toLowerCase() : "";
+    const status: CompletionEvent["status"] | undefined = turn.quotaLimited === true ? "quota_limited"
+      : rawStatus === "completed" || rawStatus === "failed" || rawStatus === "interrupted" ? rawStatus
+      : rawStatus === "canceled" || rawStatus === "cancelled" ? "interrupted" : undefined;
+    if (!status) return;
+    try {
+      let thread = summary ?? this.threadIndex.get(threadId);
+      if (!thread) {
+        const result = await this.bridge.request("thread/read", { threadId, includeTurns: false });
+        thread = toThreadSummary(threadMetadataFromPayload(result, threadId));
+      }
+      if (thread.parentThreadId) return;
+      const event = await this.completions.record({ threadId, turnId, status });
+      if (!event) return;
+      const message: ServerMessage = { type: "completion.events", generation: this.completions.generation, events: [event] };
+      for (const socket of this.wss.clients) if (this.completionSubscribers.has(socket)) this.send(socket, message);
+    } catch {
+      console.warn("[completion] Unable to save a confirmed completion for offline delivery.");
     }
   }
 

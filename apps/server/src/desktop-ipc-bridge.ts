@@ -109,6 +109,10 @@ export function isWindowsNamedPipeEndpoint(value: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(value.slice(prefix.length));
 }
 
+export function supportsDesktopStreamVersion(version: number): boolean {
+  return version === IPC_VERSION["thread-stream-state-changed"] || version === 13;
+}
+
 /**
  * Adapter for the desktop GUI's local Codex IPC router.
  *
@@ -121,6 +125,7 @@ export class DesktopIpcBridge extends EventEmitter {
   private socket: Socket | null = null;
   private buffer = Buffer.alloc(0);
   private clientId: string | null = null;
+  private observedStreamVersion: number | undefined;
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private initializeTimer: NodeJS.Timeout | null = null;
@@ -152,6 +157,8 @@ export class DesktopIpcBridge extends EventEmitter {
   get supported(): boolean {
     return this.enabled && !this.disposed;
   }
+
+  get streamVersion(): number | undefined { return this.observedStreamVersion; }
 
   async start(): Promise<void> {
     if (!this.supported) return;
@@ -567,6 +574,7 @@ export class DesktopIpcBridge extends EventEmitter {
       this.conversations.clear();
       this.revisions.clear();
       this.streamVersions.clear();
+      this.observedStreamVersion = undefined;
       this.emit("offline");
       this.scheduleReconnect();
     });
@@ -662,7 +670,11 @@ export class DesktopIpcBridge extends EventEmitter {
     )
       return;
     const expectedVersion = IPC_VERSION[frame.method];
-    const knownStream = frame.method === "thread-stream-state-changed" && frame.version === 13;
+    const knownStream = frame.method === "thread-stream-state-changed" && supportsDesktopStreamVersion(frame.version ?? 0);
+    if (frame.method === "thread-stream-state-changed" && this.observedStreamVersion !== (frame.version ?? 0)) {
+      this.observedStreamVersion = frame.version ?? 0;
+      this.emit("compatibility");
+    }
     if (!knownStream && expectedVersion != null && (frame.version ?? 0) !== expectedVersion) {
       this.emit(
         "diagnostic",
@@ -680,6 +692,8 @@ export class DesktopIpcBridge extends EventEmitter {
       this.conversations.clear();
       this.revisions.clear();
       this.streamVersions.clear();
+      this.observedStreamVersion = undefined;
+      this.emit("compatibility");
       this.emit("reset");
       for (const conversationId of this.follows.keys())
         this.announceFollow(conversationId);

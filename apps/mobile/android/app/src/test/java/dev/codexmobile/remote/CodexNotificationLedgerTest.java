@@ -58,4 +58,23 @@ public class CodexNotificationLedgerTest {
         assertEquals(Map.of("456", "thread-b"), ledger.notificationIds());
         ledger.clear();
     }
+
+    @Test
+    public void completionDeduplicationAndCursorSurviveAServiceRestart() {
+        android.content.Context context = androidx.test.core.app.ApplicationProvider.getApplicationContext();
+        CodexNotificationLedger before = new CodexNotificationLedger(context);
+        CodexCompletionCursor cursor = new CodexCompletionCursor(context);
+        before.clearCompletionClaims();
+        cursor.clear();
+        assertTrue(before.claimCompletion(123));
+        assertTrue(cursor.acknowledge("pairing", "journal", 8));
+        new CodexNotificationLedger(context).clear();
+        CodexNotificationLedger after = new CodexNotificationLedger(context);
+        assertFalse(after.claimCompletion(123));
+        assertEquals(8, new CodexCompletionCursor(context).acknowledged("pairing", "journal"));
+        assertEquals(0, cursor.acknowledged("pairing", "new-journal"));
+        assertEquals(0, cursor.acknowledged("other-pairing", "journal"));
+        after.clearCompletionClaims();
+        cursor.clear();
+    }
 }

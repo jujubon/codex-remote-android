@@ -1,5 +1,7 @@
 # Codex app-server 协议核验（0.144.4，experimental）
 
+> 版本记录分为协议映射基线、历史端到端验收和当前运行版本。Windows Host 1.8.0 启动时读取随包 CLI 版本，并在 App Server 握手后检查线程列表和模型列表。手机「电脑 → 连接状态」显示结果与实际观测到的 Desktop IPC 版本。
+
 > 结论基于本机 `codex-cli 0.144.4` 由 `codex app-server generate-ts --experimental` 生成的类型，以及本机 stdio 只读探测。**0.144.4 是当前实现的固定协议基线**；本文只覆盖手机 Remote 所需的初始化、线程、模型、Skills、turn、流式通知和审批。升级 Codex 后必须重新生成类型并执行真实 wire 回归。
 
 ## 1. 线协议与连接初始化

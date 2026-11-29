@@ -20,9 +20,11 @@ final class CodexNotificationLedger {
     private static final String KEY_FINGERPRINT = "credential_fingerprint";
 
     private final SharedPreferences preferences;
+    private final SharedPreferences completionClaims;
 
     CodexNotificationLedger(Context context) {
         preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        completionClaims = context.getSharedPreferences("codex_completion_claims_v1", Context.MODE_PRIVATE);
     }
 
     synchronized Map<String, String> approvals() {
@@ -84,6 +86,31 @@ final class CodexNotificationLedger {
             preferences.edit().putString(KEY_NOTIFICATION_IDS, encodeMap(values)).commit();
             return true;
         }
+    }
+
+    boolean claimCompletion(int id) {
+        synchronized (NOTIFICATION_LOCK) {
+            final long now = System.currentTimeMillis();
+            final long cutoff = now - 25L * 60 * 60 * 1000;
+            String key = String.valueOf(id);
+            if (completionClaims.getLong(key, Long.MIN_VALUE) >= cutoff) return false;
+            SharedPreferences.Editor editor = completionClaims.edit().putLong(key, now);
+            for (Map.Entry<String, ?> entry : completionClaims.getAll().entrySet()) {
+                if (entry.getValue() instanceof Long && (Long) entry.getValue() < cutoff) editor.remove(entry.getKey());
+            }
+            editor.commit();
+            return true;
+        }
+    }
+
+    void releaseCompletion(int id) {
+        synchronized (NOTIFICATION_LOCK) {
+            completionClaims.edit().remove(String.valueOf(id)).commit();
+        }
+    }
+
+    boolean clearCompletionClaims() {
+        synchronized (NOTIFICATION_LOCK) { return completionClaims.edit().clear().commit(); }
     }
 
     void removeNotification(int notificationId) {

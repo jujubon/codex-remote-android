@@ -40,6 +40,7 @@ $runtime = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' | Sort-Object Version -
 $nodePath = if ($runtime) { Join-Path $runtime.InstallLocation 'dependencies\node\bin\node.exe' }
 if (!$nodePath -or !(Test-Path -LiteralPath $nodePath)) { $nodePath = (Get-Command node.exe).Source }
 $desktop = Get-AppxPackage 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1
+$env:CMR_CODEX_DESKTOP_VERSION = if ($desktop) { $desktop.Version.ToString() } else { '' }
 $env:CMR_CODEX_DESKTOP_APP_ID = if ($desktop.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0') {
     $desktop.PackageFamilyName + '!App'
 } else { '' }

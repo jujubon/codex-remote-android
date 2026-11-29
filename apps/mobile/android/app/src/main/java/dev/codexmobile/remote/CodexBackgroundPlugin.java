@@ -132,6 +132,39 @@ public class CodexBackgroundPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void clearRemoteData(PluginCall call) {
+        try {
+            Context context = getContext();
+            CodexBackgroundService.clearRemoteState(context);
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            if (manager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
+                    String channel = active.getNotification().getChannelId();
+                    if (CodexNotificationChannels.COMPLETIONS.equals(channel)
+                            || CodexNotificationChannels.APPROVALS.equals(channel)
+                            || CodexNotificationChannels.INPUTS.equals(channel)
+                            || CodexNotificationChannels.BACKGROUND.equals(channel)
+                            || (channel != null && channel.startsWith("campus_mail_"))) {
+                        manager.cancel(active.getTag(), active.getId());
+                    }
+                }
+            }
+            CodexNotificationLedger ledger = new CodexNotificationLedger(context);
+            ledger.clear();
+            boolean claimsCleared = ledger.clearCompletionClaims();
+            boolean cursorCleared = new CodexCompletionCursor(context).clear();
+            boolean actionsCleared = NotificationActionStore.clear(context);
+            if (!cursorCleared || !actionsCleared || !claimsCleared) {
+                call.reject("无法清除全部通知记录。");
+                return;
+            }
+            call.resolve();
+        } catch (RuntimeException error) {
+            call.reject("无法清除本机远程通知。", error);
+        }
+    }
+
+    @PluginMethod
     public void notifyApproval(PluginCall call) {
         if (!requireNotifications(call)) {
             return;
@@ -183,17 +216,19 @@ public class CodexBackgroundPlugin extends Plugin {
         String title = defaultValue(call.getString("title"), getString(R.string.completion_notification_title));
         String text = defaultValue(call.getString("text"), getString(R.string.completion_notification_text));
         int id = notificationId("completion", threadId, call.getInt("notificationId"));
-        showNotification(
-                CodexNotificationChannels.COMPLETIONS,
-                "completion",
-                threadId,
-                action,
-                title,
-                text,
-                id,
-                NotificationCompat.PRIORITY_HIGH,
-                NotificationCompat.CATEGORY_EVENT,
-                true);
+        CodexNotificationLedger ledger = new CodexNotificationLedger(getContext());
+        if (!ledger.claimCompletion(id)) {
+            resolveNotification(call, id, "completion", threadId);
+            return;
+        }
+        try {
+            showNotification(CodexNotificationChannels.COMPLETIONS, "completion", threadId, action,
+                    title, text, id, NotificationCompat.PRIORITY_HIGH, NotificationCompat.CATEGORY_EVENT, true);
+        } catch (RuntimeException error) {
+            ledger.releaseCompletion(id);
+            call.reject("Unable to show completion notification", error);
+            return;
+        }
         resolveNotification(call, id, "completion", threadId);
     }
 

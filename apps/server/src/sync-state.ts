@@ -77,6 +77,8 @@ export class ThreadIndexStore {
     return this.initialized;
   }
 
+  get(id: string): ThreadSummary | undefined { return this.threads.get(id); }
+
   snapshot(): ThreadSummary[] {
     return [...this.threads.values()].sort((a, b) => b.updatedAt - a.updatedAt);
   }

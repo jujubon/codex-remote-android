@@ -9,17 +9,18 @@ interface SetupScreenProps {
   onCancel?: () => void;
   onOpenTraining?: () => void;
   onForget?: () => Promise<void>;
+  onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
   const [showToken, setShowToken] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [confirmation, setConfirmation] = useState<'refresh' | 'forget'>();
+  const [confirmation, setConfirmation] = useState<'refresh' | 'forget' | 'clear'>();
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -122,6 +123,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           {onForget && (
             <button className="danger-text-button" type="button" aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>清除本机连接信息</button>
           )}
+          {onClearRemoteData && <button className="danger-text-button" type="button" aria-haspopup="dialog"
+            onClick={() => setConfirmation('clear')}>清除本机远程数据</button>}
         </form>
 
         <div className="security-note">
@@ -135,7 +138,16 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
       </ConfirmationDialog>}
       {confirmation === 'forget' && onForget && <ConfirmationDialog title="清除本机连接信息？" icon={<TrashIcon />} tone="danger"
         confirmLabel="清除连接" pendingLabel="正在清除…" onConfirm={onForget} onClose={() => setConfirmation(undefined)}>
-        <p>此手机将与电脑解除配对，同时清除这台电脑对应的本地对话草稿。再次连接时需要重新填写地址和配对令牌。</p>
+        <p>移除这台手机的连接配置和对应草稿。历史对话缓存保留在本机。再次连接时需要重新填写地址和配对令牌。</p>
+      </ConfirmationDialog>}
+      {confirmation === 'clear' && onClearRemoteData && <ConfirmationDialog title="清除本机远程数据？" icon={<TrashIcon />} tone="danger"
+        confirmLabel="清除远程数据" pendingLabel="正在清除…" onConfirm={async () => {
+          setServerUrl(DEFAULT_SERVER_URL);
+          setLocalUrl('');
+          setPairingToken('');
+          await onClearRemoteData();
+        }} onClose={() => setConfirmation(undefined)}>
+        <p>清除这部手机的连接配置、远程对话缓存、草稿和远程通知。电脑上的数据、已导出的文件和训练记录会保留。</p>
       </ConfirmationDialog>}
     </main>
   );

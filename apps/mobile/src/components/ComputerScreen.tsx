@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
-import type { ConnectionPhase } from '../types/protocol';
+import type { CodexCompatibility, ConnectionPhase } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { PhoneReader } from './CrossNetworkReader';
@@ -12,12 +12,15 @@ import { ConnectionDiagnostics, UpdatePanel } from './ComputerUtilities';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
 
-export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersion, requestedUpdate, onUpdateStarted, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, notice }: {
+const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
+
+export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersion, codexCompatibility, requestedUpdate, onUpdateStarted, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, notice }: {
   config: RemoteConfig;
   connectionUrl?: string;
   phase: ConnectionPhase;
   detail: string;
   hostVersion: string;
+  codexCompatibility?: CodexCompatibility;
   requestedUpdate?: StartupUpdate;
   onUpdateStarted: () => void;
   checkSync: () => Promise<void>;
@@ -51,6 +54,26 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersi
           <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />
         </ComputerCardHeading>
         {detail && !connected && <p className="computer-feedback" role="status">{detail}</p>}
+        {connected && codexCompatibility && <dl className="computer-check-results" aria-label="Codex 通道">
+          <div>
+            <dt>Codex App Server</dt>
+            <dd className="computer-status-pill" data-tone={codexCompatibility.appServer === 'ready' ? 'success' : 'error'}>
+              {codexCompatibility.appServer === 'ready' ? '已就绪' : '未就绪'}
+            </dd>
+            {codexCompatibility.cliVersion && <small>CLI {codexCompatibility.cliVersion}</small>}
+            {codexCompatibility.readCheck && <small>{codexCompatibility.readCheck === 'passed' ? '基础只读协议通过'
+              : codexCompatibility.readCheck === 'checking' ? '正在检查只读协议' : '基础只读协议检查失败'}</small>}
+          </div>
+          <div>
+            <dt>Codex 桌面通道</dt>
+            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopIpc === 'ready' ? 'success'
+              : codexCompatibility.desktopIpc === 'incompatible' ? 'error' : undefined}>
+              {desktopProtocolLabels[codexCompatibility.desktopIpc]}
+            </dd>
+            {codexCompatibility.desktopVersion && <small>桌面 {codexCompatibility.desktopVersion}</small>}
+            {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
+          </div>
+        </dl>}
         <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint} routeLabel={routeLabel} />
       </section>
       <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />

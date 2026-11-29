@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -25,6 +25,7 @@ import { PromptQueueStore } from "../src/prompt-queue.js";
 import { DesktopActionError, type desktopAction } from "../src/windows-desktop.js";
 import { FileTransferManager } from "../src/file-transfer.js";
 import { AppServerRequestError } from "../src/app-server-bridge.js";
+import { CompletionJournal } from "../src/completion-journal.js";
 
 
 it("maps account limits without duplicate buckets or inventing missing windows", () => {
@@ -120,6 +121,7 @@ class FakeDesktop extends EventEmitter {
   owner = true;
   ready = true;
   supported = true;
+  streamVersion?: number;
   steerError: Error | null = null;
   conversation: Record<string, unknown> = { id: "thread-1", threadRuntimeStatus: { type: "active", activeFlags: [] }, turns: [{ id: "turn-active", status: "inProgress", items: [] }] };
   calls: Array<{ method: string; threadId: string; params: Record<string, unknown> }> = [];
@@ -166,9 +168,9 @@ const closers: Array<() => Promise<void>> = [];
 afterEach(async () => { while (closers.length) await closers.pop()?.(); });
 
 async function start(desktop?: FakeDesktop, promptQueue?: PromptQueueStore, overrides?: Partial<ServerConfig>,
-                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager) {
+                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal) {
   const bridge = new FakeBridge();
-  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction);
+  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions);
   const server = createServer();
   server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -188,6 +190,42 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+it("reports an unknown Desktop wire version and replays observed task completion without a connected phone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cmr-gateway-completions-"));
+  const path = join(root, "completions.json");
+  const journal = await CompletionJournal.open(path);
+  const desktop = new FakeDesktop();
+  desktop.streamVersion = 99;
+  closers.push(async () => { await journal.flush(); await rm(path, { force: true }); await rmdir(root); });
+  const { port, bridge } = await start(desktop, undefined, undefined, undefined, undefined, journal);
+  const request = bridge.request.bind(bridge);
+  bridge.request = (method, params) => method === "thread/read"
+    ? Promise.resolve({ thread: bridge.threadListData.find(row => row.id === (params as { threadId: string }).threadId) })
+    : request(method, params);
+  bridge.emit("notification", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "done", status: "completed" } } });
+  bridge.emit("notification", { method: "turn/completed", params: { threadId: "agent-1", turn: { id: "child-done", status: "completed" } } });
+  await waitFor(() => journal.replay().events.length === 1);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`,
+    ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`], { origin: "capacitor://localhost" });
+  const messages: Array<Record<string, unknown>> = [];
+  ws.on("message", data => messages.push(JSON.parse(data.toString())));
+  closers.push(async () => { ws.terminate(); });
+  await waitFor(() => messages.some(message => message.type === "welcome"));
+  expect(messages.find(message => message.type === "welcome")).toMatchObject({
+    completionReplay: true, codexCompatibility: { appServer: "ready", desktopIpc: "incompatible", streamVersion: 99 },
+  });
+  ws.send(JSON.stringify({ type: "completion.resume" }));
+  await waitFor(() => messages.some(message => message.type === "completion.events"));
+  expect(messages.find(message => message.type === "completion.events")).toMatchObject({
+    replay: true, generation: journal.generation, events: [{ threadId: "thread-1", turnId: "done", sequence: 1 }],
+  });
+  messages.length = 0;
+  ws.send(JSON.stringify({ type: "completion.resume", generation: journal.generation, after: 1 }));
+  await waitFor(() => messages.some(message => message.type === "completion.events"));
+  expect(messages.find(message => message.type === "completion.events")?.events).toEqual([]);
+});
 
 it("drops an old quota response across an account switch and waits for account verification", async () => {
   const { bridge, gateway } = await start();

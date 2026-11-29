@@ -1,4 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
+import type { CodexCompatibility } from '../types/protocol';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
@@ -1327,6 +1328,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [desktopOnly, setDesktopOnly] = useState(false);
   const mobileManagedSupportedRef = useRef(false);
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
+  const [compatibility, setCompatibility] = useState<CodexCompatibility>();
   const [hostVersion, setHostVersion] = useState('');
   const [antigravityAvailable, setAntigravityAvailable] = useState(false);
   const [antigravityAttachments, setAntigravityAttachments] = useState(false);
@@ -2167,6 +2169,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (typeof message.syncCursor === 'number' && message.syncCursor <= syncCursorRef.current) return;
       switch (message.type) {
         case 'welcome': {
+          setCompatibility(message.codexCompatibility);
           setAntigravityAvailable(message.antigravityAvailable === true);
           setAntigravityAttachments(message.antigravityAttachments === true);
           attachmentCleanupRef.current = message.attachmentCleanup === true;
@@ -2224,6 +2227,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           }
           break;
         }
+        case 'codex.compatibility':
+          setCompatibility(message.status);
+          break;
         case 'status':
           if (typeof message.desktopIpcReady === 'boolean') setDesktopIpcReady(message.desktopIpcReady);
           setCodexReady(message.codexReady);
@@ -2629,6 +2635,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     let socket: RemoteSocket | null = null;
     let appListener: { remove: () => Promise<void> } | null = null;
     cacheHydratedRef.current = false;
+    const cacheEpoch = cacheEpochRef.current;
     const scope = cacheScope(config.serverUrl, config.pairingToken);
     cacheScopeRef.current = scope;
 
@@ -2672,7 +2679,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
     void (async () => {
       const cached = await loadRemoteCache(scope);
-      if (cancelled) return;
+      if (cancelled || cacheEpoch !== cacheEpochRef.current) return;
       if (cached) {
         setModels(Array.isArray(cached.models) ? cached.models : []);
         setThreads(cached.threads);
@@ -3262,7 +3269,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     }
   }, [config]);
 
-  const fullRefresh = useCallback(async () => {
+  const flushLocalCacheWrites = useCallback(async () => {
     if (cacheSaveTimerRef.current !== null) {
       window.clearTimeout(cacheSaveTimerRef.current);
       cacheSaveTimerRef.current = null;
@@ -3270,8 +3277,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     cacheHydratedRef.current = false;
     cacheEpochRef.current += 1;
     await cacheWriteRef.current.catch(() => undefined);
-    await clearRemoteCache();
+  }, []);
 
+  const resetRemoteCacheState = useCallback(() => {
     setThreads([]);
     threadsRef.current = [];
     setMessagesByThread({});
@@ -3309,10 +3317,27 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     syncVersionRef.current = undefined;
     syncCursorRef.current = 0;
     threadIndexVersionRef.current = 0;
+  }, [showPermissionModeStatus]);
+
+  const discardLocalRemoteData = useCallback(async () => {
+    socketRef.current?.disconnect();
+    const pendingWrites = flushLocalCacheWrites();
+    resetRemoteCacheState();
+    selectedThreadRef.current = null;
+    setSelectedThreadId(null);
+    setCompatibility(undefined);
+    await pendingWrites;
+    await clearRemoteCache();
+  }, [flushLocalCacheWrites, resetRemoteCacheState]);
+
+  const fullRefresh = useCallback(async () => {
+    await flushLocalCacheWrites();
+    await clearRemoteCache();
+    resetRemoteCacheState();
     cacheHydratedRef.current = true;
     setPhaseDetail('本地缓存已清空，正在从 Host 全量重新载入');
     socketRef.current?.reconnectNow();
-  }, [showPermissionModeStatus]);
+  }, [flushLocalCacheWrites, resetRemoteCacheState]);
 
   const reconnect = useCallback(() => socketRef.current?.reconnectNow(), []);
   const dismissError = useCallback(() => setLastError(''), []);
@@ -3366,6 +3391,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     checkConversationSync,
     threadAttention,
     codexReady,
+    compatibility,
     desktopOnly,
     antigravityAvailable,
     antigravityAttachments,
@@ -3414,6 +3440,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     selectPermissionMode,
     reconnect,
     fullRefresh,
+    discardLocalRemoteData,
     dismissError,
     dismissCompaction,
   };

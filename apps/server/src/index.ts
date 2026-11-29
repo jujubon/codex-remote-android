@@ -16,6 +16,8 @@ import { FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
 import { MobileGateway } from "./gateway.js";
 import { PromptQueueStore } from "./prompt-queue.js";
+import { CompletionJournal } from "./completion-journal.js";
+import { readCodexCliVersion } from "./codex-compatibility.js";
 import { AntigravitySessions, findAntigravityCli } from "./antigravity.js";
 import { antigravityUsageReader } from "./antigravity-usage.js";
 import { UsageResets } from "./usage-resets.js";
@@ -58,7 +60,13 @@ const antigravityCli = await findAntigravityCli();
 const readAntigravityUsage = antigravityUsageReader(antigravityCli);
 const antigravity = await AntigravitySessions.open(join(dirname(config.promptQueueFile), "antigravity-threads.json"), antigravityCli)
   .catch(() => { console.warn("[antigravity] could not load saved conversations"); return undefined; });
-const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity);
+const [completions, cliVersion] = await Promise.all([
+  CompletionJournal.open(join(dirname(config.promptQueueFile), "completion-journal.json"))
+    .catch(() => { console.warn("[completion] Offline completion delivery is unavailable."); return undefined; }),
+  readCodexCliVersion(config.codexBin),
+]);
+const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion);
+bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
   ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), alerts => gateway.publishMail(alerts)) : undefined;
 if (campusMail) {
@@ -490,6 +498,7 @@ async function shutdown(signal: string): Promise<void> {
   gateway.close();
   await desktopIpc.stop();
   await bridge.stop();
+  await completions?.flush();
   closeLocalListener();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5_000).unref();

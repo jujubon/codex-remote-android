@@ -131,7 +131,25 @@ export type ArchiveRequest =
 
 export type ArchiveResult = { type: "archive.result"; requestId: string; threads?: ThreadSummary[]; nextCursor?: string | null; threadId?: string; archived?: boolean };
 
+export type CompletionEvent = {
+  sequence: number;
+  observedAt: number;
+  threadId: string;
+  turnId: string;
+  status: "completed" | "failed" | "interrupted" | "quota_limited";
+};
+
+export type CodexCompatibility = {
+  appServer: "ready" | "offline";
+  desktopIpc: "disabled" | "offline" | "ready" | "incompatible";
+  desktopVersion?: string;
+  cliVersion?: string;
+  streamVersion?: number;
+  readCheck?: "checking" | "passed" | "failed";
+};
+
 export type ClientMessage =
+  | { type: "completion.resume"; generation?: string; after?: number }
   | (ArchiveRequest & { requestId: string })
   | { type: "usage.read"; requestId: string }
   | { type: "ping"; id?: string }
@@ -173,7 +191,9 @@ export type ClientMessage =
 
 export type ServerMessagePayload =
   | ArchiveResult
-  | { type: "welcome"; version: string; serverId: string; codexReady: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number }
+  | { type: "welcome"; version: string; serverId: string; codexReady: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number; completionReplay?: boolean; codexCompatibility?: CodexCompatibility }
+  | { type: "completion.events"; generation: string; events: CompletionEvent[]; replay?: boolean }
+  | { type: "codex.compatibility"; status: CodexCompatibility }
   | { type: "pong"; id?: string }
   | { type: "sync.replay"; requestId?: string; syncVersion: string; fromCursor: number; toCursor: number; events: ServerMessage[] }
   | { type: "sync.reset"; requestId?: string; syncVersion: string; latestCursor: number; reason: string }

@@ -63,6 +63,7 @@ export function popThreadBackStack(stack: string[]): { previousThreadId: string 
 export function App() {
   const [config, setConfig] = useState<RemoteConfig | null | undefined>(undefined);
   const [showSettings, setShowSettings] = useState(false);
+  const clearingRemoteData = useRef(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
   const [homePage, setHomePage] = useState<HomePage>(savedHomePage);
   const [returningToList, setReturningToList] = useState(false);
@@ -183,7 +184,7 @@ export function App() {
     if (!config || !Capacitor.isNativePlatform()) return;
     let listener: { remove: () => Promise<void> } | null = null;
     void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) return;
+      if (!isActive || clearingRemoteData.current) return;
       void resumeBackgroundRuntime(config, remote.selectedThreadId ?? undefined).then((running) => {
         setBackgroundError(running ? '' : 'Android 后台通知服务仍未启动；请确认通知权限和系统后台运行限制。');
       });
@@ -201,6 +202,7 @@ export function App() {
     let listener: { remove: () => Promise<void> } | null = null;
     const consumedNonces = new Set<string>();
     const openAction = (action: { threadId?: string; nonce?: string; action?: string }) => {
+      if (clearingRemoteData.current) return;
       if (action.nonce && consumedNonces.has(action.nonce)) return;
       if (action.nonce) consumedNonces.add(action.nonce);
       const mailId = /^openMail:([a-f0-9]{64})$/.exec(action.action ?? '')?.[1];
@@ -246,6 +248,7 @@ export function App() {
     if (!Capacitor.isNativePlatform()) return;
     let listener: { remove: () => Promise<void> } | null = null;
     void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+      if (clearingRemoteData.current) return;
       const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown } | undefined;
       if (extra?.trainingRest === true) {
         remote.selectThread(null);
@@ -261,6 +264,17 @@ export function App() {
     return () => void listener?.remove();
   }, [goToPage, openRootThread, remote.selectThread]);
 
+  function resetConnectionView() {
+    codexPosition.current = emptyListPosition();
+    antigravityPosition.current = emptyListPosition();
+    setShowSettings(false);
+    setConfig(null);
+    setInboxSelection(undefined);
+    setAttention(undefined);
+    setMailTarget(undefined);
+    goToPage('codex');
+  }
+
   async function forgetConnection() {
     await stopCrossNetworkReader();
     if (Capacitor.isNativePlatform()) await CodexBackground.stop().catch(() => undefined);
@@ -272,13 +286,30 @@ export function App() {
       forgetComposerDrafts(scope);
       await forgetAttachmentDrafts(composerDraftKey(scope, '')).catch(() => undefined);
     }
-    codexPosition.current = emptyListPosition();
-    antigravityPosition.current = emptyListPosition();
-    setShowSettings(false);
-    setConfig(null);
-    setInboxSelection(undefined);
-    setAttention(undefined);
-    goToPage('codex');
+    resetConnectionView();
+  }
+
+  async function clearLocalRemoteData() {
+    clearingRemoteData.current = true;
+    try {
+      const [credentialResult, ...cleanup] = await Promise.allSettled([
+        clearRemoteConfig(),
+        remote.discardLocalRemoteData(),
+        stopCrossNetworkReader(),
+        forgetAttachmentDrafts(),
+        Promise.resolve().then(() => forgetComposerDrafts()),
+        saveAttachmentCleanupPreference(false),
+      ]);
+      if (credentialResult.status === 'rejected') throw new Error('无法移除连接配置，请重试。');
+      setDeleteAttachmentsAfterTurn(false);
+      resetConnectionView();
+      if (Capacitor.isNativePlatform()) await CodexBackground.clearRemoteData();
+      if (cleanup.some(result => result.status === 'rejected')) {
+        throw new Error('部分远程缓存或草稿未能清除，请重试。');
+      }
+    } finally {
+      clearingRemoteData.current = false;
+    }
   }
 
   if (config === undefined) {
@@ -324,6 +355,7 @@ export function App() {
           setShowSettings(false);
         } : undefined}
         onForget={config ? forgetConnection : undefined}
+        onClearRemoteData={clearLocalRemoteData}
       />
     );
   }
@@ -346,7 +378,12 @@ export function App() {
       )}
   </>;
 
-  const phaseDetail = remote.phaseDetail || (homePage === 'codex' && remote.phase === 'connected' && !remote.codexReady ? '已连接电脑，Codex 服务正在等待就绪' : '');
+  const phaseDetail = remote.phaseDetail || (homePage === 'codex' && remote.phase === 'connected'
+    ? !remote.codexReady ? '已连接电脑，Codex App Server 尚未就绪'
+      : remote.compatibility?.desktopIpc === 'incompatible'
+        ? `桌面协议版本 ${remote.compatibility.streamVersion ?? '未知'} 尚未适配，部分桌面操作不可用`
+        : remote.compatibility?.desktopIpc === 'offline' ? '已连接电脑，Codex 桌面通道尚未连接' : ''
+    : '');
   const draftKey = composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), remote.selectedThread?.id ?? '');
 
   return (
@@ -421,6 +458,7 @@ export function App() {
           </Suspense>
         ) : homePage === 'computer' ? (
           <ComputerScreen config={config}
+            codexCompatibility={remote.compatibility}
             hostVersion={remote.hostVersion}
             requestedUpdate={requestedUpdate}
             onUpdateStarted={() => setRequestedUpdate(undefined)}

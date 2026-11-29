@@ -55,13 +55,14 @@ export function onComposerDraftSent(key: string, clear: () => void): () => void 
   return () => clearedDrafts.removeEventListener(key, clear);
 }
 
-export function forgetComposerDrafts(scope: string): void {
+export function forgetComposerDrafts(scope?: string): void {
   try {
-    const prefix = composerDraftKey(scope, '');
+    const prefix = scope === undefined ? DRAFT_PREFIX : composerDraftKey(scope, '');
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith(prefix)) localStorage.removeItem(key);
     }
-  } catch {
+  } catch (error) {
+    if (scope === undefined) throw error;
     // Some browser previews do not allow persistent storage.
   }
 }

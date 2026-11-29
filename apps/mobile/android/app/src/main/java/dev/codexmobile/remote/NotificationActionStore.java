@@ -76,6 +76,8 @@ final class NotificationActionStore {
         return result;
     }
 
+    static boolean clear(Context context) { return preferences(context).edit().clear().commit(); }
+
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
