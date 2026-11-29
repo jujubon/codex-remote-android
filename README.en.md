@@ -24,6 +24,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | **Antigravity** | Start and resume chats through the signed-in Windows CLI and check usage. Open the official Google remote panel from the desktop controls for desktop conversations. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Read messages from CSU and personal QQ Mail accounts synced in parallel, and switch between inboxes and to-dos. Use Antigravity or local Ollama for summaries, importance, action items, and Chinese translations. |
+| **Training** | Log weights and reps offline, time your rests, compare with your previous session, and follow your progress in a calendar and charts. |
 
 Switch between all four tabs from the bottom bar. Swipe project and conversation cards left for actions, or drag down to dismiss the model, usage, and mail detail sheets. The app respects the system's reduced-motion setting.
 
@@ -70,6 +71,12 @@ To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manua
 Starting with **1.6.11** on both devices, tap **Launch Cockpit and load accounts** (`启动 Cockpit 并读取账号`) if Cockpit Tools has exited. The companion opens the installed Windows app and waits for its local WebSocket before loading accounts. If Cockpit exits after you pick an account, confirming the switch starts it again. Enable WebSocket and add accounts on Windows during first-time setup.
 
 Cockpit manages account credentials on Windows. The phone receives masked labels, plans, quotas, and operation status. The companion connects to Cockpit over loopback. Keep Cockpit's WebSocket port local.
+
+## Training log
+
+Open **Training** in the bottom navigation or start with it from the connection setup screen. The built-in routine suggests chest, back, shoulders, legs, and then a rest day. You can pick a different session at any time. Records are stored on the current phone.
+
+Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows each session and its duration, while **Trends** shows working sets, weighted volume, and exercise performance.
 
 ## Mail
 

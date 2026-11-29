@@ -7,11 +7,12 @@ interface SetupScreenProps {
   initialConfig?: RemoteConfig | null;
   onSaved: (config: RemoteConfig) => void;
   onCancel?: () => void;
+  onOpenTraining?: () => void;
   onForget?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onForget, onFullRefresh }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
@@ -103,6 +104,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onForget, onFull
               {saving ? '正在保存…' : '保存并连接'}
             </button>
           </div>
+          {onOpenTraining && <button className="secondary-button" type="button" disabled={saving} onClick={onOpenTraining}>先使用训练记录</button>}
           {onFullRefresh && (
             <div className="cache-refresh-action">
               <button

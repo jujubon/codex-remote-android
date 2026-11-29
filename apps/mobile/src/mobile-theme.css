@@ -1074,7 +1074,7 @@
   display: grid;
   position: relative;
   isolation: isolate;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--nav-count, 4), minmax(0, 1fr));
   gap: var(--nav-gap);
   padding: 6px var(--nav-right) calc(var(--app-safe-bottom) + 6px) var(--nav-left);
   border-top: 1px solid var(--line);
@@ -1084,7 +1084,7 @@
   display: grid;
   min-height: 52px;
   min-width: 0;
-  padding: 6px;
+  padding: 6px 0;
   place-content: center;
   justify-items: center;
   gap: 4px;
@@ -1092,7 +1092,7 @@
   border-radius: 13px;
   background: transparent;
   color: var(--muted);
-  font-size: .75rem;
+  font-size: clamp(.625rem, 3.05vw, .75rem);
   font-weight: 650;
 }
 .home-nav button svg { width: 19px; height: 19px; }
@@ -1100,7 +1100,7 @@
 .home-nav::before {
   position: absolute;
   inset: 6px auto calc(var(--app-safe-bottom) + 6px) var(--nav-left);
-  width: calc((100% - var(--nav-left) - var(--nav-right) - 3 * var(--nav-gap)) / 4);
+  width: calc((100% - var(--nav-left) - var(--nav-right) - (var(--nav-count, 4) - 1) * var(--nav-gap)) / var(--nav-count, 4));
   z-index: -1;
   border-radius: 13px;
   background: var(--accent-soft);

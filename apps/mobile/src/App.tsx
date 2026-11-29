@@ -36,10 +36,19 @@ import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { homeQuotaPercent } from './lib/usageDisplay';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
+const trainingPageKey = 'codex-mobile.last-opened-training.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
+const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
+const trainingFallback = <main className="app-screen" role="status">正在打开训练…</main>;
 function savedAssistantPage(): Assistant {
   try { return localStorage.getItem(assistantPageKey) === 'antigravity' ? 'antigravity' : 'codex'; }
   catch { return 'codex'; }
+}
+
+function savedHomePage(): HomePage {
+  try { if (localStorage.getItem(trainingPageKey) === 'yes') return 'training'; }
+  catch { /* Continue with the default page. */ }
+  return savedAssistantPage();
 }
 
 function emptyListPosition(): ThreadListPosition {
@@ -55,12 +64,12 @@ export function App() {
   const [config, setConfig] = useState<RemoteConfig | null | undefined>(undefined);
   const [showSettings, setShowSettings] = useState(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
-  const [homePage, setHomePage] = useState<HomePage>(savedAssistantPage);
+  const [homePage, setHomePage] = useState<HomePage>(savedHomePage);
   const [returningToList, setReturningToList] = useState(false);
   const [mailTarget, setMailTarget] = useState<string>();
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
-  const lastAssistantPage = useRef<Assistant>(homePage === 'antigravity' ? 'antigravity' : 'codex');
+  const lastAssistantPage = useRef<Assistant>(savedAssistantPage());
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameThreadTarget>();
@@ -85,7 +94,7 @@ export function App() {
   }, [needsAntigravityModels, antigravityModels.refresh]);
   const pageThreads = useMemo(() => remote.threads.filter(thread => (thread.assistant ?? 'codex') === homePage), [remote.threads, homePage]);
   useEffect(() => {
-    if (remote.phase !== 'connected' || homePage === 'computer' || homePage === 'mail') return;
+    if (remote.phase !== 'connected' || (homePage !== 'codex' && homePage !== 'antigravity')) return;
     const usage = homePage === 'codex' ? remote.usage : antigravityUsage.usage;
     if (usage && Date.now() - usage.checkedAt < 60_000) return;
     if (homePage === 'codex') remote.refreshUsage();
@@ -102,6 +111,10 @@ export function App() {
   const goToPage = useCallback((page: HomePage) => {
     setReturningToList(false);
     setHomePage(page);
+    try {
+      if (page === 'training') localStorage.setItem(trainingPageKey, 'yes');
+      else localStorage.removeItem(trainingPageKey);
+    } catch { /* Keep navigation available without storage. */ }
     if (page === 'codex' || page === 'antigravity') {
       lastAssistantPage.current = page;
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
@@ -216,7 +229,7 @@ export function App() {
       else if (showNewThread) setShowNewThread(false);
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
-      else if (homePage === 'computer' || homePage === 'mail') goToPage(lastAssistantPage.current);
+      else if (homePage === 'computer' || homePage === 'mail' || homePage === 'training') goToPage(lastAssistantPage.current);
       else void CapacitorApp.exitApp();
     }).then((handle) => {
       if (disposed) void handle.remove();
@@ -233,13 +246,20 @@ export function App() {
     if (!Capacitor.isNativePlatform()) return;
     let listener: { remove: () => Promise<void> } | null = null;
     void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
-      const extra = notification.extra as { threadId?: unknown; action?: unknown } | undefined;
+      const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown } | undefined;
+      if (extra?.trainingRest === true) {
+        remote.selectThread(null);
+        setShowNewThread(false);
+        setShowSettings(false);
+        goToPage('training');
+        return;
+      }
       if (typeof extra?.threadId === 'string') openRootThread(extra.threadId, parseAttentionAction(extra.action));
     }).then((handle) => {
       listener = handle;
     });
     return () => void listener?.remove();
-  }, [openRootThread]);
+  }, [goToPage, openRootThread, remote.selectThread]);
 
   async function forgetConnection() {
     await stopCrossNetworkReader();
@@ -278,6 +298,12 @@ export function App() {
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
 
+  if (!config && homePage === 'training' && !showSettings) {
+    return <div className="home-shell training-offline-shell"><Suspense fallback={trainingFallback}>
+      <TrainingScreen onBack={() => goToPage('codex')} />
+    </Suspense></div>;
+  }
+
   if (!config || showSettings) {
     return (
       <SetupScreen
@@ -292,6 +318,7 @@ export function App() {
           setShowSettings(false);
         }}
         onCancel={config ? () => setShowSettings(false) : undefined}
+        onOpenTraining={!config ? () => { setShowSettings(false); goToPage('training'); } : undefined}
         onFullRefresh={config ? async () => {
           await remote.fullRefresh();
           setShowSettings(false);
@@ -384,7 +411,9 @@ export function App() {
           onDiscardLocalMessage={remote.discardLocalMessage}
         />
       ) : <div className="home-shell">
-        {homePage === 'mail' ? (
+        {homePage === 'training' ? (
+          <Suspense fallback={trainingFallback}><TrainingScreen /></Suspense>
+        ) : homePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
             <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
