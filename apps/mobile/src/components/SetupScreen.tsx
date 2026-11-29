@@ -1,4 +1,5 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { DevicePairingDialog } from './DevicePairingDialog';
 import { useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
 import { EyeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -21,6 +22,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<'refresh' | 'forget' | 'clear'>();
+  const [showPairing, setShowPairing] = useState(false);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -54,9 +56,11 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         <div className="setup-heading">
           <p className="eyebrow">连接设置</p>
           <h1>连接电脑</h1>
-          <p className="setup-intro">填写 Windows 配套服务的地址和令牌，连接 Codex、Antigravity 和电脑工具。</p>
+          <p className="setup-intro">扫描电脑显示的配对码，或手动填写地址和令牌。</p>
         </div>
 
+        <button className="primary-button setup-pairing-button" type="button" aria-haspopup="dialog"
+          disabled={saving} onClick={() => setShowPairing(true)}>扫码配对</button>
         <form onSubmit={handleSubmit} className="setup-form">
           <label>
             <span>服务器地址</span>
@@ -132,6 +136,10 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           <p>{storageDescription()}</p>
         </div>
       </section>
+      {showPairing && <DevicePairingDialog onClose={() => setShowPairing(false)} onPaired={config => {
+        setShowPairing(false);
+        onSaved(config);
+      }} />}
       {confirmation === 'refresh' && onFullRefresh && <ConfirmationDialog title="清空缓存并刷新？" icon={<UpdateIcon />}
         confirmLabel="清空并刷新" pendingLabel="正在刷新…" onConfirm={onFullRefresh} onClose={() => setConfirmation(undefined)}>
         <p>清空这部手机的任务缓存，再从电脑同步最新列表。连接地址和配对令牌会保留。</p>

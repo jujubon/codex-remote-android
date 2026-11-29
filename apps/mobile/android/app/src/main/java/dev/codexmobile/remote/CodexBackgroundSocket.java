@@ -73,6 +73,7 @@ final class CodexBackgroundSocket {
     private volatile int reconnectAttempts;
     private volatile String serverUrl = "";
     private volatile String credentialFingerprint = "";
+    private String revokedFingerprint = "";
     private long socketEpoch;
     private boolean recoveredNotificationsPending;
     private boolean supportsCompletionReplay;
@@ -98,6 +99,7 @@ final class CodexBackgroundSocket {
     synchronized void start(String nextServerUrl) {
         String normalized = nextServerUrl == null ? "" : nextServerUrl.trim();
         String nextFingerprint = credentialFingerprint(normalized);
+        if (!nextFingerprint.isEmpty() && nextFingerprint.equals(revokedFingerprint)) return;
         boolean restoredSession = serverUrl.isEmpty()
                 && !credentialFingerprint.isEmpty()
                 && nextFingerprint.equals(credentialFingerprint);
@@ -271,6 +273,17 @@ final class CodexBackgroundSocket {
             } catch (JSONException ignored) {
                 // A malformed non-protocol message must not terminate the foreground listener.
             }
+        }
+
+        @Override
+        public void onClosing(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
+            synchronized (CodexBackgroundSocket.this) {
+                if (code == 4403 && isCurrent(webSocket, epoch)) {
+                    revokedFingerprint = credentialFingerprint;
+                    stop();
+                }
+            }
+            webSocket.close(code, null);
         }
 
         @Override

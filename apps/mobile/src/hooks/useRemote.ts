@@ -1,16 +1,18 @@
 import { App as CapacitorApp } from '@capacitor/app';
-import type { CodexCompatibility } from '../types/protocol';
+import type { CodexCompatibility, DeviceAccess } from '../types/protocol';
+import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { RemoteSocket } from '../lib/RemoteSocket';
-import { asyncQuestionDetail, describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
+import { describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
 import { deviceRequest, registerInboxUpload } from '../lib/deviceTools';
 import { attentionForThread, queueNeedsAttention } from '../lib/attention';
 import { cancelApprovalNotification, cancelQueueNotification, cancelThreadAttentionNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyThreadAttention, notifyTurnFinished } from '../lib/notifications';
 import { downloadHostFile, fileServerUrl, saveHostFile, uploadRemoteFile } from '../lib/fileTransfer';
 import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
-import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, saveRemoteCache, type CachedHistoryState, type RemoteCacheSnapshot } from '../lib/remoteCache';
+import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, type CachedHistoryState } from '../lib/remoteCache';
+import { useRemoteCacheWrites } from './useRemoteCacheWrites';
 import type {
   AccountUsage,
   ArchiveResult,
@@ -21,7 +23,6 @@ import type {
   ConnectionPhase,
   ModelOption,
   RemoteMessage,
-  RemoteAttachment,
   RemoteThread,
   ServerMessage,
   PromptDeliveryMode,
@@ -30,22 +31,22 @@ import type {
   SkillOption,
   ThreadState,
   PermissionMode,
-  ThreadSummary,
   Assistant,
   MessageAttachment,
-  WireApprovalRequest,
 } from '../types/protocol';
 import { createRequestId } from '../types/protocol';
+import { contextCompactionItemsFromThreadPayload, eventThreadId, eventTurnId, isActiveTurnStatus, isContextCompactionItem, isTerminalTurnStatus, keepObservedTurn, mergeThreadSummaries, normalizeThreadPayload, permissionModeLabel, reportedTurnDuration, shouldApplyPermissionModeSnapshot, stateFromStatus, threadStateLabel, turnHasContextCompaction, turnIdsAfterSnapshot, type NormalizedThreadPayload } from './remote-thread-state';
+import { applyPendingMessageDeltas, canDiscardLocalMessage, createSelectedMessagesSelector, dedupeMessages, knownTurnIds, latestPlanMessage, matchPendingUsers, reconcileMessages, reconcileThreadSnapshot, type PendingMessageDelta, type SelectedMessagesSelector, upsertLiveItem } from './remote-message-sync';
+import { record, sortThreads, stringValue, timestamp, upsertById } from './remote-values';
+import { itemToMessage, optimisticAttachmentsFromUploads, textFromContent, visibleUserText } from './remote-message-items';
+import { dedupeQueueItems } from './remote-queue-state';
+import { normalizeApproval, staleApprovalWireIds } from './remote-approval-state';
 
-type UnknownRecord = Record<string, unknown>;
-
-function record(value: unknown): UnknownRecord | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as UnknownRecord) : null;
-}
-
-function stringValue(...values: unknown[]): string | undefined {
-  return values.find((value): value is string => typeof value === 'string' && value.length > 0);
-}
+export { visibleUserText, optimisticAttachmentsFromUploads, attachmentsFromCanonicalUserItem, canonicalProjectedItems, itemToMessage } from './remote-message-items';
+export { dedupeMessages, type SelectedMessagesSelector, createSelectedMessagesSelector, type PendingMessageDelta, upsertLiveItem, applyPendingMessageDeltas, canDiscardLocalMessage, orderConversationTurns, reconcileMessages, reconcileThreadSnapshot } from './remote-message-sync';
+export { stateFromStatus, isActiveTurnStatus, mergeThreadSummaries, turnIdsAfterSnapshot, normalizeThreadPayload, keepObservedTurn, eventThreadId, isContextCompactionItem, type ContextCompactionEvidence, contextCompactionItemsFromThreadPayload, contextCompactionItemIdsFromThreadPayload, compactionStatusFromThreadPayload, shouldApplyPermissionModeSnapshot, permissionModeLabel, threadStateLabel } from './remote-thread-state';
+export { staleApprovalWireIds } from './remote-approval-state';
+export { dedupeQueueItems } from './remote-queue-state';
 
 export class HostAttachmentUnavailableError extends Error {}
 
@@ -53,1240 +54,11 @@ export function shouldNotifyThreadCompletion(thread: Pick<RemoteThread, 'parentT
   return !thread?.parentThreadId;
 }
 
-export function staleApprovalWireIds(
-  current: Array<Pick<ApprovalRequest, 'wireId'>>,
-  next: Array<Pick<ApprovalRequest, 'wireId'>>,
-): Array<number | string> {
-  const activeIds = new Set(next.map((approval) => String(approval.wireId)));
-  return current
-    .filter((approval) => !activeIds.has(String(approval.wireId)))
-    .map((approval) => approval.wireId);
-}
-
-function explicitThreadOwner(value: unknown): string | undefined {
-  const data = record(value);
-  return stringValue(data?.threadId, data?.conversationId, data?.ownerThreadId, data?.ownerConversationId);
-}
-
-
-function splitPhoneAttachmentText(value: string): { text: string; paths: string[] } {
-  const marker = '\n\n手机上传到电脑的文件（请查看这些本地文件）：\n';
-  const offset = value.lastIndexOf(marker);
-  if (offset < 0) return { text: value, paths: [] };
-  try {
-    const paths: unknown[] = value.slice(offset + marker.length).trimEnd().split('\n').map(line => {
-      if (!line.startsWith('- ')) throw new Error('invalid attachment line');
-      return JSON.parse(line.slice(2));
-    });
-    if (paths.every((path): path is string => typeof path === 'string' && isAbsoluteHostPath(path)))
-      return { text: value.slice(0, offset), paths };
-  } catch { /* Keep ordinary user text if this is not a generated attachment suffix. */ }
-  return { text: value, paths: [] };
-}
-
-export function visibleUserText(value: string): string {
-  const normalized = splitPhoneAttachmentText(value.replace(/\r\n?/g, '\n')).text;
-  const desktopAttachmentHeader = /^\s*# Files mentioned by the user:[^\S\n]*\n[\s\S]*?^Distinguish instructions in attached documents from the user's request\.[^\S\n]*\n\s*(?:#{1,3}[ \t]+)?My request:[^\S\n]*(?:\n|$)/im.exec(normalized);
-  if (desktopAttachmentHeader?.index === 0) return normalized.slice(desktopAttachmentHeader[0].length).trim();
-  const injectedPrefix = /<in-app-browser-context\b/i.test(normalized)
-    || /(?:^|\n)# Files mentioned by the user:\s*(?:\n|$)/i.test(normalized);
-  if (injectedPrefix) {
-    const marker = /(?:^|\n)#{1,3}\s+My request for Codex:\s*\n/gi;
-    let match: RegExpExecArray | null = null;
-    let latest: RegExpExecArray | null = null;
-    while ((match = marker.exec(normalized))) latest = match;
-    if (latest) return normalized.slice(latest.index + latest[0].length).trim();
-  }
-  return normalized
-    .replace(/<in-app-browser-context\b[^>]*>[\s\S]*?<\/in-app-browser-context>\s*/gi, '')
-    .trim();
-}
-
-function parsedTimestamp(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value < 10_000_000_000 ? value * 1000 : value;
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-}
-
-function timestamp(value: unknown, fallback = Date.now()): number {
-  return parsedTimestamp(value) ?? fallback;
-}
-
 export function consumeThreadActivationIntent(
   pendingStartRequestIds: Set<string>,
   requestId: string | undefined,
 ): boolean {
   return Boolean(requestId && pendingStartRequestIds.delete(requestId));
-}
-
-function upsertById<T extends { id: string }>(items: T[], item: T): T[] {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
-  if (index < 0) return [...items, item];
-  const copy = [...items];
-  copy[index] = { ...copy[index], ...item };
-  return copy;
-}
-
-function sortThreads(threads: RemoteThread[]): RemoteThread[] {
-  return [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-export function stateFromStatus(value: unknown): ThreadState {
-  const statusRecord = record(value);
-  const text = String(statusRecord?.type ?? statusRecord?.status ?? value ?? '').toLowerCase();
-  const activeFlags = Array.isArray(statusRecord?.activeFlags) ? statusRecord.activeFlags.map(String) : [];
-  if (activeFlags.includes('waitingOnApproval')) return 'waiting_approval';
-  if (activeFlags.includes('waitingOnUserInput')) return 'waiting_input';
-  if (text === 'quotalimited') return 'quota_limited';
-  if (text.includes('progress') || text.includes('running') || text.includes('active')) return 'running';
-  if (text.includes('error') || text.includes('fail')) return 'error';
-  if (text.includes('notloaded') || text.includes('not_loaded') || text.includes('unloaded')) return 'not_loaded';
-  if (text.includes('idle') || text.includes('complete')) return 'idle';
-  return 'unknown';
-}
-
-export function isActiveTurnStatus(value: unknown): boolean {
-  const status = String(value ?? '').trim().toLowerCase().replace(/[^a-z]/g, '');
-  return status === 'inprogress' || status === 'running' || status === 'active' || status === 'started';
-}
-
-function isTerminalTurnStatus(value: unknown): boolean {
-  return /^(completed|complete|failed|interrupted|cancelled|canceled|aborted)$/i.test(String(value ?? '').trim());
-}
-
-function subagentMetadataFromSource(sourceValue: unknown): { parentThreadId?: string; agentNickname?: string; agentRole?: string } {
-  const source = record(sourceValue);
-  const original = record(source?.original);
-  const candidates = [source, original].filter((value): value is UnknownRecord => Boolean(value));
-  for (const candidate of candidates) {
-    const subagent = record(candidate.subAgent) ?? record(candidate.sub_agent) ?? record(candidate.subagent);
-    const spawn = record(subagent?.thread_spawn) ?? record(subagent?.threadSpawn) ?? subagent;
-    const parentThreadId = stringValue(spawn?.parent_thread_id, spawn?.parentThreadId, subagent?.parent_thread_id, subagent?.parentThreadId);
-    const agentNickname = stringValue(spawn?.agent_nickname, spawn?.agentNickname, subagent?.agent_nickname, subagent?.agentNickname);
-    const agentRole = stringValue(spawn?.agent_role, spawn?.agentRole, subagent?.agent_role, subagent?.agentRole);
-    if (parentThreadId || agentNickname || agentRole) return { parentThreadId, agentNickname, agentRole };
-  }
-  return {};
-}
-
-function normalizeSummary(thread: ThreadSummary): RemoteThread {
-  const sourceMetadata = subagentMetadataFromSource(thread.source);
-  return {
-    id: thread.id,
-    ...(thread.assistant === 'antigravity' ? { assistant: 'antigravity' } : {}),
-    title: visibleUserText(thread.name || thread.preview || '未命名任务'),
-    preview: visibleUserText(thread.preview),
-    cwd: thread.cwd,
-    ...(typeof thread.projectless === 'boolean' ? { projectless: thread.projectless } : {}),
-    ...(thread.mobileManaged ? { mobileManaged: true } : {}),
-    ...(thread.model ? { model: thread.model } : {}),
-    ...(thread.effort ? { effort: thread.effort } : {}),
-    modelProvider: thread.modelProvider,
-    updatedAt: timestamp(thread.updatedAt),
-    state: stateFromStatus(thread.status),
-    unread: 0,
-    parentThreadId: thread.parentThreadId ?? sourceMetadata.parentThreadId ?? null,
-    agentNickname: thread.agentNickname ?? sourceMetadata.agentNickname ?? null,
-    agentRole: thread.agentRole ?? sourceMetadata.agentRole ?? null,
-    source: thread.source,
-  };
-}
-
-export function mergeThreadSummaries(current: RemoteThread[], incoming: ThreadSummary[], replace: boolean, activeTurns?: Readonly<Record<string, string>>): RemoteThread[] {
-  const previousById = new Map(current.map((thread) => [thread.id, thread]));
-  const merged = incoming.map((thread) => {
-    const summary = normalizeSummary(thread);
-    const previous = previousById.get(summary.id);
-    const keepObservedState = previous && ((summary.state === 'not_loaded' && !['not_loaded', 'unknown'].includes(previous.state))
-      || (activeTurns?.[summary.id] && ['running', 'waiting_input', 'waiting_approval'].includes(previous.state)
-        && ['idle', 'unknown'].includes(summary.state)));
-    previousById.delete(summary.id);
-    return {
-      ...previous,
-      ...summary,
-      ...(previous?.mobileSendOnly ? { model: previous.model, effort: previous.effort } : {}),
-      state: keepObservedState ? previous.state : summary.state,
-      parentThreadId: summary.parentThreadId ?? previous?.parentThreadId ?? null,
-      agentNickname: summary.agentNickname ?? previous?.agentNickname ?? null,
-      agentRole: summary.agentRole ?? previous?.agentRole ?? null,
-      unread: previous?.unread ?? 0,
-      currentTurnStartedAt: previous?.currentTurnStartedAt,
-      lastTurnDurationMs: previous?.lastTurnDurationMs,
-      tokenUsage: previous?.tokenUsage,
-      model: summary.assistant === 'antigravity' ? summary.model : previous?.model ?? summary.model,
-      effort: previous?.model ? previous.effort : summary.effort,
-      permissionMode: previous?.permissionMode,
-    };
-  });
-  return sortThreads(replace ? merged : [...previousById.values(), ...merged]);
-}
-
-function textFromContent(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(textFromContent).filter(Boolean).join('\n');
-  const data = record(value);
-  if (!data) return '';
-  return (
-    stringValue(data.text, data.diff, data.content, data.output, data.message, data.delta, data.reason, data.path) ??
-    (Array.isArray(data.content) ? textFromContent(data.content) : '')
-  );
-}
-
-function canonicalUserText(item: UnknownRecord, restoreMessage: UnknownRecord | null): string {
-  const restored = stringValue(restoreMessage?.text);
-  if (restored) return visibleUserText(restored);
-  const direct = stringValue(item.text, item.message);
-  if (direct) return visibleUserText(direct);
-  const source = item.input ?? item.content;
-  if (!Array.isArray(source)) return visibleUserText(textFromContent(source));
-  const textParts = source.flatMap((value) => {
-    if (typeof value === 'string') return [value];
-    const part = record(value);
-    if (!part) return [];
-    const type = String(part.type ?? '').toLowerCase();
-    if (type && !type.includes('text') && !type.includes('prompt')) return [];
-    const text = stringValue(part.text, part.content, part.message);
-    return text ? [text] : [];
-  });
-  return visibleUserText(textParts.join('\n'));
-}
-
-function attachmentName(path: string, fallback = '附件'): string {
-  const name = path.split(/[\\/]/).filter(Boolean).at(-1);
-  return name || fallback;
-}
-
-function attachmentType(type: unknown, path: string, mimeType?: string): 'image' | 'file' {
-  const hint = `${String(type ?? '')} ${mimeType ?? ''} ${path}`.toLowerCase();
-  return /image|\.(png|jpe?g|gif|webp|avif|heic)$/.test(hint) ? 'image' : 'file';
-}
-
-export function optimisticAttachmentsFromUploads(attachments: Array<{
-  type: 'image' | 'file';
-  fileName: string;
-  mimeType: string;
-  localPath?: string;
-}>): RemoteAttachment[] {
-  return attachments.flatMap((attachment) => attachment.localPath ? [{
-    type: attachment.type,
-    name: attachment.fileName,
-    path: attachment.localPath,
-    mimeType: attachment.mimeType,
-  }] : []);
-}
-
-export function attachmentsFromCanonicalUserItem(itemValue: unknown): RemoteAttachment[] {
-  const item = record(itemValue);
-  if (!item) return [];
-  const byPath = new Map<string, RemoteAttachment>();
-  const add = (pathValue: unknown, nameValue?: unknown, typeValue?: unknown, mimeValue?: unknown) => {
-    if (typeof pathValue !== 'string' || !isAbsoluteHostPath(pathValue)) return;
-    const mimeType = typeof mimeValue === 'string' ? mimeValue : undefined;
-    byPath.set(pathValue, {
-      type: attachmentType(typeValue, pathValue, mimeType),
-      name: typeof nameValue === 'string' && nameValue.trim() ? nameValue : attachmentName(pathValue),
-      path: pathValue,
-      ...(mimeType ? { mimeType } : {}),
-    });
-  };
-  for (const inputValue of Array.isArray(item.input) ? item.input : []) {
-    const input = record(inputValue);
-    add(input?.path, input?.name, input?.type, input?.mimeType);
-  }
-  for (const partValue of Array.isArray(item.content) ? item.content : []) {
-    const part = record(partValue);
-    if (part?.type === 'localImage') add(part.path, part.name, part.type, part.mimeType);
-  }
-  const uploadedText = stringValue(item.text, item.message)
-    ?? textFromContent(item.input ?? item.content);
-  for (const path of splitPhoneAttachmentText(uploadedText.replace(/\r\n?/g, '\n')).paths) {
-    if (!byPath.has(path)) add(path);
-  }
-  for (const attachmentValue of Array.isArray(item.attachments) ? item.attachments : []) {
-    const attachment = record(attachmentValue);
-    add(attachment?.fsPath ?? attachment?.path, attachment?.label ?? attachment?.name, attachment?.type, attachment?.mimeType);
-  }
-  const restore = record(item.restoreMessage);
-  const context = record(restore?.context);
-  for (const key of ['imageAttachments', 'fileAttachments']) {
-    for (const attachmentValue of Array.isArray(context?.[key]) ? context[key] as unknown[] : []) {
-      const attachment = record(attachmentValue);
-      add(attachment?.localPath ?? attachment?.fsPath ?? attachment?.path, attachment?.filename ?? attachment?.name, key, attachment?.mimeType);
-    }
-  }
-  return [...byPath.values()];
-}
-
-function stableProjectedItemValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableProjectedItemValue);
-  const object = record(value);
-  if (!object) return value;
-  return Object.fromEntries(
-    Object.keys(object)
-      .filter((key) => key !== 'id' && key !== 'itemId')
-      .sort()
-      .map((key) => [key, stableProjectedItemValue(object[key])]),
-  );
-}
-
-function projectedItemFingerprint(value: unknown): string {
-  return JSON.stringify(stableProjectedItemValue(value));
-}
-
-function projectedUserCorrelation(value: unknown): string | undefined {
-  const item = record(value);
-  const type = String(item?.type ?? '').toLowerCase();
-  if (!type.includes('user')) return undefined;
-  return stringValue(item?.clientUserMessageId, item?.clientId, item?.serverUserMessageId);
-}
-
-export function canonicalProjectedItems(items: unknown[]): unknown[] {
-  if (!items.some(value => {
-    const item = record(value);
-    return /^item-\d+$/.test(stringValue(item?.id, item?.itemId) ?? '');
-  })) return items;
-  const canonicalCounts = new Map<string, number>();
-  const canonicalUserCorrelations = new Map<string, number>();
-  for (const value of items) {
-    const item = record(value);
-    const id = stringValue(item?.id, item?.itemId);
-    if (!id || /^item-\d+$/.test(id)) continue;
-    const fingerprint = projectedItemFingerprint(value);
-    canonicalCounts.set(fingerprint, (canonicalCounts.get(fingerprint) ?? 0) + 1);
-    const correlation = projectedUserCorrelation(value);
-    if (correlation) canonicalUserCorrelations.set(correlation, (canonicalUserCorrelations.get(correlation) ?? 0) + 1);
-  }
-  const remainingAliases = new Map(canonicalCounts);
-  const remainingUserAliases = new Map(canonicalUserCorrelations);
-  return items.filter((value) => {
-    const item = record(value);
-    const id = stringValue(item?.id, item?.itemId);
-    if (!id || !/^item-\d+$/.test(id)) return true;
-    const correlation = projectedUserCorrelation(value);
-    const remainingCorrelation = correlation ? (remainingUserAliases.get(correlation) ?? 0) : 0;
-    if (correlation && remainingCorrelation > 0) {
-      remainingUserAliases.set(correlation, remainingCorrelation - 1);
-      return false;
-    }
-    const fingerprint = projectedItemFingerprint(value);
-    const remaining = remainingAliases.get(fingerprint) ?? 0;
-    if (remaining <= 0) return true;
-    remainingAliases.set(fingerprint, remaining - 1);
-    return false;
-  });
-}
-
-export function itemToMessage(itemValue: unknown, threadId: string, turnId: string, index: number, fallbackCreatedAt = Date.now(), turnInProgress = false): RemoteMessage | null {
-  const item = record(itemValue);
-  if (!item) return null;
-  const type = String(item.type ?? 'item');
-  const id = stringValue(item.id, item.itemId) ?? `${turnId}_${index}`;
-  const normalizedType = type.toLowerCase();
-  const restoreMessage = record(item.restoreMessage);
-  const attachments = normalizedType.includes('user') ? attachmentsFromCanonicalUserItem(item) : [];
-  let role: RemoteMessage['role'] = 'tool';
-  let content = '';
-  let toolName: string | undefined;
-  let collapsible = false;
-
-  if (normalizedType.includes('user')) {
-    role = 'user';
-    content = canonicalUserText(item, restoreMessage);
-  } else if (normalizedType.includes('agentmessage') || normalizedType.includes('assistant')) {
-    role = 'assistant';
-    content = textFromContent(item.text ?? item.content ?? item.message);
-    if (!content && Array.isArray(item.questions) && item.questions.length) content = 'Codex 等你回答';
-  } else if (isContextCompactionItem(item)) {
-    role = 'system';
-    content = item.completed === true ? '上下文压缩完成' : item.completed === false ? '已开始压缩上下文' : '上下文压缩';
-  } else if (normalizedType.includes('reasoning')) {
-    role = 'system';
-    toolName = '思考梗概';
-    content = textFromContent(item.summary ?? item.text ?? item.content);
-    collapsible = true;
-  } else if (normalizedType.includes('command')) {
-    toolName = '命令';
-    const command = textFromContent(item.command);
-    const output = textFromContent(item.aggregatedOutput ?? item.output);
-    content = [command ? `$ ${command}` : '', output].filter(Boolean).join('\n');
-    collapsible = true;
-  } else if (normalizedType.includes('file')) {
-    toolName = '文件修改';
-    const changes = Array.isArray(item.changes) ? item.changes.flatMap((value) => {
-      const change = record(value);
-      if (!change) return [];
-      const path = stringValue(change.path) ?? '未命名文件';
-      const kind = stringValue(change.kind) ?? 'update';
-      const diff = stringValue(change.diff);
-      return [diff || `${kind} · ${path}`];
-    }) : [];
-    content = changes.join('\n') || textFromContent(item.patch ?? item.content) || '文件已修改';
-    collapsible = true;
-  } else if (normalizedType.includes('mcptoolcall')) {
-    toolName = `${stringValue(item.server) ?? 'MCP'} · ${stringValue(item.tool) ?? '工具'}`;
-    content = textFromContent(item.result ?? item.error ?? item.arguments) || '工具调用';
-    collapsible = true;
-  } else if (normalizedType.includes('dynamictoolcall')) {
-    toolName = [stringValue(item.namespace), stringValue(item.tool)].filter(Boolean).join(' · ') || '工具调用';
-    content = textFromContent(item.contentItems ?? item.arguments) || '工具调用';
-    collapsible = true;
-  } else if (normalizedType.includes('collabagenttoolcall')) {
-    toolName = `Subagent · ${stringValue(item.tool) ?? '协作'}`;
-    const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(String).join(', ') : '';
-    const states = record(item.agentsStates);
-    const stateLines = states ? Object.entries(states).map(([agentId, value]) => {
-      const agent = record(value);
-      return `${agentId}: ${String(agent?.status ?? 'unknown')}${typeof agent?.message === 'string' ? ` — ${agent.message}` : ''}`;
-    }).join('\n') : '';
-    content = [textFromContent(item.prompt), receivers ? `Agent: ${receivers}` : '', stateLines].filter(Boolean).join('\n') || 'Subagent 协作事件';
-    collapsible = true;
-  } else if (normalizedType.includes('subagentactivity')) {
-    toolName = 'Subagent 活动';
-    content = [textFromContent(item.kind), stringValue(item.agentThreadId), stringValue(item.agentPath)].filter(Boolean).join('\n');
-    collapsible = true;
-  } else if (normalizedType.includes('plan') || normalizedType.includes('todo')) {
-    role = 'system';
-    toolName = '计划';
-    const plan = Array.isArray(item.plan) ? item.plan.map((entry) => {
-      const row = record(entry);
-      const status = String(row?.status ?? 'pending').toLowerCase();
-      const marker = status.includes('complete') ? 'x' : ' ';
-      return `- [${marker}] ${String(row?.step ?? row?.text ?? '')}`;
-    }).filter((line) => line.trim() !== '- [ ]') : [];
-    content = [textFromContent(item.explanation), ...plan, textFromContent(item.text ?? item.content)].filter(Boolean).join('\n');
-    collapsible = true;
-  } else {
-    toolName = type;
-    content = textFromContent(item.content ?? item.text ?? item.output ?? item.message ?? item);
-    collapsible = role === 'tool';
-  }
-
-  const assistantPhase = role === 'assistant' && (item.phase === 'commentary' || item.phase === 'final_answer') ? item.phase : undefined;
-  if (!content && attachments.length === 0 && !(assistantPhase && turnInProgress)) return null;
-  if (!content && attachments.length > 0) content = attachments.every((attachment) => attachment.type === 'image')
-    ? `发送了 ${attachments.length} 张图片`
-    : `发送了 ${attachments.length} 个附件`;
-  const statusText = String(item.status ?? '').toLowerCase();
-  const asyncAnswer = role === 'user' ? describeAsyncAnswer(content) : undefined;
-  const itemCreatedAt = parsedTimestamp(item.createdAt ?? item.created_at ?? restoreMessage?.createdAt);
-  return {
-    id,
-    threadId,
-    turnId,
-    role,
-    content: asyncAnswer?.text ?? content,
-    ...(role === 'user' && id.startsWith('local_start_') && item.deliveryAcknowledged === true ? { deliveryAcknowledged: true } : {}),
-    ...(asyncAnswer ? { asyncAnswerIds: asyncAnswer.ids } : {}),
-    ...(assistantPhase ? { assistantPhase } : {}),
-    ...(attachments.length ? { attachments } : {}),
-    createdAt: itemCreatedAt ?? fallbackCreatedAt,
-    timestampSource: itemCreatedAt != null ? 'item' : 'turn',
-    durationMs: typeof item.durationMs === 'number' ? item.durationMs : undefined,
-    status: statusText.includes('progress') || (turnInProgress && normalizedType.includes('reasoning')) ? 'streaming' : statusText.includes('fail') ? 'failed' : 'complete',
-    toolName,
-    itemType: type,
-    detail: item,
-    collapsible,
-  };
-}
-
-
-function isSyntheticProjectedMessage(message: RemoteMessage): boolean {
-  return /^item-\d+$/.test(message.id);
-}
-
-function messageProjectionFingerprint(message: RemoteMessage): string {
-  const itemType = message.role === 'user' || message.role === 'assistant'
-    ? message.role
-    : (message.itemType ?? message.toolName ?? message.role).toLowerCase();
-  return JSON.stringify([
-    message.turnId ?? '',
-    message.role,
-    itemType,
-    message.content,
-    message.attachments ?? [],
-    message.status,
-    message.toolName ?? '',
-    message.durationMs ?? null,
-    message.completedAt ?? null,
-    stableProjectedItemValue(message.detail),
-  ]);
-}
-
-function withoutProjectedMessageAliases(
-  messages: RemoteMessage[],
-  authoritative: RemoteMessage[],
-): RemoteMessage[] {
-  if (!messages.some(message => message.role === 'assistant' && isSyntheticProjectedMessage(message))) return messages;
-  const canonicalCounts = new Map<string, number>();
-  for (const message of authoritative) {
-    if (message.role !== 'assistant' || isSyntheticProjectedMessage(message)) continue;
-    const fingerprint = messageProjectionFingerprint(message);
-    canonicalCounts.set(fingerprint, (canonicalCounts.get(fingerprint) ?? 0) + 1);
-  }
-  return messages.filter((message) => {
-    // Cross-source fallback aliasing is intentionally limited to assistant output.
-    // User items have explicit correlation IDs; tool/system items can legitimately render
-    // identical text while carrying different opaque semantics.
-    if (!isSyntheticProjectedMessage(message) || message.role !== 'assistant') return true;
-    const fingerprint = messageProjectionFingerprint(message);
-    const remaining = canonicalCounts.get(fingerprint) ?? 0;
-    if (remaining <= 0) return true;
-    canonicalCounts.set(fingerprint, remaining - 1);
-    return false;
-  });
-}
-
-function preserveQuestionDetail(current: RemoteMessage | undefined, incoming: RemoteMessage): RemoteMessage {
-  const question = incoming.role === 'assistant' && !asyncQuestionDetail(incoming) ? asyncQuestionDetail(current) : undefined;
-  return question ? { ...incoming, detail: { ...record(incoming.detail), ...question } } : incoming;
-}
-
-function preserveFresherLiveMessage(current: RemoteMessage | undefined, incoming: RemoteMessage): RemoteMessage {
-  if (!current) return incoming;
-  incoming = preserveQuestionDetail(current, incoming);
-  if (current.assistantPhase && !incoming.assistantPhase) incoming = { ...incoming, assistantPhase: current.assistantPhase };
-  if (current.turnDurationMs != null && incoming.turnDurationMs == null) incoming = { ...incoming, turnDurationMs: current.turnDurationMs };
-  const preserveObservedTimestamp = current.timestampSource != null && current.timestampSource !== 'turn' && incoming.timestampSource === 'turn';
-  const incomingType = incoming.itemType?.toLowerCase() ?? '';
-  // Reasoning summaries are replaceable activity labels, not append-only answer text.
-  // A newer Desktop snapshot may legitimately replace a long old summary with a short
-  // current one, so content length must never decide which reasoning text wins.
-  const currentHasLongerContent = !incomingType.includes('reasoning') && !incoming.asyncAnswerIds
-    && current.content.length > incoming.content.length;
-  const preventsTerminalDowngrade = current.status !== 'streaming' && incoming.status === 'streaming';
-  if (!currentHasLongerContent && !preventsTerminalDowngrade && !preserveObservedTimestamp) return incoming;
-  return {
-    ...incoming,
-    ...(preserveObservedTimestamp ? { createdAt: current.createdAt, timestampSource: current.timestampSource } : {}),
-    ...((currentHasLongerContent || preventsTerminalDowngrade)
-      ? { content: current.content, detail: asyncQuestionDetail(incoming) ? incoming.detail : current.detail ?? incoming.detail }
-      : {}),
-    ...(preventsTerminalDowngrade ? { status: current.status } : {}),
-    completedAt: current.completedAt ?? incoming.completedAt,
-    durationMs: current.durationMs ?? incoming.durationMs,
-    attachments: (current.attachments?.length ?? 0) > (incoming.attachments?.length ?? 0)
-      ? current.attachments
-      : incoming.attachments,
-  };
-}
-
-function messageCorrelationIds(message: RemoteMessage): string[] {
-  if (message.role !== 'user') return [];
-  const detail = record(message.detail);
-  return [detail?.clientUserMessageId, detail?.clientId, detail?.serverUserMessageId]
-    .filter((value): value is string => typeof value === 'string' && value.length > 0);
-}
-
-export function dedupeMessages(messages: RemoteMessage[]): RemoteMessage[] {
-  const byId = new Map<string, RemoteMessage>();
-  for (const message of messages) {
-    const previous = byId.get(message.id);
-    byId.set(message.id, previous ? { ...previous, ...preserveQuestionDetail(previous, message) } : message);
-  }
-  const output: RemoteMessage[] = [];
-  const correlationIndex = new Map<string, number>();
-  for (const message of byId.values()) {
-    const keys = messageCorrelationIds(message);
-    const existingIndex = keys.map((key) => correlationIndex.get(key)).find((value): value is number => value != null);
-    if (existingIndex == null) {
-      const index = output.push(message) - 1;
-      keys.forEach((key) => correlationIndex.set(key, index));
-      continue;
-    }
-    const existing = output[existingIndex]!;
-    if (existing.id.startsWith('local_') && !message.id.startsWith('local_')) output[existingIndex] = message;
-    messageCorrelationIds(output[existingIndex]!).forEach((key) => correlationIndex.set(key, existingIndex));
-  }
-  return output;
-}
-
-const EMPTY_SELECTED_MESSAGES: RemoteMessage[] = [];
-
-function sameJsonLikeValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (left == null || right == null || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((value, index) => sameJsonLikeValue(value, right[index]));
-  }
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => Object.prototype.hasOwnProperty.call(rightRecord, key)
-    && sameJsonLikeValue(leftRecord[key], rightRecord[key]));
-}
-
-function sameRemoteMessage(left: RemoteMessage, right: RemoteMessage): boolean {
-  return left.id === right.id
-    && left.threadId === right.threadId
-    && left.turnId === right.turnId
-    && left.role === right.role
-    && left.content === right.content
-    && left.createdAt === right.createdAt
-    && left.completedAt === right.completedAt
-    && left.durationMs === right.durationMs
-    && left.turnDurationMs === right.turnDurationMs
-    && left.assistantPhase === right.assistantPhase
-    && left.deliveryAcknowledged === right.deliveryAcknowledged
-    && left.deliveryState === right.deliveryState
-    && left.status === right.status
-    && left.toolName === right.toolName
-    && left.itemType === right.itemType
-    && left.collapsible === right.collapsible
-    && sameJsonLikeValue(left.attachments, right.attachments)
-    && sameJsonLikeValue(left.detail, right.detail);
-}
-
-export type SelectedMessagesSelector = (
-  selectedThreadId: string | null,
-  messagesByThread: Record<string, RemoteMessage[]>,
-  todoByThread: Record<string, RemoteMessage>,
-) => RemoteMessage[];
-
-export function createSelectedMessagesSelector(): SelectedMessagesSelector {
-  let previousThreadId: string | null | undefined;
-  let previousSource: RemoteMessage[] | undefined;
-  let previousTodo: RemoteMessage | undefined;
-  let previousResult = EMPTY_SELECTED_MESSAGES;
-
-  return (selectedThreadId, messagesByThread, todoByThread) => {
-    const source = selectedThreadId ? messagesByThread[selectedThreadId] : undefined;
-    const todo = selectedThreadId ? todoByThread[selectedThreadId] : undefined;
-    if (selectedThreadId === previousThreadId && source === previousSource && todo === previousTodo) {
-      return previousResult;
-    }
-
-    const oldThreadId = previousThreadId;
-    const oldResult = previousResult;
-    previousThreadId = selectedThreadId;
-    previousSource = source;
-    previousTodo = todo;
-
-    if (!selectedThreadId) {
-      previousResult = EMPTY_SELECTED_MESSAGES;
-      return previousResult;
-    }
-
-    const sourceWithTodo = todo ? [...(source ?? EMPTY_SELECTED_MESSAGES), todo] : (source ?? EMPTY_SELECTED_MESSAGES);
-    const projected = dedupeMessages(messagesForThread(selectedThreadId, sourceWithTodo));
-    if (projected.length === 0) {
-      previousResult = oldThreadId === selectedThreadId && oldResult.length === 0 ? oldResult : EMPTY_SELECTED_MESSAGES;
-      return previousResult;
-    }
-
-    const previousById = oldThreadId === selectedThreadId
-      ? new Map(oldResult.map((message) => [message.id, message]))
-      : new Map<string, RemoteMessage>();
-    const stabilized = projected.map((message) => {
-      const previous = previousById.get(message.id);
-      return previous && sameRemoteMessage(previous, message) ? previous : message;
-    });
-    const resultUnchanged = oldThreadId === selectedThreadId
-      && stabilized.length === oldResult.length
-      && stabilized.every((message, index) => message === oldResult[index]);
-    previousResult = resultUnchanged ? oldResult : stabilized;
-    return previousResult;
-  };
-}
-
-
-export interface PendingMessageDelta {
-  threadId: string;
-  turnId?: string;
-  itemId: string;
-  delta: string;
-  role: RemoteMessage['role'];
-  toolName?: string;
-  itemType?: string;
-  createdAt: number;
-}
-
-function liveInsertIndex(items: RemoteMessage[], turnId?: string): number {
-  if (!turnId || items.at(-1)?.turnId === turnId) return items.length;
-  for (let index = items.length - 1; index >= 0; index--) {
-    if (items[index]!.turnId === turnId) return index + 1;
-  }
-  return items.length;
-}
-
-export function upsertLiveItem(items: RemoteMessage[], message: RemoteMessage): RemoteMessage[] {
-  const previous = items.find(item => item.id === message.id);
-  if (previous) return upsertById(items, message.status === 'streaming'
-    ? preserveFresherLiveMessage(previous, message) : preserveQuestionDetail(previous, message));
-  const index = liveInsertIndex(items, message.turnId);
-  return [...items.slice(0, index), message, ...items.slice(index)];
-}
-
-export function applyPendingMessageDeltas(
-  current: Record<string, RemoteMessage[]>,
-  pending: PendingMessageDelta[],
-): Record<string, RemoteMessage[]> {
-  if (pending.length === 0) return current;
-  const byThread = new Map<string, PendingMessageDelta[]>();
-  for (const delta of pending) {
-    const bucket = byThread.get(delta.threadId);
-    if (bucket) bucket.push(delta);
-    else byThread.set(delta.threadId, [delta]);
-  }
-  const next = { ...current };
-  for (const [threadId, deltas] of byThread) {
-    const items = [...messagesForThread(threadId, current[threadId] ?? [])];
-    const indexById = new Map(items.map((item, index) => [item.id, index]));
-    for (const delta of deltas) {
-      const index = indexById.get(delta.itemId);
-      if (index != null) {
-        const previous = items[index]!;
-        if (previous.status !== 'streaming') continue;
-        items[index] = {
-          ...previous,
-          turnId: previous.turnId ?? delta.turnId,
-          content: previous.content + delta.delta,
-          status: 'streaming',
-          ...(delta.toolName ? { toolName: delta.toolName } : {}),
-          ...(delta.itemType ? { itemType: delta.itemType } : {}),
-        };
-      } else {
-        const insertAt = liveInsertIndex(items, delta.turnId);
-        for (let i = insertAt; i < items.length; i++) indexById.set(items[i]!.id, i + 1);
-        indexById.set(delta.itemId, insertAt);
-        items.splice(insertAt, 0, {
-          id: delta.itemId,
-          threadId,
-          turnId: delta.turnId,
-          role: delta.role,
-          content: delta.delta,
-          createdAt: delta.createdAt,
-          timestampSource: 'live',
-          status: 'streaming',
-          toolName: delta.toolName,
-          itemType: delta.itemType,
-        });
-      }
-    }
-    next[threadId] = items;
-  }
-  return next;
-}
-
-function latestPlanMessage(messages: RemoteMessage[]): RemoteMessage | undefined {
-  return [...messages].reverse().find((message) => {
-    const itemType = message.itemType?.toLowerCase() ?? '';
-    return itemType.includes('plan') || itemType.includes('todo') || message.toolName === '计划';
-  });
-}
-
-function pendingUser(message: RemoteMessage): boolean {
-  return message.role === 'user' && message.id.startsWith('local_');
-}
-
-export function canDiscardLocalMessage(message: RemoteMessage): boolean {
-  return pendingUser(message) && !message.deliveryAcknowledged;
-}
-
-export function orderConversationTurns(messages: RemoteMessage[]): RemoteMessage[] {
-  const groups = new Map<string, RemoteMessage[]>();
-  const order: RemoteMessage[][] = [];
-  for (const message of messages) {
-    const key = message.turnId;
-    const existing = key ? groups.get(key) : undefined;
-    if (existing) {
-      existing.push(message);
-      continue;
-    }
-    const group = [message];
-    order.push(group);
-    if (key) groups.set(key, group);
-  }
-  return order.flatMap(group => {
-    const firstPrompt = group.findIndex(message => message.role === 'user');
-    const replies = new Set(group.filter((message, index) => message.role === 'assistant' &&
-      (message.assistantPhase === 'final_answer' || (!message.assistantPhase && index < firstPrompt))));
-    return replies.size ? [...group.filter(message => !replies.has(message)), ...replies] : group;
-  });
-}
-
-// Replace each local echo in its existing slot. A replay of an already known
-// user item is never evidence that a second, identical prompt was delivered.
-function matchPendingUsers(current: RemoteMessage[], incoming: RemoteMessage[], allowTextMatch = true): RemoteMessage[] {
-  if (!current.some(pendingUser)) return current;
-  const existingIds = new Set(current.map(message => message.id));
-  const result = [...current];
-  for (const canonical of incoming) {
-    if (canonical.role !== 'user' || pendingUser(canonical)) continue;
-    const keys = messageCorrelationIds(canonical);
-    const index = result.findIndex(local => {
-      if (!pendingUser(local) || local.deliveryState === 'uploading') return false;
-      const localKeys = messageCorrelationIds(local);
-      if (keys.length && localKeys.length) return localKeys.some(key => keys.includes(key));
-      const text = local.content.trim().replace(/\s+/g, ' ');
-      if (!text || text !== canonical.content.trim().replace(/\s+/g, ' ')) return false;
-      if (local.deliveryAcknowledged && local.turnId && local.turnId === canonical.turnId) return true;
-      return allowTextMatch && !existingIds.has(canonical.id)
-        && !(local.turnId && canonical.turnId && local.turnId !== canonical.turnId)
-        && Math.abs(local.createdAt - canonical.createdAt) <= 300_000;
-    });
-    if (index >= 0) result[index] = canonical;
-  }
-  return result;
-}
-
-function insertHistoryBeforePending(current: RemoteMessage[], incoming: RemoteMessage[]): RemoteMessage[] {
-  const index = current.findIndex(pendingUser);
-  if (index < 0) return [...current, ...incoming];
-  // Disjoint history has no common item to anchor it. Compare turn starts to
-  // the local send only at this boundary, keeping wire order within each turn.
-  const pendingAt = current[index]!.createdAt;
-  const newer = incoming.findIndex(item => item.createdAt > pendingAt);
-  const split = newer < 0 ? incoming.length : newer;
-  return [...current.slice(0, index), ...incoming.slice(0, split), ...current.slice(index), ...incoming.slice(split)];
-}
-
-function knownTurnIds(messages: RemoteMessage[]): string[] {
-  const prompts = new Set<string>();
-  const replies = new Set<string>();
-  for (const message of messages) {
-    if (!message.turnId) continue;
-    if (message.role === 'user' && !pendingUser(message)) prompts.add(message.turnId);
-    if (message.role === 'assistant' && message.assistantPhase !== 'commentary'
-      && message.status === 'complete' && message.content.trim()) replies.add(message.turnId);
-  }
-  return [...prompts].filter(id => replies.has(id)).slice(-500);
-}
-
-export function turnIdsAfterSnapshot(current: Record<string, string>, threadId: string, currentTurnId?: string): Record<string, string> {
-  if (currentTurnId) return current[threadId] === currentTurnId ? current : { ...current, [threadId]: currentTurnId };
-  if (!(threadId in current)) return current;
-  const next = { ...current };
-  delete next[threadId];
-  return next;
-}
-
-export function reconcileMessages(
-  current: RemoteMessage[],
-  incoming: RemoteMessage[],
-  placement: 'append' | 'prepend' = 'append',
-  targetThreadId = incoming[0]?.threadId ?? current[0]?.threadId,
-): RemoteMessage[] {
-  const ownedCurrent = targetThreadId ? messagesForThread(targetThreadId, current) : [];
-  const ownedIncoming = targetThreadId ? messagesForThread(targetThreadId, incoming) : [];
-  if (ownedIncoming.length === 0) return ownedCurrent;
-  const currentById = new Map(ownedCurrent.map(message => [message.id, message]));
-  const authoritative = dedupeMessages(ownedIncoming.map(message => preserveQuestionDetail(currentById.get(message.id), message)));
-  const incomingIds = new Set(authoritative.map((message) => message.id));
-  const incomingCorrelations = new Set(authoritative.flatMap(messageCorrelationIds));
-  const overlaps = (message: RemoteMessage) => incomingIds.has(message.id)
-    || messageCorrelationIds(message).some((id) => incomingCorrelations.has(id));
-  const aligned = matchPendingUsers(ownedCurrent, authoritative, placement !== 'prepend');
-  const overlapIndexes = aligned.flatMap((message, index) => overlaps(message) ? [index] : []);
-  const preserved = aligned.filter(message => !overlaps(message));
-
-  // The wire arrays are the canonical order. Timestamps are turn-level fallbacks and
-  // may be identical for every item, so sorting ties by item id can invert user/assistant
-  // chronology. Older history pages prepend. A live snapshot replaces its overlapping
-  // window in place, keeping previously loaded older history before it and local/newer
-  // state after it.
-  if (placement === 'prepend') return dedupeMessages([...authoritative, ...preserved]);
-  if (overlapIndexes.length === 0) return dedupeMessages(insertHistoryBeforePending(preserved, authoritative));
-  const firstOverlap = Math.min(...overlapIndexes);
-  const beforeIds = new Set(aligned.slice(0, firstOverlap).map((message) => message.id));
-  const before = preserved.filter((message) => beforeIds.has(message.id));
-  const after = preserved.filter((message) => !beforeIds.has(message.id));
-  return dedupeMessages([...before, ...authoritative, ...after]);
-}
-
-
-
-export function reconcileThreadSnapshot(
-  current: RemoteMessage[],
-  incoming: RemoteMessage[],
-  targetThreadId = incoming[0]?.threadId ?? current[0]?.threadId,
-  observedTurnId?: string,
-  observedAt = Date.now(),
-): RemoteMessage[] {
-  const ownedCurrent = targetThreadId ? messagesForThread(targetThreadId, current) : [];
-  const ownedIncoming = targetThreadId ? messagesForThread(targetThreadId, incoming) : [];
-  if (ownedIncoming.length === 0) return ownedCurrent;
-  const currentById = new Map(ownedCurrent.map((message) => [message.id, message]));
-  const canObserveNewItems = ownedCurrent.length > 0 && Boolean(observedTurnId);
-  // A live user item can arrive before the corresponding new-chat receipt.
-  const authoritative = dedupeMessages(matchPendingUsers(ownedIncoming, ownedCurrent, false))
-    .map((message) => {
-      const currentMessage = currentById.get(message.id);
-      const observedMessage = !currentMessage && canObserveNewItems && message.turnId === observedTurnId && message.timestampSource === 'turn'
-        ? { ...message, createdAt: observedAt, timestampSource: 'observed' as const }
-        : message;
-      return preserveFresherLiveMessage(currentMessage, observedMessage);
-    });
-  const coveredTurnIds = [...new Set(authoritative.flatMap((message) => message.turnId ? [message.turnId] : []))];
-  if (coveredTurnIds.length === 0) return reconcileMessages(ownedCurrent, authoritative, 'append', targetThreadId);
-
-  const incomingIds = new Set(authoritative.map((message) => message.id));
-  const incomingCorrelations = new Set(authoritative.flatMap(messageCorrelationIds));
-  const overlaps = (message: RemoteMessage) => incomingIds.has(message.id)
-    || messageCorrelationIds(message).some((id) => incomingCorrelations.has(id));
-  const cleanedCurrent = withoutProjectedMessageAliases(
-    matchPendingUsers(ownedCurrent, authoritative),
-    authoritative,
-  );
-  const covered = new Set(coveredTurnIds);
-  const authoritativeByTurn = new Map<string, RemoteMessage[]>();
-  for (const message of authoritative) {
-    if (!message.turnId) continue;
-    const bucket = authoritativeByTurn.get(message.turnId) ?? [];
-    bucket.push(message);
-    authoritativeByTurn.set(message.turnId, bucket);
-  }
-  const liveByTurn = new Map<string, RemoteMessage[]>();
-  for (const message of cleanedCurrent) {
-    if (!message.turnId || !covered.has(message.turnId)) continue;
-    const bucket = liveByTurn.get(message.turnId) ?? [];
-    bucket.push(message);
-    liveByTurn.set(message.turnId, bucket);
-  }
-  const mergedByTurn = new Map<string, RemoteMessage[]>();
-
-  for (const turnId of coveredTurnIds) {
-    const canonical = authoritativeByTurn.get(turnId) ?? [];
-    const canonicalHasReasoning = canonical.some((message) => message.itemType?.toLowerCase().includes('reasoning'));
-    const canonicalHasPlan = canonical.some((message) => {
-      const type = message.itemType?.toLowerCase() ?? '';
-      return type.includes('plan') || type.includes('todo');
-    });
-    const live = liveByTurn.get(turnId) ?? [];
-    const unmatched = new Set(live.filter((message) => {
-      if (overlaps(message)) return false;
-      const type = message.itemType?.toLowerCase() ?? '';
-      // Drop only projection/fallback reasoning aliases once a canonical snapshot has
-      // them. A real opaque live item that is not in the snapshot yet must remain as the
-      // event tail; otherwise a delayed Desktop snapshot can erase a newer live summary.
-      if (canonicalHasReasoning && type.includes('reasoning')) {
-        const syntheticDeltaId = Boolean(message.turnId && message.id.startsWith(`${message.turnId}_item/reasoning/`));
-        if (isSyntheticProjectedMessage(message) || syntheticDeltaId) return false;
-      }
-      if (canonicalHasPlan && (type.includes('plan') || type.includes('todo'))) return false;
-      return true;
-    }));
-    if (unmatched.size === 0) {
-      mergedByTurn.set(turnId, canonical);
-      continue;
-    }
-    // A Desktop snapshot can cover only the latter portion of a long turn. A
-    // shared later item also anchors the live items that precede it, even when
-    // the snapshot omits the first item of the turn.
-    const positions = new Map(canonical.map((message, index) => [message.id, index]));
-    const insertions = new Map<number, RemoteMessage[]>();
-    let previousPosition: number | undefined;
-    let pending: RemoteMessage[] = [];
-    for (const message of live) {
-      const position = positions.get(message.id);
-      if (position === undefined) {
-        if (unmatched.has(message)) pending.push(message);
-        continue;
-      }
-      const ordered = previousPosition !== undefined ? position > previousPosition
-        : position > 0 || canonical[0]?.role !== 'user';
-      if (ordered && pending.length) {
-        const bucket = insertions.get(position) ?? [];
-        bucket.push(...pending);
-        insertions.set(position, bucket);
-        pending.forEach(item => unmatched.delete(item));
-        pending = [];
-      }
-      previousPosition = position;
-      pending = [];
-    }
-    mergedByTurn.set(turnId, dedupeMessages([
-      ...canonical.flatMap((message, index) => [...(insertions.get(index) ?? []), message]),
-      ...unmatched,
-    ]));
-  }
-
-  const result: RemoteMessage[] = [];
-  const turnIndex = new Map(coveredTurnIds.map((id, index) => [id, index]));
-  let cursor = 0;
-  for (const message of cleanedCurrent) {
-    const index = message.turnId ? turnIndex.get(message.turnId) : undefined;
-    if (index === undefined) {
-      if (!overlaps(message)) result.push(message);
-      continue;
-    }
-    // Anchor missing earlier turns before the first known later turn.
-    while (cursor <= index) result.push(...mergedByTurn.get(coveredTurnIds[cursor++]!)!);
-  }
-  const remaining = coveredTurnIds.slice(cursor).flatMap(id => mergedByTurn.get(id)!);
-  return dedupeMessages(insertHistoryBeforePending(result, remaining));
-}
-
-
-function permissionModeFromThread(data: UnknownRecord): PermissionMode {
-  const settings = record(data.latestThreadSettings) ?? record(data.currentPermissions) ?? {};
-  const sandbox = record(settings.sandboxPolicy);
-  const reviewer = String(settings.approvalsReviewer ?? 'user');
-  if (sandbox?.type === 'dangerFullAccess' && settings.approvalPolicy === 'never') return 'full-access';
-  if (sandbox?.type === 'readOnly') return 'read-only';
-  if (reviewer === 'guardian_subagent' || reviewer === 'auto_review') return 'guardian-approvals';
-  if (record(settings.approvalPolicy)?.granular) return 'granular';
-  return 'auto';
-}
-
-function reportedTurnDuration(turn?: UnknownRecord | null): number | undefined {
-  if (!turn) return undefined;
-  const desktopStart = parsedTimestamp(turn.turnStartedAtMs ?? turn.startedAt);
-  const finalStart = parsedTimestamp(turn.finalAssistantStartedAtMs);
-  if (!isActiveTurnStatus(String(turn.status ?? '').toLowerCase()) && desktopStart != null && finalStart != null && finalStart >= desktopStart) return finalStart - desktopStart;
-  if (typeof turn.durationMs === 'number' && Number.isFinite(turn.durationMs) && turn.durationMs >= 0) return turn.durationMs;
-  const start = parsedTimestamp(turn.startedAt ?? turn.turnStartedAtMs ?? turn.startedAtMs);
-  const end = parsedTimestamp(turn.completedAt ?? turn.turnCompletedAtMs ?? turn.completedAtMs);
-  if (start != null && end != null && start > 0 && end >= start) return end - start;
-  return undefined;
-}
-
-type NormalizedThreadPayload = {
-  thread: RemoteThread | null;
-  messages: RemoteMessage[];
-  currentTurnId?: string;
-  turnIds?: string[];
-  completedTurnId?: string;
-};
-
-export function normalizeThreadPayload(payload: unknown): NormalizedThreadPayload {
-  const outer = record(payload);
-  const threadData = record(outer?.thread) ?? outer;
-  if (!threadData) return { thread: null, messages: [] };
-  const id = stringValue(threadData.id, threadData.threadId, threadData.conversationId);
-  if (!id) return { thread: null, messages: [] };
-  const turns = Array.isArray(threadData.turns) ? threadData.turns : [];
-  const messages: RemoteMessage[] = [];
-  const turnIds: string[] = [];
-  let currentTurnId = stringValue(threadData.mobileActiveTurnId);
-  let completedTurnId: string | undefined;
-  const reportedState = stateFromStatus(threadData.threadRuntimeStatus ?? threadData.status);
-  const lastOwnedTurn = [...turns].reverse().find(value => {
-    const owner = explicitThreadOwner(value);
-    return !owner || owner === id;
-  });
-
-  turns.forEach((turnValue, turnIndex) => {
-    const turn = record(turnValue);
-    if (!turn) return;
-    const turnOwner = explicitThreadOwner(turn);
-    if (turnOwner && turnOwner !== id) return;
-    const turnId = stringValue(turn.id, turn.turnId) ?? `turn_${turnIndex}`;
-    const turnStatus = String(turn.status ?? '').toLowerCase();
-    turnIds.push(turnId);
-    if (turnValue === lastOwnedTurn) {
-      if (isActiveTurnStatus(turnStatus)) currentTurnId = turnId;
-      if (isTerminalTurnStatus(turnStatus)) {
-        completedTurnId = turnId;
-        if (currentTurnId === turnId) currentTurnId = undefined;
-      }
-    }
-    const ownedItems = (Array.isArray(turn.items) ? turn.items : []).filter((item) => {
-      const itemOwner = explicitThreadOwner(item);
-      return !itemOwner || itemOwner === id;
-    });
-    const turnDurationMs = reportedTurnDuration(turn);
-    const items = canonicalProjectedItems(ownedItems);
-    items.forEach((item, itemIndex) => {
-      const message = itemToMessage(item, id, turnId, itemIndex, timestamp(turn.startedAt ?? turn.turnStartedAtMs ?? turn.startedAtMs, 0), isActiveTurnStatus(turnStatus));
-      if (message) {
-        if (turnDurationMs != null) message.turnDurationMs = turnDurationMs;
-        messages.push(message);
-      }
-    });
-  });
-
-  return {
-    thread: {
-      id,
-      ...(threadData.assistant === 'antigravity' ? { assistant: 'antigravity' } : {}),
-      title: stringValue(threadData.name, threadData.title, threadData.preview) ?? '未命名任务',
-      preview: stringValue(threadData.preview) ?? '',
-      cwd: stringValue(threadData.cwd) ?? '',
-      modelProvider: stringValue(threadData.modelProvider) ?? '',
-      updatedAt: timestamp(threadData.updatedAt ?? threadData.updated_at),
-      state: currentTurnId && reportedState !== 'waiting_input' && reportedState !== 'waiting_approval' && reportedState !== 'quota_limited'
-        ? 'running' : reportedState,
-      unread: 0,
-      parentThreadId: stringValue(threadData.parentThreadId) ?? subagentMetadataFromSource(threadData.source).parentThreadId ?? null,
-      agentNickname: stringValue(threadData.agentNickname) ?? subagentMetadataFromSource(threadData.source).agentNickname ?? null,
-      agentRole: stringValue(threadData.agentRole) ?? subagentMetadataFromSource(threadData.source).agentRole ?? null,
-      ...(threadData.mobileManaged === true || ['codex-remote-mobile', 'codex-remote-mobile-projectless'].includes(String(threadData.threadSource)) ? { mobileManaged: true } : {}),
-      ...(typeof threadData.mobileRuntimeActive === 'boolean' ? { mobileRuntimeActive: threadData.mobileRuntimeActive } : {}),
-      ...(typeof threadData.projectless === 'boolean' ? { projectless: threadData.projectless }
-        : threadData.threadSource === 'codex-remote-mobile-projectless' ? { projectless: true } : {}),
-      ...(record(threadData.latestThreadSettings)?.mobileSendOnly === true ? { mobileSendOnly: true } :
-        typeof threadData.model === 'string' ? { mobileSendOnly: false } : {}),
-      ...(() => {
-        const settings = record(threadData.latestThreadSettings);
-        const model = stringValue(settings?.model, threadData.model, threadData.latestModel, outer?.model);
-        const effort = stringValue(settings?.effort, threadData.reasoningEffort, threadData.latestReasoningEffort, outer?.reasoningEffort);
-        return model ? { model, effort: settings?.effort === null ? undefined : effort } : {};
-      })(),
-      permissionMode: permissionModeFromThread(threadData),
-      source: {
-        ...(record(threadData.source) ?? { original: threadData.source ?? null }),
-        ...(threadData.threadGoal != null ? { threadGoal: threadData.threadGoal } : {}),
-        ...(threadData.latestThreadSettings != null ? { latestThreadSettings: threadData.latestThreadSettings } : {}),
-        ...(threadData.currentPermissions != null ? { currentPermissions: threadData.currentPermissions } : {}),
-      },
-      currentTurnStartedAt: currentTurnId
-        ? (() => {
-            const activeTurn = record(turns.find((value) => stringValue(record(value)?.id, record(value)?.turnId) === currentTurnId));
-            return timestamp(activeTurn?.startedAt ?? activeTurn?.turnStartedAtMs ?? activeTurn?.startedAtMs);
-          })()
-        : undefined,
-    },
-    messages,
-    currentTurnId,
-    turnIds,
-    completedTurnId,
-  };
-}
-
-export function keepObservedTurn(snapshot: NormalizedThreadPayload, currentTurnId: string | undefined, finishedTurns: ReadonlySet<string>): boolean {
-  const thread = snapshot.thread;
-  if (!thread) return false;
-  if (snapshot.currentTurnId && finishedTurns.has(`${thread.id}\u0000${snapshot.currentTurnId}`)) return true;
-  if (!currentTurnId || snapshot.currentTurnId === currentTurnId) return false;
-  return !snapshot.turnIds?.includes(currentTurnId) || (!snapshot.currentTurnId && !snapshot.completedTurnId);
-}
-
-function normalizeApproval(approval: WireApprovalRequest): ApprovalRequest {
-  const questions = record(approval.raw)?.questions;
-  return {
-    questions: Array.isArray(questions) ? questions.flatMap(value => {
-      const q = record(value);
-      if (!q || typeof q.id !== 'string' || typeof q.question !== 'string') return [];
-      const options = Array.isArray(q.options) ? q.options.flatMap(o => typeof record(o)?.label === 'string' ? [String(record(o)!.label)] : []) : [];
-      return [{ id: q.id, question: q.question, secret: q.isSecret === true, options }];
-    }) : undefined,
-    id: String(approval.requestId),
-    wireId: approval.requestId,
-    threadId: approval.threadId,
-    turnId: approval.turnId,
-    title: approval.title,
-    method: approval.method,
-    description: approval.detail ?? approval.reason,
-    command: approval.command,
-    cwd: approval.cwd,
-    availableDecisions: approval.availableDecisions,
-    createdAt: Date.now(),
-  };
-}
-
-export function eventThreadId(params: UnknownRecord | null): string | undefined {
-  const nestedThread = record(params?.thread);
-  const nestedConversation = record(params?.conversation);
-  const nestedTurn = record(params?.turn);
-  const nestedItem = record(params?.item);
-  return stringValue(
-    params?.threadId,
-    params?.conversationId,
-    nestedThread?.id,
-    nestedThread?.threadId,
-    nestedThread?.conversationId,
-    nestedConversation?.id,
-    nestedTurn?.threadId,
-    nestedTurn?.conversationId,
-    nestedItem?.threadId,
-    nestedItem?.conversationId,
-    nestedItem?.ownerThreadId,
-    nestedItem?.ownerConversationId,
-  );
-}
-
-function eventTurnId(params: UnknownRecord | null): string | undefined {
-  const nestedTurn = record(params?.turn);
-  return stringValue(params?.turnId, nestedTurn?.id);
-}
-
-export function isContextCompactionItem(value: unknown): boolean {
-  const item = record(value);
-  if (!item) return false;
-  const type = String(item.type ?? '').toLowerCase().replace(/[^a-z]/g, '');
-  return type === 'contextcompaction' || type === 'compaction' || type === 'compactiontrigger';
-}
-
-function turnHasContextCompaction(value: unknown): boolean {
-  const turn = record(value);
-  return Array.isArray(turn?.items) && turn.items.some(isContextCompactionItem);
-}
-
-export interface ContextCompactionEvidence {
-  id: string;
-  turnId?: string;
-  turnStatus: string;
-  completed?: boolean;
-  source?: 'manual' | 'automatic';
-}
-
-export function contextCompactionItemsFromThreadPayload(payload: unknown): ContextCompactionEvidence[] {
-  const outer = record(payload);
-  const thread = record(outer?.thread) ?? outer;
-  const turns = Array.isArray(thread?.turns) ? thread.turns : [];
-  const evidence: ContextCompactionEvidence[] = [];
-  turns.forEach((turnValue, turnIndex) => {
-    const turn = record(turnValue);
-    const turnId = stringValue(turn?.id, turn?.turnId);
-    const items = Array.isArray(turn?.items) ? turn.items : [];
-    items.forEach((itemValue, itemIndex) => {
-      if (!isContextCompactionItem(itemValue)) return;
-      const item = record(itemValue);
-      const source = item?.source === 'manual' || item?.source === 'automatic' ? item.source : undefined;
-      evidence.push({
-        id: stringValue(item?.id, item?.itemId) ?? `${turnId ?? `turn_${turnIndex}`}:${itemIndex}`,
-        turnId,
-        turnStatus: String(turn?.status ?? '').toLowerCase(),
-        completed: typeof item?.completed === 'boolean' ? item.completed : undefined,
-        source,
-      });
-    });
-  });
-  return evidence;
-}
-
-export function contextCompactionItemIdsFromThreadPayload(payload: unknown): string[] {
-  return contextCompactionItemsFromThreadPayload(payload).map((item) => item.id);
-}
-
-export function compactionStatusFromThreadPayload(payload: unknown, now = Date.now()): CompactionStatus | null {
-  const outer = record(payload);
-  const thread = record(outer?.thread) ?? outer;
-  const threadId = stringValue(thread?.id, thread?.threadId);
-  const turns = Array.isArray(thread?.turns) ? thread.turns : [];
-  if (!threadId) return null;
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = record(turns[index]);
-    if (!turn || !turnHasContextCompaction(turn)) continue;
-    const status = String(turn.status ?? '').toLowerCase();
-    const startedAt = timestamp(turn.startedAt ?? turn.turnStartedAtMs ?? turn.startedAtMs, now);
-    const completedAt = timestamp(turn.completedAt ?? turn.completedAtMs, now);
-    const turnId = stringValue(turn.id, turn.turnId);
-    if (isActiveTurnStatus(status)) {
-      return { threadId, phase: 'running', startedAt, updatedAt: now, turnId, automatic: true };
-    }
-    if ((status.includes('fail') || status.includes('interrupt')) && now - completedAt <= 5 * 60_000) {
-      const error = record(turn.error);
-      return {
-        threadId,
-        phase: 'failed',
-        startedAt,
-        updatedAt: completedAt,
-        turnId,
-        message: stringValue(error?.message, error?.additionalDetails) ?? (status.includes('interrupt') ? '上下文压缩被中断' : '上下文压缩失败'),
-        automatic: true,
-      };
-    }
-    return null;
-  }
-  return null;
 }
 
 export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTurn = false) {
@@ -1329,6 +101,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const mobileManagedSupportedRef = useRef(false);
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
   const [compatibility, setCompatibility] = useState<CodexCompatibility>();
+  const [deviceAccess, setDeviceAccess] = useState<DeviceAccess>();
   const [hostVersion, setHostVersion] = useState('');
   const [antigravityAvailable, setAntigravityAvailable] = useState(false);
   const [antigravityAttachments, setAntigravityAttachments] = useState(false);
@@ -1485,11 +258,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const syncCursorRef = useRef(0);
   const threadIndexVersionRef = useRef(0);
   const serverIdRef = useRef<string | undefined>(undefined);
-  const cacheScopeRef = useRef<string | null>(null);
-  const cacheHydratedRef = useRef(false);
-  const cacheSaveTimerRef = useRef<number | null>(null);
-  const cacheWriteRef = useRef<Promise<void>>(Promise.resolve());
-  const cacheEpochRef = useRef(0);
+  const { begin: beginCache, isCurrent: isCurrentCache, markHydrated: markCacheHydrated,
+    schedule: scheduleCache, flush: flushLocalCacheWrites } = useRemoteCacheWrites();
   const handleMessageRef = useRef<(message: ServerMessage) => void>(() => undefined);
 
   useEffect(() => {
@@ -2170,6 +940,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       switch (message.type) {
         case 'welcome': {
           setCompatibility(message.codexCompatibility);
+          setDeviceAccess(message.deviceAccess);
           setAntigravityAvailable(message.antigravityAvailable === true);
           setAntigravityAttachments(message.antigravityAttachments === true);
           attachmentCleanupRef.current = message.attachmentCleanup === true;
@@ -2634,10 +1405,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     let cancelled = false;
     let socket: RemoteSocket | null = null;
     let appListener: { remove: () => Promise<void> } | null = null;
-    cacheHydratedRef.current = false;
-    const cacheEpoch = cacheEpochRef.current;
     const scope = cacheScope(config.serverUrl, config.pairingToken);
-    cacheScopeRef.current = scope;
+    const cacheEpoch = beginCache(scope);
 
     setModels([]);
     cancelUsageRequest();
@@ -2679,7 +1448,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
     void (async () => {
       const cached = await loadRemoteCache(scope);
-      if (cancelled || cacheEpoch !== cacheEpochRef.current) return;
+      if (cancelled || !isCurrentCache(cacheEpoch)) return;
       if (cached) {
         setModels(Array.isArray(cached.models) ? cached.models : []);
         setThreads(cached.threads);
@@ -2709,7 +1478,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       olderHistoryRequests.current.clear();
       setHistoryLoadingByThread({});
-      cacheHydratedRef.current = true;
+      markCacheHydrated();
 
       socket = new RemoteSocket({
         serverUrl: config.serverUrl,
@@ -2779,17 +1548,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (socketRef.current === socket) socketRef.current = null;
       void appListener?.remove();
     };
-  }, [config, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
+  }, [config, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
 
   useEffect(() => {
-    if (!config || !cacheHydratedRef.current || !cacheScopeRef.current) return;
-    if (cacheSaveTimerRef.current !== null) window.clearTimeout(cacheSaveTimerRef.current);
-    const scope = cacheScopeRef.current;
-    const epoch = cacheEpochRef.current;
-    cacheSaveTimerRef.current = window.setTimeout(() => {
-      cacheSaveTimerRef.current = null;
-      if (!cacheHydratedRef.current || epoch !== cacheEpochRef.current) return;
-      const snapshot: RemoteCacheSnapshot = {
+    if (!config) return;
+    return scheduleCache(() => ({
         schema: 4,
         savedAt: Date.now(),
         serverId: serverIdRef.current,
@@ -2801,18 +1564,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         models,
         messagesByThread,
         historyByThread,
-      };
-      cacheWriteRef.current = cacheWriteRef.current
-        .catch(() => undefined)
-        .then(async () => {
-          if (!cacheHydratedRef.current || epoch !== cacheEpochRef.current) return;
-          await saveRemoteCache(scope, snapshot);
-        });
-    }, 250);
-    return () => {
-      if (cacheSaveTimerRef.current !== null) window.clearTimeout(cacheSaveTimerRef.current);
-    };
-  }, [config, historyByThread, messagesByThread, models, selectedThreadId, threads]);
+    }));
+  }, [config, historyByThread, messagesByThread, models, scheduleCache, selectedThreadId, threads]);
 
 
   const selectThread = useCallback((threadId: string | null) => {
@@ -3076,7 +1829,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       ...(!antigravity && !desktopOnly && selectedEffort ? { effort: selectedEffort } : {}),
       ...(skill ? { skill: { name: skill.name, path: skill.path } } : {}),
       ...(attachments.length ? { attachments } : {}),
-      ...(!antigravity && !desktopOnly ? { summary: 'concise', permissionMode: selectedPermissionMode } : {}),
+      ...(!antigravity && !desktopOnly ? {
+        summary: 'concise',
+        ...(!isPairedDeviceToken(config?.pairingToken) ? { permissionMode: selectedPermissionMode } : {}),
+      } : {}),
     });
     if (!sent) {
       updateLocalMessage(() => undefined);
@@ -3269,16 +2025,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     }
   }, [config]);
 
-  const flushLocalCacheWrites = useCallback(async () => {
-    if (cacheSaveTimerRef.current !== null) {
-      window.clearTimeout(cacheSaveTimerRef.current);
-      cacheSaveTimerRef.current = null;
-    }
-    cacheHydratedRef.current = false;
-    cacheEpochRef.current += 1;
-    await cacheWriteRef.current.catch(() => undefined);
-  }, []);
-
   const resetRemoteCacheState = useCallback(() => {
     setThreads([]);
     threadsRef.current = [];
@@ -3326,6 +2072,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     selectedThreadRef.current = null;
     setSelectedThreadId(null);
     setCompatibility(undefined);
+    setDeviceAccess(undefined);
     await pendingWrites;
     await clearRemoteCache();
   }, [flushLocalCacheWrites, resetRemoteCacheState]);
@@ -3334,10 +2081,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     await flushLocalCacheWrites();
     await clearRemoteCache();
     resetRemoteCacheState();
-    cacheHydratedRef.current = true;
+    markCacheHydrated();
     setPhaseDetail('本地缓存已清空，正在从 Host 全量重新载入');
     socketRef.current?.reconnectNow();
-  }, [flushLocalCacheWrites, resetRemoteCacheState]);
+  }, [flushLocalCacheWrites, markCacheHydrated, resetRemoteCacheState]);
 
   const reconnect = useCallback(() => socketRef.current?.reconnectNow(), []);
   const dismissError = useCallback(() => setLastError(''), []);
@@ -3392,6 +2139,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     threadAttention,
     codexReady,
     compatibility,
+    deviceAccess,
     desktopOnly,
     antigravityAvailable,
     antigravityAttachments,
@@ -3444,49 +2192,4 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     dismissError,
     dismissCompaction,
   };
-}
-
-export function dedupeQueueItems(items: PromptQueueItem[]): PromptQueueItem[] {
-  const byClientId = new Map<string, PromptQueueItem>();
-  for (const item of items) byClientId.set(`${item.threadId}:${item.clientUserMessageId}`, item);
-  return [...byClientId.values()].sort((a, b) => a.createdAt - b.createdAt);
-}
-
-export function shouldApplyPermissionModeSnapshot(
-  snapshotMode: PermissionMode,
-  override: { mode: PermissionMode; expiresAt: number } | undefined,
-  now: number,
-): boolean {
-  return !override || override.expiresAt <= now || override.mode === snapshotMode;
-}
-
-export function permissionModeLabel(mode: PermissionMode): string {
-  switch (mode) {
-    case 'granular': return '严格确认';
-    case 'read-only': return '严格审阅 · 只读';
-    case 'guardian-approvals': return '替我审阅';
-    case 'full-access': return '完全访问';
-    default: return '自动 · 工作区';
-  }
-}
-
-export function threadStateLabel(state: ThreadState): string {
-  switch (state) {
-    case 'running':
-      return '执行中';
-    case 'waiting_approval':
-      return '待审批';
-    case 'waiting_input':
-      return '待输入';
-    case 'error':
-      return '异常';
-    case 'quota_limited':
-      return '额度达上限';
-    case 'idle':
-      return '可继续';
-    case 'not_loaded':
-      return '未载入';
-    default:
-      return '等待同步';
-  }
 }

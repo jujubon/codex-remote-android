@@ -3,7 +3,8 @@ import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown } from './Markdown';
 import { ChevronRightIcon } from './Icons';
-import { canDiscardLocalMessage, HostAttachmentUnavailableError } from '../hooks/useRemote';
+import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
+import { HostAttachmentUnavailableError } from '../hooks/useRemote';
 
 const messageTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 

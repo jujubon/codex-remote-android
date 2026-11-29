@@ -25,3 +25,15 @@ it("follows new private IPv4 addresses on the selected Windows adapter", () => {
   expect(trustedLanAddress(interfaces, "Unknown")).toBeUndefined();
   expect(trustedLanAddress({ WiFi: [address("203.0.113.8")] }, "WiFi")).toBeUndefined();
 });
+
+it("uses only the selected device's discovery key and stops responding after revocation", () => {
+  const id = "c".repeat(32);
+  const key = "e".repeat(64);
+  const nonce = "0".repeat(32);
+  const address = "192.168.1.5";
+  const sign = (value: string) => createHmac("sha256", key).update(value).digest("hex");
+  const request = Buffer.from(`CMR2 ${id} ${nonce} ${sign("codex-remote-discover-v1:" + nonce)}`);
+  expect(lanDiscoveryReply(request, "unrelated-owner-key", address, input => input === id ? key : undefined)?.toString())
+    .toBe(`CMR1 ${nonce} ${address} ${sign(`codex-remote-endpoint-v1:${nonce}:${address}`)}`);
+  expect(lanDiscoveryReply(request, "unrelated-owner-key", address, () => undefined)).toBeUndefined();
+});

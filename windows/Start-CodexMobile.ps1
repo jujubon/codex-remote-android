@@ -100,6 +100,20 @@ try {
     } elseif ($Background -and (Test-Path $savedIP)) {
         $vpnAddress = Get-Content -LiteralPath $savedIP -TotalCount 1
     } elseif (Test-Path $savedIP) { Remove-Item -LiteralPath $savedIP }
+    try {
+        $adminKeyPath = Join-Path $stateDir 'device-admin.dpapi'
+        if (!(Test-Path -LiteralPath $adminKeyPath)) {
+            $deviceKeyBytes = New-Object byte[] 32
+            $deviceKeyRng = [Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $deviceKeyRng.GetBytes($deviceKeyBytes) } finally { $deviceKeyRng.Dispose() }
+            $adminSecret = ConvertTo-SecureString ([Convert]::ToBase64String($deviceKeyBytes)) -AsPlainText -Force
+            ConvertFrom-SecureString $adminSecret | Set-Content -LiteralPath $adminKeyPath
+        }
+        $adminSecret = Get-Content -LiteralPath $adminKeyPath | ConvertTo-SecureString
+        $env:CMR_DEVICE_ADMIN_KEY = [Net.NetworkCredential]::new('', $adminSecret).Password
+    } catch {
+        Write-Warning 'Local device pairing is unavailable.'
+    }
     $shown = ''
     do {
         $lanIP = Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.NetAdapter.HardwareInterface -and $_.IPv4DefaultGateway } |
@@ -130,4 +144,5 @@ try {
     if ($ownsLock) { $lock.ReleaseMutex() }
     $lock.Dispose()
     Remove-Item Env:\CMR_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:\CMR_DEVICE_ADMIN_KEY -ErrorAction SilentlyContinue
 }

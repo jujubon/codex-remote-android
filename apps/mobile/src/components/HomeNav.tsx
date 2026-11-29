@@ -12,10 +12,11 @@ const homeTabs = [
   { page: 'computer', label: '电脑', Icon: MonitorIcon },
 ] as const;
 
-export function HomeNav({ page, onNavigate }: { page: HomePage; onNavigate: (page: HomePage) => void }) {
+export function HomeNav({ page, onNavigate, mailAllowed = true }: { page: HomePage; onNavigate: (page: HomePage) => void; mailAllowed?: boolean }) {
+  const tabs = mailAllowed ? homeTabs : homeTabs.filter(tab => tab.page !== 'mail');
   return <nav className="home-nav" aria-label="主导航"
-    style={{ '--nav-index': homeTabs.findIndex(tab => tab.page === page), '--nav-count': homeTabs.length } as CSSProperties}>
-    {homeTabs.map(({ page: target, label, Icon }) => (
+    style={{ '--nav-index': tabs.findIndex(tab => tab.page === page), '--nav-count': tabs.length } as CSSProperties}>
+    {tabs.map(({ page: target, label, Icon }) => (
       <button key={target} type="button" aria-current={page === target ? 'page' : undefined} onClick={() => onNavigate(target)}>
         <Icon aria-hidden="true" /> <span>{label}</span>
       </button>

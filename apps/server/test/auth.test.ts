@@ -22,7 +22,7 @@ function request(protocols: string, origin = "capacitor://localhost") {
 describe("authenticateUpgrade", () => {
   it("accepts the wire protocol and encoded token", () => {
     const encoded = Buffer.from(token).toString("base64url");
-    expect(authenticateUpgrade(request(`codex-mobile-v1, token.${encoded}`), config)).toEqual({ ok: true });
+    expect(authenticateUpgrade(request(`codex-mobile-v1, token.${encoded}`), config)).toEqual({ ok: true, actor: { kind: "owner" } });
   });
 
   it("rejects an invalid token", () => {

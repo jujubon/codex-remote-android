@@ -137,9 +137,13 @@ public class LanDiscoveryPlugin extends Plugin {
         new SecureRandom().nextBytes(random);
         String nonce = hex(random);
         Mac authenticator = Mac.getInstance("HmacSHA256");
-        authenticator.init(new SecretKeySpec(token.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        boolean scoped = token.matches("cmrd1\\.[0-9a-f]{32}\\.[0-9a-f]{64}");
+        byte[] tokenBytes = token.getBytes(StandardCharsets.UTF_8);
+        String key = scoped ? hex(MessageDigest.getInstance("SHA-256").digest(tokenBytes)) : token;
+        authenticator.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         String proof = signature(authenticator, "codex-remote-discover-v1:" + nonce);
-        byte[] query = ("CMR1 " + nonce + " " + proof).getBytes(StandardCharsets.US_ASCII);
+        String prefixText = scoped ? "CMR2 " + token.substring(6, 38) + " " : "CMR1 ";
+        byte[] query = (prefixText + nonce + " " + proof).getBytes(StandardCharsets.US_ASCII);
 
         try (DatagramSocket socket = new DatagramSocket(null)) {
             if (network != null) network.bindSocket(socket);

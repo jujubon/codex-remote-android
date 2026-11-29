@@ -4,12 +4,12 @@ import { desktopAction, DesktopActionError } from "./windows-desktop.js";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { watchFile, unwatchFile } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { basename, dirname, join, isAbsolute } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
-import { WebSocket, WebSocketServer } from "ws";
+import { WebSocket } from "ws";
+import { GatewayTransport } from "./gateway-transport.js";
 import type { MailAlert } from "./campus-mail.js";
 import {
-  WIRE_PROTOCOL,
   type AccountUsage,
   type ApprovalDecision,
   type ApprovalRequest,
@@ -21,11 +21,12 @@ import {
   type SkillOption,
   type ThreadSummary,
 } from "@codex-mobile/protocol";
-import { authenticateUpgrade, selectedProtocol } from "./auth.js";
 import { HOST_VERSION, type ServerConfig } from "./config.js";
 import { AppServerBridge } from "./app-server-bridge.js";
 import { codexCompatibility } from "./codex-compatibility.js";
 import type { CompletionJournal } from "./completion-journal.js";
+import { hasPermission, type PairedDevices } from "./paired-devices.js";
+import { auditSocketAction, canReceiveMessage, canSendRequest } from "./device-permissions.js";
 import {
   DesktopIpcBridge,
   activeConversationTurnId,
@@ -33,23 +34,21 @@ import {
   conversationIsActive,
   isExplicitInactiveSteerError,
   isUncertainDesktopSubmissionError,
-  mergeDesktopTurnItems,
 } from "./desktop-ipc-bridge.js";
 import type { FileTransferManager, StoredUpload } from "./file-transfer.js";
 import { GitDiffError, readGitDiff, type GitDiffSnapshot } from "./git-diff.js";
 import { PromptQueueStore, type StoredPromptQueueItem } from "./prompt-queue.js";
 import { SyncJournal, ThreadIndexStore } from "./sync-state.js";
 import { isUsageLimitError, USAGE_LIMIT_MESSAGE } from "./usage-limit.js";
-import { availableUsageResets } from "./usage-resets.js";
 import { isAntigravityApproval, isAntigravityThread, type AntigravitySessions } from "./antigravity.js";
+import { GatewayRequestError, asRecord, isAbsoluteHostPath, requiredAbsolutePath, requiredString } from './gateway-values.js';
+import { accountUsage, flattenSkills, permissionSettings, toModelOption, type SkillsListResult } from './gateway-model-options.js';
+import { approvalResult, isApprovalMethod, normalizeApproval, type RpcEnvelope } from './gateway-approvals.js';
+import { MOBILE_PROJECTLESS_SOURCE, MOBILE_THREAD_SOURCE, activeFlags, attachmentTurnId, boundedHistoryLimit, canonicalContentImagePaths, completedAttachmentTurn, desktopAttachmentPaths, isFinishedAttachmentTurn, isLoadedStatus, isMethodUnavailable, isMobileHistoryPending, isMobileThreadSource, isThreadContentEvent, mergeTurns, nativeSnapshotStatus, projectDesktopLiveThread, statusType, threadMetadataFromPayload, toThreadSummary, turnInProgress, turnKey, turnReferencesAttachment, turnTimestamp } from './gateway-thread-projection.js';
 
-const MAX_WS_BUFFERED_BYTES = 8 * 1024 * 1024;
-
-interface RpcEnvelope {
-  id: number | string;
-  method: string;
-  params?: Record<string, unknown>;
-}
+export { isAbsoluteHostPath } from './gateway-values.js';
+export { completedAttachmentTurn, desktopAttachmentPaths, projectDesktopLiveThread } from './gateway-thread-projection.js';
+export { accountUsage } from './gateway-model-options.js';
 
 interface ThreadListResult {
   data?: Array<Record<string, unknown>>;
@@ -72,24 +71,10 @@ interface ModelListResult {
   data?: Array<Record<string, unknown>>;
 }
 
-interface SkillsListResult {
-  data?: Array<{ cwd?: unknown; skills?: Array<Record<string, unknown>> }>;
-}
-
 interface TurnSubmissionEntry {
   fingerprint: string;
   createdAt: number;
   promise: Promise<unknown>;
-}
-
-class GatewayRequestError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "GatewayRequestError";
-  }
 }
 
 const TURN_SUBMISSION_TTL_MS = 10 * 60_000;
@@ -98,8 +83,6 @@ const EMPTY_THREAD_INDEX_TTL_MS = 5_000;
 const THREAD_INDEX_TTL_MS = 60_000;
 const RECENT_TURNS_TO_REPLAY = 3;
 const NATIVE_OBSERVATION_INTERVAL_MS = 5_000;
-const MOBILE_THREAD_SOURCE = "codex-remote-mobile";
-const MOBILE_PROJECTLESS_SOURCE = "codex-remote-mobile-projectless";
 const MOBILE_THREAD_CONFIG = { thread_unload_delay_secs: 1 };
 const THREAD_SOURCE_KINDS = [
   "cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview",
@@ -110,8 +93,7 @@ export class MobileGateway {
   mailAlerts?: () => MailAlert[];
 
   publishMail(alerts: MailAlert[]) {
-    const payload = JSON.stringify(this.mailEvent(alerts));
-    for (const socket of this.wss.clients) this.sendPayload(socket, payload);
+    for (const socket of this.transport.clients) this.send(socket, this.mailEvent(alerts));
   }
 
   private mailEvent(alerts: MailAlert[]): ServerMessage {
@@ -141,7 +123,7 @@ export class MobileGateway {
 
   async deleteAntigravityThread(threadId: string): Promise<void> {
     await this.antigravitySessionStore().deleteConversation(threadId);
-    for (const socket of this.wss.clients) this.socketThreads.get(socket)?.delete(threadId);
+    for (const socket of this.transport.clients) this.socketThreads.get(socket)?.delete(threadId);
     this.updateThreadIndexFromNotification("thread/deleted", { threadId });
     this.broadcast({ type: "event", method: "antigravity/threadDeleted", params: { threadId } });
   }
@@ -179,7 +161,7 @@ export class MobileGateway {
     } finally { this.renamingThreads.delete(threadId); }
   }
 
-  private readonly wss: WebSocketServer;
+  private readonly transport: GatewayTransport;
   private readonly approvals = new Map<number | string, RpcEnvelope>();
   private readonly desktopApprovalKeys = new Set<number | string>();
   private readonly archivedIds = new Set<string>();
@@ -188,10 +170,6 @@ export class MobileGateway {
   private readonly turnDiffs = new Map<string, string>();
   private readonly desktopThreads = new Map<string, Record<string, unknown>>();
   private readonly threadCwds = new Map<string, string>();
-  private readonly failedAuth = new Map<
-    string,
-    { count: number; resetAt: number }
-  >();
   private readonly turnSubmissions = new Map<string, TurnSubmissionEntry>();
   private readonly appServerThreadStatuses = new Map<string, unknown>();
   private readonly appServerCurrentTurnIds = new Map<string, string>();
@@ -238,19 +216,10 @@ export class MobileGateway {
     private readonly antigravity?: AntigravitySessions,
     private readonly completions?: CompletionJournal,
     private readonly cliVersion?: string,
+    private readonly devices?: PairedDevices,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
-    this.wss = new WebSocketServer({
-      noServer: true,
-      handleProtocols: selectedProtocol,
-      perMessageDeflate: {
-        serverNoContextTakeover: true,
-        clientNoContextTakeover: true,
-        threshold: 1024,
-        zlibDeflateOptions: { level: 3 },
-      },
-    });
-    this.wss.on("connection", (socket) => this.onConnection(socket));
+    this.transport = new GatewayTransport(config, devices);
     if (config.desktopOnly) {
       watchFile(this.projectMembershipPath, { persistent: false, interval: 500 }, this.onProjectMembershipChange);
     }
@@ -445,7 +414,7 @@ export class MobileGateway {
     desktopIpc?.on("ready", () => {
       this.publishCodexCompatibility();
       if (this.config.desktopOnly) this.broadcast({ type: "status", codexReady: this.bridge.ready, desktopIpcReady: true });
-      for (const socket of this.wss.clients)
+      for (const socket of this.transport.clients)
         for (const threadId of this.socketThreads.get(socket) ?? [])
           void this.restoreDesktopSubscription(socket, threadId);
     });
@@ -570,27 +539,10 @@ export class MobileGateway {
   }
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
-    const remoteAddress = request.socket.remoteAddress ?? "unknown";
-    if (this.isRateLimited(remoteAddress)) {
-      this.rejectUpgrade(socket, 429, "Too Many Requests");
-      return;
-    }
-    if (request.url !== "/ws") {
-      this.rejectUpgrade(socket, 404, "Not Found");
-      return;
-    }
-
-    const auth = authenticateUpgrade(request, this.config);
-    if (!auth.ok) {
-      this.recordAuthFailure(remoteAddress);
-      this.rejectUpgrade(socket, 401, "Unauthorized");
-      return;
-    }
-    this.failedAuth.delete(remoteAddress);
-    this.wss.handleUpgrade(request, socket, head, (ws) =>
-      this.wss.emit("connection", ws, request),
-    );
+    this.transport.handleUpgrade(request, socket, head, ws => this.onConnection(ws));
   }
+
+  disconnectDevice(id: string, revoked: boolean): void { this.transport.disconnectDevice(id, revoked); }
 
   close(): void {
     this.antigravity?.close();
@@ -600,12 +552,11 @@ export class MobileGateway {
     clearInterval(this.nativeObservationTimer);
     this.nativeObservationTimer = undefined;
     this.nativeObservationDigests.clear();
-    for (const socket of this.wss.clients)
-      socket.close(1001, "server shutdown");
-    this.wss.close();
+    this.transport.close();
   }
 
   private onConnection(socket: WebSocket): void {
+    const actor = this.transport.actor(socket)!;
     this.socketThreads.set(socket, new Set());
     socket.on("error", () => undefined);
     socket.on("message", (data, isBinary) => {
@@ -629,12 +580,12 @@ export class MobileGateway {
       type: "welcome",
       desktopOnly: this.config.desktopOnly,
       desktopIpcReady: this.config.desktopOnly ? this.desktopIpc?.ready === true : undefined,
-      projectCreation: this.config.desktopOnly,
+      projectCreation: this.config.desktopOnly && hasPermission(actor, "chat"),
       mobileManagedThreads: this.config.desktopOnly,
       archiveManagement: true,
-      attachmentCleanup: Boolean(this.files),
+      attachmentCleanup: Boolean(this.files) && hasPermission(actor, "files"),
       antigravityAvailable: this.antigravity?.available,
-      antigravityAttachments: this.antigravity?.available && Boolean(this.files),
+      antigravityAttachments: this.antigravity?.available && Boolean(this.files) && hasPermission(actor, "files"),
       version: HOST_VERSION,
       serverId: this.config.serverId,
       codexReady: this.bridge.ready,
@@ -643,6 +594,7 @@ export class MobileGateway {
       syncVersion: this.syncJournal.version,
       latestCursor: this.syncJournal.latestCursor,
       threadIndexVersion: this.threadIndex.currentVersion,
+      deviceAccess: actor.kind === "device" ? { label: actor.label, permissions: actor.permissions } : undefined,
     });
     const pendingApprovals: ApprovalRequest[] = this.antigravity?.approvals() ?? [];
     for (const approval of pendingApprovals) this.send(socket, { type: "approval", approval });
@@ -662,7 +614,7 @@ export class MobileGateway {
     // This is the authoritative reconciliation boundary for reconnects. Individual
     // approval messages stay for backwards compatibility; the snapshot lets new
     // clients remove approvals whose resolved event was missed while offline.
-    this.send(socket, { type: "approvals.snapshot", approvals: pendingApprovals });
+    this.send(socket, { type: "approvals.snapshot", approvals: hasPermission(actor, "approvals") ? pendingApprovals : [] });
     if (this.mailAlerts) this.send(socket, this.mailEvent(this.mailAlerts()));
     // Large task indexes and histories are client-requested after welcome so a
     // reconnect can resume from its persisted cursor without a duplicate dump.
@@ -670,7 +622,7 @@ export class MobileGateway {
 
   startHeartbeat(): NodeJS.Timeout {
     const timer = setInterval(() => {
-      for (const socket of this.wss.clients) {
+      for (const socket of this.transport.clients) {
         const tracked = socket as WebSocket & { isAlive?: boolean };
         if (tracked.isAlive === false) {
           socket.terminate();
@@ -691,6 +643,7 @@ export class MobileGateway {
     let message: ClientMessage;
     try {
       message = JSON.parse(raw) as ClientMessage;
+      if (!message || typeof message.type !== "string") throw new Error("Missing message type");
     } catch {
       this.send(socket, {
         type: "error",
@@ -700,10 +653,19 @@ export class MobileGateway {
       return;
     }
 
+    const actor = this.transport.actor(socket);
+    if (!actor) return;
+    if (!canSendRequest(actor, message)) {
+      this.send(socket, { type: "error", requestId: "requestId" in message ? message.requestId : undefined,
+        code: "forbidden", message: "这台设备没有执行此操作的权限。" });
+      return;
+    }
     const startsWork = ["thread.start", "thread.compact", "thread.settings", "turn.start",
       "prompt.queue.resume", "prompt.queue.promote"].includes(message.type);
     if (startsWork) this.taskRequests++;
     try {
+      const action = auditSocketAction(message);
+      if (actor.kind === "device" && action) await this.devices?.record(actor, action);
       if (startsWork && this.hostUpdating) throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
       switch (message.type) {
         case "ping":
@@ -738,7 +700,7 @@ export class MobileGateway {
               syncVersion: this.syncJournal.version,
               fromCursor: afterCursor ?? 0,
               toCursor: replay.latestCursor,
-              events: replay.events,
+              events: replay.events.filter(event => canReceiveMessage(actor, event)),
             });
           }
           for (const threadId of threadIds)
@@ -1302,8 +1264,7 @@ export class MobileGateway {
   }
 
   private announceAccountSwitch(switching: boolean) {
-    const payload = JSON.stringify({ type: "event", method: "codex/accountSwitch", params: { switching } } satisfies ServerMessage);
-    for (const socket of this.wss.clients) this.sendPayload(socket, payload);
+    for (const socket of this.transport.clients) this.send(socket, { type: "event", method: "codex/accountSwitch", params: { switching } });
   }
 
   resumeAfterHostUpdate(): void {
@@ -1724,7 +1685,7 @@ export class MobileGateway {
           await this.trustDesktopAttachments(projected);
           if (!this.nativeDesktopTurns.has(threadId)) return;
           this.upsertThreadSummary(toThreadSummary(projected));
-          for (const socket of this.wss.clients) {
+          for (const socket of this.transport.clients) {
             if (this.socketThreads.get(socket)?.has(threadId))
               this.send(socket, { type: "thread", thread: { thread: projected } });
           }
@@ -1744,7 +1705,7 @@ export class MobileGateway {
   private async observeNativeDesktop(): Promise<void> {
     if (this.observingNativeDesktop) return;
     const watched = new Set<string>();
-    for (const socket of this.wss.clients) {
+    for (const socket of this.transport.clients) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const selected = [...(this.socketThreads.get(socket) ?? [])].at(-1);
       if (selected && !this.desktopIpc?.hasOwner(selected)) watched.add(selected);
@@ -1776,7 +1737,7 @@ export class MobileGateway {
         const projection = { ...metadata, ...projected, mobileRuntimeActive: false };
         if (this.isThreadActive(threadId)) void this.recordCompletion(threadId, asRecord(snapshot.turns.at(-1)), toThreadSummary(projection));
         this.upsertThreadSummary(toThreadSummary(projection));
-        for (const socket of this.wss.clients) {
+        for (const socket of this.transport.clients) {
           if (this.socketThreads.get(socket)?.has(threadId)) this.send(socket, { type: "thread", thread: { thread: projection } });
         }
       }
@@ -2120,7 +2081,7 @@ export class MobileGateway {
 
   private markArchived(threadId: string): void {
     this.archivedIds.add(threadId);
-    for (const socket of this.wss.clients) this.socketThreads.get(socket)?.delete(threadId);
+    for (const socket of this.transport.clients) this.socketThreads.get(socket)?.delete(threadId);
     this.desktopThreads.delete(threadId);
     const change = this.threadIndex.remove(threadId);
     if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version, upserts: [], removedIds: [threadId] });
@@ -2736,7 +2697,7 @@ export class MobileGateway {
 
   private publishCodexCompatibility(): void {
     const payload = JSON.stringify({ type: "codex.compatibility", status: this.codexCompatibilityStatus() } satisfies ServerMessage);
-    for (const socket of this.wss.clients) this.sendPayload(socket, payload);
+    for (const socket of this.transport.clients) this.transport.sendPayload(socket, payload);
   }
 
   private async recordCompletion(threadId: string, turn?: Record<string, unknown> | null, summary?: ThreadSummary): Promise<void> {
@@ -2758,7 +2719,7 @@ export class MobileGateway {
       const event = await this.completions.record({ threadId, turnId, status });
       if (!event) return;
       const message: ServerMessage = { type: "completion.events", generation: this.completions.generation, events: [event] };
-      for (const socket of this.wss.clients) if (this.completionSubscribers.has(socket)) this.send(socket, message);
+      for (const socket of this.transport.clients) if (this.completionSubscribers.has(socket)) this.send(socket, message);
     } catch {
       console.warn("[completion] Unable to save a confirmed completion for offline delivery.");
     }
@@ -2767,12 +2728,12 @@ export class MobileGateway {
   private broadcast(message: ServerMessage): void {
     const synced = this.syncJournal.append(message);
     const payload = JSON.stringify(synced);
-    for (const socket of this.wss.clients)
-      this.sendPayload(socket, payload);
+    for (const socket of this.transport.clients)
+      if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, payload);
   }
 
   private broadcastThread(threadId: string, message: ServerMessage): void {
-    const sockets = [...this.wss.clients].filter(
+    const sockets = [...this.transport.clients].filter(
       (socket) =>
         socket.readyState === WebSocket.OPEN &&
         this.socketThreads.get(socket)?.has(threadId),
@@ -2783,648 +2744,20 @@ export class MobileGateway {
     if (isDesktopSnapshot) {
       if (sockets.length === 0) return;
       const payload = JSON.stringify(message);
-      for (const socket of sockets) this.sendPayload(socket, payload);
+      for (const socket of sockets) if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, payload);
       return;
     }
     const synced = this.syncJournal.append(message, threadId);
     const payload = JSON.stringify(synced);
-    for (const socket of sockets) this.sendPayload(socket, payload);
+    for (const socket of sockets) if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, payload);
   }
 
   private send(socket: WebSocket, message: ServerMessage): void {
-    this.sendPayload(socket, JSON.stringify(message));
+    if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, JSON.stringify(message));
   }
 
-  private sendPayload(socket: WebSocket, payload: string): void {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
-      socket.terminate();
-      return;
-    }
-    socket.send(payload);
-  }
-
-  private rejectUpgrade(socket: Duplex, status: number, reason: string): void {
-    socket.write(
-      `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
-    );
-    socket.destroy();
-  }
-
-  private isRateLimited(address: string): boolean {
-    const entry = this.failedAuth.get(address);
-    if (!entry) return false;
-    if (Date.now() >= entry.resetAt) {
-      this.failedAuth.delete(address);
-      return false;
-    }
-    return entry.count >= 10;
-  }
-
-  private recordAuthFailure(address: string): void {
-    const now = Date.now();
-    const entry = this.failedAuth.get(address);
-    if (!entry || now >= entry.resetAt) {
-      this.failedAuth.set(address, { count: 1, resetAt: now + 60_000 });
-    } else {
-      entry.count += 1;
-    }
-  }
-}
-
-function attachmentTurnId(result: unknown, expectedTurnId?: unknown): string | undefined {
-  const record = asRecord(result);
-  const id = asRecord(record?.turn)?.id ?? record?.turnId ?? expectedTurnId;
-  return typeof id === "string" && id ? id : undefined;
-}
-
-export function completedAttachmentTurn(turn: Record<string, unknown>, file: { turnId?: string; path: string }): boolean {
-  return isFinishedAttachmentTurn(turn) && (file.turnId ? turn.id === file.turnId : turnReferencesAttachment(turn, file.path));
-}
-
-function isFinishedAttachmentTurn(turn: Record<string, unknown>): boolean {
-  return /^(completed|failed|interrupted|cancelled|canceled)$/i.test(String(turn.status));
-}
-
-function turnReferencesAttachment(turn: Record<string, unknown>, path: string): boolean {
-  if (desktopAttachmentPaths({ turns: [turn] }).includes(path)) return true;
-  const heading = "\n\n手机上传到电脑的文件（请查看这些本地文件）：\n";
-  const line = `- ${JSON.stringify(path)}`;
-  return Array.isArray(turn.items) && turn.items.some(value => {
-    const item = asRecord(value);
-    if (!item || !String(item.type).toLowerCase().includes("user")) return false;
-    const parts: unknown[] = [item.text, item.message, asRecord(item.restoreMessage)?.text];
-    for (const content of [item.input, item.content]) {
-      if (Array.isArray(content)) parts.push(...content.map(part => asRecord(part)?.text));
-    }
-    return parts.some(part => {
-      if (typeof part !== "string") return false;
-      const marker = part.indexOf(heading);
-      return marker >= 0 && part.slice(marker + heading.length).trimEnd().split("\n").includes(line);
-    });
-  });
-}
-
-function canonicalContentImagePaths(item: Record<string, unknown>): string[] {
-  return Array.isArray(item.content) ? item.content.flatMap(value => {
-    const part = asRecord(value);
-    return part?.type === "localImage" && typeof part.path === "string" && isAbsoluteHostPath(part.path) ? [part.path] : [];
-  }) : [];
-}
-
-export function desktopAttachmentPaths(thread: Record<string, unknown>): string[] {
-  const paths = new Set<string>();
-  const add = (value: unknown) => {
-    if (typeof value === "string" && isAbsoluteHostPath(value)) paths.add(value);
-  };
-  for (const turnValue of canonicalTurns(thread)) {
-    const turn = asRecord(turnValue);
-    for (const itemValue of Array.isArray(turn?.items) ? turn.items : []) {
-      const item = asRecord(itemValue);
-      if (!item || !String(item.type ?? "").toLowerCase().includes("user")) continue;
-      for (const inputValue of Array.isArray(item.input) ? item.input : []) {
-        const input = asRecord(inputValue);
-        const type = String(input?.type ?? "").toLowerCase();
-        if (type.includes("image") || type.includes("file") || type.includes("mention")) add(input?.path);
-      }
-      for (const path of canonicalContentImagePaths(item)) paths.add(path);
-      for (const attachmentValue of Array.isArray(item.attachments) ? item.attachments : []) {
-        const attachment = asRecord(attachmentValue);
-        add(attachment?.fsPath);
-        add(attachment?.path);
-      }
-      const restore = asRecord(item.restoreMessage);
-      const context = asRecord(restore?.context);
-      for (const key of ["imageAttachments", "fileAttachments"]) {
-        for (const attachmentValue of Array.isArray(context?.[key]) ? context[key] as unknown[] : []) {
-          const attachment = asRecord(attachmentValue);
-          add(attachment?.localPath);
-          add(attachment?.fsPath);
-          add(attachment?.path);
-        }
-      }
-    }
-  }
-  return [...paths];
-}
-
-export function projectDesktopLiveThread(thread: Record<string, unknown>): Record<string, unknown> {
-  const { turnHistory: _turnHistory, turns: _turns, ...metadata } = thread;
-  const turns = canonicalTurns(thread);
-  const active = turns.filter((turn) => turnInProgress(asRecord(turn) ?? {}));
-  const recent = turns.slice(-2);
-  return { ...metadata, turns: mergeTurns(recent.filter((turn): turn is Record<string, unknown> => Boolean(asRecord(turn))), active.filter((turn): turn is Record<string, unknown> => Boolean(asRecord(turn)))) };
-}
-
-function threadMetadataFromPayload(payload: unknown, threadId: string): Record<string, unknown> {
-  const outer = asRecord(payload) ?? {};
-  const nested = asRecord(outer.thread) ?? outer;
-  const latestThreadSettings = {
-    ...(typeof nested.model === "string" ? { model: nested.model } : {}),
-    ...(typeof nested.reasoningEffort === "string" ? { effort: nested.reasoningEffort } : {}),
-    ...(asRecord(nested.latestThreadSettings) ?? {}),
-    ...(typeof outer.model === "string" ? { model: outer.model } : {}),
-    ...(typeof outer.reasoningEffort === "string" ? { effort: outer.reasoningEffort } : {}),
-    ...(outer.sandbox != null ? { sandboxPolicy: outer.sandbox } : {}),
-    ...(outer.approvalPolicy != null ? { approvalPolicy: outer.approvalPolicy } : {}),
-    ...(outer.approvalsReviewer != null ? { approvalsReviewer: outer.approvalsReviewer } : {}),
-  };
-  return {
-    ...nested,
-    id: typeof nested.id === "string" ? nested.id : threadId,
-    ...(typeof outer.cwd === "string" ? { cwd: outer.cwd } : {}),
-    ...(typeof outer.modelProvider === "string" ? { modelProvider: outer.modelProvider } : {}),
-    latestThreadSettings,
-    turns: Array.isArray(nested.turns) ? nested.turns : [],
-  };
-}
-
-function isMobileThreadSource(value: unknown): boolean {
-  return value === MOBILE_THREAD_SOURCE || value === MOBILE_PROJECTLESS_SOURCE;
-}
-
-function mergeTurns(...groups: unknown[][]): Array<Record<string, unknown>> {
-  const byId = new Map<string, Record<string, unknown>>();
-  let fallback = 0;
-  for (const group of groups) {
-    for (const value of group) {
-      const turn = asRecord(value);
-      if (!turn) continue;
-      const canonicalId = typeof turn.id === "string"
-        ? turn.id
-        : typeof turn.turnId === "string"
-          ? turn.turnId
-          : `turn_${fallback++}`;
-      const previous = byId.get(canonicalId);
-      byId.set(canonicalId, {
-        ...previous,
-        ...turn,
-        id: canonicalId,
-        ...(previous || Array.isArray(turn.items)
-          ? { items: mergeDesktopTurnItems(previous?.items, turn.items) }
-          : {}),
-      });
-    }
-  }
-  return [...byId.values()].sort((a, b) => turnTimestamp(a) - turnTimestamp(b));
-}
-
-function turnTimestamp(turn: Record<string, unknown>): number {
-  const value = turn.startedAt ?? turn.turnStartedAtMs ?? turn.startedAtMs ?? 0;
-  return typeof value === "number" ? value : 0;
-}
-
-function turnInProgress(turn: Record<string, unknown>): boolean {
-  return String(turn.status ?? "").toLowerCase().includes("progress");
-}
-
-function boundedHistoryLimit(value: unknown): number {
-  return Math.min(Math.max(typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : 20, 5), 50);
-}
-
-function isMethodUnavailable(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error);
-  return /method not found|unknown method|unsupported method|-32601/i.test(text);
-}
-
-function isMobileHistoryPending(error: unknown): boolean {
-  return error instanceof GatewayRequestError && error.code === "mobile_history_pending"
-    || error instanceof Error && /failed to read session metadata|rollout.*(?:is empty|not found)/i.test(error.message);
-}
-
-function isThreadContentEvent(method: string): boolean {
-  return method.startsWith("item/")
-    || method.includes("/delta")
-    || method === "turn/diff/updated"
-    || method === "thread/tokenUsage/updated";
 }
 
 function emptyGitDiff(threadId: string, cwd: string, error: string): GitDiffSnapshot {
   return { threadId, cwd, repositoryRoot: "", diff: "", files: 0, additions: 0, deletions: 0, truncated: false, generatedAt: Date.now(), error };
-}
-
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function statusType(value: unknown): string {
-  return String(asRecord(value)?.type ?? "").toLowerCase();
-}
-
-function nativeSnapshotStatus(thread: Record<string, unknown>, turns: unknown[]): unknown {
-  const status = thread.threadRuntimeStatus ?? thread.status;
-  const last = asRecord(turns.at(-1));
-  if (String(last?.status).toLowerCase() === "failed" && isUsageLimitError(last?.error) && activeFlags(status).length === 0) {
-    return { type: "quotaLimited" };
-  }
-  return status;
-}
-
-function activeFlags(value: unknown): string[] {
-  const flags = asRecord(value)?.activeFlags;
-  return Array.isArray(flags) ? flags.map(String) : [];
-}
-
-function isLoadedStatus(value: unknown): boolean {
-  const type = statusType(value);
-  return type === "idle" || type === "systemerror";
-}
-
-function turnKey(threadId: string, turnId: string): string {
-  return `${threadId}:${turnId}`;
-}
-
-function requiredString(value: unknown, name: string): string {
-  if (typeof value !== "string" || value.trim() === "")
-    throw new Error(`${name} is required.`);
-  return value;
-}
-
-export function isAbsoluteHostPath(value: string): boolean {
-  return isAbsolute(value);
-}
-
-function requiredAbsolutePath(value: unknown, name: string): string {
-  const text = requiredString(value, name);
-  if (!isAbsoluteHostPath(text))
-    throw new Error(`${name} must be an absolute path.`);
-  return text;
-}
-
-function toThreadSummary(thread: Record<string, unknown>): ThreadSummary {
-  const source = asRecord(thread.source);
-  const subAgent = asRecord(source?.subAgent ?? source?.sub_agent);
-  const threadSpawn = asRecord(subAgent?.thread_spawn ?? subAgent?.threadSpawn);
-  return {
-    ...(isMobileThreadSource(thread.threadSource) || thread.mobileManaged === true ? { mobileManaged: true } : {}),
-    ...(thread.threadSource === MOBILE_PROJECTLESS_SOURCE ? { projectless: true } : {}),
-    ...(typeof thread.model === "string" ? { model: thread.model } : {}),
-    ...(typeof thread.reasoningEffort === "string" ? { effort: thread.reasoningEffort } : {}),
-    id: String(thread.id ?? ""),
-    name:
-      typeof thread.name === "string"
-        ? thread.name
-        : typeof thread.title === "string"
-          ? thread.title
-          : null,
-    preview:
-      typeof thread.preview === "string"
-        ? thread.preview
-        : typeof thread.title === "string"
-          ? thread.title
-          : "",
-    cwd: typeof thread.cwd === "string" ? thread.cwd : "",
-    modelProvider:
-      typeof thread.modelProvider === "string" ? thread.modelProvider : "",
-    updatedAt: typeof thread.updatedAt === "number" ? thread.updatedAt : 0,
-    status: thread.status ?? thread.threadRuntimeStatus ?? null,
-    parentThreadId:
-      typeof thread.parentThreadId === "string"
-        ? thread.parentThreadId
-        : typeof threadSpawn?.parent_thread_id === "string"
-          ? threadSpawn.parent_thread_id
-          : typeof threadSpawn?.parentThreadId === "string"
-            ? threadSpawn.parentThreadId
-            : null,
-    agentNickname:
-      typeof thread.agentNickname === "string"
-        ? thread.agentNickname
-        : typeof threadSpawn?.agent_nickname === "string"
-          ? threadSpawn.agent_nickname
-          : typeof threadSpawn?.agentNickname === "string"
-            ? threadSpawn.agentNickname
-            : null,
-    agentRole:
-      typeof thread.agentRole === "string"
-        ? thread.agentRole
-        : typeof threadSpawn?.agent_role === "string"
-          ? threadSpawn.agent_role
-          : typeof threadSpawn?.agentRole === "string"
-            ? threadSpawn.agentRole
-            : null,
-    source: thread.source ?? null,
-  };
-}
-
-function toModelOption(model: Record<string, unknown>): ModelOption {
-  const efforts = Array.isArray(model.supportedReasoningEfforts)
-    ? model.supportedReasoningEfforts.flatMap((value) => {
-        const entry = asRecord(value);
-        const reasoningEffort =
-          typeof entry?.reasoningEffort === "string"
-            ? entry.reasoningEffort
-            : typeof entry?.effort === "string"
-              ? entry.effort
-              : null;
-        return reasoningEffort
-          ? [
-              {
-                reasoningEffort,
-                ...(typeof entry?.description === "string"
-                  ? { description: entry.description }
-                  : {}),
-              },
-            ]
-          : [];
-      })
-    : [];
-  return {
-    id: String(model.id ?? model.model ?? ""),
-    model: String(model.model ?? model.id ?? ""),
-    displayName:
-      typeof model.displayName === "string"
-        ? model.displayName
-        : String(model.model ?? model.id ?? ""),
-    description: typeof model.description === "string" ? model.description : "",
-    hidden: model.hidden === true,
-    isDefault: model.isDefault === true,
-    defaultReasoningEffort:
-      typeof model.defaultReasoningEffort === "string"
-        ? model.defaultReasoningEffort
-        : null,
-    supportedReasoningEfforts: efforts,
-  };
-}
-
-function flattenSkills(result: SkillsListResult): SkillOption[] {
-  return (result.data ?? []).flatMap((entry) => {
-    const cwd = typeof entry.cwd === "string" ? entry.cwd : "";
-    return (entry.skills ?? []).map((skill) => ({
-      cwd,
-      name: String(skill.name ?? ""),
-      description:
-        typeof skill.description === "string" ? skill.description : "",
-      ...(typeof skill.shortDescription === "string"
-        ? { shortDescription: skill.shortDescription }
-        : {}),
-      path: typeof skill.path === "string" ? skill.path : "",
-      scope: skill.scope ?? null,
-      enabled: skill.enabled !== false,
-    }));
-  });
-}
-
-function isApprovalMethod(method: string): boolean {
-  return [
-    "item/tool/requestUserInput",
-    "item/commandExecution/requestApproval",
-    "item/fileChange/requestApproval",
-    "item/permissions/requestApproval",
-    "execCommandApproval",
-    "applyPatchApproval",
-    "mcpServer/elicitation/request",
-  ].includes(method);
-}
-
-function normalizeApprovalDecision(value: unknown): ApprovalDecision | null {
-  if (
-    ["accept", "acceptForSession", "decline", "cancel"].includes(String(value))
-  ) {
-    return value as ApprovalDecision;
-  }
-  const decision = asRecord(value);
-  const execpolicy = asRecord(decision?.acceptWithExecpolicyAmendment);
-  if (execpolicy && "execpolicy_amendment" in execpolicy) {
-    return {
-      kind: "acceptWithExecpolicyAmendment",
-      execpolicyAmendment: execpolicy.execpolicy_amendment,
-    };
-  }
-  const network = asRecord(decision?.applyNetworkPolicyAmendment);
-  if (network && "network_policy_amendment" in network) {
-    return {
-      kind: "applyNetworkPolicyAmendment",
-      networkPolicyAmendment: network.network_policy_amendment,
-    };
-  }
-  return null;
-}
-
-function normalizeApproval(
-  message: RpcEnvelope,
-  diff?: string,
-): ApprovalRequest {
-  const params = message.params ?? {};
-  const command =
-    typeof params.command === "string"
-      ? params.command
-      : Array.isArray(params.command)
-        ? params.command.map(String).join(" ")
-        : undefined;
-  const cwd = typeof params.cwd === "string" ? params.cwd : undefined;
-  const reason = typeof params.reason === "string" ? params.reason : undefined;
-  const isFileChange =
-    message.method.includes("fileChange") ||
-    message.method === "applyPatchApproval";
-  const isPermissions = message.method === "item/permissions/requestApproval";
-  const isMcpElicitation = message.method === "mcpServer/elicitation/request";
-  const meta = asRecord(params._meta);
-  const connectorName = typeof meta?.connector_name === "string"
-    ? meta.connector_name
-    : typeof params.serverName === "string"
-      ? params.serverName
-      : "MCP 工具";
-  const persistentChoices = Array.isArray(meta?.persist)
-    ? meta.persist.map(String)
-    : [];
-  const rawDecisions = Array.isArray(params.availableDecisions)
-    ? params.availableDecisions.flatMap((value) => {
-        const normalized = normalizeApprovalDecision(value);
-        return normalized ? [normalized] : [];
-      })
-    : undefined;
-
-  return {
-    requestId: message.id,
-    method: message.method,
-    threadId:
-      typeof params.threadId === "string"
-        ? params.threadId
-        : typeof params.conversationId === "string"
-          ? params.conversationId
-          : undefined,
-    turnId: typeof params.turnId === "string" ? params.turnId : undefined,
-    itemId:
-      typeof params.itemId === "string"
-        ? params.itemId
-        : typeof params.callId === "string"
-          ? params.callId
-          : undefined,
-    title: message.method === "item/tool/requestUserInput" ? "Codex 等你回答" : isMcpElicitation
-      ? `允许 ${connectorName} 操作？`
-      : isPermissions
-      ? "允许额外权限？"
-      : isFileChange
-        ? "允许修改文件？"
-        : "允许执行命令？",
-    detail:
-      (isMcpElicitation && typeof params.message === "string" ? params.message : undefined) ??
-      diff ??
-      command ??
-      reason ??
-      (isPermissions
-        ? JSON.stringify(params.permissions ?? {}, null, 2)
-        : undefined),
-    command,
-    cwd,
-    reason,
-    availableDecisions: message.method === "item/tool/requestUserInput" ? [] : isMcpElicitation
-      ? ["decline", "accept", ...(persistentChoices.includes("session") ? ["acceptForSession" as const] : [])]
-      : rawDecisions?.length
-      ? rawDecisions
-      : ["accept", "acceptForSession", "decline"],
-    raw: params,
-  };
-}
-
-function permissionSettings(
-  mode:
-    "auto" | "granular" | "read-only" | "guardian-approvals" | "full-access",
-  cwd?: string,
-): Record<string, unknown> {
-  if (mode === "full-access")
-    return {
-      activePermissionProfile: { id: ":danger-full-access", extends: null },
-      approvalPolicy: "never",
-      approvalsReviewer: "user",
-      sandboxPolicy: { type: "dangerFullAccess" },
-    };
-  if (mode === "read-only")
-    return {
-      activePermissionProfile: { id: ":read-only", extends: null },
-      approvalPolicy: "on-request",
-      approvalsReviewer: "user",
-      sandboxPolicy: { type: "readOnly", networkAccess: false },
-    };
-  if (!cwd || !isAbsoluteHostPath(cwd))
-    throw new Error(
-      "A verified task working directory is required for workspace permissions.",
-    );
-  return {
-    activePermissionProfile: { id: ":workspace", extends: null },
-    approvalPolicy:
-      mode === "granular"
-        ? {
-            granular: {
-              sandbox_approval: false,
-              rules: false,
-              skill_approval: false,
-              request_permissions: true,
-              mcp_elicitations: false,
-            },
-          }
-        : "on-request",
-    approvalsReviewer:
-      mode === "guardian-approvals" ? "guardian_subagent" : "user",
-    sandboxPolicy: {
-      type: "workspaceWrite",
-      writableRoots: [cwd],
-      excludeSlashTmp: false,
-      excludeTmpdirEnvVar: false,
-      networkAccess: false,
-    },
-  };
-}
-
-export function accountUsage(raw: unknown): AccountUsage {
-  const reply = asRecord(raw);
-  const primary = asRecord(reply?.rateLimits);
-  const buckets = new Map(Object.entries(asRecord(reply?.rateLimitsByLimitId) ?? {}));
-  if (primary) buckets.set(typeof primary.limitId === "string" ? primary.limitId : "codex", primary);
-  const windows: AccountUsage["windows"] = [];
-  for (const [id, entry] of buckets) {
-    const bucket = asRecord(entry);
-    for (const key of ["primary", "secondary"]) {
-      const window = asRecord(bucket?.[key]);
-      if (typeof window?.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) continue;
-      windows.push({
-        group: typeof bucket?.limitName === "string" ? bucket.limitName : id,
-        minutes: typeof window.windowDurationMins === "number" ? window.windowDurationMins : null,
-        remainingPercent: Math.max(0, Math.min(100, 100 - window.usedPercent)),
-        resetsAt: typeof window.resetsAt === "number" && window.resetsAt > 0 ? window.resetsAt * 1000 : null,
-      });
-    }
-  }
-  const resetCredits = availableUsageResets(raw);
-  return { plan: typeof primary?.planType === "string" ? primary.planType : null, checkedAt: Date.now(), windows, ...(resetCredits ? { resetCredits } : {}) };
-}
-
-function approvalResult(
-  method: string,
-  decision: ApprovalDecision,
-  params?: Record<string, unknown>,
-): unknown {
-  if (method === "item/tool/requestUserInput") {
-    if (!decision || typeof decision !== "object" || decision.kind !== "answerQuestions" || !Array.isArray(params?.questions) || !params.questions.length) throw new Error("请回答当前问题。");
-    const answers = Object.fromEntries(params.questions.map(question => {
-      const id = asRecord(question)?.id;
-      const value = typeof id === "string" ? decision.answers?.[id] : undefined;
-      if (typeof value !== "string" || !value.trim()) throw new Error("请补全所有问题的答案。");
-      return [id, { answers: [value.trim()] }];
-    }));
-    return { answers };
-  }
-  if (typeof decision === "object" && decision.kind === "answerQuestions") throw new Error("该请求需要审批决定。");
-  if (method === "mcpServer/elicitation/request") {
-    if (decision === "accept" || decision === "acceptForSession") {
-      const persistForSession = decision === "acceptForSession";
-      return {
-        action: "accept",
-        content: {},
-        _meta: persistForSession ? { persist: "session" } : null,
-      };
-    }
-    return {
-      action: decision === "decline" ? "decline" : "cancel",
-      content: null,
-      _meta: null,
-    };
-  }
-  if (method === "item/permissions/requestApproval") {
-    const requested = asRecord(params?.permissions) ?? {};
-    const accepted = decision === "accept" || decision === "acceptForSession";
-    const permissions = accepted
-      ? Object.fromEntries(
-          Object.entries(requested).filter(([, value]) => value != null),
-        )
-      : {};
-    return {
-      permissions,
-      scope: decision === "acceptForSession" ? "session" : "turn",
-    };
-  }
-  if (
-    method === "item/commandExecution/requestApproval" ||
-    method === "item/fileChange/requestApproval"
-  ) {
-    if (typeof decision === "object") {
-      return {
-        decision:
-          decision.kind === "acceptWithExecpolicyAmendment"
-            ? {
-                acceptWithExecpolicyAmendment: {
-                  execpolicy_amendment: decision.execpolicyAmendment,
-                },
-              }
-            : {
-                applyNetworkPolicyAmendment: {
-                  network_policy_amendment: decision.networkPolicyAmendment,
-                },
-              },
-      };
-    }
-    return { decision };
-  }
-  const legacyDecision: string =
-    decision === "accept"
-      ? "approved"
-      : decision === "acceptForSession"
-        ? "approved_for_session"
-        : decision === "decline"
-          ? "denied"
-          : "abort";
-  return { decision: legacyDecision };
 }

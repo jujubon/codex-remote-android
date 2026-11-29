@@ -12,13 +12,14 @@ function archiveDate(updatedAt: number) {
   return timestamp > 0 && Number.isFinite(date.getTime()) ? date : undefined;
 }
 
-export function ArchiveDialog({ target, connected, request, onClose }: {
+export function ArchiveDialog({ target, connected, request, onClose, readOnly = false }: {
   target: ArchiveTarget;
   connected: boolean;
   request: (input: ArchiveRequest) => Promise<ArchiveResult>;
   onClose: () => void;
+  readOnly?: boolean;
 }) {
-  if (target === 'list') return <ArchivedThreads connected={connected} request={request} onClose={onClose} />;
+  if (target === 'list') return <ArchivedThreads connected={connected} request={request} onClose={onClose} readOnly={readOnly} />;
   return <ConfirmationDialog title="归档对话？" icon={<ArchiveIcon />} confirmLabel="归档对话" pendingLabel="正在归档…"
     disabled={!connected} onClose={onClose} onConfirm={async () => {
       const result = await request({ type: 'archive.set', threadId: target.id, archived: true });
@@ -30,10 +31,11 @@ export function ArchiveDialog({ target, connected, request, onClose }: {
   </ConfirmationDialog>;
 }
 
-function ArchivedThreads({ connected, request, onClose }: {
+function ArchivedThreads({ connected, request, onClose, readOnly }: {
   connected: boolean;
   request: (input: ArchiveRequest) => Promise<ArchiveResult>;
   onClose: () => void;
+  readOnly: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<ThreadSummary[]>([]);
@@ -99,8 +101,8 @@ function ArchivedThreads({ connected, request, onClose }: {
                 <strong title={row.name || row.preview || undefined}>{row.name || row.preview || '未命名对话'}</strong>
                 <small title={row.projectless ? undefined : row.cwd}>{project}{date && <> · <time dateTime={date.toISOString()}>{date.toLocaleDateString()}</time></>}</small>
               </div>
-              <button type="button" className="management-restore" aria-label={`恢复 ${row.name || row.preview || '未命名对话'}`}
-                disabled={Boolean(changing) || loading || !connected} onClick={() => void restore(row.id)}>{changing === row.id ? '恢复中…' : '恢复'}</button>
+              {!readOnly && <button type="button" className="management-restore" aria-label={`恢复 ${row.name || row.preview || '未命名对话'}`}
+                disabled={Boolean(changing) || loading || !connected} onClick={() => void restore(row.id)}>{changing === row.id ? '恢复中…' : '恢复'}</button>}
             </li>;
           })}
         </ul>}

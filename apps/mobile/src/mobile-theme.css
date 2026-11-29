@@ -783,6 +783,16 @@
   box-shadow: 0 20px 60px rgb(32 22 68 / 25%);
 }
 .startup-update-sheet { padding: 20px; }
+.setup-pairing-button { width: 100%; margin-top: 18px; min-height: 44px; }
+.device-pairing-dialog .startup-update-sheet { position: relative; margin: 0; }
+.device-pairing-dialog .startup-update-buttons { margin-top: 0; }
+.device-pairing-dialog .pairing-close { position: absolute; inset: 12px 12px auto auto; }
+.device-pairing-dialog .pairing-code {
+  padding: 10px 14px; border-radius: 12px; font-size: 1.65rem; font-variant-numeric: tabular-nums;
+  letter-spacing: .18em; background: var(--surface-raised, var(--surface)); text-align: center;
+}
+.pairing-endpoint { overflow-wrap: anywhere; }
+.device-read-only { margin: 0; padding: 10px 16px max(10px, var(--app-safe-bottom)); }
 .startup-update-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); }
 .startup-update-icon svg { width: 23px; height: 23px; }
 .startup-update-sheet h2 { margin: 12px 0 6px; font-size: 1.2rem; }

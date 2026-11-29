@@ -38,6 +38,12 @@ You'll need a phone running **Android 7.0 or later** and a Windows PC with **Cod
 
 The Windows launcher uses the Node.js runtime bundled with Codex when available. If it cannot find `node.exe`, install Node.js 22.12 or later. For Antigravity CLI chats, install and sign in to Antigravity CLI on Windows. The companion starts it on demand.
 
+### Pair more devices with a QR code
+
+With **1.9.0** on both devices, open `Device-Pairing.cmd` in the active Windows companion folder. Enter the server address your phone can reach and generate a one-time code that expires in five minutes. On Android, open **Connection Settings → Scan to Pair** (`扫码配对`), capture the QR code, and name the device. Match the six-digit code on both screens before approving on Windows.
+
+Each paired device starts with read access to conversations. You can grant chat, approvals, files, and PC controls independently. Use the Windows window to change permissions, revoke individual devices, and check their operation log. Mail, Codex account switching, quota resets, and Windows companion updates stay with the owner connection. Manual pairing remains available.
+
 ## Connect remotely with Cloudflare Tunnel
 
 The documented cross-network setup uses **Cloudflare Tunnel and a fixed HTTPS hostname**. Leave the PC awake, online, and signed in to Windows.

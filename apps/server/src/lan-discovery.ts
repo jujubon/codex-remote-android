@@ -5,6 +5,7 @@ import type { NetworkInterfaceInfo } from "node:os";
 
 export const LAN_PORT = 18788;
 const REQUEST = /^CMR1 ([a-f0-9]{32}) ([a-f0-9]{64})$/;
+const SCOPED_REQUEST = /^CMR2 ([a-f0-9]{32}) ([a-f0-9]{32}) ([a-f0-9]{64})$/;
 
 export function trustedLanAddress(
   interfaces: Record<string, NetworkInterfaceInfo[] | undefined>,
@@ -22,23 +23,28 @@ function mac(token: string, message: string): Buffer {
   return createHmac("sha256", token).update(message).digest();
 }
 
-export function lanDiscoveryReply(message: Buffer, token: string, address: string): Buffer | undefined {
-  if (message.length !== 102) return;
-  const match = REQUEST.exec(message.toString("utf8"));
-  if (!match) return;
-  const [, nonce, proof] = match;
-  const expected = mac(token, `codex-remote-discover-v1:${nonce}`);
+export function lanDiscoveryReply(message: Buffer, token: string, address: string,
+  deviceKey?: (id: string) => string | undefined): Buffer | undefined {
+  const text = message.length === 102 || message.length === 135 ? message.toString("ascii") : "";
+  const scoped = SCOPED_REQUEST.exec(text);
+  const match = scoped ? undefined : REQUEST.exec(text);
+  const key = scoped ? deviceKey?.(scoped[1]!) : token;
+  const nonce = scoped?.[2] ?? match?.[1];
+  const proof = scoped?.[3] ?? match?.[2];
+  if (!key || !nonce || !proof) return;
+  const expected = mac(key, `codex-remote-discover-v1:${nonce}`);
   if (!timingSafeEqual(expected, Buffer.from(proof, "hex"))) return;
-  const signature = mac(token, `codex-remote-endpoint-v1:${nonce}:${address}`).toString("hex");
+  const signature = mac(key, `codex-remote-endpoint-v1:${nonce}:${address}`).toString("hex");
   return Buffer.from(`CMR1 ${nonce} ${address} ${signature}`, "ascii");
 }
 
-export function listenForLanDiscovery(token: string, binding: () => { address: string; subnet: BlockList } | undefined): () => void {
+export function listenForLanDiscovery(token: string, binding: () => { address: string; subnet: BlockList } | undefined,
+  deviceKey?: (id: string) => string | undefined): () => void {
   const socket = createSocket("udp4");
   socket.on("message", (message, sender) => {
     const current = binding();
     if (!current?.subnet.check(sender.address)) return;
-    const reply = lanDiscoveryReply(message, token, current.address);
+    const reply = lanDiscoveryReply(message, token, current.address, deviceKey);
     if (reply) socket.send(reply, sender.port, sender.address, () => {});
   });
   socket.on("error", (error) => console.warn("[server] LAN discovery unavailable:", error.message));

@@ -1,6 +1,6 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { threadStateLabel } from '../hooks/useRemote';
+import { threadStateLabel } from '../hooks/remote-thread-state';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ElapsedTime } from './ElapsedTime';

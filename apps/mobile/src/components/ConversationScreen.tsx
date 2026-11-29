@@ -3,7 +3,8 @@ import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPha
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { encodeAsyncAnswer, isAsyncQuestionTranscript, pendingAsyncQuestions } from '../lib/asyncQuestions';
 import { CompactionStatusBar } from './CompactionStatusBar';
-import { isContextCompactionItem, orderConversationTurns } from '../hooks/useRemote';
+import { isContextCompactionItem } from '../hooks/remote-thread-state';
+import { orderConversationTurns } from '../hooks/remote-message-sync';
 import { Composer } from './Composer';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ConversationContextPanel, isContextMessage, latestReasoning } from './ConversationContextPanel';
@@ -31,7 +32,10 @@ interface ConversationScreenProps {
   attention?: AttentionTarget;
   attentionStatus?: AttentionTarget;
   onArchive?: () => void;
-  onTaskPower: () => void;
+  onTaskPower?: () => void;
+  readOnly?: boolean;
+  canTransfer?: boolean;
+  canChangePermissionMode?: boolean;
   accountPanel: React.ReactNode;
   onRefreshUsage: () => void;
   notice: React.ReactNode;
@@ -74,8 +78,8 @@ interface ConversationScreenProps {
   onResolveApproval: (approvalId: string, decision: ApprovalDecision) => void;
   onDismissCompaction: () => void;
   onOpenThread: (threadId: string) => void;
-  onLoadAttachment: (path: string, signal?: AbortSignal) => Promise<{ url: string; fileName: string; mimeType: string; size: number }>;
-  onDownloadAttachment: (path: string) => void;
+  onLoadAttachment?: (path: string, signal?: AbortSignal) => Promise<{ url: string; fileName: string; mimeType: string; size: number }>;
+  onDownloadAttachment?: (path: string) => void;
   onDiscardLocalMessage: (threadId: string, messageId: string) => void;
 }
 
@@ -402,7 +406,7 @@ export function visibleConversationContentKey(
   return `${entryKey}::${approvalKey}`;
 }
 
-export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels }: ConversationScreenProps) {
+export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const screenRef = useRef<HTMLElement>(null);
   const focusedAttention = useRef<AttentionTarget | undefined>(undefined);
   const streamRef = useRef<HTMLElement>(null);
@@ -799,8 +803,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             {visibleMessages.length === 0 && approvals.length === 0 && questions.length === 0 && (
               <div className="conversation-empty">
                 <img src="/logo.svg?v=4" alt="" />
-                <h2>开始对话</h2>
-                <p>输入指令，Codex 将在电脑上的当前任务中执行。输入 / 可查看手机命令。</p>
+                <h2>{readOnly ? '暂无对话记录' : '开始对话'}</h2>
+                {!readOnly && <p>输入指令，Codex 将在电脑上的当前任务中执行。输入 / 可查看手机命令。</p>}
               </div>
             )}
             {renderedWindow.entries.map((entry) => entry.type === 'message' ? (
@@ -867,17 +871,17 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
       <TransientActivity running={executing} assistantName={assistantName} content={reasoning?.content} summaryId={reasoning?.id} startedAt={thread.currentTurnStartedAt} />
       <CompactionStatusBar status={compaction?.phase === 'succeeded' ? null : compaction} onDismiss={onDismissCompaction} />
       <ConversationContextPanel key={thread.id} thread={thread} messages={messages} />
-      <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
-        onCancel={onCancelQueuedPrompt} onPromote={onPromoteQueuedPrompt} onResume={onResumePromptQueue} running={running} />
+      {!readOnly && <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
+        onCancel={onCancelQueuedPrompt} onPromote={onPromoteQueuedPrompt} onResume={onResumePromptQueue} running={running} />}
       <AssistantSettingsSheet dialogRef={settingsRef} titleId="session-options" title="对话设置" closeLabel="关闭对话设置"
         onClosed={() => setSettingsOpen(false)}>
         {settingsOpen && <>
           {antigravity ? <AntigravityModelPicker catalog={antigravityModels} value={selectedModel} onChange={onSelectModel}
-            disabled={phase !== 'connected'} pending={modelPending} running={running || approvals.length > 0} /> :
+            disabled={readOnly || phase !== 'connected'} pending={modelPending} running={running || approvals.length > 0} /> :
             <section className="assistant-model-fields" aria-label="任务设置">
               <label className="assistant-model-field">
                 <span>Codex 模型</span>
-                <AssistantSelect value={selectedModel} onChange={event => onSelectModel(event.target.value)} disabled={phase !== 'connected' || modelPending}>
+                <AssistantSelect value={selectedModel} onChange={event => onSelectModel(event.target.value)} disabled={readOnly || phase !== 'connected' || modelPending}>
                   <option value="" disabled>模型未读取</option>
                   {selectedModel && !activeModel && <option value={selectedModel}>{selectedModel}</option>}
                   {models.filter((model) => !model.hidden).map((model) => <option key={model.id} value={model.model}>{model.displayName || model.model}</option>)}
@@ -885,13 +889,13 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </label>
               <label className="assistant-model-field">
                 <span>思考强度</span>
-                <AssistantSelect value={selectedEffort} onChange={event => onSelectEffort(event.target.value)} disabled={phase !== 'connected' || modelPending || effortOptions.length === 0}>
+                <AssistantSelect value={selectedEffort} onChange={event => onSelectEffort(event.target.value)} disabled={readOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
                   <option value="" disabled>桌面默认</option>
                   {selectedEffort && !effortOptions.some(e => e.reasoningEffort === selectedEffort) && <option value={selectedEffort}>{selectedEffort}</option>}
                   {effortOptions.map((effort) => <option key={effort.reasoningEffort} value={effort.reasoningEffort}>{effort.reasoningEffort}</option>)}
                 </AssistantSelect>
               </label>
-              <label className="assistant-model-field">
+              {canChangePermissionMode && <label className="assistant-model-field">
                 <span>权限 / 审阅</span>
                 <AssistantSelect value={selectedPermissionMode} onChange={event => {
                   const mode = event.target.value as PermissionMode;
@@ -904,7 +908,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
                   <option value="guardian-approvals">替我审阅</option>
                   <option value="full-access">完全访问</option>
                 </AssistantSelect>
-              </label>
+              </label>}
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
           {thread.mobileManaged && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
@@ -933,7 +937,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             <button className="icon-button nav-icon-button" type="button" aria-label="关闭对话操作" onClick={() => actionsRef.current?.close()}><CloseIcon /></button>
           </header>
           <div className="conversation-action-list">
-            {running && <button className="conversation-action-row" type="button" disabled={phase !== 'connected'} onClick={() => {
+            {running && onTaskPower && <button className="conversation-action-row" type="button" disabled={phase !== 'connected'} onClick={() => {
               closeDialogForHandoff(actionsRef.current);
               onTaskPower();
             }}>
@@ -973,19 +977,20 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           ))}
           {questions.map(question => (
             <div key={question.id} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={question.id}>
-              <AsyncQuestionCard question={question} disabled={phase !== 'connected' || (running && !canSteer)}
+              <AsyncQuestionCard question={question} disabled={readOnly || phase !== 'connected' || (running && !canSteer)}
                 onAnswer={answer => onSend(encodeAsyncAnswer(question, answer), undefined, running ? 'steer' : 'auto', true)} />
             </div>
           ))}
         </section>
       )}
-      <Composer draftKey={draftKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
-        allowAttachments={!antigravity || antigravityAttachments === true} inboxFile={inboxFile} loadInboxPreview={loadInboxPreview}
+      {readOnly ? <p className="composer-status device-read-only" role="status">此设备可查看对话。发送消息需要在电脑端授权。</p>
+        : <Composer draftKey={draftKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
+        allowAttachments={canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {
           if (args[2] !== 'queue' && (!followingRef.current || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT)) scrollToBottom();
           return onSend(...args);
-        }} onInterrupt={onInterrupt} />
+        }} onInterrupt={onInterrupt} />}
       {selectedAgent && (
         <div className="agent-sheet-backdrop" role="presentation" onClick={() => onSelectAgent(null)}>
           <section className="agent-sheet" role="dialog" aria-modal="true" aria-label={`${selectedAgent.label} Subagent 详情`} onClick={(event) => event.stopPropagation()}>

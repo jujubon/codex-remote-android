@@ -188,6 +188,11 @@ export class RemoteSocket {
       this.socket = null;
       this.welcomed = false;
       this.clearTimers();
+      if (event.code === 4403) {
+        this.manuallyClosed = true;
+        this.options.onPhase('error', '这台设备的授权已撤销，请重新扫码配对。');
+        return;
+      }
       if (!this.manuallyClosed) {
         const detail = event.reason
           || (event.code === 1006

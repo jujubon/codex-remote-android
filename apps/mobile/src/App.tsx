@@ -22,6 +22,7 @@ import { loadAttachmentCleanupPreference, saveAttachmentCleanupPreference } from
 import { cacheScope } from './lib/remoteCache';
 import { useRemote } from './hooks/useRemote';
 import { clearRemoteConfig, loadRemoteConfig, type RemoteConfig } from './lib/configStore';
+import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
 import { loadInboxImage, type InboxFile } from './lib/deviceTools';
 import { AssistantDesktopAction } from './components/AssistantDesktopAction';
@@ -86,6 +87,11 @@ export function App() {
   const codexPosition = useRef<ThreadListPosition>(emptyListPosition());
   const antigravityPosition = useRef<ThreadListPosition>(emptyListPosition());
   const remote = useRemote(config ?? null, deleteAttachmentsAfterTurn === true);
+  const pairedDevice = isPairedDeviceToken(config?.pairingToken);
+  const grants = remote.deviceAccess?.permissions;
+  const canWriteChat = !pairedDevice || grants?.includes('chat') === true;
+  const canTransfer = !pairedDevice || grants?.includes('files') === true;
+  const canControl = !pairedDevice || grants?.includes('control') === true;
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
   const antigravityModels = useAntigravityModels(config, remote.connectionUrl, remote.phase === 'connected');
@@ -324,7 +330,7 @@ export function App() {
   const activeUsage = activeAssistant === 'antigravity'
     ? antigravityUsage
     : { usage: remote.usage, status: remote.usageStatus, refresh: () => remote.refreshUsage(),
-      resetConfig: config ? { ...config, serverUrl: remote.connectionUrl || config.serverUrl } : undefined,
+      resetConfig: config && !pairedDevice ? { ...config, serverUrl: remote.connectionUrl || config.serverUrl } : undefined,
       onReset: () => remote.refreshUsage(true) };
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
@@ -346,6 +352,7 @@ export function App() {
             setAttention(undefined);
           }
           setConfig(saved);
+          if (homePage === 'mail' && isPairedDeviceToken(saved.pairingToken)) goToPage('codex');
           setShowSettings(false);
         }}
         onCancel={config ? () => setShowSettings(false) : undefined}
@@ -392,13 +399,16 @@ export function App() {
         <ConversationScreen
           key={draftKey}
           draftKey={draftKey}
+          readOnly={!canWriteChat}
+          canTransfer={canTransfer}
+          canChangePermissionMode={!pairedDevice}
           inboxFile={inboxSelection?.threadId === remote.selectedThread.id ? inboxSelection.file : undefined}
           loadInboxPreview={(id, signal) => loadInboxImage(config, id, false, signal)}
           onClearInboxFile={id => setInboxSelection(current => current?.file.id === id ? undefined : current)}
           attention={attention?.threadId === remote.selectedThread.id ? attention.target : undefined}
           attentionStatus={remote.threadAttention[remote.selectedThread.id]}
-          onTaskPower={() => setTaskPowerThreadId(remote.selectedThreadId)}
-          onArchive={remote.archiveSupported && remote.selectedThread.assistant !== 'antigravity' ? () => setArchiveTarget({ id: remote.selectedThread!.id, title: remote.selectedThread!.title }) : undefined}
+          onTaskPower={canControl ? () => setTaskPowerThreadId(remote.selectedThreadId) : undefined}
+          onArchive={canWriteChat && remote.archiveSupported && remote.selectedThread.assistant !== 'antigravity' ? () => setArchiveTarget({ id: remote.selectedThread!.id, title: remote.selectedThread!.title }) : undefined}
           accountPanel={accountPanel}
           onRefreshUsage={activeUsage.refresh}
           notice={notice}
@@ -443,8 +453,8 @@ export function App() {
           onResolveApproval={remote.resolveApproval}
           onDismissCompaction={() => remote.dismissCompaction(remote.selectedThread!.id)}
           onOpenThread={openNestedThread}
-          onLoadAttachment={remote.loadHostAttachment}
-          onDownloadAttachment={remote.downloadHostAttachment}
+          onLoadAttachment={canTransfer ? remote.loadHostAttachment : undefined}
+          onDownloadAttachment={canTransfer ? remote.downloadHostAttachment : undefined}
           onDiscardLocalMessage={remote.discardLocalMessage}
         />
       ) : <div className="home-shell">
@@ -459,6 +469,9 @@ export function App() {
         ) : homePage === 'computer' ? (
           <ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
+            deviceAccess={remote.deviceAccess}
+            canControl={canControl}
+            canTransfer={canTransfer}
             hostVersion={remote.hostVersion}
             requestedUpdate={requestedUpdate}
             onUpdateStarted={() => setRequestedUpdate(undefined)}
@@ -482,8 +495,8 @@ export function App() {
           <ThreadList key={homePage}
             assistant={homePage}
             returningFromThread={returningToList}
-            canCreate={remote.phase === 'connected' && (homePage === 'codex' || remote.antigravityAvailable)}
-            desktopAction={config && <AssistantDesktopAction assistant={homePage} config={config}
+            canCreate={canWriteChat && remote.phase === 'connected' && (homePage === 'codex' || remote.antigravityAvailable)}
+            desktopAction={config && canControl && <AssistantDesktopAction assistant={homePage} config={config}
               connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />}
             attention={remote.threadAttention}
             position={homePage === 'codex' ? codexPosition : antigravityPosition}
@@ -491,9 +504,9 @@ export function App() {
             quota={accountPanel}
             quotaPercent={quotaPercent}
             onOpenQuota={activeUsage.refresh}
-            onArchive={homePage === 'codex' && remote.archiveSupported ? thread => setArchiveTarget({ id: thread.id, title: thread.title }) : undefined}
-            onRename={(compareReleaseVersions(remote.hostVersion, '1.0.8') ?? -1) >= 0 ? setRenameTarget : undefined}
-            onDelete={homePage === 'antigravity' ? thread => setDeleteAntigravityTarget({ id: thread.id, title: thread.title }) : undefined}
+            onArchive={canWriteChat && homePage === 'codex' && remote.archiveSupported ? thread => setArchiveTarget({ id: thread.id, title: thread.title }) : undefined}
+            onRename={canWriteChat && (compareReleaseVersions(remote.hostVersion, '1.0.8') ?? -1) >= 0 ? setRenameTarget : undefined}
+            onDelete={canWriteChat && homePage === 'antigravity' ? thread => setDeleteAntigravityTarget({ id: thread.id, title: thread.title }) : undefined}
             hidden={hidden}
             hiddenThreads={hiddenThreads}
             removed={removed}
@@ -507,7 +520,7 @@ export function App() {
             onReconnect={remote.reconnect}
           />
         )}
-        <HomeNav page={homePage} onNavigate={goToPage} />
+        <HomeNav page={homePage} onNavigate={goToPage} mailAllowed={!pairedDevice} />
       </div>}
 
       {startupUpdate && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
@@ -518,7 +531,7 @@ export function App() {
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
         <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
-      {archiveTarget && <ArchiveDialog target={archiveTarget} connected={remote.phase === 'connected'} request={remote.archiveRequest} onClose={() => setArchiveTarget(null)} />}
+      {archiveTarget && <ArchiveDialog target={archiveTarget} connected={remote.phase === 'connected'} request={remote.archiveRequest} onClose={() => setArchiveTarget(null)} readOnly={!canWriteChat} />}
       {renameTarget && <RenameThreadDialog target={renameTarget} connected={remote.phase === 'connected'}
         onRename={remote.renameThread} onClose={() => setRenameTarget(undefined)} />}
       {deleteAntigravityTarget && <AntigravityDeleteDialog target={deleteAntigravityTarget}

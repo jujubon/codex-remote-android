@@ -26,6 +26,7 @@ import { DesktopActionError, type desktopAction } from "../src/windows-desktop.j
 import { FileTransferManager } from "../src/file-transfer.js";
 import { AppServerRequestError } from "../src/app-server-bridge.js";
 import { CompletionJournal } from "../src/completion-journal.js";
+import { PairedDevices } from "../src/paired-devices.js";
 
 
 it("maps account limits without duplicate buckets or inventing missing windows", () => {
@@ -168,9 +169,9 @@ const closers: Array<() => Promise<void>> = [];
 afterEach(async () => { while (closers.length) await closers.pop()?.(); });
 
 async function start(desktop?: FakeDesktop, promptQueue?: PromptQueueStore, overrides?: Partial<ServerConfig>,
-                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal) {
+                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal, devices?: PairedDevices) {
   const bridge = new FakeBridge();
-  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions);
+  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions, undefined, devices);
   const server = createServer();
   server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -190,6 +191,37 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+it("limits read-only WebSockets, filters sensitive notifications and closes a revoked device immediately", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cmr-gateway-device-"));
+  const file = join(root, "devices.json");
+  closers.push(async () => { await rm(file, { force: true }); await rmdir(root); });
+  const devices = await PairedDevices.open(file);
+  const invite = devices.createInvitation();
+  const pairedToken = "cmrd1." + invite.id + "." + "f".repeat(64);
+  devices.claim(invite.code, "Tablet", createHash("sha256").update(pairedToken).digest("hex"));
+  await devices.decide(invite.id, true, []);
+  const { port, bridge, gateway } = await start(undefined, undefined, undefined, undefined, undefined, undefined, devices);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`,
+    ["codex-mobile-v1", `token.${Buffer.from(pairedToken).toString("base64url")}`], { origin: "capacitor://localhost" });
+  const messages: Array<Record<string, unknown>> = [];
+  ws.on("message", data => messages.push(JSON.parse(data.toString())));
+  closers.push(async () => { ws.terminate(); });
+  await waitFor(() => messages.some(message => message.type === "welcome"));
+  expect(messages[0]).toMatchObject({ deviceAccess: { label: "Tablet", permissions: [] } });
+  gateway.publishMail([{ id: "test" }] as never);
+  ws.send(JSON.stringify({ type: "turn.start", requestId: "deny", threadId: "thread-1", text: "fixture" }));
+  ws.send(JSON.stringify({ type: "threads.list", requestId: "allowed" }));
+  await waitFor(() => messages.some(message => message.requestId === "allowed"));
+  expect(messages.find(message => message.requestId === "deny")).toMatchObject({ code: "forbidden" });
+  expect(messages.some(message => message.method === "mail/changed")).toBe(false);
+  expect(messages.find(message => message.type === "approvals.snapshot")).toMatchObject({ approvals: [] });
+  expect(bridge.calls.some(call => call.method === "turn/start")).toBe(false);
+  const closed = new Promise<number>(resolve => ws.once("close", resolve));
+  await devices.revoke(invite.id);
+  gateway.disconnectDevice(invite.id, true);
+  expect(await closed).toBe(4403);
+});
 
 it("reports an unknown Desktop wire version and replays observed task completion without a connected phone", async () => {
   const root = await mkdtemp(join(tmpdir(), "cmr-gateway-completions-"));

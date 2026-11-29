@@ -20,7 +20,7 @@ type Controls = {
     result?: { id: string; status: ControlResult };
     reply?: (command?: Command) => void;
 };
-type Stream = { id: string; lastSeen: number; frame?: Buffer; receiving?: boolean; controls?: Controls };
+type Stream = { id: string; deviceId?: string; lastSeen: number; frame?: Buffer; receiving?: boolean; controls?: Controls };
 
 function isOneOf<T extends string>(values: readonly T[], input: unknown): input is T {
     return typeof input === "string" && values.some(value => value === input);
@@ -122,7 +122,11 @@ export class ReaderStream {
         }
     }
 
-    async ingest(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    disconnectDevice(id: string): void {
+        if (this.stream?.deviceId === id) this.endStream();
+    }
+
+    async ingest(request: IncomingMessage, response: ServerResponse, deviceId?: string): Promise<void> {
         this.prune();
         if (!this.viewer.listening) return this.json(response, 503, { error: "电脑投屏窗口服务未启动。" });
         if (request.method !== "POST") return this.json(response, 404, { error: "not_found" });
@@ -134,13 +138,14 @@ export class ReaderStream {
             if (this.stream) return this.json(response, 409, { error: "已有屏幕共享，请先停止后再打开。" });
             const id = randomUUID();
             const controls = request.headers["x-cmr-reader-controls"] === "1" ? {} : undefined;
-            this.stream = { id, lastSeen: this.now(), controls };
+            this.stream = { id, deviceId, lastSeen: this.now(), controls };
             return this.json(response, 201, { id, controls: controls !== undefined, controlDetails: true });
         }
 
         const id = request.headers["x-cmr-reader-session"];
         const stream = this.stream;
-        if (!stream || !id || stream.id !== id) return this.json(response, 410, { error: "投屏已结束，请重新打开电脑窗口后再试。" });
+        if (!stream || !id || stream.id !== id || stream.deviceId !== deviceId)
+            return this.json(response, 410, { error: "投屏已结束，请重新打开电脑窗口后再试。" });
         if (request.url === "/api/reader/stop") {
             this.endStream();
             return this.json(response, 200, { ok: true });

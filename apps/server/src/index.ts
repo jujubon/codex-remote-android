@@ -8,7 +8,11 @@ import { LocalReaderError, localReaderLauncher } from "./local-reader.js";
 import { DeviceTools, readChatAttachmentFolder } from "./device-tools.js";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { AppServerBridge } from "./app-server-bridge.js";
-import { authenticateBearer } from "./auth.js";
+import { authenticateHttp } from "./auth.js";
+import { canAccessHttp } from "./device-permissions.js";
+import { handlePairingRequest, startDeviceAdmin } from "./device-pairing-http.js";
+import { json, readJsonBody } from "./http-api.js";
+import { hasPermission, PairedDevices, PairingError, type Actor } from "./paired-devices.js";
 import { buildCodexEnvironment, HOST_VERSION, loadConfig } from "./config.js";
 import { DesktopIpcBridge } from "./desktop-ipc-bridge.js";
 import { FileTransferError, FileTransferManager } from "./file-transfer.js";
@@ -26,6 +30,9 @@ import { CockpitAccounts } from "./cockpit-accounts.js";
 import { Mailboxes } from "./mailboxes.js";
 
 const config = loadConfig();
+const adminKey = process.env.CMR_DEVICE_ADMIN_KEY;
+delete process.env.CMR_DEVICE_ADMIN_KEY;
+delete process.env.CMR_TOKEN;
 const bridge = new AppServerBridge({
   codexBin: config.codexBin,
   codexArgs: config.codexArgs,
@@ -65,7 +72,11 @@ const [completions, cliVersion] = await Promise.all([
     .catch(() => { console.warn("[completion] Offline completion delivery is unavailable."); return undefined; }),
   readCodexCliVersion(config.codexBin),
 ]);
-const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion);
+const pairedDevices = adminKey && adminKey.length >= 32
+  ? await PairedDevices.open(join(dirname(config.promptQueueFile), "paired-devices.json"))
+    .catch(() => { console.warn("[devices] Could not load paired devices. Existing owner access is still available."); return undefined; })
+  : undefined;
+const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices);
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
   ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), alerts => gateway.publishMail(alerts)) : undefined;
@@ -94,6 +105,11 @@ const readerViewerPort = config.port === 65535 ? 8788 : config.port + 1;
 const reader = new ReaderStream(readerViewerPort, Date.now,
   localReaderLauncher(process.env.CMR_PHONE_READER_SCRIPT, readerViewerPort),
   localReaderLauncher(process.env.CMR_PHONE_READER_SCRIPT, readerViewerPort, true));
+const deviceAdmin = pairedDevices && adminKey
+  ? startDeviceAdmin(pairedDevices, adminKey, (id, revoked) => {
+    gateway.disconnectDevice(id, revoked);
+    if (revoked || !pairedDevices.canControl(id)) reader.disconnectDevice(id);
+  }) : undefined;
 const server = createServer((request, response) => void handleHttp(request, response));
 let localBinding: {
   listener: ReturnType<typeof createServer>;
@@ -114,7 +130,11 @@ function closeLocalListener(): void {
 }
 
 async function handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const proofRequest = /^\/api\/local-proof\?nonce=([a-f0-9]{32})$/.exec(request.url ?? "");
+  if (request.url?.startsWith("/api/pairing/")) {
+    await handlePairingRequest(request, response, pairedDevices, config.allowedOrigins);
+    return;
+  }
+  const proofRequest = /^\/api\/local-proof\?nonce=([a-f0-9]{32})(?:&device=([a-f0-9]{32}))?$/.exec(request.url ?? "");
   if (request.method === "GET" && proofRequest && request.socket.localPort === LAN_PORT && request.socket.localAddress === localBinding?.address) {
     const origin = request.headers.origin;
     if (origin && !config.allowedOrigins.has(origin)) {
@@ -122,9 +142,9 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       return;
     }
     if (origin) response.setHeader("access-control-allow-origin", origin);
-    json(response, 200, {
-      proof: createHmac("sha256", config.token).update(`codex-remote-local-v1:${proofRequest[1]}`).digest("hex"),
-    });
+    const key = proofRequest[2] ? pairedDevices?.lanKey(proofRequest[2]) : config.token;
+    if (!key) { json(response, 404, { error: "not_found" }); return; }
+    json(response, 200, { proof: createHmac("sha256", key).update(`codex-remote-local-v1:${proofRequest[1]}`).digest("hex") });
     return;
   }
   if (request.method === "GET" && request.url === "/health") {
@@ -144,13 +164,15 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
   }
 
   if (request.url?.startsWith("/api/reader/")) {
+    const actor = authenticateHttp(request.headers.authorization, config, pairedDevices);
     if ((request.headers.origin && !config.allowedOrigins.has(request.headers.origin)) ||
-        !authenticateBearer(request.headers.authorization, config)) {
+        !actor) {
       request.resume();
       json(response, 401, { error: "unauthorized" });
       return;
     }
-    try { await reader.ingest(request, response); }
+    if (!hasPermission(actor, "control")) { request.resume(); json(response, 403, { error: "此设备未获电脑控制权限。" }); return; }
+    try { await reader.ingest(request, response, actor.kind === "device" ? actor.id : undefined); }
     catch { if (!response.destroyed && !response.headersSent) json(response, 400, { error: "投屏请求未完成。" }); }
     return;
   }
@@ -176,14 +198,20 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       response.end();
       return;
     }
-    if (!authenticateBearer(request.headers.authorization, config)) {
+    const actor = authenticateHttp(request.headers.authorization, config, pairedDevices);
+    if (!actor) {
       response.writeHead(401, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
       response.end(JSON.stringify({ error: "unauthorized" }));
       return;
     }
+    if (!canAccessHttp(actor, request.method ?? "", request.url ?? "")) {
+      json(response, 403, { error: "这台设备没有执行此操作的权限。" });
+      return;
+    }
     try {
+      if (actor.kind === "device" && request.method === "POST") await pairedDevices?.record(actor, request.url!);
       if (isDevice) {
-        await handleDevice(request, response);
+        await handleDevice(request, response, actor);
         return;
       }
       if (request.method === "POST" && request.url === "/api/files/upload") {
@@ -224,7 +252,8 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       }
       json(response, 404, { error: "not_found" });
     } catch (error) {
-      const status = error instanceof FileTransferError ? error.httpStatus : error instanceof LocalReaderError ? 409 : 500;
+      const status = error instanceof FileTransferError ? error.httpStatus : error instanceof PairingError
+        ? error.status : error instanceof LocalReaderError ? 409 : 500;
       json(response, status, { error: error instanceof Error ? error.message : "file transfer failed" });
     }
     return;
@@ -233,7 +262,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
   json(response, 404, { error: "not_found" });
 }
 
-async function handleDevice(request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
   const mailboxRoute = /^\/api\/device\/mail(?:\/account\/([a-f0-9]{64}))?(?:\/(sync|settings))?$/.exec(request.url ?? "");
   const mailboxId = mailboxRoute?.[1];
   const mailboxAction = mailboxRoute?.[2];
@@ -292,7 +321,15 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse):
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/status") {
-    json(response, 200, { ...await device.status(), version: HOST_VERSION, reader: reader.status(), hostUpdateSupported: updates.supported });
+    const status = await device.status();
+    if (!hasPermission(actor, "files")) {
+      status.receiveFolder = null;
+      status.autoOpen = false;
+    }
+    const control = hasPermission(actor, "control");
+    json(response, 200, { ...status, version: HOST_VERSION, computerControls: control && status.computerControls,
+      displayControl: control && status.displayControl, desktopCloseSupported: control && status.desktopCloseSupported,
+      reader: control ? reader.status() : undefined, hostUpdateSupported: actor.kind === "owner" && updates.supported });
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/audio/mute" && device.supported) {
@@ -464,25 +501,6 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse):
   json(response, 200, { ok: true });
 }
 
-function json(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  response.end(JSON.stringify(value));
-}
-
-async function readJsonBody(request: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buffer.length;
-    if (total > maxBytes) throw new FileTransferError("FILE_TOO_LARGE", "request body is too large", 413);
-    chunks.push(buffer);
-  }
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new FileTransferError("INVALID_ARGUMENT", "JSON object required", 400);
-  return value as Record<string, unknown>;
-}
-
 server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
 
 async function shutdown(signal: string): Promise<void> {
@@ -500,6 +518,7 @@ async function shutdown(signal: string): Promise<void> {
   await bridge.stop();
   await completions?.flush();
   closeLocalListener();
+  deviceAdmin?.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5_000).unref();
 }
@@ -564,7 +583,8 @@ if (config.host === "127.0.0.1") {
       listener.listen(LAN_PORT, address);
     };
     refreshLocalListener();
-    closeDiscovery = listenForLanDiscovery(config.token, () => localBinding?.listener.listening ? localBinding : undefined);
+    closeDiscovery = listenForLanDiscovery(config.token, () => localBinding?.listener.listening ? localBinding : undefined,
+      id => pairedDevices?.lanKey(id));
     localListenerTimer = setInterval(refreshLocalListener, 5000);
     localListenerTimer.unref();
   }
