@@ -73,6 +73,15 @@ export function ShieldIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 3 5 6v5c0 4.6 2.9 8.2 7 10 4.1-1.8 7-5.4 7-10V6l-7-3Z" /><path d="m9 12 2 2 4-4" /></IconBase>;
 }
 
+export function QrCodeIcon(props: IconProps) {
+  return <IconBase {...props}>
+    <rect x="3.5" y="3.5" width="6" height="6" rx="1" />
+    <rect x="14.5" y="3.5" width="6" height="6" rx="1" />
+    <rect x="3.5" y="14.5" width="6" height="6" rx="1" />
+    <path d="M14.5 14.5h3v3h3v3m-6-3v3m6-6h.01" />
+  </IconBase>;
+}
+
 export function AlertIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 3 2.8 19h18.4L12 3Z" /><path d="M12 9v4M12 16h.01" /></IconBase>;
 }

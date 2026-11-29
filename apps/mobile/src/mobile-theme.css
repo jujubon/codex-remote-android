@@ -60,7 +60,7 @@
   .delivery-mode-picker button, .command-palette button, .management-restore, .session-summary, .search-field button,
   .conversation-action-row, .computer-control-button, .new-thread-attachments > label, button.connection-status, .secret-input button,
   .approval-actions button, .queue-actions button, .queue-paused-banner button, .agent-open-thread,
-  .training-set-check, .training-text-button):active:not(:disabled):not([aria-disabled=true]) {
+  .training-set-check, .training-text-button, .setup-pairing-button):active:not(:disabled):not([aria-disabled=true]) {
   scale: .955;
   transition: scale 90ms var(--ease-out);
 }
@@ -446,6 +446,8 @@
 .composer {
   --composer-control: 44px;
   --composer-gap: 6px;
+  --composer-measure-start: calc(4px + var(--composer-control) + var(--composer-gap) + 2px);
+  --composer-measure-end: var(--composer-measure-start);
   position: relative;
   display: grid;
   grid-template-columns: var(--composer-control) minmax(0, 1fr) var(--composer-control);
@@ -462,24 +464,52 @@
   row-gap: 2px;
 }
 .composer.composer-text-only {
+  --composer-measure-start: 14px;
+  --composer-measure-end: calc(4px + var(--composer-control) + var(--composer-gap) + 10px);
   grid-template-columns: minmax(0, 1fr) var(--composer-control);
   grid-template-areas: "message send";
 }
 .composer.composer-text-only.composer-multiline { grid-template-areas: "message message" ". send"; }
-.composer.composer-text-only textarea { padding-inline: 10px; }
-.composer.composer-text-only .composer-measure { inset-inline-start: 14px; inset-inline-end: calc(4px + var(--composer-control) + var(--composer-gap) + 10px); }
+.composer.composer-text-only .composer-input { padding-inline: 10px; }
 .composer:focus-within { border-color: #9580d8; box-shadow: 0 0 0 2px var(--accent-soft); }
-.composer textarea, .composer-measure { min-width: 0; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: break-word; }
-.composer textarea { grid-area: message; min-height: var(--composer-control); max-height: var(--composer-control); padding: 12px 2px; }
-.composer-multiline textarea { min-height: 36px; max-height: min(96px, 23dvh); padding: 8px 10px; }
-.composer-measure {
+.composer .composer-input, .composer .composer-measure {
+  min-width: 0;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.25;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.composer .composer-input {
+  grid-area: message;
+  min-height: var(--composer-control);
+  min-height: max(var(--composer-control), calc(1lh + 24px));
+  max-height: var(--composer-control);
+  max-height: max(var(--composer-control), calc(1lh + 24px));
+  padding: 12px 2px;
+  overflow-y: hidden;
+}
+.composer-multiline .composer-input {
+  min-height: 36px;
+  min-height: max(36px, calc(1lh + 16px));
+  max-height: min(96px, 23dvh);
+  padding: 8px 10px;
+  overflow-y: auto;
+}
+.composer .composer-measure {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
   inset-block-start: 0;
-  inset-inline: calc(4px + var(--composer-control) + var(--composer-gap) + 2px);
+  inset-inline-start: var(--composer-measure-start);
+  width: calc(100% - var(--composer-measure-start) - var(--composer-measure-end));
+  min-height: 0;
+  height: 1.25rem;
+  height: 1lh;
+  padding: 0;
+  overflow: hidden;
 }
-.composer textarea:focus { outline: none; background: transparent; box-shadow: none; }
+.composer .composer-input:focus { outline: none; background: transparent; box-shadow: none; }
 .composer .attach-button, .composer .send-button { display: grid; place-items: center; width: var(--composer-control); min-width: var(--composer-control); height: var(--composer-control); padding: 0; border-radius: 14px; }
 .composer .attach-button { grid-area: attach; background: var(--accent-soft); color: var(--accent); }
 .composer .send-button { grid-area: send; }
@@ -610,20 +640,90 @@
 .advanced-toggle svg { transition: transform var(--motion-fade) var(--ease-out); }
 .advanced-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 .advanced-fields[hidden] { display: none; }
-.setup-screen .primary-button { border-radius: 12px; }
+.setup-screen { padding: calc(var(--app-safe-top) + 16px) calc(var(--app-safe-right) + 14px)
+  calc(var(--app-safe-bottom) + 20px) calc(var(--app-safe-left) + 14px); }
+.setup-layout { display: grid; gap: 12px; max-width: 456px; margin-inline: auto; }
+.setup-header { min-height: 50px; display: flex; align-items: center; gap: 11px; margin-bottom: 3px; }
+.setup-header h1 { margin: 0; font-size: clamp(1.375rem, 6vw, 1.625rem); font-weight: 750; line-height: 1.2; letter-spacing: -.025em; }
+.setup-logo { width: 44px; height: 44px; flex: none; border-radius: 12px; }
+.setup-back.nav-icon-button { width: 44px; height: 44px; flex: none; border-radius: 13px; background: var(--surface); }
 .setup-card {
-  padding: clamp(14px, 4vw, 24px);
   border: 1px solid var(--line);
   border-radius: var(--surface-radius);
   background: var(--surface);
   box-shadow: var(--surface-shadow);
 }
-.setup-brand { padding-block-end: 16px; }
-.setup-heading { padding-block-start: 20px; }
+.setup-connection { gap: 14px; padding: clamp(13px, 4vw, 18px); }
+.setup-connection h2 { margin: 0; font-size: 1rem; font-weight: 700; }
+.setup-connection label { padding: 0; min-width: 0; font-size: .8125rem; }
+.setup-field { display: grid; gap: 7px; min-width: 0; }
+.setup-connection input { font-weight: 500; }
+.setup-connection :is(input:focus, input:focus-visible) {
+  border-color: #9783d8;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.setup-submit { min-height: 46px; border-radius: 12px; font-size: .875rem; }
+.setup-pairing-button, .setup-data-action, .setup-lan-toggle, .setup-maintenance > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  text-align: start;
+}
+.setup-pairing-button {
+  min-height: 66px;
+  padding: 10px 12px;
+  border: 1px solid #e3dbf7;
+  border-radius: var(--surface-radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.setup-pairing-button:active { border-color: #aa98df; }
+.setup-pairing-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.setup-pairing-icon svg { width: 20px; height: 20px; }
+.setup-row-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.setup-row-copy strong { font-weight: 700; }
+.setup-row-copy small { color: var(--muted); font-size: .75rem; line-height: 1.4; }
+.setup-lan { border: 1px solid var(--line); border-radius: 11px; background: var(--surface-subtle); }
+.setup-lan-toggle { grid-template-columns: minmax(0, 1fr) auto auto; padding: 0 10px; border: 0; background: transparent;
+  border-radius: 10px; font-size: .8125rem; font-weight: 600; }
+.setup-lan-toggle:active, .setup-maintenance > summary:active, .setup-data-action:active { background: var(--surface-pressed); }
+.setup-lan-panel { display: grid; grid-template-rows: 1fr; opacity: 1; }
+.setup-lan-panel[inert] { grid-template-rows: 0fr; opacity: 0; }
+.setup-lan-content { min-height: 0; overflow: clip; }
+.setup-lan-content label { padding: 5px 10px 10px; }
+.setup-training-button { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: .8125rem; }
+.setup-training-button svg, .setup-security svg { width: 17px; height: 17px; flex: none; color: var(--accent); }
+.setup-maintenance > summary { padding: 0 12px; list-style: none; border-radius: var(--surface-radius); font-size: .875rem; font-weight: 650; }
+.setup-maintenance > summary::-webkit-details-marker { display: none; }
+.setup-data-action { padding: 9px 12px; border: 0; border-top: 1px solid var(--line); background: transparent;
+  font-size: .8125rem; font-weight: 600; }
+.setup-data-action:last-child { border-radius: 0 0 var(--surface-radius) var(--surface-radius); }
+.setup-data-action[data-danger] { color: var(--red); }
+.setup-data-action:focus-visible, .setup-maintenance > summary:focus-visible { outline-offset: -3px; }
+:is(.setup-lan-toggle, .setup-maintenance > summary, .setup-pairing-button, .setup-data-action) > svg:last-child {
+  width: 16px; height: 16px; color: var(--muted);
+}
+:is(.setup-lan-toggle, .setup-maintenance > summary) > svg:last-child { transition: transform var(--motion-fade) var(--ease-out); }
+:is(.setup-lan-toggle[aria-expanded=true], .setup-maintenance[open] > summary) > svg:last-child { transform: rotate(180deg); }
+.setup-security { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 2px 4px;
+  color: var(--muted); font-size: .75rem; line-height: 1.45; }
+.setup-security span { min-width: 0; overflow-wrap: anywhere; }
 .setup-form label, .new-thread-form label { color: var(--ink); }
 .setup-form small { font-size: .75rem; }
 .setup-form input, .search-field input, .rename-thread-form input, .mail-contact-form textarea,
-.new-thread-form :is(input, textarea), .composer textarea { font-size: 1rem; }
+.new-thread-form :is(input, textarea) { font-size: 1rem; }
 .setup-form input, .rename-thread-form input, .new-thread-form :is(input, textarea) { border-radius: var(--control-radius); }
 
 @keyframes screen-enter {
@@ -743,7 +843,7 @@
   .swipe-shell > .swipe-options .swipe-action-label { scale: none !important; }
   :is(.typing-caret, .activity-wave i) { animation: none; }
   :is(.diff-file-disclosure, .inbox-disclosure svg, .advanced-toggle svg, .subagent-chevron, .project-chevron,
-    .computer-disclosure-trigger svg) { transition: none; }
+    .computer-disclosure-trigger svg, .setup-lan-toggle svg, .setup-maintenance summary svg) { transition: none; }
   :is(.composer-send-indicator, .confirmation-spinner, .computer-control-spinner, .update-check-spinner) {
     animation: none;
     border-style: dotted;
@@ -877,7 +977,6 @@
   transform-origin: center;
 }
 .startup-update-sheet { padding: 20px; }
-.setup-pairing-button { width: 100%; margin-top: 18px; min-height: 44px; }
 .device-pairing-dialog .startup-update-sheet { position: relative; margin: 0; }
 .device-pairing-dialog .startup-update-buttons { margin-top: 0; }
 .device-pairing-dialog .pairing-close { position: absolute; inset: 12px 12px auto auto; }

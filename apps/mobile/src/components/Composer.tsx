@@ -57,7 +57,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   const displayedContent = sending ? '' : content;
   const [selectedDeliveryMode, setSelectedDeliveryMode] = useState<DeliveryMode>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const measureRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLTextAreaElement>(null);
   const fitFrame = useRef<number | null>(null);
   const [multiline, setMultiline] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -92,7 +92,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
       const textarea = textareaRef.current;
       const measure = measureRef.current;
       if (!textarea || !measure) return;
-      const multiple = measure.scrollHeight > parseFloat(getComputedStyle(measure).lineHeight);
+      const multiple = measure.scrollHeight >= parseFloat(getComputedStyle(measure).lineHeight) * 1.5;
       if (multiple !== textarea.form?.classList.contains('composer-multiline')) {
         setMultiline(multiple);
         return;
@@ -259,7 +259,8 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
       {preview && <AttachmentDraftPreview draft={preview} onClose={() => setPreview(null)} />}
       <form className={`composer${multiline ? ' composer-multiline' : ''}${allowAttachments ? '' : ' composer-text-only'}`}
         aria-busy={sending} onSubmit={(event) => void submit(event)}>
-        <div ref={measureRef} className="composer-measure" aria-hidden="true">{displayedContent}{'\u200b'}</div>
+        <textarea ref={measureRef} className="composer-measure" aria-hidden="true" tabIndex={-1} rows={1}
+          value={displayedContent} readOnly />
         <input
           ref={fileInputRef}
           className="file-picker-input"
@@ -275,6 +276,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
         {allowAttachments && <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} disabled={!connected || sending || !draftReady} aria-label="上传图片或文件" title="可选择多个附件"><PlusIcon /></button>}
         <textarea
           ref={textareaRef}
+          className="composer-input"
           enterKeyHint="enter"
           value={displayedContent}
           onChange={(event) => changeContent(event.target.value)}
