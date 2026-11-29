@@ -6,7 +6,7 @@ import { ChevronRightIcon } from './Icons';
 
 const monthLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long' });
 const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
-const dayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+const weekdayLabel = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' });
 const timeLabel = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 const rounded = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
@@ -24,6 +24,7 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
     return grouped;
   }, [history]);
   const monthRecords = history.filter(item => item.date.startsWith(prefix));
+  const monthDuration = trainingDuration(monthRecords.reduce((sum, item) => sum + item.endedAt - item.startedAt, 0));
   const selectedRecords = byDate.get(selected) ?? [];
   const selectedDate = new Date(`${selected}T00:00:00`);
   const today = trainingDateKey(new Date());
@@ -77,32 +78,40 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
       </div>
       <dl className="training-calendar-summary">
         <div><dt>本月训练</dt><dd>{monthRecords.length} 次</dd></div>
-        <div><dt>累计时长</dt><dd>{trainingDuration(monthRecords.reduce((sum, item) => sum + item.endedAt - item.startedAt, 0))}</dd></div>
+        <div><dt>累计时长</dt><dd>{monthDuration.replace(/ (?=小时|分钟)/g, '\u00a0')}</dd></div>
         <div><dt>完成组数</dt><dd>{monthRecords.reduce((sum, item) => sum + completedSets(item.exercises).length, 0)} 组</dd></div>
       </dl>
     </section>
     <section className="training-day-records" key={selected} aria-label={`${dateLabel.format(selectedDate)}训练记录`}>
       <header className="training-section-heading">
-        <h2>{dayLabel.format(selectedDate)}</h2>
+        <h2><time dateTime={selected}>{dateLabel.format(selectedDate)} <span>{weekdayLabel.format(selectedDate)}</span></time></h2>
         {selectedRecords.length > 0 && <span>{selectedRecords.length} 次训练</span>}
       </header>
       {selectedRecords.length === 0 && <p className="training-card training-empty">当天没有训练记录</p>}
       {selectedRecords.map(item => <details className="training-card training-record" key={item.id} open={selectedRecords.length === 1 || undefined}>
         <summary>
-          <strong className="training-record-part" data-part={item.part}>{trainingPartLabel[item.part]}日</strong>
-          <span className="training-record-meta"><time dateTime={new Date(item.startedAt).toISOString()}>{timeLabel.format(item.startedAt)}</time>
-            <span>{trainingDuration(item.endedAt - item.startedAt)}</span><span>{completedSets(item.exercises).length} 组</span></span>
+          <span className="training-record-heading">
+            <span className="training-record-title">
+              <strong className="training-record-part" data-part={item.part}>{trainingPartLabel[item.part]}日</strong>
+              <time dateTime={new Date(item.startedAt).toISOString()}>{timeLabel.format(item.startedAt)}</time>
+            </span>
+            <span className="training-record-meta">{trainingDuration(item.endedAt - item.startedAt)} · {completedSets(item.exercises).length} 组</span>
+          </span>
           <ChevronRightIcon aria-hidden="true" />
         </summary>
-        <ol>{item.exercises.map(exercise => {
+        <ol className="training-record-exercises">{item.exercises.map(exercise => {
           const sets = completedSets([exercise]);
           return <li key={exercise.id}>
-            <strong>{exercise.name}</strong>
-            <span className="training-record-sets">
-              {sets.length ? sets.map(set => <span key={set.id}>
-                {set.warmup && <small>热身</small>}{trainingSetLabel(set)}
-              </span>) : '未完成'}
-            </span>
+            <div className="training-record-exercise-title">
+              <h3>{exercise.name}</h3>
+              <span>{sets.length ? `${sets.length} 组` : '未完成'}</span>
+            </div>
+            {sets.length > 0 && <ul className="training-record-sets">
+              {sets.map(set => <li key={set.id} data-warmup={set.warmup || undefined}>
+                <span>{trainingSetLabel(set).replace(' kg × ', '\u00a0kg\u00a0×\u00a0').replace(' 次', '\u00a0次')}</span>
+                {set.warmup && <small>热身</small>}
+              </li>)}
+            </ul>}
           </li>;
         })}</ol>
       </details>)}
