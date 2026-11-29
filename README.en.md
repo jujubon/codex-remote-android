@@ -74,7 +74,7 @@ Cockpit manages account credentials on Windows. The phone receives masked labels
 
 ## Training log
 
-Open **Training** in the bottom navigation or start with it from the connection setup screen. The routine uses your last logged session to suggest what's next in the chest, back, shoulders, legs, and rest cycle. You can pick a different session at any time. Built-in exercises start with four sets, with one set for hanging leg raises. Records are stored on the current phone.
+Open **Training** in the bottom navigation or start with it from the connection setup screen. The routine uses your last logged session to suggest what's next in the chest, back, shoulders, legs, and rest cycle. You can pick a different session at any time. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
 
 Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows each session and its duration, while **Trends** shows working sets, weighted volume, and exercise performance.
 

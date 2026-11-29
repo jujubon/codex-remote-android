@@ -35,11 +35,11 @@ export type SavedWorkout = Omit<Workout, 'rest'> & { endedAt: number };
 
 export const defaultTrainingSets = 4;
 
-function exercise(id: string, name: string, rest: number, bodyweight = false, sets = defaultTrainingSets): ExerciseTemplate {
-  return { id, name, rest, bodyweight, sets, reps: null };
+function exercise(id: string, name: string, rest: number, bodyweight = false): ExerciseTemplate {
+  return { id, name, rest, bodyweight, sets: defaultTrainingSets, reps: null };
 }
 
-const abs = exercise('hanging-leg-raise', '悬垂举腿', 60, true, 1);
+const abs = exercise('hanging-leg-raise', '悬垂举腿', 60, true);
 export const defaultTrainingTemplates: TrainingTemplates = {
   chest: [
     exercise('bench-press', '卧推', 120), exercise('horizontal-press', '水平器械推胸', 120),
@@ -63,12 +63,13 @@ export const defaultTrainingTemplates: TrainingTemplates = {
   ],
 };
 
-export function upgradeTrainingTemplateGroups(templates: TrainingTemplates): TrainingTemplates {
+export function upgradeTrainingTemplateGroups(templates: TrainingTemplates, previousVersion: number): TrainingTemplates {
   const updated = { ...templates };
   for (const part of trainingParts) {
     updated[part] = templates[part].map(item => {
       const seeded = defaultTrainingTemplates[part].find(candidate => candidate.id === item.id);
-      if (seeded?.sets !== defaultTrainingSets || item.sets !== 3 || item.name !== seeded.name
+      const previousSets = item.id === abs.id ? 1 : previousVersion === 1 ? 3 : undefined;
+      if (!seeded || item.sets !== previousSets || item.name !== seeded.name
         || item.rest !== seeded.rest || item.reps !== seeded.reps || item.bodyweight !== seeded.bodyweight) return item;
       return { ...item, sets: seeded.sets };
     });

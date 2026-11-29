@@ -10,12 +10,12 @@ function train(part: TrainingPart, day: number, history: SavedWorkout[]) {
 }
 
 describe('offline training', () => {
-  it('seeds the four routines with the specified movements and one set of hanging leg raises', () => {
+  it('seeds all six movements with four sets in each routine', () => {
     for (const part of trainingParts) {
       const routine = defaultTrainingTemplates[part];
       expect(routine).toHaveLength(6);
-      expect(routine.slice(0, -1).map(item => item.sets)).toEqual([4, 4, 4, 4, 4]);
-      expect(routine.at(-1)).toMatchObject({ name: '悬垂举腿', sets: 1, bodyweight: true });
+      expect(routine.every(item => item.sets === 4)).toBe(true);
+      expect(routine.at(-1)).toMatchObject({ name: '悬垂举腿', sets: 4, bodyweight: true });
     }
     expect(defaultTrainingTemplates.back.map(item => item.name)).toContain('直杆直臂下压');
     expect(defaultTrainingTemplates.legs.map(item => item.name)).toContain('器械腿弯举');
@@ -35,16 +35,26 @@ describe('offline training', () => {
     expect(nextTrainingPart(history, '2026-11-29')).toBe('chest');
   });
 
-  it('upgrades old stock groups while preserving edited exercises and the one-set abs finisher', () => {
+  it('upgrades old stock groups while preserving edited exercises', () => {
     const [bench, press, fly, incline, dip, abs] = defaultTrainingTemplates.chest;
     const previous = { ...defaultTrainingTemplates, chest: [
       { ...bench!, sets: 3 }, { ...press!, sets: 2 }, { ...fly!, sets: 3, rest: 55 },
-      { ...incline!, id: 'my-incline', sets: 3 }, { ...dip!, sets: 3 }, abs!,
+      { ...incline!, id: 'my-incline', sets: 3 }, { ...dip!, sets: 3 }, { ...abs!, sets: 1 },
     ] };
-    const upgraded = upgradeTrainingTemplateGroups(previous);
-    expect(upgraded.chest.map(item => item.sets)).toEqual([4, 2, 3, 3, 4, 1]);
+    const upgraded = upgradeTrainingTemplateGroups(previous, 1);
+    expect(upgraded.chest.map(item => item.sets)).toEqual([4, 2, 3, 3, 4, 4]);
     expect(upgraded.chest[2]?.rest).toBe(55);
     expect(previous.chest[0]?.sets).toBe(3);
+  });
+
+  it('upgrades the stock leg raises from version two without reapplying the earlier group migration', () => {
+    const [bench] = defaultTrainingTemplates.chest;
+    const legRaise = defaultTrainingTemplates.chest.at(-1)!;
+    const previous = { ...defaultTrainingTemplates, chest: [{ ...bench!, sets: 3 }, { ...legRaise, sets: 1 }],
+      legs: [{ ...legRaise, sets: 1, reps: 12 }] };
+    const upgraded = upgradeTrainingTemplateGroups(previous, 2);
+    expect(upgraded.chest.map(item => item.sets)).toEqual([3, 4]);
+    expect(upgraded.legs).toEqual(previous.legs);
   });
 
   it('starts a rest deadline on completion and copies only matching completed sets to the next session', () => {

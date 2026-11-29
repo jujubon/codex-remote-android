@@ -4,7 +4,7 @@ let database: Promise<IDBDatabase> | undefined;
 
 function openTrainingDatabase() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('codex-mobile-training', 2);
+    const request = indexedDB.open('codex-mobile-training', 3);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore('settings');
@@ -14,7 +14,7 @@ function openTrainingDatabase() {
       const settings = request.transaction!.objectStore('settings');
       const read = settings.get('templates');
       read.onsuccess = () => {
-        if (read.result) settings.put(upgradeTrainingTemplateGroups(read.result), 'templates');
+        if (read.result) settings.put(upgradeTrainingTemplateGroups(read.result, event.oldVersion), 'templates');
       };
     };
     request.onsuccess = () => {
