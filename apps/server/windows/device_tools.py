@@ -13,6 +13,7 @@ user = c.WinDLL("user32", use_last_error=True)
 kernel = c.WinDLL("kernel32", use_last_error=True)
 ole = c.WinDLL("ole32")
 CF_UNICODETEXT = 13
+ES_DISPLAY_REQUIRED = 0x00000002
 CODEX_PACKAGE = "OpenAI.Codex_2p2nqsd0c76g0"
 WINDOW_CALLBACK = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 SUBCLASS_CALLBACK = c.WINFUNCTYPE(c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM, c.c_size_t, c.c_size_t)
@@ -163,14 +164,13 @@ def display_power(off=None):
         subscription = checked(register_power_setting(window, c.byref(guid), 0))  # DEVICE_NOTIFY_WINDOW_HANDLE
         if not wait_until(lambda: state in (0, 1, 2), 1.5):
             raise RuntimeError("Windows did not report the display state.")
+        if off is False:
+            # Waking the monitor alone leaves the old idle deadline in effect.
+            checked(execution_state(ES_DISPLAY_REQUIRED))
         if off is not None and (state == 0) != off:
             desired = (0,) if off else (1, 2)
             checked(screen_message(0xffff, 0x0112, 0xf170, 2 if off else -1))  # SC_MONITORPOWER
-            confirmed = wait_until(lambda: state in desired, 1.25)
-            if not confirmed and not off:
-                checked(execution_state(0x00000002))  # ES_DISPLAY_REQUIRED resets the display idle timer once.
-                confirmed = wait_until(lambda: state in desired, 1.25)
-            if not confirmed:
+            if not wait_until(lambda: state in desired, 1.25 if off else 2.5):
                 raise RuntimeError("Windows did not confirm the requested display state.")
         return {"displayOff": state == 0}
     finally:

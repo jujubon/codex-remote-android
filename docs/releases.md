@@ -10,6 +10,10 @@
 4. 用该标签发布 GitHub Release，附上 APK、ZIP 和 SHA-256，说明变更、升级方式和已知限制。发布后检查 Release 页面和两个附件。
 5. 在发布说明中加上 `<!-- codex-remote:min-host=0.9.23 -->` 格式的兼容版本标记，把示例版本换成新版 App 使用全部功能所需的最低 Windows 版本。
 
+## 1.6.12
+
+- 结束熄屏挂机时，Windows 配套服务会在亮屏前重置显示器闲置计时，避免亮一下立即黑屏。之后按 Windows 的原有电源设置熄屏。
+
 ## 1.6.11
 
 - Cockpit Tools 退出后，可在手机账号区启动它并读取账号。确认切换时若 Cockpit 已退出，Windows 配套服务会先启动它并等待本地 WebSocket 就绪。
