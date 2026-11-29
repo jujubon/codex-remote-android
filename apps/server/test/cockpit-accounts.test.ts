@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,11 +23,14 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
   let releaseIdle: ReturnType<typeof vi.fn<() => void>>;
   let restart: ReturnType<typeof vi.fn<() => Promise<void>>>;
   let ensureDesktopOpen: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  let openCockpitTools: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
   let cockpit: CockpitAccounts;
 
-  async function writeStatus(version?: number) {
-    await writeFile(join(home, ".cockpit_tools", "server.json"), JSON.stringify({
-      ws_port: port, auth_token: token, automation_version: version,
+  function statusFile() { return join(home, ".cockpit_tools", "server.json"); }
+
+  async function writeStatus(version?: number, options: { token?: string; port?: number } = {}) {
+    await writeFile(statusFile(), JSON.stringify({
+      ws_port: options.port ?? port, auth_token: options.token ?? token, automation_version: version,
     }));
   }
 
@@ -74,10 +77,11 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
       expect(sentSwitches).toEqual([target.id]);
       return true;
     });
+    openCockpitTools = vi.fn(async () => true);
     cockpit = new CockpitAccounts({
       request: async () => ({ account: { type: "chatgpt", email: activeEmail } }),
       restart,
-    }, acquireIdle, releaseIdle, ensureDesktopOpen, join(home, ".codex"), home);
+    }, acquireIdle, releaseIdle, ensureDesktopOpen, openCockpitTools, join(home, ".codex"), home);
   });
 
   afterEach(async () => {
@@ -110,6 +114,45 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(sentSwitches).toEqual([]);
     expect(restart).not.toHaveBeenCalled();
     expect(ensureDesktopOpen).not.toHaveBeenCalled();
+  });
+
+  it("keeps passive reads quiet and shares one startup between explicit reads", async () => {
+    await unlink(statusFile());
+    await expect(cockpit.list()).rejects.toThrow("WebSocket 服务未连接");
+    expect(openCockpitTools).not.toHaveBeenCalled();
+    openCockpitTools.mockImplementation(async () => {
+      setTimeout(() => void writeStatus(1), 150);
+      return true;
+    });
+    const [first, second] = await Promise.all([cockpit.list(true), cockpit.list(true)]);
+    expect(first.accounts).toHaveLength(2);
+    expect(second.accounts).toEqual(first.accounts);
+    expect(openCockpitTools).toHaveBeenCalledOnce();
+    expect(sentSwitches).toEqual([]);
+  });
+
+  it("reopens Cockpit before an already selected switch if its service has stopped", async () => {
+    const key = (await cockpit.list()).accounts[1]?.key;
+    const stopped = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise<void>(resolve => stopped.once("listening", resolve));
+    const stalePort = (stopped.address() as { port: number }).port;
+    await new Promise<void>(resolve => stopped.close(() => resolve()));
+    await writeStatus(1, { port: stalePort });
+    openCockpitTools.mockImplementation(async () => {
+      await writeStatus(1);
+      return true;
+    });
+    await cockpit.start(key);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("verified"));
+    expect(openCockpitTools).toHaveBeenCalledOnce();
+    expect(sentSwitches).toEqual([target.id]);
+  });
+
+  it("preserves an authentication error without restarting Cockpit", async () => {
+    await writeStatus(1, { token: randomBytes(32).toString("base64url") });
+    await expect(cockpit.list(true)).rejects.toThrow("本地认证失效");
+    expect(openCockpitTools).not.toHaveBeenCalled();
+    expect(sentSwitches).toEqual([]);
   });
 
   it("compares saved quotas by account and refreshes only the chosen account without switching", async () => {

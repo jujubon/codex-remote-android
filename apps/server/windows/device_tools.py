@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import uuid
+import winreg
 
 user = c.WinDLL("user32", use_last_error=True)
 kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -218,6 +219,29 @@ def request_desktop_close(windows):
     return {"opened": bool(windows)}
 
 
+def cockpit_executable():
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cockpit Tools"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | view) as entry:
+                    if winreg.QueryValueEx(entry, "DisplayName")[0] != "Cockpit Tools":
+                        continue
+                    folder = winreg.QueryValueEx(entry, "InstallLocation")[0]
+            except OSError:
+                continue
+            if not isinstance(folder, str):
+                continue
+            folder = os.path.expandvars(folder.strip().strip('"'))
+            if not os.path.isabs(folder):
+                continue
+            target = os.path.realpath(os.path.join(folder, "cockpit-tools.exe"))
+            drive, _ = os.path.splitdrive(target)
+            if len(drive) == 2 and drive[1] == ":" and os.path.isfile(target) and os.path.basename(target).lower() == "cockpit-tools.exe":
+                return target
+    return None
+
+
 def clipboard(text=None):
     # A window must own the clipboard when calling EmptyClipboard then SetClipboardData.
     window = checked(create_window(0, "STATIC", "", 0, 0, 0, 0, 0, None, None, None, None))
@@ -296,6 +320,11 @@ def handle(request):
     elif action == "open":
         os.startfile(request["target"])
         send()
+    elif action == "cockpit-open":
+        target = cockpit_executable()
+        if target and not desktop_windows(os.path.normcase(target)):
+            os.startfile(target, cwd=os.path.dirname(target))
+        send({"available": target is not None})
     elif action in ("antigravity-status", "antigravity-open", "antigravity-close"):
         target = request["target"]
         windows = desktop_windows(os.path.normcase(target))

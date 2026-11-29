@@ -11,7 +11,7 @@ import { FileTransferError, sanitizeFileName, type FileTransferManager, type Sto
 
 type Settings = { folder: string; autoOpen: boolean };
 type Receipt = { fileName: string; opened: boolean };
-type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean };
+type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean; available?: boolean };
 type CodexDesktopState = "unavailable" | "closed" | "starting" | "open";
 type PowerHold = { child: ChildProcessWithoutNullStreams; until: number; tick: NodeJS.Timeout };
 type SettingsDocument = { receiveFolder?: unknown; autoOpen?: unknown; chatAttachmentFolder?: unknown };
@@ -299,6 +299,10 @@ export class DeviceTools {
       state = await this.codexDesktopStatus();
     }
     return state === "open";
+  }
+
+  async openCockpitTools(): Promise<boolean> {
+    return this.supported && (await this.native({ action: "cockpit-open" })).available === true;
   }
 
   openAntigravityDesktop(): Promise<void> {

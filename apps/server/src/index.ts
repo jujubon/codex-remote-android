@@ -76,7 +76,7 @@ const device = new DeviceTools(
   path => inbox.recordShare(path),
 );
 const cockpit = new CockpitAccounts(bridge, () => gateway.pauseForAccountSwitch(), verify => gateway.resumeAfterAccountSwitch(verify),
-  () => device.ensureCodexDesktopOpen(), config.codexHome);
+  () => device.ensureCodexDesktopOpen(), () => device.openCockpitTools(), config.codexHome);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
 const attachmentCleanup = setInterval(() => void gateway.cleanupCompletedAttachments().catch(error => console.warn("[files] attachment cleanup", error)), 30_000);
@@ -263,8 +263,9 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse):
     json(response, mail ? 200 : 404, mail ?? { error: "这封邮件已不在 App 的近期收件箱。" });
     return;
   }
-  if (request.method === "GET" && request.url === "/api/device/cockpit/accounts") {
-    json(response, 200, await cockpit.list());
+  if ((request.method === "GET" || request.method === "POST") && request.url === "/api/device/cockpit/accounts") {
+    request.resume();
+    json(response, 200, await cockpit.list(request.method === "POST"));
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/cockpit/status") {

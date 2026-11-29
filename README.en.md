@@ -67,6 +67,8 @@ To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manua
 2. Update Android and the Windows companion to **Codex Remote 1.1.1 or later**. Open the usage ring in the **Codex** tab to compare each account's remaining quota and reset times. You can refresh accounts individually. Finish running Codex tasks, then tap **Use** (`选用`) on the account you want and confirm.
 3. After Cockpit confirms the switch, the Windows companion reloads the phone's Codex connection and opens Codex Desktop. The sheet reports account verification and desktop launch separately. If Windows hasn't confirmed a window, tap **Launch** (`启动`) in the Codex tab. Check workspaces that share an email address on the PC.
 
+Starting with **1.6.11** on both devices, tap **Launch Cockpit and load accounts** (`启动 Cockpit 并读取账号`) if Cockpit Tools has exited. The companion opens the installed Windows app and waits for its local WebSocket before loading accounts. If Cockpit exits after you pick an account, confirming the switch starts it again. Enable WebSocket and add accounts on Windows during first-time setup.
+
 Cockpit manages account credentials on Windows. The phone receives masked labels, plans, quotas, and operation status. The companion connects to Cockpit over loopback. Keep Cockpit's WebSocket port local.
 
 ## Mail

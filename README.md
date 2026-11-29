@@ -67,6 +67,8 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 2. 双端更新到 **Codex Remote 1.1.1 或更新版本**。在手机「Codex → 额度圆环 → Codex 账号」比较各账号的剩余额度与重置时间，也可以单独刷新。结束正在运行的 Codex 任务后，点目标账号的「选用」并确认。
 3. Cockpit 确认切换后，Windows 配套服务会重新载入手机的 Codex 连接，并自动打开 Codex Desktop。界面分别显示账号验证和桌面启动结果。若桌面暂未确认打开，可在 Codex 首页点「启动」。相同邮箱的多个工作区需要在电脑上核对。
 
+双端更新到 **1.6.11** 后，如果 Cockpit Tools 已退出，可在手机的账号区点「启动 Cockpit 并读取账号」。配套服务会启动 Windows 已安装的 Cockpit Tools，等本地 WebSocket 就绪后加载账号。若选好账号后 Cockpit 才退出，确认切换时也会重新启动它。首次启用 WebSocket 和添加账号在电脑上完成。
+
 账号凭据由 Cockpit 在电脑上管理。手机收到脱敏标签、套餐、额度和操作状态。配套服务通过本机回环地址访问 Cockpit 的自动化接口，Cockpit 的 WebSocket 端口应留在本机。
 
 ## 邮箱

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import type { AppServerBridge } from "./app-server-bridge.js";
 import { FileTransferError } from "./file-transfer.js";
@@ -19,6 +20,12 @@ function row(value: unknown) {
 
 function conflict(message: string) {
   return new FileTransferError("INVALID_ARGUMENT", message, 409);
+}
+
+class CockpitOffline extends FileTransferError {
+  constructor() {
+    super("INVALID_ARGUMENT", "Cockpit Tools 的本地 WebSocket 服务未连接。", 409);
+  }
 }
 
 function timestamp(value: unknown) {
@@ -72,8 +79,9 @@ async function localStatus(home: string) {
 }
 
 async function automation(home: string, command: Operation, timeout?: number): Promise<unknown> {
-  const status = await localStatus(home).catch(() => {
-    throw conflict("请在电脑上打开 Cockpit Tools，并启用本地 WebSocket 服务。");
+  const status = await localStatus(home).catch(error => {
+    if (error.code === "ENOENT") throw new CockpitOffline();
+    throw conflict("无法读取 Cockpit Tools 的本地连接信息，请在电脑上检查 WebSocket 设置。");
   });
   if (status.version !== 1) throw conflict("当前 Cockpit Tools 缺少兼容的账号自动化接口。请在电脑上更新至 1.5.3 或更新版本。");
   const { port, token } = status;
@@ -83,11 +91,13 @@ async function automation(home: string, command: Operation, timeout?: number): P
   }
   const requestId = randomUUID();
   return new Promise((accept, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}`, { handshakeTimeout: 3500, maxPayload: 512 * 1024 });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, { handshakeTimeout: Math.min(3500, timeout ?? 3500), maxPayload: 512 * 1024 });
+    let connected = false;
     const unavailable = () => conflict(command.operation === "switch"
       ? "暂未收到 Cockpit Tools 切换回执，请先在电脑上核对当前账号。"
       : "无法连接 Cockpit Tools。请确认桌面应用在线并启用了本地服务。");
-    const timer = setTimeout(() => finish(unavailable()), timeout ?? (command.operation === "switch" ? 120_000 : command.operation === "quota" ? 18_000 : 7000));
+    const disconnected = () => finish(connected ? unavailable() : new CockpitOffline());
+    const timer = setTimeout(disconnected, timeout ?? (command.operation === "switch" ? 120_000 : command.operation === "quota" ? 18_000 : 7000));
     let settled = false;
     function finish(error?: Error, data?: unknown) {
       if (settled) return;
@@ -96,10 +106,13 @@ async function automation(home: string, command: Operation, timeout?: number): P
       socket.terminate();
       if (error) reject(error); else accept(data);
     }
-    socket.once("open", () => socket.send(JSON.stringify({ type: "request.automation",
-      payload: { version: 1, requestId, authToken: token, command } }), error => { if (error) finish(unavailable()); }));
-    socket.on("error", () => finish(unavailable()));
-    socket.once("close", () => finish(unavailable()));
+    socket.once("open", () => {
+      connected = true;
+      socket.send(JSON.stringify({ type: "request.automation",
+        payload: { version: 1, requestId, authToken: token, command } }), error => { if (error) finish(unavailable()); });
+    });
+    socket.on("error", disconnected);
+    socket.once("close", disconnected);
     socket.on("message", (message, binary) => {
       if (binary) return;
       let event;
@@ -117,12 +130,14 @@ async function automation(home: string, command: Operation, timeout?: number): P
 export class CockpitAccounts {
   private operation?: SwitchStatus;
   private accepting = false;
+  private starting?: Promise<unknown>;
   private readonly refreshing = new Set<string>();
   private readonly home: string;
 
   constructor(private readonly bridge: Pick<AppServerBridge, "request" | "restart">,
     private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount) => void,
     private readonly ensureDesktopOpen: () => Promise<boolean>,
+    private readonly openCockpitTools: () => Promise<boolean>,
     codexHome: string, home = homedir()) {
     this.home = home;
     this.supported = process.platform === "win32" && resolve(codexHome).toLowerCase() === resolve(home, ".codex").toLowerCase();
@@ -130,9 +145,33 @@ export class CockpitAccounts {
 
   readonly supported: boolean;
 
-  private async targets(): Promise<Target[]> {
+  private async listWithStartup(): Promise<unknown> {
+    const command = { operation: "list", platform: "codex" } as const;
+    try {
+      return await automation(this.home, command);
+    } catch (error) {
+      if (!(error instanceof CockpitOffline)) throw error;
+    }
+    const launched = await this.openCockpitTools().catch(() => {
+      throw conflict("Windows 未能启动 Cockpit Tools，请检查电脑上的登录会话。");
+    });
+    if (!launched) throw conflict("电脑上未找到已注册的 Cockpit Tools 安装，请在电脑上安装或打开它。");
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      try {
+        return await automation(this.home, command, Math.min(2500, deadline - Date.now()));
+      } catch (error) {
+        if (!(error instanceof CockpitOffline)) throw error;
+      }
+      await delay(400);
+    }
+    throw conflict("已请求启动 Cockpit Tools。请在电脑上确认已启用本地 WebSocket 服务，然后重试。");
+  }
+
+  private async targets(startIfOffline = false): Promise<Target[]> {
     if (!this.supported) throw conflict("切换账号需要 Windows 上的 Codex 默认实例。");
-    const list = await automation(this.home, { operation: "list", platform: "codex" });
+    if (startIfOffline) this.starting ??= this.listWithStartup().finally(() => { this.starting = undefined; });
+    const list = await (this.starting ?? automation(this.home, { operation: "list", platform: "codex" }));
     if (!Array.isArray(list)) throw conflict("Cockpit Tools 未返回有效的 Codex 账号列表。");
     return list.slice(0, 200).flatMap((value): Target[] => {
       const data = row(value);
@@ -153,8 +192,8 @@ export class CockpitAccounts {
     return typeof email === "string" ? email.toLowerCase() : undefined;
   }
 
-  async list() {
-    const accounts = await this.targets();
+  async list(startIfOffline = false) {
+    const accounts = await this.targets(startIfOffline);
     const savedQuotas = this.savedQuotas(accounts);
     const operation = this.operation;
     const email = operation?.stage === "switching" ? undefined : await this.currentEmail();
@@ -198,7 +237,7 @@ export class CockpitAccounts {
     if (this.refreshing.size) throw conflict("正在刷新账号额度，请稍候再切号。");
     this.accepting = true;
     try {
-      const accounts = await this.targets();
+      const accounts = await this.targets(true);
       const target = accounts.find(account => account.key === key);
       if (!target) throw conflict("账号列表已变化，请刷新后再选择。");
       if (!this.acquireIdle()) throw conflict("电脑仍在处理任务或更新，请等当前操作结束再切号。");

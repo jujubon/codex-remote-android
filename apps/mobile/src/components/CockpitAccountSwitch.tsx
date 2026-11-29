@@ -39,6 +39,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const [selected, setSelected] = useState<Account>();
   const [job, setJob] = useState<Operation>();
   const [busy, setBusy] = useState(true);
+  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
   const [quotaReading, setQuotaReading] = useState<string>();
   const [quotaError, setQuotaError] = useState<{ key: string; message: string }>();
@@ -46,18 +47,19 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   latestOnVerified.current = onVerified;
   const switching = job?.stage === 'switching';
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (startIfOffline = false) => {
     setBusy(true);
+    setConnecting(startIfOffline);
     setError('');
     setQuotaError(undefined);
     try {
-      const list = await deviceRequest<{ accounts: Account[]; operation?: Operation }>(config, 'cockpit/accounts');
+      const list = await deviceRequest<{ accounts: Account[]; operation?: Operation }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
       setAccounts(list.accounts);
       setJob(list.operation);
     } catch (failure) {
       setAccounts(undefined);
       setAccountError(failure);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setConnecting(false); }
   }, [config]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -129,7 +131,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       <div className="cockpit-heading"><h3>Codex 账号</h3><small>Cockpit Tools</small></div>
       <div className="cockpit-actions">
         {expanded && <button className="nav-icon-button usage-icon-button" type="button" aria-label="刷新账号列表"
-          disabled={controlsDisabled} onClick={() => void refresh()}><UpdateIcon aria-hidden="true" /></button>}
+          disabled={controlsDisabled} onClick={() => void refresh(true)}><UpdateIcon aria-hidden="true" /></button>}
         <button className="nav-icon-button usage-icon-button cockpit-toggle" type="button" aria-expanded={expanded}
           aria-label={expanded ? '收起 Codex 账号' : '展开 Codex 账号'} onClick={() => setExpanded(value => !value)}>
           <ChevronDownIcon aria-hidden="true" />
@@ -138,6 +140,8 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     </div>
     {expanded && <div className="cockpit-accounts-body">
       {(error || status) && <p className="computer-feedback" data-tone={error || job?.stage === 'failed' ? 'error' : undefined} role="status">{error || status}</p>}
+      {error && !accounts && <button type="button" className="secondary-button" disabled={controlsDisabled}
+        onClick={() => void refresh(true)}>启动 Cockpit 并读取账号</button>}
         {accounts?.length ? <ul className="cockpit-account-list">{accounts.map(account => <li key={account.key}>
           <div className="cockpit-account-heading">
             <div className="cockpit-account-identity"><strong>{account.label}</strong>{account.plan && <small>{account.plan.toUpperCase()}</small>}</div>
@@ -152,7 +156,8 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
             </div>
           </div>
           <AccountQuota quota={account.quota} error={quotaError?.key === account.key ? quotaError.message : undefined} loading={quotaReading === account.key} />
-        </li>)}</ul> : !error && <p className="usage-note" role="status">{busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
+        </li>)}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'
+          : busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
     </div>}
     {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="切换账号" pendingLabel="正在请求切换…"
       disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
