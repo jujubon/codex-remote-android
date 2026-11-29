@@ -47,11 +47,7 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
           <button className="nav-icon-button" type="button" aria-label="下个月" onClick={() => changeMonth(1)}><ChevronRightIcon /></button>
         </div>
       </header>
-      <div className="training-calendar-summary">
-        <span><strong>{monthRecords.length}</strong> 次训练</span>
-        <span>累计 <strong>{trainingDuration(monthRecords.reduce((sum, item) => sum + item.endedAt - item.startedAt, 0))}</strong></span>
-      </div>
-      <div className="training-month-grid">
+      <div className="training-month-grid" key={prefix}>
         {['一', '二', '三', '四', '五', '六', '日'].map(day => <span key={day} className="training-weekday">{day}</span>)}
         {Array.from({ length: (firstDay.getDay() + 6) % 7 }, (_, index) => <span key={`offset-${index}`} aria-hidden="true" />)}
         {Array.from({ length: lastDay }, (_, index) => {
@@ -59,6 +55,7 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
           const key = trainingDateKey(date);
           const labels = [...new Set((byDate.get(key) ?? []).map(item => trainingPartLabel[item.part]))];
           return <button key={key} type="button" aria-pressed={selected === key} aria-current={today === key ? 'date' : undefined}
+            data-logged={labels.length > 0 || undefined}
             aria-label={`${dateLabel.format(date)}${labels.length ? '，练' + labels.join('、') : '，无训练'}`}
             onClick={() => setSelected(key)}>
             <strong>{index + 1}</strong>
@@ -66,6 +63,10 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
           </button>;
         })}
       </div>
+      <dl className="training-calendar-summary">
+        <div><dt>本月训练</dt><dd>{monthRecords.length} 次</dd></div>
+        <div><dt>累计时长</dt><dd>{trainingDuration(monthRecords.reduce((sum, item) => sum + item.endedAt - item.startedAt, 0))}</dd></div>
+      </dl>
     </section>
     <section className="training-day-records" aria-label={`${dateLabel.format(selectedDate)}训练记录`}>
       <h2>{dateLabel.format(selectedDate)}</h2>
@@ -73,7 +74,7 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
       {selectedRecords.map(item => <details className="training-card training-record" key={item.id} open>
         <summary>
           <strong>{trainingPartLabel[item.part]}日</strong>
-          <span>{timeLabel.format(item.startedAt)} · {trainingDuration(item.endedAt - item.startedAt)}</span>
+          <span><time>{timeLabel.format(item.startedAt)}</time> {trainingDuration(item.endedAt - item.startedAt)}</span>
           <ChevronRightIcon />
         </summary>
         <ol>{item.exercises.map(exercise => {
@@ -95,7 +96,7 @@ function TrainingBars({ rows }: { rows: ChartRow[] }) {
     {rows.map(row => <li key={row.key}>
       <span>{row.label}</span>
       <strong>{row.result}</strong>
-      <div aria-hidden="true"><span style={{ width: `${row.value / maximum * 100}%` }} /></div>
+      <div aria-hidden="true"><span style={{ transform: `scaleX(${row.value / maximum})` }} /></div>
     </li>)}
   </ul>;
 }

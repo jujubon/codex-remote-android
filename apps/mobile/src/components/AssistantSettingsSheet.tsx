@@ -17,7 +17,7 @@ type SheetDrag = {
 
 const slide = (offset: number) => `translate3d(0, ${offset}px, 0)`;
 
-export function AssistantSettingsSheet({ dialogRef, titleId, title, closeLabel, onClosed, children, className }: {
+export function AssistantSettingsSheet({ dialogRef, titleId, title, closeLabel, onClosed, children, className, footer }: {
   dialogRef: RefObject<HTMLDialogElement | null>;
   titleId: string;
   title: string;
@@ -25,6 +25,7 @@ export function AssistantSettingsSheet({ dialogRef, titleId, title, closeLabel, 
   onClosed: () => void;
   children: ReactNode;
   className?: string;
+  footer?: ReactNode;
 }) {
   const drag = useRef<SheetDrag | null>(null);
   const frame = useRef<number | null>(null);
@@ -131,6 +132,7 @@ export function AssistantSettingsSheet({ dialogRef, titleId, title, closeLabel, 
           onClick={() => dialogRef.current?.close()}><CloseIcon aria-hidden="true" /></button>
       </header>
       <div className="assistant-sheet-body">{children}</div>
+      {footer}
     </div>
   </dialog>;
 }

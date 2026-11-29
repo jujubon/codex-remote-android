@@ -1,7 +1,7 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useId, useState, type ChangeEvent } from 'react';
 import { completedSets, makeTrainingSet, trainingDuration, trainingPartLabel, trainingSetLabel, type SavedWorkout,
   type TrainingExercise, type TrainingLoad, type TrainingRest, type TrainingSet, type Workout } from '../lib/training';
-import { CheckIcon, ChevronDownIcon, PlusIcon, TrashIcon } from './Icons';
+import { CheckIcon, ChevronDownIcon, MoreIcon, PlusIcon, TrashIcon } from './Icons';
 
 export type SetEdits = Partial<Pick<TrainingSet, 'reps' | 'weight' | 'load' | 'warmup'>>;
 const loadLabels: Record<TrainingLoad, string> = { weight: '负重', bodyweight: '自重', added: '额外负重', assistance: '辅助重量' };
@@ -21,34 +21,46 @@ function WorkoutSetRow({ item, set, number, previous, change, toggle, remove }: 
   toggle: () => void;
   remove: () => void;
 }) {
+  const [showOptions, setShowOptions] = useState(false);
+  const optionsId = useId();
   const complete = set.completedAt !== null;
+  const canEditOptions = !complete;
+  const last = previous?.completedAt != null ? previous : undefined;
   return <div className="training-set" data-complete={complete || undefined}>
-    <div className="training-set-caption">
-      <strong>第 {number} 组</strong>
-      <small>上次 {previous?.completedAt != null ? trainingSetLabel(previous) : '—'}</small>
-    </div>
-    <div className="training-set-fields">
+    <div className="training-set-line">
+      {canEditOptions ? <button className="training-set-number" type="button"
+        aria-label={`${item.name} 第 ${number} 组设置`} aria-expanded={showOptions} aria-controls={optionsId}
+        onClick={() => setShowOptions(value => !value)}><strong>{number}</strong>{set.warmup ? <small>热身</small> : <MoreIcon aria-hidden="true" />}</button>
+        : <span className="training-set-number"><strong>{number}</strong>{set.warmup && <small>热身</small>}</span>}
+      <span className="training-set-previous" aria-label={last ? trainingSetLabel(last) : '无上次记录'}>
+        {last ? <>{last.load === 'added' && '+'}{last.load === 'assistance' && '辅助 '}{last.load === 'bodyweight'
+          ? `${last.reps} 次` : `${last.weight} × ${last.reps}`}</> : '—'}
+      </span>
       {set.load === 'bodyweight' ? <span className="training-bodyweight">自重</span>
-        : <label key={set.load}><span>{loadLabels[set.load]}（kg）</span><input type="number" min="0" step="any" inputMode="decimal" disabled={complete}
+        : <div className="training-set-input" key={set.load}>
+          {set.load !== 'weight' && <small>{set.load === 'added' ? '负重' : '辅助'}</small>}
+          <input type="number" min="0" step="any" inputMode="decimal" disabled={complete}
           aria-label={`${item.name} 第 ${number} 组${loadLabels[set.load]}`}
-          defaultValue={set.weight ?? ''} placeholder="—" onChange={event => change({ weight: parsedNumber(event) })} /></label>}
-      <label><span>次数</span><input type="number" min="1" step="1" inputMode="numeric" disabled={complete}
+          defaultValue={set.weight ?? ''} placeholder="—" onChange={event => change({ weight: parsedNumber(event) })} />
+        </div>}
+      <input type="number" min="1" step="1" inputMode="numeric" disabled={complete}
         aria-label={`${item.name} 第 ${number} 组次数`} defaultValue={set.reps ?? ''}
-        placeholder="—" onChange={event => change({ reps: parsedNumber(event) })} /></label>
-      <button className={complete ? 'secondary-button training-completed' : 'primary-button'} type="button"
-        aria-label={`${item.name} 第 ${number} 组${complete ? '撤销完成' : '完成'}`} aria-pressed={complete} onClick={toggle}>
-        <CheckIcon />{complete ? '已完成' : '完成'}
+        placeholder="—" onChange={event => change({ reps: parsedNumber(event) })} />
+      <button className="training-set-check" type="button"
+        aria-label={`${item.name} 第 ${number} 组${complete ? '撤销完成' : '完成'}`} aria-pressed={complete}
+        onClick={() => { if (!complete) setShowOptions(false); toggle(); }}>
+        <span><CheckIcon aria-hidden="true" /></span>
       </button>
     </div>
-    <div className="training-set-options">
-      <label className="training-checkbox"><input type="checkbox" checked={set.warmup} disabled={complete}
+    {showOptions && canEditOptions && <div className="training-set-options" id={optionsId}>
+      <label className="training-checkbox"><input type="checkbox" defaultChecked={set.warmup}
         onChange={event => change({ warmup: event.target.checked })} />热身组</label>
-      {item.bodyweight && <select aria-label={`第 ${number} 组负重方式`} value={set.load} disabled={complete}
+      {item.bodyweight && <select aria-label={`第 ${number} 组负重方式`} defaultValue={set.load}
         onChange={event => change({ load: event.target.value as TrainingLoad, weight: null })}>
         {bodyweightModes.map(load => <option key={load} value={load}>{loadLabels[load]}</option>)}
       </select>}
-      {!complete && item.sets.length > 1 && <button className="nav-icon-button" type="button" aria-label={`移除${item.name}第 ${number} 组`} onClick={remove}><TrashIcon /></button>}
-    </div>
+      {item.sets.length > 1 && <button className="nav-icon-button" type="button" aria-label={`移除${item.name}第 ${number} 组`} onClick={remove}><TrashIcon /></button>}
+    </div>}
   </div>;
 }
 
@@ -60,42 +72,61 @@ export function WorkoutSession({ workout, previous, onChange, onPatchSet, onTogg
   onToggleSet: (exerciseId: string, setId: string) => void;
   onFinish: () => void;
 }) {
-  const [open, setOpen] = useState<string | null>(() => workout.exercises.find(item => item.sets.some(set => set.completedAt === null))?.id ?? null);
+  const exercisePanelId = useId();
+  const [disclosure, setDisclosure] = useState(() => {
+    const first = workout.exercises.find(item => item.sets.some(set => set.completedAt === null))?.id;
+    return { open: first, visited: new Set(first ? [first] : []) };
+  });
   const done = completedSets(workout.exercises).length;
   const total = workout.exercises.reduce((sum, item) => sum + item.sets.length, 0);
   return <div className="training-session">
-    <section className="training-card training-session-summary">
+    <section className="training-session-summary">
       <div className="training-section-heading">
         <h2>{trainingPartLabel[workout.part]}日训练</h2>
-        <button type="button" className="secondary-button" onClick={onFinish}>结束训练</button>
+        <button type="button" className="training-text-button" onClick={onFinish}>结束训练</button>
       </div>
       <div className="training-progress-copy"><span>已完成 {done}/{total} 组</span><WorkoutElapsed start={workout.startedAt} /></div>
-      <progress max={total} value={done} aria-label="训练组数进度" />
+      <div className="training-meter" role="progressbar" aria-label="训练组数进度" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+        <span style={{ transform: `scaleX(${total ? done / total : 0})` }} />
+      </div>
     </section>
-    {workout.exercises.map((item, index) => {
-      const expanded = open === item.id;
-      const completed = completedSets([item]).length;
-      return <section className="training-card training-exercise" key={item.id}>
-        <button type="button" className="training-exercise-title" aria-expanded={expanded}
-          onClick={() => setOpen(expanded ? null : item.id)}>
-          <span className="training-exercise-index">{index + 1}</span>
-          <span><strong>{item.name}</strong><small>{completed}/{item.sets.length} 组 · 组歇 {item.rest} 秒</small></span>
-          <ChevronDownIcon />
-        </button>
-        {expanded && <div className="training-sets">
-          {item.sets.map((set, setIndex) => <WorkoutSetRow key={set.id} item={item} set={set} number={setIndex + 1}
-            previous={previous.get(item.id)?.sets[setIndex]} change={edits => onPatchSet(item.id, set.id, edits)}
-            toggle={() => onToggleSet(item.id, set.id)} remove={() => onChange(current => ({
-              ...current, exercises: current.exercises.map(value => value.id === item.id && value.sets.length > 1
-                ? { ...value, sets: value.sets.filter(entry => entry.id !== set.id || entry.completedAt !== null) } : value),
-            }))} />)}
-          <button type="button" className="secondary-button training-add-set" disabled={item.sets.length >= 99} onClick={() => onChange(current => ({
-            ...current, exercises: current.exercises.map(value => value.id === item.id && value.sets.length < 99
-              ? { ...value, sets: [...value.sets, makeTrainingSet(value.bodyweight, value.sets.at(-1))] } : value),
-          }))}><PlusIcon />添加一组</button>
-        </div>}
-      </section>;
-    })}
+    <div className="training-card training-exercise-list">
+      {workout.exercises.map((item, index) => {
+        const expanded = disclosure.open === item.id;
+        const completed = completedSets([item]).length;
+        const panelId = `${exercisePanelId}-${index}`;
+        return <section className="training-exercise" key={item.id}>
+          <button type="button" className="training-exercise-title" aria-expanded={expanded} aria-controls={panelId}
+            onClick={() => setDisclosure(current => current.open === item.id
+              ? { ...current, open: undefined }
+              : { open: item.id, visited: new Set(current.visited).add(item.id) })}>
+            <span className="training-exercise-index">{completed === item.sets.length ? <CheckIcon aria-hidden="true" /> : index + 1}</span>
+            <span><strong>{item.name}</strong><small>{item.rest ? `组歇 ${item.rest} 秒` : '无组歇'}</small></span>
+            <small className="training-exercise-count">{completed}/{item.sets.length} 组</small>
+            <ChevronDownIcon aria-hidden="true" />
+          </button>
+          <div className="training-disclosure" id={panelId} data-expanded={expanded} inert={!expanded}>
+            <div className="training-disclosure-content">
+              {disclosure.visited.has(item.id) && <div className="training-sets">
+                <div className="training-set-line training-set-head" aria-hidden="true">
+                  <span>组别</span><span>上次</span><span>重量 kg</span><span>次数</span><span>完成</span>
+                </div>
+                {item.sets.map((set, setIndex) => <WorkoutSetRow key={set.id} item={item} set={set} number={setIndex + 1}
+                  previous={previous.get(item.id)?.sets[setIndex]} change={edits => onPatchSet(item.id, set.id, edits)}
+                  toggle={() => onToggleSet(item.id, set.id)} remove={() => onChange(current => ({
+                    ...current, exercises: current.exercises.map(value => value.id === item.id && value.sets.length > 1
+                      ? { ...value, sets: value.sets.filter(entry => entry.id !== set.id || entry.completedAt !== null) } : value),
+                  }))} />)}
+                <button type="button" className="training-text-button training-add-set" disabled={item.sets.length >= 99} onClick={() => onChange(current => ({
+                  ...current, exercises: current.exercises.map(value => value.id === item.id && value.sets.length < 99
+                    ? { ...value, sets: [...value.sets, makeTrainingSet(value.bodyweight, value.sets.at(-1))] } : value),
+                }))}><PlusIcon />添加一组</button>
+              </div>}
+            </div>
+          </div>
+        </section>;
+      })}
+    </div>
   </div>;
 }
 
@@ -127,7 +158,10 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
   }, [rest.endsAt]);
   const remaining = Math.max(0, Math.ceil((rest.endsAt - now) / 1000));
   const display = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
-  return <section className="training-rest" aria-label="组歇计时">
+  return <section className="training-rest" aria-label="组歇计时" data-finished={remaining === 0}>
+    <div className="training-meter training-rest-meter" aria-hidden="true">
+      <span style={{ transform: `scaleX(${Math.min(1, remaining / rest.seconds)})` }} />
+    </div>
     <div className="training-rest-time"><span role="status">{remaining ? '组歇' : '组歇结束'}</span>
       <output role="timer" aria-live="off">{display}</output></div>
     <div className="training-rest-actions">
@@ -135,7 +169,7 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
         <button type="button" className="secondary-button" aria-label="减少组歇 30 秒" onClick={() => onAdjust(-30)}>−30 秒</button>
         <button type="button" className="secondary-button" aria-label="增加组歇 30 秒" onClick={() => onAdjust(30)}>+30 秒</button>
       </>}
-      <button type="button" className="secondary-button" onClick={onDismiss}>{remaining ? '跳过' : '收起'}</button>
+      <button type="button" className="training-text-button" onClick={onDismiss}>{remaining ? '跳过' : '收起'}</button>
     </div>
   </section>;
 }

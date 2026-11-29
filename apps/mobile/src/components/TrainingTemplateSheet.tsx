@@ -17,12 +17,20 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const formId = useId();
+  const addedId = useRef<string>(undefined);
   const [draft, setDraft] = useState<EditableExercise[]>(() => exercises.map(item => ({
     ...item, sets: String(item.sets), reps: item.reps === null ? '' : String(item.reps), rest: String(item.rest),
   })));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   useEffect(() => { dialog.current?.showModal(); }, []);
+
+  function addExercise() {
+    const id = crypto.randomUUID();
+    addedId.current = id;
+    setDraft(current => [...current, { id, name: '', sets: String(defaultTrainingSets), reps: '', rest: '90', bodyweight: false }]);
+  }
 
   function patch(id: string, change: Partial<EditableExercise>) {
     setDraft(current => current.map(item => item.id === id ? { ...item, ...change } : item));
@@ -56,11 +64,21 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title={title}
-    closeLabel="关闭训练模板" onClosed={onClose} className="training-template-sheet">
-    <form className="training-template-form" onSubmit={event => { event.preventDefault(); void save(); }}>
+    closeLabel="关闭训练模板" onClosed={onClose} className="training-template-sheet"
+    footer={<div className="training-template-actions">
+      <button className="secondary-button" type="button" disabled={saving} onClick={addExercise}><PlusIcon />添加动作</button>
+      <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存模板'}</button>
+    </div>}>
+    <form id={formId} className="training-template-form" onSubmit={event => { event.preventDefault(); void save(); }}>
       {draft.map((item, index) => <fieldset key={item.id} className="training-template-item" disabled={saving}>
         <div className="training-template-title">
           <input aria-label={`第 ${index + 1} 个动作名称`} value={item.name} maxLength={60}
+            ref={node => {
+              if (node && addedId.current === item.id) {
+                addedId.current = undefined;
+                node.focus();
+              }
+            }}
             placeholder="动作名称" required onChange={event => patch(item.id, { name: event.target.value })} />
           <div className="training-reorder">
             <button type="button" className="nav-icon-button" disabled={index === 0} aria-label="上移动作" onClick={() => move(index, -1)}><ChevronUpIcon /></button>
@@ -77,12 +95,6 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
           onChange={event => patch(item.id, { bodyweight: event.target.checked })} />自重动作</label>
       </fieldset>)}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="training-template-actions">
-        <button className="secondary-button" type="button" disabled={saving} onClick={() => setDraft(current => [
-          ...current, { id: crypto.randomUUID(), name: '', sets: String(defaultTrainingSets), reps: '', rest: '90', bodyweight: false },
-        ])}><PlusIcon />添加动作</button>
-        <button className="primary-button" type="submit" disabled={saving}>{saving ? '正在保存…' : '保存模板'}</button>
-      </div>
     </form>
   </AssistantSettingsSheet>;
 }

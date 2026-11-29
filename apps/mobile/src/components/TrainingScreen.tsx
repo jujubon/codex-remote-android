@@ -6,7 +6,7 @@ import { requestTrainingNotifications, supportsTrainingNotifications, trainingNo
   updateTrainingRestNotification } from '../lib/trainingNotifications';
 import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemplates } from '../lib/trainingStore';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { ArrowLeftIcon, CheckIcon, DumbbellIcon, EditIcon } from './Icons';
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon } from './Icons';
 import { TrainingCalendar, TrainingTrends } from './TrainingHistory';
 import { TrainingTemplateSheet } from './TrainingTemplateSheet';
 import { previousTrainingExercises, WorkoutRestPanel, WorkoutSession, type SetEdits } from './WorkoutSession';
@@ -16,6 +16,7 @@ type TrainingData = Awaited<ReturnType<typeof loadTraining>>;
 const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'trends', title: '趋势' }] as const;
 type TrainingView = typeof trainingViews[number]['id'];
 let trainingWrites = Promise.resolve();
+const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
 export function TrainingScreen({ onBack }: { onBack?: () => void }) {
   const [view, setView] = useState<TrainingView>('today');
@@ -163,6 +164,7 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
 
   const recommended = nextTrainingPart(data?.history ?? [], trainingDateKey(new Date()));
   const part = selection ?? (recommended === 'rest' ? undefined : recommended);
+  const plan = part && data ? data.templates[part] : undefined;
   const didComplete = data?.active && completedSets(data.active.exercises).length > 0;
   return <main className="app-screen training-screen">
     <header className="top-bar training-top-bar">
@@ -196,31 +198,37 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
       </> : <>
         {saved && <div className="training-saved" role="status"><CheckIcon />训练已保存
           <button type="button" onClick={() => { setView('calendar'); setSaved(false); }}>查看日历</button></div>}
-        <section className="training-card training-today">
-          <div className="training-section-heading"><div>
+        <section className="training-today">
+          <div className="training-today-heading">
             <h2>{recommended === 'rest' ? '轮到休息日' : `下一次练${trainingPartLabel[recommended]}`}</h2>
-            <p>胸 → 背 → 肩 → 腿 → 休息</p>
-          </div></div>
-          <div className="training-part-picker" role="group" aria-label="今天训练部位">
+            <p>{trainingDayLabel.format(new Date())}</p>
+          </div>
+          <div className="segmented-controls training-part-picker" role="group" aria-label="今天训练部位"
+            data-selected={part ? trainingParts.indexOf(part) : -1}>
             {trainingParts.map(value => <button key={value} type="button" aria-pressed={part === value} onClick={() => { selectPart(value); setSaved(false); }}>
               {trainingPartLabel[value]}
             </button>)}
           </div>
-          {part && <>
+          {part && plan && <div className="training-card training-plan">
             <div className="training-section-heading training-plan-heading">
-              <h3>{trainingPartLabel[part]}日动作</h3>
-              <button className="secondary-button" type="button" onClick={() => setEditing(part)}><EditIcon />编辑模板</button>
+              <div><h3>{trainingPartLabel[part]}日动作</h3><p>{plan.length} 个动作，共 {plan.reduce((sum, item) => sum + item.sets, 0)} 组</p></div>
+              <button className="training-text-button" type="button" onClick={() => setEditing(part)}><EditIcon />编辑模板</button>
             </div>
-            <ol className="training-exercise-preview">{data.templates[part].map(item => <li key={item.id}>
-              <span>{item.name}</span><small>{item.sets} 组 · {item.rest} 秒组歇</small>
+            <ol className="training-exercise-preview">{plan.map(item => <li key={item.id}>
+              <span>{item.name}</span>
+              <small>{item.sets} 组 <span>{item.rest ? `${item.rest} 秒组歇` : '无组歇'}</span></small>
             </li>)}</ol>
-            <button className="primary-button training-start" type="button" onClick={() => start(part)}>开始{trainingPartLabel[part]}日训练</button>
-          </>}
+          </div>}
         </section>
       </>)}
       {view === 'calendar' && data && <TrainingCalendar history={data.history} />}
       {view === 'trends' && data && <TrainingTrends history={data.history} />}
     </div>
+    {view === 'today' && part && plan && !data?.active && <footer className="training-start-bar">
+      <button className="primary-button training-start" type="button" onClick={() => start(part)}>
+        开始{trainingPartLabel[part]}日训练<ChevronRightIcon />
+      </button>
+    </footer>}
     {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest} onAdjust={adjustRest}
       onDismiss={() => saveChange(workout => ({ ...workout, rest: null }))} />}
     {editing && data && <TrainingTemplateSheet key={editing} title={`编辑${trainingPartLabel[editing]}日模板`}
