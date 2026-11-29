@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
@@ -6,7 +6,7 @@ import type { RemoteConfig } from '../lib/configStore';
 import type { ConnectionPhase } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, shareFileToComputer, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
-import { ClipboardIcon, CloseIcon, MonitorIcon, PowerIcon, ShieldIcon, UploadIcon } from './Icons';
+import { ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
@@ -79,21 +79,21 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   }
 
   const controlsDisabled = disabled || !connected;
-  const lockButton = <button type="button" className="secondary-button computer-lock-button" disabled={controlsDisabled}
+  const lockButton = <button type="button" className="computer-control-button" disabled={controlsDisabled}
     onClick={() => void run('screen', async () => {
       await deviceRequest(config, 'power/lock');
       return 'Windows 已接收锁屏请求。';
-    })}><ShieldIcon aria-hidden="true" />锁定电脑</button>;
-  const muteSwitch = <ComputerControlSwitch label="电脑静音" checked={muted} disabled={controlsDisabled}
+    })}><ShieldIcon /><span>锁定电脑</span></button>;
+  const muteSwitch = <ComputerControlSwitch label="电脑静音" icon={<VolumeOffIcon />} checked={muted} disabled={controlsDisabled}
     pending={activeTool === 'mute'} error={feedback?.tool === 'mute' ? feedback.text : undefined}
     onToggle={() => void run('mute', async () => {
       const audio = await deviceRequest<{ muted: boolean }>(config, 'audio/mute', { muted: !muted });
       setMuted(audio.muted);
     })} />;
-  const shutdownButton = <button type="button" className="secondary-button computer-shutdown-button"
+  const shutdownButton = <button type="button" className="computer-control-button computer-shutdown-button"
     disabled={controlsDisabled || status?.shutdownPending} aria-haspopup="dialog"
     onClick={() => shutdownDialog.current?.showModal()}>
-    <PowerIcon aria-hidden="true" />{status?.shutdownPending ? '已请求关机' : '关闭电脑'}
+    <PowerIcon /><span>{status?.shutdownPending ? '已请求关机' : '关闭电脑'}</span>
   </button>;
   const releaseHold = () => void run('screen', async () => {
     updateStatus(await deviceRequest<DeviceStatus>(config, 'power/release'));
@@ -126,7 +126,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         </ComputerCardHeading>}
         {displayControl ? <div className="computer-control-grid">
           <div className="computer-control-row" role="group" aria-label="屏幕与声音">
-            <ComputerControlSwitch label="熄屏挂机" checked={displayOff} disabled={controlsDisabled}
+            <ComputerControlSwitch label="熄屏挂机" icon={<MonitorOffIcon />} checked={displayOff} disabled={controlsDisabled}
               pending={activeTool === 'display'} error={feedback?.tool === 'display' ? feedback.text : undefined}
               onToggle={() => void run('display', async () => {
                 const display = await deviceRequest<{ displayOff: boolean }>(config, 'display/power', { displayOff: !displayOff });
@@ -224,20 +224,22 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   </div>;
 }
 
-function ComputerControlSwitch({ label, checked, disabled, pending, error, onToggle }: {
+function ComputerControlSwitch({ label, icon, checked, disabled, pending, error, onToggle }: {
   label: string;
+  icon: ReactNode;
   checked?: boolean;
   disabled: boolean;
   pending: boolean;
   error?: string;
   onToggle: () => void;
 }) {
-  const status = pending ? '等待电脑回执' : checked === undefined ? '状态未确认' : checked ? '已开启' : '已关闭';
   return <div className="computer-control-item">
-    <button type="button" className="computer-control-switch" role="switch" aria-label={label}
+    <button type="button" className="computer-control-button computer-control-switch" role="switch"
+      aria-label={checked === undefined ? `${label}，状态未确认` : undefined}
       aria-checked={checked === true} aria-busy={pending} disabled={disabled || checked === undefined} onClick={onToggle}>
-      <span className="computer-control-copy"><strong>{label}</strong><small>{status}</small></span>
-      <span className="computer-control-track" aria-hidden="true" />
+      {icon}<span>{label}</span>
+      <span className={pending ? 'computer-control-spinner' : 'computer-control-track'}
+        data-unknown={checked === undefined || undefined} aria-hidden="true" />
     </button>
     {error && <small className="computer-control-error" role="alert">{error}</small>}
   </div>;

@@ -109,6 +109,14 @@ export function MonitorIcon(props: IconProps) {
   return <IconBase {...props}><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M12 17v3m-4 0h8" /></IconBase>;
 }
 
+export function MonitorOffIcon(props: IconProps) {
+  return <IconBase {...props}><path d="M9 4h10a2 2 0 0 1 2 2v7M3 7v8a2 2 0 0 0 2 2h12m-5 0v3m-4 0h8M3 3l18 18" /></IconBase>;
+}
+
+export function VolumeOffIcon(props: IconProps) {
+  return <IconBase {...props}><path d="M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6" /></IconBase>;
+}
+
 export function PowerIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 3v9M6.5 6.5a8 8 0 1 0 11 0" /></IconBase>;
 }
