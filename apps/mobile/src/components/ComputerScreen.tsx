@@ -5,32 +5,34 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { PhoneReader } from './CrossNetworkReader';
 import { DeviceTools } from './DeviceTools';
-import { GaugeIcon, MonitorIcon, SettingsIcon } from './Icons';
+import { ArrowLeftIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, UpdateIcon } from './Icons';
 import type { InboxFile } from '../lib/deviceTools';
-import type { StartupUpdate } from '../lib/updates';
-import { ConnectionDiagnostics, UpdatePanel } from './ComputerUtilities';
+import { ConnectionDiagnostics } from './ComputerUtilities';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
+export type ComputerSection = 'transfer' | 'reader' | 'connection';
+const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情' };
 
-export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersion, codexCompatibility, deviceAccess, canControl = true, canTransfer = true, requestedUpdate, onUpdateStarted, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings }: {
+export function ComputerScreen({ config, connectionUrl, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
+  section, onSection, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, onUpdates }: {
   config: RemoteConfig;
   connectionUrl?: string;
   phase: ConnectionPhase;
   detail: string;
-  hostVersion: string;
   codexCompatibility?: CodexCompatibility;
   deviceAccess?: DeviceAccess;
   canControl?: boolean;
   canTransfer?: boolean;
-  requestedUpdate?: StartupUpdate;
-  onUpdateStarted: () => void;
+  section?: ComputerSection;
+  onSection: (section?: ComputerSection) => void;
   checkSync: () => Promise<void>;
   onUseInbox: (file: InboxFile) => void;
   onReconnect: () => void;
   onSettings: () => void;
+  onUpdates: () => void;
   deleteAttachmentsAfterTurn?: boolean;
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
 }) {
@@ -43,16 +45,38 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersi
     try { if (normalizeLocalUrl(address)) return '局域网直连'; } catch { /* Non-LAN address. */ }
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
   }, [active]);
-  const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, true);
+  const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
 
   return <main className="app-screen computer-screen">
     <header className="top-bar computer-top-bar">
-      <span className="project-symbol"><MonitorIcon /></span>
-      <h1>电脑</h1>
-      <button className="icon-button nav-icon-button" type="button" onClick={onSettings} aria-label="连接设置"><SettingsIcon /></button>
+      {section ? <button className="nav-icon-button" type="button" aria-label="返回电脑" onClick={() => onSection()}><ArrowLeftIcon /></button>
+        : <span className="project-symbol"><MonitorIcon /></span>}
+      <h1>{section ? computerSections[section] : '电脑'}</h1>
+      {!section && <button className="nav-icon-button" type="button" onClick={onUpdates} aria-label="版本与更新"><UpdateIcon /></button>}
     </header>
-    <div className="computer-scroll">
-      <section className="computer-utility computer-connection" aria-label="连接状态">
+    <div className="computer-scroll" key={section ?? 'main'}>
+      {!section && <>
+        <div className="computer-utility computer-summary">
+          <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
+            <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />
+          </ComputerCardHeading>
+          <p className="utility-muted">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
+        </div>
+        {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
+        <div className="dock-list">
+          {(canControl || canTransfer) && <button type="button" className="dock-list-row" onClick={() => onSection('transfer')}>
+            <span className="dock-row-icon"><FolderIcon /></span><span className="dock-row-copy"><strong>文件与剪贴板</strong>
+              <small>{canControl && canTransfer ? '发送文件、收件箱与剪贴板' : canTransfer ? '发送文件与手机收件箱' : '互传剪贴板文字'}</small></span><ChevronRightIcon />
+          </button>}
+          {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
+            <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
+          </button>}
+          <button type="button" className="dock-list-row" onClick={() => onSection('connection')}>
+            <span className="dock-row-icon"><GaugeIcon /></span><span className="dock-row-copy"><strong>连接详情</strong><small>通道检查与设备权限</small></span><ChevronRightIcon />
+          </button>
+        </div>
+      </>}
+      {section === 'connection' && <section className="computer-utility computer-connection" aria-label="连接状态">
         <ComputerCardHeading title="连接状态" icon={<GaugeIcon />}>
           <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />
         </ComputerCardHeading>
@@ -81,13 +105,13 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, hostVersi
           </div>
         </dl>}
         <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint} routeLabel={routeLabel} />
-      </section>
-      {canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
-      {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
-      {canTransfer && <InboxPanel key={active} config={deviceConfig} onUse={onUseInbox}
+        <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
+      </section>}
+      {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
+      {section === 'transfer' && (canControl || canTransfer) && <DeviceTools config={deviceConfig} status={status}
+        updateStatus={updateStatus} connected={connected} section="transfer" canClipboard={canControl} canShare={canTransfer} />}
+      {section === 'transfer' && canTransfer && <InboxPanel key={active} config={deviceConfig} onUse={onUseInbox}
         deleteAfterTurn={deleteAttachmentsAfterTurn} onChangeAttachmentCleanup={onChangeAttachmentCleanup} />}
-      <UpdatePanel hostVersion={hostVersion} config={deviceConfig} connected={connected}
-        hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} />
     </div>
   </main>;
 }

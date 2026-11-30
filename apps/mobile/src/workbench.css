@@ -1,0 +1,113 @@
+.dock-screen { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.dock-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: calc(var(--app-safe-left) + 16px) calc(var(--app-safe-right) + 16px);
+}
+.dock-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dock-identity h1 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
+.dock-scroll {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 12px calc(var(--app-safe-right) + 15px) 20px calc(var(--app-safe-left) + 15px);
+}
+.dock-overview, .dock-section-heading, .dock-quota-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dock-overview .connection-status { min-height: 32px; }
+.dock-overview button.connection-status { min-height: 44px; }
+.dock-overview .connection-status svg { width: 14px; height: 14px; color: var(--muted); }
+.dock-new { display: inline-flex; align-items: center; gap: 5px; padding-inline: 12px; font-size: .8125rem; }
+.dock-new svg { width: 17px; height: 17px; }
+.dock-group { display: grid; gap: 6px; min-width: 0; }
+.dock-group.dock-shortcuts { margin-block-start: 7px; }
+.dock-group h2 { margin: 0; font-size: .9375rem; }
+.dock-group h2 small { margin-inline-start: 4px; color: var(--muted); font-size: .75rem; }
+.dock-section-heading .dock-link { padding-block: 0; margin-block: -7px; }
+.dock-list {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--surface-radius);
+  overflow: clip;
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+}
+.dock-list > .dock-list-row + .dock-list-row { border-top: 1px solid var(--line); }
+.dock-list-row {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  text-align: start;
+}
+.dock-list-row:active { background: var(--surface-pressed); }
+.dock-list-row:focus-visible { outline-offset: -3px; }
+.dock-row-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.dock-row-icon svg, .dock-list-row > svg, .dock-link svg { width: 16px; height: 16px; }
+.dock-list-row > svg, .dock-link svg { color: var(--muted); }
+.dock-row-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.dock-row-copy strong { font-size: .875rem; }
+.dock-row-copy small, .dock-quota-card small, .dock-empty { color: var(--muted); font-size: .75rem; }
+.dock-task-status { color: var(--accent); text-align: end; font-size: .75rem; }
+.dock-task-status[data-attention=true] { color: #805218; }
+.dock-empty { margin: 0; padding: 10px 0; }
+.dock-link {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding-inline: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: .75rem;
+}
+.dock-quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dock-quota-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 10px;
+  text-align: start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.dock-quota-card:active { background: var(--surface-pressed); }
+.dock-quota-title { flex-wrap: wrap; gap: 2px 6px; font-size: .8125rem; overflow-wrap: anywhere; }
+.dock-quota-title b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dock-meter { display: block; height: 5px; border-radius: 9px; background: var(--surface-pressed); overflow: hidden; }
+.dock-meter > span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
+.dock-preview-detail { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.dock-preview-detail p { margin: 0; color: var(--muted); font-size: .8125rem; }
+.computer-summary .utility-muted { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .dock-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
+  .dock-meter > span { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
+  .dock-quota-card { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
+  .dock-quota-card:active { transform: scale(.975); transition-duration: 90ms; }
+}

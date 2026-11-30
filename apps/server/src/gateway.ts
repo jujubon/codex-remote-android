@@ -90,14 +90,15 @@ const THREAD_SOURCE_KINDS = [
 ];
 
 export class MobileGateway {
-  mailAlerts?: () => MailAlert[];
+  mailAlerts?: (routine?: boolean) => MailAlert[];
 
-  publishMail(alerts: MailAlert[]) {
-    for (const socket of this.transport.clients) this.send(socket, this.mailEvent(alerts));
+  publishMail() {
+    const event = this.mailEvent();
+    for (const socket of this.transport.clients) this.send(socket, event);
   }
 
-  private mailEvent(alerts: MailAlert[]): ServerMessage {
-    return { type: "event", method: "mail/changed", params: { alerts } };
+  private mailEvent(): ServerMessage {
+    return { type: "event", method: "mail/changed", params: { alerts: this.mailAlerts?.() ?? [], newAlerts: this.mailAlerts?.(true) ?? [] } };
   }
   private pendingUsage?: Promise<AccountUsage>;
   private accountSwitching = false;
@@ -615,7 +616,7 @@ export class MobileGateway {
     // approval messages stay for backwards compatibility; the snapshot lets new
     // clients remove approvals whose resolved event was missed while offline.
     this.send(socket, { type: "approvals.snapshot", approvals: hasPermission(actor, "approvals") ? pendingApprovals : [] });
-    if (this.mailAlerts) this.send(socket, this.mailEvent(this.mailAlerts()));
+    if (this.mailAlerts) this.send(socket, this.mailEvent());
     // Large task indexes and histories are client-requested after welcome so a
     // reconnect can resume from its persisted cursor without a duplicate dump.
   }

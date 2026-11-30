@@ -15,7 +15,9 @@ interface NewThreadSheetProps {
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   assistant: Assistant;
-  projectMenus: boolean;
+  canUseAntigravity: boolean;
+  onChangeAssistant: (assistant: Assistant) => void;
+  codexProjectMenus: boolean;
   projectStatus: string;
   directories: string[];
   models: ModelOption[];
@@ -24,10 +26,11 @@ interface NewThreadSheetProps {
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, projectMenus, projectStatus, directories, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [prompt, setPrompt] = useState('');
   const usingAntigravity = assistant === 'antigravity';
+  const projectMenus = !usingAntigravity && codexProjectMenus;
   const hasProjectModes = projectMenus || usingAntigravity;
   const [cwd, setCwd] = useState(initialDirectory ?? '');
   const [mode, setMode] = useState<'existing' | 'projectless' | 'newProject'>(hasProjectModes && !initialDirectory ? 'projectless' : 'existing');
@@ -84,7 +87,19 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
           <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
-          {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>}
+          <label><span>助手</span><AssistantSelect aria-label="助手" value={assistant} disabled={sending} onChange={event => {
+            const next = event.target.value as Assistant;
+            setCwd('');
+            setMode(next === 'antigravity' || codexProjectMenus ? 'projectless' : 'existing');
+            setModel(next === 'codex' ? defaultModel : '');
+            setModelProvider('');
+            setError('');
+            onChangeAssistant(next);
+          }}>
+            <option value="codex">Codex</option>
+            <option value="antigravity" disabled={!canUseAntigravity}>Antigravity</option>
+          </AssistantSelect></label>
+          {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
           {useAttachments && <div className="new-thread-attachments">
             <label className="secondary-button">添加附件
               <input type="file" multiple aria-label="添加附件" disabled={sending} onChange={event => {
@@ -106,7 +121,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             </div>}
           </div>}
           {usingAntigravity && <AntigravityModelPicker catalog={antigravityModels} value={model} onChange={setModel} disabled={sending} newThread />}
-          {hasProjectModes && <label><span>项目（可选）</span><AssistantSelect value={mode} onChange={event => {
+          {hasProjectModes && <label><span>项目（可选）</span><AssistantSelect aria-label="项目（可选）" value={mode} disabled={sending} onChange={event => {
             setMode(event.target.value as typeof mode); setError('');
           }}>
             <option value="projectless">直接新聊天（无项目）</option>

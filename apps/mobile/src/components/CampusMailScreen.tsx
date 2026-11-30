@@ -1,11 +1,12 @@
 import { AssistantSelect } from './AssistantSelect';
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { Preferences } from '@capacitor/preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { cacheScope } from '../lib/remoteCache';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardIcon, MailIcon, MonitorIcon, PowerIcon, SettingsIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardIcon, MailIcon, MonitorIcon, PowerIcon, SettingsIcon, UpdateIcon } from './Icons';
 import { SearchField } from './SearchField';
 
 type Importance = 'important' | 'normal' | 'promotion';
@@ -26,6 +27,8 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'nu
 const dateLabel = (date: number) => dateFormat.format(date);
 const mailboxName = (kind: Mailbox['kind']) => kind === 'qq' ? 'QQ 邮箱' : '学校邮箱';
 const mailboxPath = (id?: string) => id ? `mail/account/${id}` : 'mail';
+const notificationModeKey = 'codex.remote.mail-notification-mode';
+type NotificationMode = 'all' | 'important' | 'off';
 const analysisOptions = [
   { id: 'antigravity', name: 'Antigravity', icon: UpdateIcon },
   { id: 'ollama', name: '本地模型', icon: MonitorIcon },
@@ -39,9 +42,10 @@ function savedMailbox(key: string) {
   } catch { return undefined; }
 }
 
-export function CampusMailScreen({ config, connectionUrl, connected, revision, target, onTargetClosed }: {
+export function CampusMailScreen({ config, connectionUrl, connected, revision, target, onTargetClosed, onBack }: {
   config: RemoteConfig; connectionUrl?: string; connected: boolean; revision: number; target?: string;
   onTargetClosed: () => void;
+  onBack: () => void;
 }) {
   const endpoint = useMemo(() => ({ ...config, serverUrl: connectionUrl || config.serverUrl }), [config, connectionUrl]);
   const accountKey = `codex-mobile.mailbox.${cacheScope(config.serverUrl, config.pairingToken)}`;
@@ -58,6 +62,9 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [syncRequested, setSyncRequested] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState('');
+  const [notificationMode, setNotificationMode] = useState<NotificationMode>('all');
+  const [notificationSaving, setNotificationSaving] = useState(false);
+  const [notificationError, setNotificationError] = useState('');
   const [senders, setSenders] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -71,6 +78,24 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   useEffect(() => {
     activeMailbox.current = savedMailbox(accountKey);
   }, [accountKey]);
+  useEffect(() => {
+    let active = true;
+    void Preferences.get({ key: notificationModeKey }).then(({ value }) => {
+      if (active && (value === 'important' || value === 'off')) setNotificationMode(value);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  async function saveNotificationMode(mode: NotificationMode) {
+    setNotificationSaving(true);
+    setNotificationError('');
+    try {
+      await Preferences.set({ key: notificationModeKey, value: mode });
+      setNotificationMode(mode);
+    } catch {
+      setNotificationError('暂时无法保存邮件提醒设置。');
+    } finally { setNotificationSaving(false); }
+  }
 
   const rememberMailbox = useCallback((id?: string) => {
     activeMailbox.current = id;
@@ -222,7 +247,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
 
   return <main className="app-screen computer-screen campus-mail-screen">
     <header className="top-bar computer-top-bar">
-      <span className="project-symbol"><MailIcon /></span>
+      <button type="button" className="nav-icon-button" aria-label="返回工作台" onClick={onBack}><ArrowLeftIcon /></button>
       <div className="mail-account-heading">
         <h1>{accounts.length > 1 ? <button type="button" className="mail-account-trigger" aria-label="切换邮箱"
           aria-haspopup="dialog" onClick={() => accountSheet.current?.showModal()}>
@@ -369,6 +394,17 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
     </AssistantSettingsSheet>
     <AssistantSettingsSheet className="mail-sheet" dialogRef={settingsSheet} title="邮箱设置" titleId="mail-settings-title" closeLabel="关闭邮箱设置" onClosed={() => undefined}>
       <section className="mail-settings-card">
+        <section className="mail-settings-panel">
+          <label className="mail-importance-control"><span>手机邮件提醒</span>
+            <AssistantSelect aria-label="手机邮件提醒" value={notificationMode} disabled={notificationSaving}
+              onChange={event => void saveNotificationMode(event.target.value as NotificationMode)}>
+              <option value="all">全部 · 普通邮件静音</option>
+              <option value="important">仅重要邮件与待办提醒</option>
+              <option value="off">关闭提醒</option>
+            </AssistantSelect>
+          </label>
+          {notificationError && <p className="computer-feedback" role="alert" data-tone="error">{notificationError}</p>}
+        </section>
         {inbox?.smartMail && inbox.configured ? <>
           <header className="mail-settings-account">
             <span className="mail-symbol"><MailIcon /></span>

@@ -14,12 +14,15 @@ import { SheetGrip } from './SheetGrip';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
-export function DeviceTools({ config, status, updateStatus, runningThreadId, connected }: {
+export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true }: {
   config: RemoteConfig;
   status?: DeviceStatus;
   updateStatus: (status: DeviceStatus) => void;
   runningThreadId?: string;
   connected: boolean;
+  section?: 'controls' | 'transfer';
+  canClipboard?: boolean;
+  canShare?: boolean;
 }) {
   const [activeTool, setActiveTool] = useState<DeviceTool>();
   const [minutes, setMinutes] = useState<HoldDuration>(runningThreadId ? 'task' : 60);
@@ -36,14 +39,14 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   const displayControl = computerControls && status?.displayControl === true;
 
   useEffect(() => {
-    if (runningThreadId || !Capacitor.isNativePlatform()) return;
+    if (section !== 'transfer' || !canShare || runningThreadId || !Capacitor.isNativePlatform()) return;
     void Preferences.get({ key: QUICK_SHARE_KEY }).then(({ value }) => setQuickShare(value === '1'))
       .catch(error => setFeedback({ tool: 'share', text: message(error), error: true }));
-  }, [runningThreadId]);
+  }, [canShare, runningThreadId, section]);
 
   useEffect(() => { setMuted(undefined); setDisplayOff(undefined); }, [config, connected]);
   useEffect(() => {
-    if (!computerControls || !connected || activeTool === 'screen' || activeTool === 'display' || activeTool === 'mute') return;
+    if (section !== 'controls' || !computerControls || !connected || activeTool === 'screen' || activeTool === 'display' || activeTool === 'mute') return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refreshControls() {
@@ -61,7 +64,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
     }
     void refreshControls();
     return () => { current = false; clearTimeout(timer); };
-  }, [computerControls, displayControl, connected, config, activeTool]);
+  }, [computerControls, displayControl, connected, config, activeTool, section]);
 
   const disabled = Boolean(activeTool) || status?.supported === false;
 
@@ -107,7 +110,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
 
   return <div className="device-tools">
       {status?.supported === false && <p role="status">此电脑未提供 Windows 设备工具。</p>}
-      {!runningThreadId && <section className="computer-utility" aria-busy={activeTool === 'clipboard'}>
+      {section === 'transfer' && canClipboard && <section className="computer-utility" aria-busy={activeTool === 'clipboard'}>
         <ComputerCardHeading title="剪贴板" icon={<ClipboardIcon />} />
         <div className="device-actions">
           <button type="button" className="secondary-button" disabled={disabled} onClick={() => void run('clipboard', async () => {
@@ -125,7 +128,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         </div>
         {feedbackFor('clipboard')}
       </section>}
-      <section className={runningThreadId ? undefined : 'computer-utility'} aria-busy={activeTool === 'screen'}>
+      {section === 'controls' && <section className={runningThreadId ? undefined : 'computer-utility'} aria-busy={activeTool === 'screen'}>
         {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<MonitorIcon />}>
           {status?.awakeUntil && <span className="computer-status-pill" data-tone="success">挂机中</span>}
         </ComputerCardHeading>}
@@ -177,8 +180,8 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
           <p>Windows 将正常关机，正在运行的任务和手机连接会中断。请先保存工作。</p>
           <p>下次使用时需要在电脑上开机并登录。</p>
         </ConfirmationDialog>}
-      </section>
-      {!runningThreadId && <section className="computer-utility" aria-busy={activeTool === 'share'}>
+      </section>}
+      {section === 'transfer' && canShare && <section className="computer-utility" aria-busy={activeTool === 'share'}>
         <ComputerCardHeading title="发送到电脑" icon={<UploadIcon />} />
         <input hidden ref={sharePicker} type="file" multiple onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);

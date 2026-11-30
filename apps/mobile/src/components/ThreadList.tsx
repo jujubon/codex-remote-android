@@ -4,7 +4,7 @@ import { threadStateLabel } from '../hooks/remote-thread-state';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ElapsedTime } from './ElapsedTime';
-import { ArchiveIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, EyeIcon, FolderIcon, MoreIcon, PlusIcon, SettingsIcon, TrashIcon } from './Icons';
+import { ArchiveIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, EyeIcon, FolderIcon, MoreIcon, PlusIcon, TrashIcon } from './Icons';
 import { SearchField } from './SearchField';
 import { SwipeActions } from './SwipeActions';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
@@ -139,6 +139,7 @@ export interface ThreadListPosition {
 
 interface ThreadListProps {
   assistant: Assistant;
+  onChangeAssistant: (assistant: Assistant) => void;
   returningFromThread?: boolean;
   canCreate: boolean;
   desktopAction?: React.ReactNode;
@@ -159,7 +160,6 @@ interface ThreadListProps {
   phaseDetail: string;
   onSelect: (threadId: string, target?: AttentionTarget) => void;
   onCreate: (cwd?: string) => void;
-  onSettings: () => void;
   onReconnect: () => void;
 }
 
@@ -331,7 +331,7 @@ const historyFilters: { value: HistoryVisibility; label: string; hint: string }[
 ];
 const projectFilters = ['全部项目', '最近', '进行中', '待处理'];
 
-export function ThreadList({ assistant, returningFromThread, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, phaseDetail, onSelect, onCreate, onSettings, onReconnect, hidden, hiddenThreads, removed }: ThreadListProps) {
+export function ThreadList({ assistant, onChangeAssistant, returningFromThread, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, phaseDetail, onSelect, onCreate, onReconnect, hidden, hiddenThreads, removed }: ThreadListProps) {
   const [visibility, setVisibility] = useState(readHistoryVisibility);
   const listRef = useRef<HTMLElement>(null);
   const manageRef = useRef<HTMLDialogElement>(null);
@@ -422,13 +422,12 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
         <div className="app-identity">
           <img src="/logo.svg?v=4" alt="" className="top-logo" />
           <div>
-            <div className="home-title"><strong>{assistantName}</strong>
+            <div className="home-title"><strong role="heading" aria-level={1}>助手</strong>
               {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}
             </div>
           </div>
         </div>
         <div className="top-actions">
-          <button className="icon-button nav-icon-button" type="button" onClick={onSettings} aria-label="连接设置"><SettingsIcon /></button>
           <button className="new-thread-button" type="button" onClick={() => onCreate()} disabled={!canCreate}>
             <PlusIcon /> <span>新聊天</span>
           </button>
@@ -439,6 +438,11 @@ export function ThreadList({ assistant, returningFromThread, canCreate, desktopA
         <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
       </div>}
       <div className="thread-browser">
+        <div className="segmented-controls assistant-switcher" role="group" aria-label="选择助手"
+          data-selected={assistant === 'codex' ? 0 : 1}>
+          <button type="button" aria-pressed={assistant === 'codex'} onClick={() => onChangeAssistant('codex')}>Codex</button>
+          <button type="button" aria-pressed={assistant === 'antigravity'} onClick={() => onChangeAssistant('antigravity')}>Antigravity</button>
+        </div>
         <div className="project-search-row">
           <SearchField label="搜索项目或对话" placeholder="搜索项目、对话或消息" value={query} onChange={updateQuery} />
           <button type="button" className="nav-icon-button project-management-button" title="管理项目与对话"

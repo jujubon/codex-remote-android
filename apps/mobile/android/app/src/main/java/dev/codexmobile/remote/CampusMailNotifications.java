@@ -28,7 +28,15 @@ final class CampusMailNotifications {
 
     private CampusMailNotifications() {}
 
-    static synchronized void publish(Context context, JSONArray alerts) {
+    static synchronized void publish(Context context, JSONArray important, JSONArray ordinary) {
+        String mode = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
+                .getString("codex.remote.mail-notification-mode", "all");
+        if ("off".equals(mode)) return;
+        publish(context, important);
+        if ("all".equals(mode)) publish(context, ordinary);
+    }
+
+    private static void publish(Context context, JSONArray alerts) {
         if (alerts == null || alerts.length() == 0 || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -55,11 +63,15 @@ final class CampusMailNotifications {
             if (!id.matches("[a-f0-9]{64}") || !mailId.matches("[a-f0-9]{64}") || at < cutoff) continue;
             boolean posted = seen.contains(id);
             String tag = "campus-mail-" + id;
+            String silentKey = "silent." + id;
+            boolean priority = alert.optBoolean("priority");
+            boolean alertAgain = posted && priority && seen.contains(silentKey) && active.contains(tag);
             // A completed summary can update an existing notification, including after a reconnect.
             // A dismissed notification stays dismissed.
             String preview = alert.optString("preview", "");
-            if (posted && (preview.isEmpty() || !active.contains(tag) || seen.getLong(id, 0) < 0)) continue;
-            boolean priority = alert.optBoolean("priority");
+            if (posted && !alertAgain && (preview.isEmpty() || !active.contains(tag) || seen.getLong(id, 0) < 0 ||
+                    !priority && !seen.contains(silentKey))) continue;
+            boolean sound = priority && (!posted || alertAgain);
             String channel = priority ? PRIORITY_CHANNEL : SILENT_CHANNEL;
             Intent open = new Intent(context, MainActivity.class).setAction(Intent.ACTION_MAIN)
                     .setData(Uri.parse("codexremote://mail/" + mailId))
@@ -74,11 +86,14 @@ final class CampusMailNotifications {
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(preview.isEmpty() ? "点击查看邮件" : preview))
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(redacted)
                     .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true).setWhen(at)
-                    .setSilent(!priority || posted).setPriority(priority ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW);
-            if (priority && !posted && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) notification.setDefaults(Notification.DEFAULT_SOUND);
+                    .setSilent(!sound).setPriority(priority ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW);
+            if (sound && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) notification.setDefaults(Notification.DEFAULT_SOUND);
             try {
+                if (alertAgain) manager.cancel(tag, NOTIFICATION_ID);
                 manager.notify(tag, NOTIFICATION_ID, notification.build());
                 editor.putLong(id, preview.isEmpty() ? at : -at);
+                if (priority) editor.remove(silentKey);
+                else editor.putLong(silentKey, at);
             } catch (SecurityException ignored) {
                 // Permission may have been revoked since the check.
             }

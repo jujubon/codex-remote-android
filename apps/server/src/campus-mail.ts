@@ -50,18 +50,20 @@ export function classifyMailRow(row: Message): Message {
     summary: row.summary ? { ...row.summary, importance: "promotion", task: "none", action: "", deadline: "", quote: "" } : undefined };
 }
 
-export function mailAlerts(rows: Message[], now: number, provider: Provider, failed: boolean): MailAlert[] {
+export function mailAlerts(rows: Message[], now: number, provider: Provider, failed: boolean, routine = false): MailAlert[] {
   const alerts: MailAlert[] = [];
   for (const row of rows) {
     const preview = [row.summary?.action || row.summary?.overview, row.summary?.deadline].filter(Boolean).join(" · ").slice(0, 180);
     const importance = importanceOf(row);
     const important = importance === "important";
     const fallback = !importance && row.priority && (provider === "off" || failed || now - (row.noticedAt ?? now) >= 90_000);
-    if (row.noticedAt && row.noticedAt >= now - oneDay && (important || fallback)) {
-      alerts.push({ id: row.id, at: row.noticedAt, priority: true, subject: row.subject, preview: preview || undefined });
+    const priority = important || fallback;
+    const ordinary = !priority && (importance === "normal" || !importance && (provider === "off" || failed));
+    if (row.noticedAt && row.noticedAt >= now - oneDay && (routine ? ordinary : priority)) {
+      alerts.push({ id: row.id, at: row.noticedAt, priority, subject: row.subject, preview: preview || undefined });
     }
     const remindAt = row.task?.state === "pending" ? row.task.remindAt : undefined;
-    if (remindAt && remindAt <= now && remindAt >= now - oneDay) {
+    if (!routine && remindAt && remindAt <= now && remindAt >= now - oneDay) {
       alerts.push({ id: digest(`${row.id}:snooze:${remindAt}`), mailId: row.id, at: remindAt,
         priority: true, subject: row.subject, preview: preview || "待办提醒" });
     }
@@ -123,8 +125,18 @@ export class CampusMail {
       ? this.settings.prioritySenders.filter(value => typeof value === "string").map(value => value.toLowerCase()) : []);
   }
 
-  alerts(): MailAlert[] {
-    return mailAlerts(this.cache?.rows ?? [], Date.now(), this.provider, !!this.analysisStatus);
+  alerts(routine = false): MailAlert[] {
+    return mailAlerts(this.cache?.rows ?? [], Date.now(), this.provider, !!this.analysisStatus, routine);
+  }
+
+  overview(now: number) {
+    let recent = 0;
+    let pending = 0;
+    for (const row of this.cache?.rows ?? []) {
+      if (row.noticedAt && row.noticedAt >= now - oneDay) recent++;
+      if (row.task?.state === "pending") pending++;
+    }
+    return { recent, pending };
   }
 
   list() {

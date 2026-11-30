@@ -80,6 +80,7 @@ describe("campus mail analysis", () => {
     const summary = validateSummary({ ...result, importance: "promotion" }, mail);
     expect(taskFromSummary(summary)).toBeUndefined();
     expect(mailAlerts([{ ...mail, summary }], now + 100_000, "antigravity", false)).toEqual([]);
+    expect(mailAlerts([{ ...mail, summary }], now + 100_000, "antigravity", false, true)).toEqual([]);
   });
 
   it("reclassifies cached voluntary petitions and clears old AI suggestions without deleting a manual to-do", () => {
@@ -111,8 +112,11 @@ describe("campus mail analysis", () => {
     expect(provisional[0]?.id).toBe(mail.id);
     const normal = validateSummary({ ...result, importance: "normal", task: "none" }, mail);
     expect(mailAlerts([{ ...mail, summary: normal }], now, "antigravity", true)).toEqual([]);
+    expect(mailAlerts([{ ...mail, summary: normal }], now, "antigravity", true, true)[0])
+      .toMatchObject({ id: mail.id, priority: false });
     const important = validateSummary(result, mail);
     expect(mailAlerts([{ ...mail, summary: important }], now, "antigravity", false)[0]?.id).toBe(provisional[0]?.id);
+    expect(mailAlerts([{ ...mail, summary: important }, { ...mail, noticedAt: undefined }], now, "antigravity", false, true)).toEqual([]);
   });
 
   it("uses a stable reminder ID that opens the original email and skips completed tasks", () => {

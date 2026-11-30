@@ -196,7 +196,7 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
       <div className="training-identity">
         {onBack && <button className="nav-icon-button" type="button" aria-label="返回连接设置" onClick={onBack}><ArrowLeftIcon /></button>}
         <span className="training-title-icon"><DumbbellIcon /></span>
-        <h1>训练</h1>
+        <h1>健身</h1>
       </div>
       {data?.active && view !== 'today' && <button className="secondary-button" type="button" onClick={() => setView('today')}>继续训练</button>}
     </header>

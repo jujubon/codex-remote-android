@@ -479,7 +479,7 @@ final class CodexBackgroundSocket {
     private void handleEvent(String method, JSONObject params) {
         if (params == null) return;
         if ("mail/changed".equals(method)) {
-            CampusMailNotifications.publish(context, params.optJSONArray("alerts"));
+            CampusMailNotifications.publish(context, params.optJSONArray("alerts"), params.optJSONArray("newAlerts"));
             return;
         }
         String threadId = firstString(params, "threadId", "conversationId");

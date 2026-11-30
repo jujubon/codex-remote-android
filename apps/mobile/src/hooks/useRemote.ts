@@ -1,4 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import type { CodexCompatibility, DeviceAccess } from '../types/protocol';
 import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
@@ -470,7 +471,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           return;
         }
         delete notifiedAttentionStateByThreadRef.current[threadId];
-        setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
+        if (Capacitor.isNativePlatform()) setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
       });
     };
     if (kind === 'approval') {
@@ -735,7 +736,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             }).then((shown) => {
               if (!shown) {
                 notifiedTurnIdsRef.current.delete(notificationKey);
-                if (!quotaLimited) setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
+                if (!quotaLimited && Capacitor.isNativePlatform()) setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
               }
             });
           }

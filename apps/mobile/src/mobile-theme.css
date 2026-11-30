@@ -160,6 +160,8 @@
   transition: transform var(--spring-glide-time) var(--spring-glide);
 }
 .thread-browser .project-filters { --segments: 4; margin-top: 10px; background: #eeebf5; }
+.assistant-switcher { margin-bottom: 8px; background: var(--surface-pressed); }
+.assistant-switcher > button { font-size: .875rem; }
 :is(.segmented-controls, .management-segments):is([data-selected='1'], [data-selected='remote']) { --selected-segment: 1; }
 :is(.segmented-controls, .management-segments)[data-selected='2'] { --selected-segment: 2; }
 .segmented-controls[data-selected='3'] { --selected-segment: 3; }
@@ -643,6 +645,10 @@
 .setup-screen { padding: calc(var(--app-safe-top) + 16px) calc(var(--app-safe-right) + 14px)
   calc(var(--app-safe-bottom) + 20px) calc(var(--app-safe-left) + 14px); }
 .setup-layout { display: grid; gap: 12px; max-width: 456px; margin-inline: auto; }
+.setup-entry-actions { display: flex; gap: 8px; }
+.setup-entry-actions > button { flex: 1; font-size: .8125rem; }
+.setup-connection[hidden] { display: none; }
+.setup-pairing-button.setup-update-link { background: var(--surface); border-color: var(--line); }
 .setup-header { min-height: 50px; display: flex; align-items: center; gap: 11px; margin-bottom: 3px; }
 .setup-header h1 { margin: 0; font-size: clamp(1.375rem, 6vw, 1.625rem); font-weight: 750; line-height: 1.2; letter-spacing: -.025em; }
 .setup-logo { width: 44px; height: 44px; flex: none; border-radius: 12px; }

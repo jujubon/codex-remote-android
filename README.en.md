@@ -12,21 +12,21 @@
 
 <p align="center"><strong><a href="https://github.com/jujubon/codex-remote-android/releases/latest">Download the Android APK and Windows companion</a></strong> · <a href="#quick-start">Quick start</a> · <a href="#connect-remotely-with-cloudflare-tunnel">Connect remotely</a> · <a href="#switch-codex-accounts-with-cockpit-tools">Switch accounts</a> · <a href="#mail">Mail</a></p>
 
-<p align="center"><img src="docs/images/app-preview.webp" alt="The Codex, Antigravity, and Computer tabs, shown with sample data" width="840"></p>
+<p align="center"><img src="docs/images/app-preview.webp" alt="The Workbench, Assistants, Fitness, and Computer tabs, shown with sample data" width="840"></p>
 
 ## What you can do from your phone
 
 Check a task's progress, answer a question, attach a screenshot, or start something new. Your assistants run on your Windows PC using the accounts already signed in there.
 
-| Tab | What you can do from your phone |
+| Page | What you can do from your phone |
 | --- | --- |
-| **Codex** | Browse projects and conversations, start tasks, follow tool activity, and check usage. In supported sessions, answer questions, handle approvals, steer a turn, or stop it. Use Cockpit Tools to compare account quotas, switch accounts, and open Codex Desktop automatically. |
-| **Antigravity** | Start and resume chats through the signed-in Windows CLI and check usage. Open the official Google remote panel from the desktop controls for desktop conversations. |
+| **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and go to Mail. |
+| **Assistants** | Switch between Codex and Antigravity with separate projects, searches, and list positions. Handle Codex approvals and account switching, or use Antigravity through its Windows CLI and Google's desktop remote panel. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
-| **Mail** | Read messages from CSU and personal QQ Mail accounts synced in parallel, and switch between inboxes and to-dos. Use Antigravity or local Ollama for summaries, importance, action items, and Chinese translations. |
-| **Training** | Log weights and reps offline, time your rests, compare with your previous session, and follow your progress in a calendar and charts. |
+| **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
+| **Fitness** | Log weights and reps offline, time your rests, compare with your previous session, and follow your progress in a calendar and charts. |
 
-Use the bottom tabs to switch between assistants, PC controls, mail, and training. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, usage, mail, and conversation sheets. The app respects the system's reduced-motion setting.
+The bottom tabs are Workbench, Assistants, Fitness, and Computer. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, quota, mail, and conversation sheets. The app respects the system's reduced-motion setting.
 
 ## Quick start
 
@@ -64,7 +64,7 @@ To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manua
 
 - **Pick up a Codex task.** Search projects, conversations, and messages. Open the elapsed-time row to see a turn's tool activity. Live controls in desktop-created chats depend on the available Codex Desktop connection and the session state. [Desktop connection details (Chinese)](docs/desktop-ipc.md)
 - **Launch or close a desktop app.** Tap **Launch** (`启动`) in the relevant assistant tab. Green means the window is open and amber means it is opening or closing. The **⋯** next to search opens project and conversation management. For the Antigravity desktop panel, enable Remote Control on the PC and sign in to the panel with the same Google account.
-- **Check your quota.** The Codex home badge shows the remaining 5-hour quota. The Antigravity badge shows the Gemini group's remaining 5-hour quota. Tap either badge to see the 5-hour and 7-day windows and their reset times, organized by model group.
+- **Check your quota.** The Workbench shows the remaining 5-hour quotas for Codex and the Antigravity Gemini group. Open either card or the badge on the Assistants tab for the per-group limits and their reset times.
 - **Send screenshots and files.** Use the Android share sheet to send a file to your PC or attach multiple files to a chat. Preview pictures in the phone inbox. Storage locations and attachment cleanup are configurable. [File transfers (Chinese)](docs/file-transfer.md)
 - **See your phone on your PC.** Open phone mirroring from the Computer tab. Local mirroring uses scrcpy and wireless debugging. Android asks for permission when you start cross-network screen sharing. [Phone mirroring setup (Chinese)](docs/phone-reader.md)
 

@@ -79,9 +79,9 @@ const pairedDevices = adminKey && adminKey.length >= 32
 const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices);
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
-  ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), alerts => gateway.publishMail(alerts)) : undefined;
+  ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), () => gateway.publishMail()) : undefined;
 if (campusMail) {
-  gateway.mailAlerts = () => campusMail.alerts();
+  gateway.mailAlerts = routine => campusMail.alerts(routine);
   campusMail.start();
 }
 const updates = new CompanionUpdates(() => gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
@@ -263,6 +263,11 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (campusMail && request.method === "GET" && request.url === "/api/device/mail/overview") {
+    await campusMail.discover();
+    json(response, 200, campusMail.overview());
+    return;
+  }
   const mailboxRoute = /^\/api\/device\/mail(?:\/account\/([a-f0-9]{64}))?(?:\/(sync|settings))?$/.exec(request.url ?? "");
   const mailboxId = mailboxRoute?.[1];
   const mailboxAction = mailboxRoute?.[2];

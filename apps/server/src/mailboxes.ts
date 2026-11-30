@@ -21,7 +21,7 @@ export class Mailboxes {
   private migrated = false;
   private status = "";
 
-  constructor(private readonly stateDir: string, private readonly publish: (alerts: MailAlert[]) => void) {
+  constructor(private readonly stateDir: string, private readonly publish: () => void) {
     this.folder = join(stateDir, "mail-accounts");
   }
 
@@ -37,7 +37,7 @@ export class Mailboxes {
   }
 
   private update = () => {
-    if (!this.stopped) this.publish(this.alerts());
+    if (!this.stopped) this.publish();
   };
 
   private scheduleAnalysis = <T>(task: () => Promise<T>): Promise<T> => {
@@ -110,9 +110,21 @@ export class Mailboxes {
     this.migrated = true;
   }
 
-  alerts(): MailAlert[] {
-    return [...this.accounts.values()].flatMap(entry => entry.mail.alerts())
+  alerts(routine = false): MailAlert[] {
+    return [...this.accounts.values()].flatMap(entry => entry.mail.alerts(routine))
       .sort((a, b) => b.at - a.at).slice(0, 30).reverse();
+  }
+
+  overview() {
+    const now = Date.now();
+    let recent = 0;
+    let pending = 0;
+    for (const { mail } of this.accounts.values()) {
+      const counts = mail.overview(now);
+      recent += counts.recent;
+      pending += counts.pending;
+    }
+    return { configured: this.accounts.size > 0, recent, pending };
   }
 
   private defaultAccount() {

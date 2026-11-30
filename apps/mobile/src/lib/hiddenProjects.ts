@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 type VisibilityByHost = Record<string, string[]>;
 
@@ -21,7 +21,9 @@ function readExcluded(key: string): VisibilityByHost {
 function useExcluded(host: string, key: string, normalize: (value: string) => string) {
   const [groups, setGroups] = useState(() => readExcluded(key));
   const paths = groups[host] ?? [];
-  const isHidden = (path: string) => paths.some(item => normalize(item) === normalize(path));
+  const isHiddenForHost = useCallback((path: string, scope: string) =>
+    (groups[scope] ?? []).some(item => normalize(item) === normalize(path)), [groups, normalize]);
+  const isHidden = useCallback((path: string) => isHiddenForHost(path, host), [host, isHiddenForHost]);
   function setHidden(path: string, hidden: boolean) {
     setGroups(current => {
       const next = (current[host] ?? []).filter(item => normalize(item) !== normalize(path));
@@ -31,15 +33,17 @@ function useExcluded(host: string, key: string, normalize: (value: string) => st
       return updated;
     });
   }
-  return { paths, isHidden, setHidden };
+  return { paths, isHidden, isHiddenForHost, setHidden };
 }
 
 export function useHiddenProjects(host: string) {
   return useExcluded(host, 'codex-mobile.hidden-projects.v1', projectPathKey);
 }
 
+const threadKey = (id: string) => id;
+
 export function useHiddenThreads(host: string) {
-  return useExcluded(host, 'codex-mobile.hidden-threads.v1', id => id);
+  return useExcluded(host, 'codex-mobile.hidden-threads.v1', threadKey);
 }
 
 export function useRemovedProjects(host: string) {

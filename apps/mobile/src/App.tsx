@@ -5,12 +5,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
 import { ConversationScreen } from './components/ConversationScreen';
-import { ComputerScreen } from './components/ComputerScreen';
+import { ComputerScreen, type ComputerSection } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
-import { CloseIcon } from './components/Icons';
+import { ArrowLeftIcon, CloseIcon, UpdateIcon } from './components/Icons';
+import { WorkbenchScreen } from './components/WorkbenchScreen';
+import { UpdatePanel } from './components/ComputerUtilities';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
@@ -25,7 +27,8 @@ import { useRemote } from './hooks/useRemote';
 import { clearRemoteConfig, loadRemoteConfig, type RemoteConfig } from './lib/configStore';
 import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
-import { loadInboxImage, type InboxFile } from './lib/deviceTools';
+import { deviceRequest, loadInboxImage, type InboxFile } from './lib/deviceTools';
+import { useDeviceStatus } from './hooks/useDeviceStatus';
 import { AssistantDesktopAction } from './components/AssistantDesktopAction';
 import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
@@ -38,19 +41,12 @@ import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { homeQuotaPercent } from './lib/usageDisplay';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
-const trainingPageKey = 'codex-mobile.last-opened-training.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
 const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
-const trainingFallback = <main className="app-screen" role="status">正在打开训练…</main>;
+const trainingFallback = <main className="app-screen" role="status">正在打开健身…</main>;
 function savedAssistantPage(): Assistant {
   try { return localStorage.getItem(assistantPageKey) === 'antigravity' ? 'antigravity' : 'codex'; }
   catch { return 'codex'; }
-}
-
-function savedHomePage(): HomePage {
-  try { if (localStorage.getItem(trainingPageKey) === 'yes') return 'training'; }
-  catch { /* Continue with the default page. */ }
-  return savedAssistantPage();
 }
 
 function emptyListPosition(): ThreadListPosition {
@@ -67,7 +63,12 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const clearingRemoteData = useRef(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
-  const [homePage, setHomePage] = useState<HomePage>(savedHomePage);
+  const [homePage, setHomePage] = useState<HomePage>('workbench');
+  const updateReturnPage = useRef<'workbench' | 'computer'>('workbench');
+  const [computerSection, setComputerSection] = useState<ComputerSection>();
+  const [preview, setPreview] = useState(false);
+  const [mailSummary, setMailSummary] = useState<{ configured: boolean; recent: number; pending: number }>();
+  const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
   const [mailTarget, setMailTarget] = useState<string>();
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
@@ -93,6 +94,17 @@ export function App() {
   const canWriteChat = !pairedDevice || grants?.includes('chat') === true;
   const canTransfer = !pairedDevice || grants?.includes('files') === true;
   const canControl = !pairedDevice || grants?.includes('control') === true;
+  const deviceConfig = useMemo(() => config && remote.connectionUrl && config.serverUrl !== remote.connectionUrl
+    ? { ...config, serverUrl: remote.connectionUrl } : config, [config, remote.connectionUrl]);
+  useEffect(() => {
+    if (!deviceConfig || pairedDevice || remote.phase !== 'connected' || homePage !== 'workbench') return;
+    let current = true;
+    void deviceRequest<NonNullable<typeof mailSummary>>(deviceConfig, 'mail/overview')
+      .then(summary => { if (current) setMailSummary(summary); })
+      .catch(() => { if (current) setMailSummary(undefined); });
+    return () => { current = false; };
+  }, [deviceConfig, pairedDevice, remote.phase, remote.mailRevision, homePage]);
+  useEffect(() => { setMailSummary(undefined); }, [config]);
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
   const antigravityModels = useAntigravityModels(config, remote.connectionUrl, remote.phase === 'connected');
@@ -102,35 +114,41 @@ export function App() {
   }, [needsAntigravityModels, antigravityModels.refresh]);
   const pageThreads = useMemo(() => remote.threads.filter(thread => (thread.assistant ?? 'codex') === homePage), [remote.threads, homePage]);
   useEffect(() => {
-    if (remote.phase !== 'connected' || (homePage !== 'codex' && homePage !== 'antigravity')) return;
-    const usage = homePage === 'codex' ? remote.usage : antigravityUsage.usage;
-    if (usage && Date.now() - usage.checkedAt < 60_000) return;
-    if (homePage === 'codex') remote.refreshUsage();
-    else void antigravityUsage.refresh();
-  }, [config, homePage, remote.phase]);
+    if (remote.phase !== 'connected') return;
+    if ((homePage === 'workbench' || homePage === 'codex') && (!remote.usage || Date.now() - remote.usage.checkedAt >= 60_000)) remote.refreshUsage();
+    if ((homePage === 'workbench' || homePage === 'antigravity') && remote.antigravityAvailable &&
+        (!antigravityUsage.usage || Date.now() - antigravityUsage.usage.checkedAt >= 60_000)) void antigravityUsage.refresh();
+  }, [config, homePage, remote.phase, remote.antigravityAvailable]);
   const listHost = remote.serverId ?? config?.serverUrl ?? '';
   const activeAssistant = homePage === 'codex' || homePage === 'antigravity' ? homePage : lastAssistantPage.current;
   const projectHost = activeAssistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
   const hidden = useHiddenProjects(projectHost);
   const hiddenThreads = useHiddenThreads(listHost);
   const removed = useRemovedProjects(projectHost);
+  const workbenchThreads = useMemo(() => remote.threads.filter(thread => {
+    const scope = thread.assistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
+    return !hiddenThreads.isHidden(thread.id) && !hidden.isHiddenForHost(thread.cwd, scope) && !removed.isHiddenForHost(thread.cwd, scope);
+  }), [remote.threads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
   const showDirectory = (path: string) => Boolean(path) && !hidden.isHidden(path) && !removed.isHidden(path);
 
   const goToPage = useCallback((page: HomePage) => {
     setReturningToList(false);
     setHomePage(page);
-    try {
-      if (page === 'training') localStorage.setItem(trainingPageKey, 'yes');
-      else localStorage.removeItem(trainingPageKey);
-    } catch { /* Keep navigation available without storage. */ }
+    setComputerSection(undefined);
     if (page === 'codex' || page === 'antigravity') {
       lastAssistantPage.current = page;
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
     }
   }, []);
 
-  const openRootThread = useCallback((threadId: string, target?: AttentionTarget) => {
+  const openUpdates = useCallback((from: 'workbench' | 'computer') => {
+    updateReturnPage.current = from;
+    goToPage('updates');
+  }, [goToPage]);
+
+  const openRootThread = useCallback((threadId: string, target?: AttentionTarget, fromWorkbench = false) => {
     threadBackStackRef.current = [];
+    returnToWorkbench.current = fromWorkbench;
     goToPage(threadId.startsWith('antigravity:') ? 'antigravity' : 'codex');
     setTaskPowerThreadId(null);
     setAttention(target ? { threadId, target } : undefined);
@@ -163,9 +181,12 @@ export function App() {
       remote.selectThread(previousThreadId);
       return;
     }
-    setReturningToList(true);
+    if (returnToWorkbench.current) {
+      returnToWorkbench.current = false;
+      goToPage('workbench');
+    } else setReturningToList(true);
     remote.selectThread(null);
-  }, [remote.selectThread, remote.selectedThreadId, selectedAgentByThread]);
+  }, [goToPage, remote.selectThread, remote.selectedThreadId, selectedAgentByThread]);
 
   useEffect(() => {
     void loadRemoteConfig().then(setConfig).catch(() => setConfig(null));
@@ -205,15 +226,17 @@ export function App() {
   }, [config, remote.selectedThread?.title, remote.selectedThreadId]);
 
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!config || !Capacitor.isNativePlatform()) return;
     let listener: { remove: () => Promise<void> } | null = null;
+    let disposed = false;
     const consumedNonces = new Set<string>();
     const openAction = (action: { threadId?: string; nonce?: string; action?: string }) => {
-      if (clearingRemoteData.current) return;
+      if (disposed || clearingRemoteData.current) return;
       if (action.nonce && consumedNonces.has(action.nonce)) return;
       if (action.nonce) consumedNonces.add(action.nonce);
       const mailId = /^openMail:([a-f0-9]{64})$/.exec(action.action ?? '')?.[1];
       if (mailId) {
+        if (pairedDevice) return;
         remote.selectThread(null);
         setShowNewThread(false);
         setShowSettings(false);
@@ -223,10 +246,13 @@ export function App() {
       }
       if (action.threadId && action.threadId !== 'global') openRootThread(action.threadId, parseAttentionAction(action.action));
     };
-    void CodexBackground.addListener('notificationAction', openAction).then((handle) => { listener = handle; });
+    void CodexBackground.addListener('notificationAction', openAction).then((handle) => {
+      if (disposed) void handle.remove();
+      else listener = handle;
+    });
     void CodexBackground.consumePendingAction().then(({ action }) => { if (action) openAction(action); }).catch(() => undefined);
-    return () => void listener?.remove();
-  }, [goToPage, openRootThread, remote.selectThread]);
+    return () => { disposed = true; void listener?.remove(); };
+  }, [config, goToPage, openRootThread, pairedDevice, remote.selectThread]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -238,7 +264,10 @@ export function App() {
       else if (showNewThread) setShowNewThread(false);
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
-      else if (homePage === 'computer' || homePage === 'mail' || homePage === 'training') goToPage(lastAssistantPage.current);
+      else if (preview) setPreview(false);
+      else if (homePage === 'computer' && computerSection) setComputerSection(undefined);
+      else if (homePage === 'updates') goToPage(updateReturnPage.current);
+      else if (homePage !== 'workbench') goToPage('workbench');
       else void CapacitorApp.exitApp();
     }).then((handle) => {
       if (disposed) void handle.remove();
@@ -248,7 +277,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [goToPage, homePage, navigateBack, remote.selectedThreadId, showNewThread, showSettings]);
+  }, [computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
 
 
   useEffect(() => {
@@ -279,7 +308,7 @@ export function App() {
     setInboxSelection(undefined);
     setAttention(undefined);
     setMailTarget(undefined);
-    goToPage('codex');
+    goToPage('workbench');
   }
 
   async function forgetConnection() {
@@ -328,19 +357,20 @@ export function App() {
     );
   }
 
-  const activeUsage = activeAssistant === 'antigravity'
-    ? antigravityUsage
-    : { usage: remote.usage, status: remote.usageStatus, refresh: () => remote.refreshUsage(),
+  const codexUsage = { usage: remote.usage, status: remote.usageStatus, refresh: () => remote.refreshUsage(),
       resetConfig: config && !pairedDevice ? { ...config, serverUrl: remote.connectionUrl || config.serverUrl } : undefined,
       onReset: () => remote.refreshUsage(true) };
+  const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
 
   if (!config && homePage === 'training' && !showSettings) {
     return <div className="home-shell training-offline-shell"><Suspense fallback={trainingFallback}>
-      <TrainingScreen onBack={() => goToPage('codex')} />
+      <TrainingScreen onBack={() => goToPage('workbench')} />
     </Suspense></div>;
   }
+
+  if (!config && preview) return <WorkbenchPreview onClose={() => setPreview(false)} />;
 
   if (!config || showSettings) {
     return (
@@ -353,11 +383,13 @@ export function App() {
             setAttention(undefined);
           }
           setConfig(saved);
-          if (homePage === 'mail' && isPairedDeviceToken(saved.pairingToken)) goToPage('codex');
+          if (!config || (homePage === 'mail' && isPairedDeviceToken(saved.pairingToken))) goToPage('workbench');
           setShowSettings(false);
         }}
         onCancel={config ? () => setShowSettings(false) : undefined}
         onOpenTraining={!config ? () => { setShowSettings(false); goToPage('training'); } : undefined}
+        onPreview={!config ? () => setPreview(true) : undefined}
+        onUpdates={config ? () => { setShowSettings(false); openUpdates(homePage === 'computer' ? 'computer' : 'workbench'); } : undefined}
         onFullRefresh={config ? async () => {
           await remote.fullRefresh();
           setShowSettings(false);
@@ -393,6 +425,14 @@ export function App() {
         : ''
     : '');
   const draftKey = composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), remote.selectedThread?.id ?? '');
+  const connected = remote.phase === 'connected';
+  const canCreate = canWriteChat && connected;
+  function openNewThread(assistant: Assistant, directory?: string) {
+    setNewDirectory(directory);
+    setNewAssistant(assistant);
+    setShowNewThread(true);
+    if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects();
+  }
 
   return (
     <>
@@ -460,23 +500,39 @@ export function App() {
         />
       ) : <div className="home-shell">
         <HomeNoticeStack notice={notice}>
-        {homePage === 'training' ? (
+        {homePage === 'workbench' ? (
+          <WorkbenchScreen phase={remote.phase} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
+            quotas={{
+              codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
+              antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
+                panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
+            }}
+            canCreate={canCreate} mail={connected ? mailSummary : undefined} onSettings={() => setShowSettings(true)}
+            onNew={() => openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant)}
+            onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
+            onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
+            onMail={pairedDevice ? undefined : () => goToPage('mail')}
+            onConnection={() => { goToPage('computer'); setComputerSection('connection'); }} />
+        ) : homePage === 'training' ? (
           <Suspense fallback={trainingFallback}><TrainingScreen /></Suspense>
         ) : homePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
             <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
-              revision={remote.mailRevision} target={mailTarget} onTargetClosed={() => setMailTarget(undefined)} />
+              revision={remote.mailRevision} target={mailTarget} onTargetClosed={() => setMailTarget(undefined)}
+              onBack={() => goToPage('workbench')} />
           </Suspense>
+        ) : homePage === 'updates' ? (
+          <UpdatesScreen config={deviceConfig ?? config} hostVersion={remote.hostVersion} connected={connected}
+            requestedUpdate={requestedUpdate} onUpdateStarted={() => setRequestedUpdate(undefined)} onBack={() => goToPage(updateReturnPage.current)} />
         ) : homePage === 'computer' ? (
           <ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
             deviceAccess={remote.deviceAccess}
             canControl={canControl}
             canTransfer={canTransfer}
-            hostVersion={remote.hostVersion}
-            requestedUpdate={requestedUpdate}
-            onUpdateStarted={() => setRequestedUpdate(undefined)}
+            section={computerSection}
+            onSection={setComputerSection}
             deleteAttachmentsAfterTurn={deleteAttachmentsAfterTurn}
             onChangeAttachmentCleanup={async (enabled) => {
               await saveAttachmentCleanupPreference(enabled);
@@ -491,10 +547,12 @@ export function App() {
             phase={remote.phase}
             detail={phaseDetail}
             onReconnect={remote.reconnect}
-            onSettings={() => setShowSettings(true)} />
+            onSettings={() => setShowSettings(true)}
+            onUpdates={() => openUpdates('computer')} />
         ) : (
           <ThreadList key={homePage}
             assistant={homePage}
+            onChangeAssistant={assistant => { if (assistant !== homePage) goToPage(assistant); }}
             returningFromThread={returningToList}
             canCreate={canWriteChat && remote.phase === 'connected' && (homePage === 'codex' || remote.antigravityAvailable)}
             desktopAction={config && canControl && <AssistantDesktopAction assistant={homePage} config={config}
@@ -515,20 +573,20 @@ export function App() {
             phase={remote.phase}
             phaseDetail={phaseDetail}
             onSelect={openRootThread}
-            onCreate={cwd => { setNewDirectory(cwd); setNewAssistant(homePage); setShowNewThread(true); if (remote.desktopProjectMenus) remote.refreshProjects(); }}
-            onSettings={() => setShowSettings(true)}
+            onCreate={cwd => openNewThread(homePage, cwd)}
             onReconnect={remote.reconnect}
           />
         )}
         </HomeNoticeStack>
-        <HomeNav page={homePage} onNavigate={goToPage} mailAllowed={!pairedDevice} />
+        <HomeNav page={homePage === 'updates' ? updateReturnPage.current : homePage}
+          onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />
       </div>}
 
       {startupUpdate && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
         <StartupUpdateDialog update={startupUpdate} onLater={() => setStartupUpdateHandled(true)} onUpdate={update => {
           setStartupUpdateHandled(true);
           setRequestedUpdate(update);
-          goToPage('computer');
+          openUpdates('workbench');
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
         <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
@@ -548,17 +606,69 @@ export function App() {
       {showNewThread && (
         <NewThreadSheet initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
           assistant={newAssistant}
+          canUseAntigravity={remote.antigravityAvailable}
+          onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
           antigravityAttachments={remote.antigravityAttachments}
           antigravityModels={antigravityModels}
-          projectMenus={newAssistant === 'codex' && remote.desktopProjectMenus} projectStatus={remote.projectStatus}
+          codexProjectMenus={remote.desktopProjectMenus} projectStatus={remote.projectStatus}
           directories={[...new Set([
             ...remote.desktopProjects.map(project => project.path),
             ...(newAssistant === 'antigravity' || !remote.desktopProjectMenus
-              ? remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd) : []),
+              ? remote.threads.filter(thread => !thread.projectless && (thread.assistant ?? 'codex') === newAssistant).map(thread => thread.cwd) : []),
           ].filter(showDirectory))]}
-          models={remote.models} defaultModel={remote.selectedModel} onClose={() => setShowNewThread(false)} onStart={remote.startThread} />
+          models={remote.models} defaultModel={remote.selectedModel} onClose={() => setShowNewThread(false)} onStart={async (...args) => {
+            const fromWorkbench = homePage === 'workbench';
+            const started = await remote.startThread(...args);
+            if (started) { returnToWorkbench.current = fromWorkbench; goToPage(newAssistant); }
+            return started;
+          }} />
       )}
 
     </>
   );
+}
+
+function UpdatesScreen({ config, hostVersion, connected, requestedUpdate, onUpdateStarted, onBack }: {
+  config: RemoteConfig; hostVersion: string; connected: boolean; requestedUpdate?: StartupUpdate;
+  onUpdateStarted: () => void; onBack: () => void;
+}) {
+  const { status } = useDeviceStatus(config, connected);
+  return <main className="app-screen computer-screen">
+    <header className="top-bar computer-top-bar">
+      <button className="nav-icon-button" type="button" aria-label="返回上一页" onClick={onBack}><ArrowLeftIcon /></button>
+      <h1>版本与更新</h1><span className="project-symbol"><UpdateIcon /></span>
+    </header>
+    <div className="computer-scroll"><UpdatePanel config={config} hostVersion={hostVersion} connected={connected}
+      hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} /></div>
+  </main>;
+}
+
+function WorkbenchPreview({ onClose }: { onClose: () => void }) {
+  const [step, setStep] = useState<'home' | 'approval' | 'continued'>('home');
+  return <main className="app-screen dock-screen">
+    <header className="top-bar dock-top-bar">
+      <div className="dock-identity"><img src="/logo.svg?v=4" alt="" className="top-logo" /><h1>体验工作台</h1></div>
+      <button type="button" className="nav-icon-button" aria-label="结束体验" onClick={onClose}><CloseIcon /></button>
+    </header>
+    <div className="dock-scroll">
+      <section className="dock-group" aria-label="审批演示">
+        <p className="dock-empty">演示数据 · 体验操作只影响此页面</p>
+        <h2>{step === 'home' ? '待你处理' : '整理项目报告'}</h2>
+        {step === 'home' ? <div className="dock-list">
+          <button type="button" className="dock-list-row" onClick={() => setStep('approval')}>
+            <span className="dock-row-copy"><strong>整理项目报告</strong><small>Codex · 智能焊接项目</small></span>
+            <span className="dock-task-status" data-attention="true">待审批</span>
+          </button>
+        </div> : step === 'approval' ? <div className="dock-preview-detail">
+          <strong>请求读取项目的 README.md</strong><p>工作目录 · D:/Projects/demo</p>
+          <div className="balanced-sheet-actions">
+            <button type="button" className="secondary-button" onClick={() => setStep('home')}>返回</button>
+            <button type="button" className="primary-button" onClick={() => setStep('continued')}>允许（演示）</button>
+          </div>
+        </div> : <div className="dock-preview-detail"><strong role="status">任务继续运行</strong>
+          <button type="button" className="primary-button" onClick={onClose}>返回连接电脑</button>
+        </div>}
+      </section>
+    </div>
+  </main>;
 }

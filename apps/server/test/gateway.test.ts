@@ -209,7 +209,8 @@ it("limits read-only WebSockets, filters sensitive notifications and closes a re
   closers.push(async () => { ws.terminate(); });
   await waitFor(() => messages.some(message => message.type === "welcome"));
   expect(messages[0]).toMatchObject({ deviceAccess: { label: "Tablet", permissions: [] } });
-  gateway.publishMail([{ id: "test" }] as never);
+  gateway.mailAlerts = routine => [{ id: routine ? "ordinary" : "important", at: 1, priority: !routine, subject: "Test" }];
+  gateway.publishMail();
   ws.send(JSON.stringify({ type: "turn.start", requestId: "deny", threadId: "thread-1", text: "fixture" }));
   ws.send(JSON.stringify({ type: "threads.list", requestId: "allowed" }));
   await waitFor(() => messages.some(message => message.requestId === "allowed"));

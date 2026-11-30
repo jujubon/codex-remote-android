@@ -12,9 +12,11 @@ interface SetupScreenProps {
   onForget?: () => Promise<void>;
   onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
+  onPreview?: () => void;
+  onUpdates?: () => void;
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData, onPreview, onUpdates }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
@@ -23,6 +25,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<'refresh' | 'forget' | 'clear'>();
   const [showPairing, setShowPairing] = useState(false);
+  const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
   const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl));
   const lanId = useId();
   const manualHeadingId = useId();
@@ -68,7 +71,11 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         </header>
 
         {!initialConfig && pairingAction}
-        <form onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
+        {!initialConfig && <div className="setup-entry-actions">
+          <button className="secondary-button" type="button" aria-expanded={manualOpen} aria-controls="setup-manual" onClick={() => setManualOpen(open => !open)}>手动连接</button>
+          {onPreview && <button className="secondary-button" type="button" onClick={onPreview}>先体验</button>}
+        </div>}
+        <form onSubmit={handleSubmit} className="setup-form setup-card setup-connection" id="setup-manual" hidden={!manualOpen} aria-labelledby={manualHeadingId}>
           <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
           <label>
             <span>服务器地址</span>
@@ -127,8 +134,11 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           </button>
         </form>
         {initialConfig && pairingAction}
+        {onUpdates && <button className="setup-pairing-button setup-update-link" type="button" onClick={onUpdates}>
+          <span className="setup-pairing-icon"><UpdateIcon /></span><strong>版本与更新</strong><ChevronRightIcon />
+        </button>}
         {onOpenTraining && <button className="setup-training-button secondary-button" type="button" disabled={saving} onClick={onOpenTraining}>
-          <DumbbellIcon />先使用训练记录
+          <DumbbellIcon />先使用健身记录
         </button>}
         {(onFullRefresh || onForget || onClearRemoteData) && <details className="setup-card setup-maintenance">
           <summary><ShieldIcon /><span>本机数据</span><ChevronDownIcon /></summary>

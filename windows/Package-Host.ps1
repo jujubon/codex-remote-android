@@ -1,7 +1,10 @@
-param([Parameter(Mandatory=$true)][string]$PythonDirectory)
+param([Parameter(Mandatory=$true)][string]$PythonDirectory, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$stage = Join-Path $root 'dist\Windows-1.10.4'
+$version = [regex]::Match((Get-Content -LiteralPath "$root\apps\server\src\config.ts" -Raw), 'HOST_VERSION = "([0-9.]+)"').Groups[1].Value
+if (!$version) { throw 'Could not determine the Windows companion version.' }
+$label = if ($Preview) { "$version-preview" } else { $version }
+$stage = Join-Path $root "dist\Windows-$label"
 $target = Join-Path $stage 'apps\server'
 $modules = Join-Path $stage 'node_modules'
 $protocol = Join-Path $modules '@codex-mobile\protocol'
@@ -19,7 +22,10 @@ try {
 } finally {
     if (Test-Path -LiteralPath $launcherBuild) { Remove-Item -LiteralPath $launcherBuild }
 }
-Copy-Item "$root\apps\server\dist" -Destination $target -Recurse -Force
+$serverDist = Join-Path $target 'dist'
+New-Item -Force -ItemType Directory $serverDist | Out-Null
+Get-ChildItem -LiteralPath "$root\apps\server\dist" | Where-Object Name -NotMatch '\(\d+\)\.' |
+    Copy-Item -Destination $serverDist -Recurse -Force
 Copy-Item "$root\apps\server\windows" -Destination $target -Recurse -Force -Exclude '*.pyc','__pycache__'
 Copy-Item "$root\apps\server\package.json" -Destination $target -Force
 Copy-Item "$root\node_modules\ws" -Destination $modules -Force -Recurse
@@ -28,4 +34,4 @@ Copy-Item "$root\packages\protocol\dist","$root\packages\protocol\package.json" 
 Copy-Item "$root\LICENSE" -Destination $stage -Force
 New-Item -ItemType Directory -Force "$stage\python" | Out-Null
 Copy-Item "$PythonDirectory\*" -Destination "$stage\python" -Recurse -Force
-Compress-Archive -Path "$stage\*" -DestinationPath "$root\dist\Codex-Remote-Windows-1.10.4.zip" -Force
+Compress-Archive -Path "$stage\*" -DestinationPath "$root\dist\Codex-Remote-Windows-$label.zip" -Force

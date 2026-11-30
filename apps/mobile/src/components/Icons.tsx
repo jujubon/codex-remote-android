@@ -18,6 +18,10 @@ export function PlusIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 5v14M5 12h14" /></IconBase>;
 }
 
+export function HomeIcon(props: IconProps) {
+  return <IconBase {...props}><path d="m3 10 9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9Zm6 10v-7h6v7" /></IconBase>;
+}
+
 export function DumbbellIcon(props: IconProps) {
   return <IconBase {...props}><path d="M3 10v4m18-4v4M9 12h6" /><rect x="5" y="7" width="4" height="10" rx="1.4" /><rect x="15" y="7" width="4" height="10" rx="1.4" /></IconBase>;
 }
