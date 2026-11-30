@@ -61,9 +61,9 @@
   color: var(--muted);
   font-size: .8125rem;
 }
-.training-part-picker { --segments: 4; }
+.training-today > .training-part-picker { --segments: 4; }
 .training-part-picker[data-selected="-1"]::before { opacity: 0; }
-.training-part-picker > button { font-size: .9375rem; }
+.training-today .training-part-picker > button { font-size: .9375rem; }
 .training-plan { padding-block: 5px; }
 .training-plan-heading { min-height: 66px; }
 .training-plan-heading p { margin-top: 3px; }
