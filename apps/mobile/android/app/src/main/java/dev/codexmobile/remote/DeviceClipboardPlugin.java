@@ -15,7 +15,7 @@ public class DeviceClipboardPlugin extends Plugin {
     public void read(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (!getActivity().hasWindowFocus()) {
-                call.reject("请回到 Codex Remote 后再读取手机剪贴板。");
+                call.reject("请回到「" + getContext().getString(R.string.app_name) + "」后再读取手机剪贴板。");
                 return;
             }
             ClipboardManager clipboard = getActivity().getSystemService(ClipboardManager.class);
@@ -36,7 +36,7 @@ public class DeviceClipboardPlugin extends Plugin {
         }
         getActivity().runOnUiThread(() -> {
             ClipboardManager clipboard = getActivity().getSystemService(ClipboardManager.class);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Codex Remote", text));
+            clipboard.setPrimaryClip(ClipData.newPlainText(getContext().getString(R.string.app_name), text));
             call.resolve();
         });
     }

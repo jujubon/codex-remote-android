@@ -96,7 +96,7 @@ public class CrossNetworkReaderPlugin extends Plugin {
             getActivity().startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             call.resolve();
         } catch (RuntimeException error) {
-            call.reject("请在手机设置中打开「无障碍」，启用「Codex Remote 阅读窗翻页」。");
+            call.reject("请在手机设置中打开「无障碍」，启用「" + getContext().getString(R.string.reader_gesture_label) + "」。");
         }
     }
 

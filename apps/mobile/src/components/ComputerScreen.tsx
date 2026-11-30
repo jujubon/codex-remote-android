@@ -17,7 +17,7 @@ export type ComputerSection = 'transfer' | 'reader' | 'connection';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情' };
 
 export function ComputerScreen({ config, connectionUrl, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
-  section, onSection, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, onUpdates }: {
+  section, onSection, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, onUpdates }: {
   config: RemoteConfig;
   connectionUrl?: string;
   phase: ConnectionPhase;
@@ -28,6 +28,7 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
   canTransfer?: boolean;
   section?: ComputerSection;
   onSection: (section?: ComputerSection) => void;
+  returningToOverview: boolean;
   checkSync: () => Promise<void>;
   onUseInbox: (file: InboxFile) => void;
   onReconnect: () => void;
@@ -47,14 +48,14 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
   }, [active]);
   const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
 
-  return <main className="app-screen computer-screen">
+  return <main key={section ?? 'main'} className="app-screen computer-screen"
+    data-computer-transition={section ? 'push' : returningToOverview ? 'pop' : undefined}>
     <header className="top-bar computer-top-bar">
       {section ? <button className="nav-icon-button" type="button" aria-label="返回电脑" onClick={() => onSection()}><ArrowLeftIcon /></button>
         : <span className="project-symbol"><MonitorIcon /></span>}
       <h1>{section ? computerSections[section] : '电脑'}</h1>
-      {!section && <button className="nav-icon-button" type="button" onClick={onUpdates} aria-label="版本与更新"><UpdateIcon /></button>}
     </header>
-    <div className="computer-scroll" key={section ?? 'main'}>
+    <div className="computer-scroll">
       {!section && <>
         <div className="computer-utility computer-summary">
           <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
@@ -73,6 +74,9 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
           </button>}
           <button type="button" className="dock-list-row" onClick={() => onSection('connection')}>
             <span className="dock-row-icon"><GaugeIcon /></span><span className="dock-row-copy"><strong>连接详情</strong><small>通道检查与设备权限</small></span><ChevronRightIcon />
+          </button>
+          <button type="button" className="dock-list-row" onClick={onUpdates}>
+            <span className="dock-row-icon"><UpdateIcon /></span><span className="dock-row-copy"><strong>版本与更新</strong><small>检查手机和电脑版本</small></span><ChevronRightIcon />
           </button>
         </div>
       </>}

@@ -420,7 +420,7 @@ export function ThreadList({ assistant, onChangeAssistant, returningFromThread, 
     }}>
       <header className="top-bar thread-top-bar">
         <div className="app-identity">
-          <img src="/logo.svg?v=4" alt="" className="top-logo" />
+          <span className="project-symbol" aria-hidden="true"><ChatIcon /></span>
           <div>
             <div className="home-title"><strong role="heading" aria-level={1}>助手</strong>
               {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}

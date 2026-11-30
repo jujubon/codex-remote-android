@@ -159,12 +159,12 @@ public class PhoneDropActivity extends Activity {
                         .getString("codex.remote.server-url", "");
                 String token = SecureTokenPlugin.readStoredValue(this, "codex.remote.pairing-token");
                 if (base == null || base.isEmpty() || token == null || token.isEmpty())
-                    throw new IOException("请先在 Codex Remote 中配对电脑，再重试。");
+                    throw new IOException("请先在「" + getString(R.string.app_name) + "」中配对电脑，再重试。");
                 if (base.startsWith("wss://")) base = "https://" + base.substring(6);
                 if (base.startsWith("ws://")) base = "http://" + base.substring(5);
                 HttpUrl host = HttpUrl.get(base);
                 if (!host.username().isEmpty() || !host.password().isEmpty())
-                    throw new IOException("请检查 Codex Remote 的服务器地址。");
+                    throw new IOException("请检查「" + getString(R.string.app_name) + "」的服务器地址。");
                 while (completed < count) {
                     int index = completed;
                     runOnUiThread(() -> status.setText("正在发送 " + (index + 1) + " / " + count));

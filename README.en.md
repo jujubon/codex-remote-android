@@ -1,7 +1,8 @@
-<p align="center"><img src="apps/mobile/public/logo.svg" width="76" height="76" alt="Codex Remote"></p>
+<p align="center"><img src="apps/mobile/public/logo.svg" width="76" height="76" alt="RoveDock"></p>
 
-<h1 align="center">Codex Remote for Android</h1>
-<p align="center"><strong>Keep working with Codex and Antigravity when you're away from your PC.</strong></p>
+<h1 align="center">RoveDock</h1>
+<p align="center"><strong>Continue Codex and Antigravity tasks and manage your Windows PC from Android.</strong></p>
+<p align="center">Formerly Codex Remote</p>
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 <p align="center">
   <a href="https://github.com/jujubon/codex-remote-android/releases/latest"><img src="https://img.shields.io/github/v/release/jujubon/codex-remote-android?label=Release&color=4e38a4" alt="Latest release"></a>

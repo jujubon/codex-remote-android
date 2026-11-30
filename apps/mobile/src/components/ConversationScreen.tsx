@@ -808,7 +808,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             )}
             {visibleMessages.length === 0 && approvals.length === 0 && questions.length === 0 && (
               <div className="conversation-empty">
-                <img src="/logo.svg?v=4" alt="" />
+                <img src="/logo.svg?v=5" alt="" />
                 <h2>{readOnly ? '暂无对话记录' : '开始对话'}</h2>
                 {!readOnly && <p>输入指令，Codex 将在电脑上的当前任务中执行。输入 / 可查看手机命令。</p>}
               </div>

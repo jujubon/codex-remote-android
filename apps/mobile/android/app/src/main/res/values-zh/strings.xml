@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">随行台</string>
+    <string name="reader_gesture_label">随行台阅读窗翻页</string>
+    <string name="background_notification_title">随行台已连接</string>
+</resources>

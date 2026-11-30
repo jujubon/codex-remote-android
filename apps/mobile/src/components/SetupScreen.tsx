@@ -13,10 +13,9 @@ interface SetupScreenProps {
   onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
   onPreview?: () => void;
-  onUpdates?: () => void;
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData, onPreview, onUpdates }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
@@ -65,7 +64,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         <header className="setup-header">
           {onCancel
             ? <button className="nav-icon-button setup-back" type="button" onClick={onCancel} aria-label="返回"><ArrowLeftIcon /></button>
-            : <img src="/logo.svg?v=4" alt="" className="setup-logo" />}
+            : <img src="/logo.svg?v=5" alt="" className="setup-logo" />}
           <h1>{initialConfig ? '连接设置' : '连接电脑'}</h1>
         </header>
 
@@ -132,13 +131,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             {saving ? '正在保存…' : '保存并连接'}
           </button>
         </form>
-        {(initialConfig || onUpdates || onOpenTraining || hasMaintenance) && <div className="setup-card setup-options">
+        {(initialConfig || onOpenTraining || hasMaintenance) && <div className="setup-card setup-options">
           {initialConfig && pairingAction}
-          {onUpdates && <button className="setup-option" type="button" onClick={onUpdates}>
-            <span className="setup-option-icon"><UpdateIcon /></span>
-            <span className="setup-row-copy"><strong>版本与更新</strong><small>查看手机和电脑的版本</small></span>
-            <ChevronRightIcon />
-          </button>}
           {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
             <span className="setup-option-icon"><DumbbellIcon /></span>
             <span className="setup-row-copy"><strong>先使用健身记录</strong><small>可离线记录训练</small></span>

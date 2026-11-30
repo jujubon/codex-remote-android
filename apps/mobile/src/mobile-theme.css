@@ -787,8 +787,12 @@
   }
   .disclosure-motion[inert] { transition-duration: 175ms, 110ms; }
   .thread-screen, .computer-screen, .setup-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
-  .thread-screen[data-returning-from-thread] { animation: thread-list-return 225ms var(--ease-settle) backwards; }
-  .conversation-screen { animation: conversation-enter 260ms var(--ease-out) backwards; }
+  .thread-screen[data-returning-from-thread], .computer-screen[data-computer-transition=pop] {
+    animation: thread-list-return 225ms var(--ease-settle) backwards;
+  }
+  .conversation-screen, .computer-screen[data-computer-transition=push] {
+    animation: conversation-enter 260ms var(--ease-out) backwards;
+  }
   .conversation-screen::before {
     position: absolute; inset: 0 auto 0 0; width: 2px; z-index: 7; pointer-events: none;
     content: ''; box-shadow: -5px 0 14px rgb(36 25 65 / 14%); opacity: 0;
@@ -1291,6 +1295,7 @@
 }
 .home-shell > .app-screen, .home-page > .app-screen { height: 100%; min-height: 0; }
 .home-page { position: relative; min-width: 0; min-height: 0; }
+.home-page:has(> [data-computer-transition]) { overflow-x: clip; }
 .home-floating {
   --home-floating-bottom: calc(var(--home-footer-height, 0px) + 8px);
   position: absolute;

@@ -4,7 +4,7 @@ import { beginWorkout, completedSets, completeTrainingSet, finishWorkout, nextTr
   type ExerciseTemplate, type TrainingPart, type TrainingRest, type Workout } from '../lib/training';
 import { requestTrainingNotifications, supportsTrainingNotifications, trainingNotificationStatus,
   updateTrainingRestNotification } from '../lib/trainingNotifications';
-import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemplates } from '../lib/trainingStore';
+import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemplates, TrainingDatabaseBlockedError } from '../lib/trainingStore';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useHomeNoticeClearance } from './HomeNoticeStack';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon } from './Icons';
@@ -52,7 +52,8 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
       const rest = next.active?.rest;
       if (rest && rest.endsAt > Date.now()) notify(rest);
     }
-    catch { setError('无法读取手机上的训练记录。'); }
+    catch (failure) { setError(failure instanceof TrainingDatabaseBlockedError
+      ? failure.message : '无法读取手机上的训练记录。'); }
     finally { setLoading(false); }
   }, [notify, receive]);
   useEffect(() => { void read(); }, [read]);
@@ -208,7 +209,7 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
       </div>
       {error && <div className="training-error" role="alert"><span>{error}</span>
         {!data && <button type="button" className="secondary-button" onClick={() => void read()}>重新读取</button>}</div>}
-      {loading && <p className="training-empty" role="status">正在读取训练记录…</p>}
+      {loading && <div className="training-card"><p className="training-muted" role="status">正在读取训练记录…</p></div>}
       {view === 'today' && data && (data.active ? <>
         <WorkoutSession workout={data.active} previous={latest} onChange={saveChange} onPatchSet={patchSet}
           onToggleSet={toggleSet} onFinish={() => setConfirming(true)} />

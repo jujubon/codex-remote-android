@@ -88,7 +88,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 
   return <main className="app-screen dock-screen">
     <header className="top-bar dock-top-bar">
-      <div className="dock-identity"><img src="/logo.svg?v=4" alt="" className="top-logo" /><h1>工作台</h1></div>
+      <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
     </header>
     <div className="dock-scroll">

@@ -167,7 +167,7 @@ public class CrossNetworkReaderService extends Service {
         if (stopping) return;
         try {
             token = SecureTokenPlugin.readStoredValue(this, "codex.remote.pairing-token");
-            if (token == null || token.isBlank()) throw new SessionEnded("请先完成 Codex Remote 配对。");
+            if (token == null || token.isBlank()) throw new SessionEnded("请先在「" + getString(R.string.app_name) + "」中配对电脑。");
             try (Response result = execute("start", EMPTY)) {
                 if (result.code() == 404) throw new SessionEnded("请更新 Windows 配套服务到 0.9.3。");
                 if (result.code() == 401) throw new SessionEnded("配对令牌失效，请检查连接设置。");
@@ -262,7 +262,7 @@ public class CrossNetworkReaderService extends Service {
         ImageReader next = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
         try {
             if (display == null) {
-                display = projection.createVirtualDisplay("Codex Remote", w, h, density,
+                display = projection.createVirtualDisplay(getString(R.string.app_name), w, h, density,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, next.getSurface(), null, worker);
                 if (display == null) throw new IllegalStateException("No virtual display");
             } else {

@@ -17,6 +17,7 @@ import { NewThreadSheet } from './components/NewThreadSheet';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
+import { TrainingScreen } from './components/TrainingScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
 import { useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
@@ -42,8 +43,6 @@ import { homeQuotaPercent } from './lib/usageDisplay';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
-const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
-const trainingFallback = <main className="app-screen" role="status">正在打开健身…</main>;
 function savedAssistantPage(): Assistant {
   try { return localStorage.getItem(assistantPageKey) === 'antigravity' ? 'antigravity' : 'codex'; }
   catch { return 'codex'; }
@@ -66,6 +65,7 @@ export function App() {
   const [homePage, setHomePage] = useState<HomePage>('workbench');
   const updateReturnPage = useRef<'workbench' | 'computer'>('workbench');
   const [computerSection, setComputerSection] = useState<ComputerSection>();
+  const [returningToComputer, setReturningToComputer] = useState(false);
   const [preview, setPreview] = useState(false);
   const [mailSummary, setMailSummary] = useState<{ configured: boolean; recent: number; pending: number }>();
   const returnToWorkbench = useRef(false);
@@ -133,6 +133,7 @@ export function App() {
 
   const goToPage = useCallback((page: HomePage) => {
     setReturningToList(false);
+    setReturningToComputer(false);
     setHomePage(page);
     setComputerSection(undefined);
     if (page === 'codex' || page === 'antigravity') {
@@ -145,6 +146,16 @@ export function App() {
     updateReturnPage.current = from;
     goToPage('updates');
   }, [goToPage]);
+
+  const closeUpdates = useCallback(() => {
+    goToPage(updateReturnPage.current);
+    setReturningToComputer(updateReturnPage.current === 'computer');
+  }, [goToPage]);
+
+  const changeComputerSection = useCallback((section?: ComputerSection) => {
+    setComputerSection(section);
+    setReturningToComputer(section === undefined);
+  }, []);
 
   const openRootThread = useCallback((threadId: string, target?: AttentionTarget, fromWorkbench = false) => {
     threadBackStackRef.current = [];
@@ -265,8 +276,8 @@ export function App() {
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
       else if (preview) setPreview(false);
-      else if (homePage === 'computer' && computerSection) setComputerSection(undefined);
-      else if (homePage === 'updates') goToPage(updateReturnPage.current);
+      else if (homePage === 'computer' && computerSection) changeComputerSection();
+      else if (homePage === 'updates') closeUpdates();
       else if (homePage !== 'workbench') goToPage('workbench');
       else void CapacitorApp.exitApp();
     }).then((handle) => {
@@ -277,7 +288,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
+  }, [changeComputerSection, closeUpdates, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
 
 
   useEffect(() => {
@@ -351,7 +362,7 @@ export function App() {
   if (config === undefined) {
     return (
       <main className="loading-screen">
-        <div className="brand-mark"><span /></div>
+        <img src="/logo.svg?v=5" alt="" className="brand-mark" />
         <p>正在读取安全配置…</p>
       </main>
     );
@@ -365,9 +376,9 @@ export function App() {
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
 
   if (!config && homePage === 'training' && !showSettings) {
-    return <div className="home-shell training-offline-shell"><Suspense fallback={trainingFallback}>
+    return <div className="home-shell training-offline-shell">
       <TrainingScreen onBack={() => goToPage('workbench')} />
-    </Suspense></div>;
+    </div>;
   }
 
   if (!config && preview) return <WorkbenchPreview onClose={() => setPreview(false)} />;
@@ -389,7 +400,6 @@ export function App() {
         onCancel={config ? () => setShowSettings(false) : undefined}
         onOpenTraining={!config ? () => { setShowSettings(false); goToPage('training'); } : undefined}
         onPreview={!config ? () => setPreview(true) : undefined}
-        onUpdates={config ? () => { setShowSettings(false); openUpdates(homePage === 'computer' ? 'computer' : 'workbench'); } : undefined}
         onFullRefresh={config ? async () => {
           await remote.fullRefresh();
           setShowSettings(false);
@@ -514,7 +524,7 @@ export function App() {
             onMail={pairedDevice ? undefined : () => goToPage('mail')}
             onConnection={() => { goToPage('computer'); setComputerSection('connection'); }} />
         ) : homePage === 'training' ? (
-          <Suspense fallback={trainingFallback}><TrainingScreen /></Suspense>
+          <TrainingScreen />
         ) : homePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
@@ -524,7 +534,7 @@ export function App() {
           </Suspense>
         ) : homePage === 'updates' ? (
           <UpdatesScreen config={deviceConfig ?? config} hostVersion={remote.hostVersion} connected={connected}
-            requestedUpdate={requestedUpdate} onUpdateStarted={() => setRequestedUpdate(undefined)} onBack={() => goToPage(updateReturnPage.current)} />
+            requestedUpdate={requestedUpdate} onUpdateStarted={() => setRequestedUpdate(undefined)} onBack={closeUpdates} />
         ) : homePage === 'computer' ? (
           <ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
@@ -532,7 +542,8 @@ export function App() {
             canControl={canControl}
             canTransfer={canTransfer}
             section={computerSection}
-            onSection={setComputerSection}
+            onSection={changeComputerSection}
+            returningToOverview={returningToComputer}
             deleteAttachmentsAfterTurn={deleteAttachmentsAfterTurn}
             onChangeAttachmentCleanup={async (enabled) => {
               await saveAttachmentCleanupPreference(enabled);
@@ -633,7 +644,7 @@ function UpdatesScreen({ config, hostVersion, connected, requestedUpdate, onUpda
   onUpdateStarted: () => void; onBack: () => void;
 }) {
   const { status } = useDeviceStatus(config, connected);
-  return <main className="app-screen computer-screen">
+  return <main className="app-screen computer-screen" data-computer-transition="push">
     <header className="top-bar computer-top-bar">
       <button className="nav-icon-button" type="button" aria-label="返回上一页" onClick={onBack}><ArrowLeftIcon /></button>
       <h1>版本与更新</h1><span className="project-symbol"><UpdateIcon /></span>
@@ -647,7 +658,7 @@ function WorkbenchPreview({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<'home' | 'approval' | 'continued'>('home');
   return <main className="app-screen dock-screen">
     <header className="top-bar dock-top-bar">
-      <div className="dock-identity"><img src="/logo.svg?v=4" alt="" className="top-logo" /><h1>体验工作台</h1></div>
+      <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>体验工作台</h1></div>
       <button type="button" className="nav-icon-button" aria-label="结束体验" onClick={onClose}><CloseIcon /></button>
     </header>
     <div className="dock-scroll">

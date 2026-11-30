@@ -42,9 +42,7 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .loading-screen { display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--muted); font-size: 13px; }
 
-.brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: var(--accent); }
-.brand-mark span { display: grid; place-items: center; width: 100%; height: 100%; }
-.brand-mark span::after { content: "R"; color: #fff; font-size: 21px; font-weight: 650; line-height: 1; letter-spacing: -.08em; }
+.brand-mark { width: 48px; height: 48px; }
 
 .eyebrow { margin: 0 0 7px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
 .setup-form { display: grid; gap: 16px; }

@@ -1,11 +1,18 @@
 import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
 
 let database: Promise<IDBDatabase> | undefined;
+export class TrainingDatabaseBlockedError extends Error {}
 
 function openTrainingDatabase() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('codex-mobile-training', 3);
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new TrainingDatabaseBlockedError('训练记录仍在被其他页面使用。关闭其他页面后，可重新读取。'));
+    };
     request.onupgradeneeded = event => {
+      if (blocked) { request.transaction?.abort(); return; }
       if (event.oldVersion === 0) {
         request.result.createObjectStore('settings');
         request.result.createObjectStore('history', { keyPath: 'id' });
@@ -19,6 +26,7 @@ function openTrainingDatabase() {
     };
     request.onsuccess = () => {
       const db = request.result;
+      if (blocked) { db.close(); return; }
       db.onversionchange = () => { db.close(); database = undefined; };
       resolve(db);
     };

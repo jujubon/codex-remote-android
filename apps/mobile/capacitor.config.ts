@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'dev.codexmobile.companion',
-  appName: 'Codex Remote',
+  appName: 'RoveDock',
   webDir: 'dist',
   android: {
     allowMixedContent: true,

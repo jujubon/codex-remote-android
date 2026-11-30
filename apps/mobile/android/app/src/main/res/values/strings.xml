@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Codex Remote</string>
-    <string name="reader_gesture_label">Codex Remote 阅读窗翻页</string>
+    <string name="app_name">RoveDock</string>
+    <string name="reader_gesture_label">RoveDock reading controls</string>
     <string name="reader_gesture_description">在你开启跨网投屏并选定阅读 App 后，允许已配对电脑滑动翻页。仅在所选 App 位于前台且手机解锁时生效。</string>
-    <string name="title_activity_main">Codex Remote</string>
+    <string name="title_activity_main">@string/app_name</string>
     <string name="package_name">dev.codexmobile.companion</string>
     <string name="custom_url_scheme">dev.codexmobile.companion</string>
     <string name="notification_channel_background">Background connection</string>
@@ -14,7 +14,7 @@
     <string name="notification_channel_inputs_description">Requests waiting for user input in a Codex task.</string>
     <string name="notification_channel_completions">Task completion</string>
     <string name="notification_channel_completions_description">Notifications when a Codex task finishes.</string>
-    <string name="background_notification_title">Codex Remote is connected</string>
+    <string name="background_notification_title">RoveDock is connected</string>
     <string name="background_notification_text">Monitoring tasks and approval requests.</string>
     <string name="approval_notification_title">Codex needs approval</string>
     <string name="approval_notification_text">Open the task to review the request.</string>
