@@ -89,7 +89,7 @@
 .thread-top-bar { gap: 10px; }
 .app-identity { gap: 11px; }
 .top-logo { width: 36px; height: 36px; border-radius: 11px; }
-.app-identity strong { color: var(--ink); font-size: clamp(14px, 4.2vw, 19px); font-weight: 750; letter-spacing: -.035em; }
+.home-title h1 { margin: 0; color: var(--ink); font-size: 1.25rem; letter-spacing: -.025em; }
 .app-identity span { font-size: 11px; }
 .top-actions { flex: 0 0 auto; gap: 5px; }
 .top-actions .icon-button { width: 44px; height: 44px; border-color: transparent; border-radius: 13px; background: transparent; color: var(--muted); }

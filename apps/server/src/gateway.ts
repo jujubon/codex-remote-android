@@ -114,7 +114,16 @@ export class MobileGateway {
       }
       if (this.pendingUsage !== request) throw new GatewayRequestError("account_switching", "当前账号已变化，请刷新额度。");
       this.verifyUsageAccount = undefined;
-      const raw = await this.bridge.request("account/rateLimits/read", {});
+      let raw: unknown;
+      try {
+        raw = await this.bridge.request("account/rateLimits/read", {});
+      } catch (error) {
+        if (this.pendingUsage !== request) throw new GatewayRequestError("account_switching", "当前账号已变化，请刷新额度。");
+        if (error instanceof Error && /\b(?:token_revoked|token_expired)\b|\b401 Unauthorized\b/i.test(error.message)) {
+          throw new GatewayRequestError("usage_login_required", "Codex 登录已失效，请在电脑上的 Codex 重新登录，再刷新额度。");
+        }
+        throw error;
+      }
       if (this.pendingUsage !== request) throw new GatewayRequestError("account_switching", "当前账号已变化，请刷新额度。");
       return accountUsage(raw);
     }).finally(() => { if (this.pendingUsage === request) this.pendingUsage = undefined; });

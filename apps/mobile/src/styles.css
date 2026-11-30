@@ -70,7 +70,6 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .app-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .top-logo { width: 32px; height: 32px; border-radius: 9px; flex: 0 0 auto; }
 .app-identity div { min-width: 0; display: grid; gap: 1px; }
-.app-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
 .app-identity span { color: var(--muted); font-size: 10px; }
 .top-actions { display: flex; gap: 7px; align-items: center; }
 .icon-button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: #4d4d49; }

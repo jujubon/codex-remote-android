@@ -260,6 +260,22 @@ it("reports an unknown Desktop wire version and replays observed task completion
   expect(messages.find(message => message.type === "completion.events")?.events).toEqual([]);
 });
 
+it("reports a revoked Codex login and reloads quota after the account is usable again", async () => {
+  const { bridge, gateway } = await start();
+  const request = bridge.request.bind(bridge);
+  let signedIn = false;
+  bridge.request = (method, params) => {
+    if (method !== "account/rateLimits/read") return request(method, params);
+    return signedIn ? Promise.resolve({ rateLimits: { primary: { usedPercent: 21 } } })
+      : Promise.reject(new AppServerRequestError('401 Unauthorized: {"code":"token_revoked"}', -32603, undefined));
+  };
+  await expect(gateway.readAccountUsage()).rejects.toMatchObject({
+    code: "usage_login_required", message: "Codex 登录已失效，请在电脑上的 Codex 重新登录，再刷新额度。",
+  });
+  signedIn = true;
+  await expect(gateway.readAccountUsage()).resolves.toMatchObject({ windows: [{ remainingPercent: 79 }] });
+});
+
 it("drops an old quota response across an account switch and waits for account verification", async () => {
   const { bridge, gateway } = await start();
   let resolveOld!: (value: unknown) => void;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
+import { codexUsageFailure, homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
 import type { AccountUsage } from '../src/types/protocol';
 
 function usage(...windows: [group: string, minutes: number, remainingPercent: number][]): AccountUsage {
@@ -7,6 +7,13 @@ function usage(...windows: [group: string, minutes: number, remainingPercent: nu
     group, minutes, remainingPercent, resetsAt: null,
   })) };
 }
+
+it('clears an obsolete Codex quota and prompts for login across host versions', () => {
+  const expected = { clearQuota: true, status: 'Codex 登录已失效，请在电脑上的 Codex 重新登录，再刷新额度。' };
+  expect(codexUsageFailure('401 Unauthorized; code: token_revoked')).toEqual(expected);
+  expect(codexUsageFailure(undefined, 'usage_login_required')).toEqual(expected);
+  expect(codexUsageFailure('电脑暂时无法响应')).toEqual({ clearQuota: false, status: '电脑暂时无法响应' });
+});
 
 describe('home quota ring', () => {
   it('shows the Codex five-hour window even when the weekly or separate model quota is lower', () => {

@@ -28,6 +28,7 @@ import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
 import { CockpitAccounts } from "./cockpit-accounts.js";
 import { Mailboxes } from "./mailboxes.js";
+import { GatewayRequestError } from "./gateway-values.js";
 
 const config = loadConfig();
 const adminKey = process.env.CMR_DEVICE_ADMIN_KEY;
@@ -355,7 +356,12 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/usage") {
-    json(response, 200, await gateway.readAccountUsage());
+    try {
+      json(response, 200, await gateway.readAccountUsage());
+    } catch (error) {
+      if (!(error instanceof GatewayRequestError)) throw error;
+      json(response, 409, { error: error.message, code: error.code });
+    }
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/usage/reset/prepare") {

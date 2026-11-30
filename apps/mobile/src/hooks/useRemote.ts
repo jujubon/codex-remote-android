@@ -41,6 +41,7 @@ import { applyPendingMessageDeltas, canDiscardLocalMessage, createSelectedMessag
 import { record, sortThreads, stringValue, timestamp, upsertById } from './remote-values';
 import { itemToMessage, optimisticAttachmentsFromUploads, textFromContent, visibleUserText } from './remote-message-items';
 import { dedupeQueueItems } from './remote-queue-state';
+import { codexUsageFailure } from '../lib/usageDisplay';
 import { normalizeApproval, staleApprovalWireIds } from './remote-approval-state';
 
 export { visibleUserText, optimisticAttachmentsFromUploads, attachmentsFromCanonicalUserItem, canonicalProjectedItems, itemToMessage } from './remote-message-items';
@@ -152,9 +153,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         setUsage(next);
         setUsageStatus('');
       }).catch((error: unknown) => {
-        if (sent || usageRequest.current !== requestId) return;
+        if (usageRequest.current !== requestId) return;
+        const failure = codexUsageFailure(error instanceof Error ? error.message : undefined);
+        if (sent && !failure.clearQuota) return;
         cancelUsageRequest();
-        setUsageStatus(error instanceof Error ? error.message : '暂时无法读取额度，可点击刷新重试。');
+        if (failure.clearQuota) setUsage(null);
+        setUsageStatus(failure.status);
       });
     };
     if (sent) usageTimers.current.fallback = window.setTimeout(readOverHttp, 2_500);
@@ -1316,8 +1320,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           if (message.requestId?.startsWith('usage_')) {
             if (message.requestId === usageRequest.current) {
               cancelUsageRequest();
-              if (message.code === 'account_switching' || message.code === 'account_unverified') setUsage(null);
-              setUsageStatus(message.message || '暂时无法读取额度，可点击刷新重试。');
+              const failure = codexUsageFailure(message.message, message.code);
+              if (failure.clearQuota) setUsage(null);
+              setUsageStatus(failure.status);
             }
             break;
           }

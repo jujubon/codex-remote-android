@@ -10,7 +10,7 @@ import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
-import { ArrowLeftIcon, CloseIcon, UpdateIcon } from './components/Icons';
+import { ArrowLeftIcon, CloseIcon } from './components/Icons';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { UpdatePanel } from './components/ComputerUtilities';
 import { NewThreadSheet } from './components/NewThreadSheet';
@@ -647,7 +647,7 @@ function UpdatesScreen({ config, hostVersion, connected, requestedUpdate, onUpda
   return <main className="app-screen computer-screen" data-computer-transition="push">
     <header className="top-bar computer-top-bar">
       <button className="nav-icon-button" type="button" aria-label="返回上一页" onClick={onBack}><ArrowLeftIcon /></button>
-      <h1>版本与更新</h1><span className="project-symbol"><UpdateIcon /></span>
+      <h1>版本与更新</h1>
     </header>
     <div className="computer-scroll"><UpdatePanel config={config} hostVersion={hostVersion} connected={connected}
       hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} /></div>

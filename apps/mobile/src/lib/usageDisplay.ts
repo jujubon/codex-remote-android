@@ -2,6 +2,16 @@ import type { AccountUsage, Assistant } from '../types/protocol';
 
 const quotaDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+export function codexUsageFailure(message?: string, code?: string) {
+  const loginRequired = code === 'usage_login_required' ||
+    /\b(?:token_revoked|token_expired)\b|\b401 Unauthorized\b|Codex 登录已失效/i.test(message ?? '');
+  return {
+    clearQuota: loginRequired || code === 'account_switching' || code === 'account_unverified',
+    status: loginRequired ? 'Codex 登录已失效，请在电脑上的 Codex 重新登录，再刷新额度。'
+      : message || '暂时无法读取额度，可点击刷新重试。',
+  };
+}
+
 export function homeQuotaPercent(usage: AccountUsage | null, assistant: Assistant) {
   const fiveHourWindows = usage?.windows.filter(window => window.minutes === 300 && Number.isFinite(window.remainingPercent));
   const window = assistant === 'antigravity'

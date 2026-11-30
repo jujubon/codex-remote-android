@@ -422,7 +422,7 @@ export function ThreadList({ assistant, onChangeAssistant, returningFromThread, 
         <div className="app-identity">
           <span className="project-symbol" aria-hidden="true"><ChatIcon /></span>
           <div>
-            <div className="home-title"><strong role="heading" aria-level={1}>助手</strong>
+            <div className="home-title"><h1>助手</h1>
               {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}
             </div>
           </div>
