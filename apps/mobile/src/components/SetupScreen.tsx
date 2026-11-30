@@ -31,6 +31,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const manualHeadingId = useId();
   const tokenId = useId();
   const lanPanel = useRef<HTMLDivElement>(null);
+  const hasMaintenance = Boolean(onFullRefresh || onForget || onClearRemoteData);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -51,12 +52,10 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
     }
   }
 
-  const pairingAction = <button className="setup-pairing-button" type="button" aria-haspopup="dialog" aria-label="扫码配对"
+  const pairingAction = <button className={initialConfig ? 'setup-option' : 'setup-option setup-pairing-button'} type="button" aria-haspopup="dialog" aria-label="扫码配对"
     disabled={saving} onClick={() => setShowPairing(true)}>
-    <span className="setup-pairing-icon"><QrCodeIcon /></span>
-    <span className="setup-row-copy"><strong>扫码配对</strong>
-      <small>{initialConfig ? '使用电脑上的配对二维码' : '扫描电脑配套服务显示的二维码'}</small>
-    </span>
+    <span className="setup-option-icon"><QrCodeIcon /></span>
+    <span className="setup-row-copy"><strong>扫码配对</strong><small>扫描电脑显示的配对二维码</small></span>
     <ChevronRightIcon />
   </button>;
 
@@ -133,29 +132,41 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             {saving ? '正在保存…' : '保存并连接'}
           </button>
         </form>
-        {initialConfig && pairingAction}
-        {onUpdates && <button className="setup-pairing-button setup-update-link" type="button" onClick={onUpdates}>
-          <span className="setup-pairing-icon"><UpdateIcon /></span><strong>版本与更新</strong><ChevronRightIcon />
-        </button>}
-        {onOpenTraining && <button className="setup-training-button secondary-button" type="button" disabled={saving} onClick={onOpenTraining}>
-          <DumbbellIcon />先使用健身记录
-        </button>}
-        {(onFullRefresh || onForget || onClearRemoteData) && <details className="setup-card setup-maintenance">
-          <summary><ShieldIcon /><span>本机数据</span><ChevronDownIcon /></summary>
-          {onFullRefresh && <button className="setup-data-action" type="button" disabled={saving}
-            aria-haspopup="dialog" onClick={() => setConfirmation('refresh')}>
-            <UpdateIcon /><span className="setup-row-copy"><strong>清空缓存并全量刷新</strong><small>保留连接信息，重新同步对话。</small></span>
+        {(initialConfig || onUpdates || onOpenTraining || hasMaintenance) && <div className="setup-card setup-options">
+          {initialConfig && pairingAction}
+          {onUpdates && <button className="setup-option" type="button" onClick={onUpdates}>
+            <span className="setup-option-icon"><UpdateIcon /></span>
+            <span className="setup-row-copy"><strong>版本与更新</strong><small>查看手机和电脑的版本</small></span>
             <ChevronRightIcon />
           </button>}
-          {onForget && <button className="setup-data-action" type="button" disabled={saving} aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>
-            <TrashIcon /><span>清除本机连接信息</span><ChevronRightIcon />
+          {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
+            <span className="setup-option-icon"><DumbbellIcon /></span>
+            <span className="setup-row-copy"><strong>先使用健身记录</strong><small>可离线记录训练</small></span>
+            <ChevronRightIcon />
           </button>}
-          {onClearRemoteData && <button className="setup-data-action" type="button" data-danger disabled={saving} aria-haspopup="dialog"
-            onClick={() => setConfirmation('clear')}>
-            <TrashIcon /><span>清除本机远程数据</span><ChevronRightIcon />
-          </button>}
-        </details>}
-        <p className="setup-security"><ShieldIcon /><span>{storageDescription()}</span></p>
+          {hasMaintenance && <details className="setup-maintenance">
+            <summary className="setup-option">
+              <span className="setup-option-icon"><ShieldIcon /></span>
+              <span className="setup-row-copy"><strong>本机数据</strong><small>管理连接信息和缓存</small></span>
+              <ChevronDownIcon />
+            </summary>
+            <div className="setup-maintenance-actions">
+              {onFullRefresh && <button className="setup-data-action" type="button" disabled={saving}
+                aria-haspopup="dialog" onClick={() => setConfirmation('refresh')}>
+                <UpdateIcon /><span className="setup-row-copy"><strong>清空缓存并全量刷新</strong><small>保留连接信息，重新同步对话。</small></span>
+                <ChevronRightIcon />
+              </button>}
+              {onForget && <button className="setup-data-action" type="button" disabled={saving} aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>
+                <TrashIcon /><span>清除本机连接信息</span><ChevronRightIcon />
+              </button>}
+              {onClearRemoteData && <button className="setup-data-action" type="button" data-danger disabled={saving} aria-haspopup="dialog"
+                onClick={() => setConfirmation('clear')}>
+                <TrashIcon /><span>清除本机远程数据</span><ChevronRightIcon />
+              </button>}
+              <p className="setup-security">{storageDescription()}</p>
+            </div>
+          </details>}
+        </div>}
       </div>
       {showPairing && <DevicePairingDialog onClose={() => setShowPairing(false)} onPaired={config => {
         setShowPairing(false);

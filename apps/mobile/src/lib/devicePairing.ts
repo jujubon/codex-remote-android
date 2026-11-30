@@ -21,7 +21,7 @@ export function parsePairingInvite(text: string): PairingInvite {
 }
 
 export async function readPairingImage(file: File): Promise<PairingInvite> {
-  if (file.size > 24 * 1024 * 1024) throw new Error('图片过大，请重新拍摄二维码。');
+  if (file.size > 24 * 1024 * 1024) throw new Error('图片过大，请选择小于 24 MB 的图片。');
   const [{ default: decode }, bitmap] = await Promise.all([import('jsqr'), createImageBitmap(file)]);
   try {
     const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
@@ -29,11 +29,11 @@ export async function readPairingImage(file: File): Promise<PairingInvite> {
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('无法读取图片，请重新拍摄二维码。');
+    if (!context) throw new Error('无法读取图片，请重新选择。');
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
     const result = decode(pixels.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
-    if (!result) throw new Error('未找到二维码，请让二维码居中并拍清楚。');
+    if (!result) throw new Error('图片里未找到清晰的二维码，请重新选择。');
     return parsePairingInvite(result.data);
   } finally { bitmap.close(); }
 }
