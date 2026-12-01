@@ -5,6 +5,7 @@ import { loadTraining } from '../lib/trainingStore';
 import { nextTrainingPart, trainingDateKey, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
+import { DisclosurePanel } from './DisclosurePanel';
 import { AlertIcon, ChatIcon, ChevronRightIcon, DumbbellIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 
 type Quota = { percent?: number; panel: ReactNode; refresh: () => void };
@@ -33,6 +34,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 }) {
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
+  const pendingId = useId();
   const [quotaAssistant, setQuotaAssistant] = useState<Assistant>('codex');
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [showPending, setShowPending] = useState(false);
@@ -87,7 +89,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   }
 
   return <main className="app-screen dock-screen">
-    <header className="top-bar dock-top-bar">
+    <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
     </header>
@@ -103,8 +105,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 
       {pending.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
         <h2 id="dock-attention">待你处理 <small>{pending.length}</small></h2>
-        <div className="dock-list">{(showPending ? pending : pending.slice(0, 4)).map(taskRow)}</div>
-        {pending.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending}
+        <div className="dock-list">
+          {pending.slice(0, 4).map(taskRow)}
+          {pending.length > 4 && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
+            {pending.slice(4).map(taskRow)}
+          </DisclosurePanel>}
+        </div>
+        {pending.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
           onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
       <section className="dock-group" aria-labelledby="dock-continue">

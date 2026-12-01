@@ -42,7 +42,9 @@
   background: var(--surface);
   box-shadow: var(--surface-shadow);
 }
-.dock-list > .dock-list-row + .dock-list-row { border-top: 1px solid var(--line); }
+.dock-list > .dock-list-row + .dock-list-row,
+.dock-extra-tasks .dock-list-row { border-top: 1px solid var(--line); }
+.dock-extra-tasks .disclosure-content { display: grid; }
 .dock-list-row {
   display: grid;
   grid-template-columns: auto minmax(0,1fr) auto;

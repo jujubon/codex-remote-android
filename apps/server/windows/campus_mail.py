@@ -47,16 +47,31 @@ class PlainHtml(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts = []
         self.hidden = 0
+        self.link = None
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "head"):
             self.hidden += 1
+        elif not self.hidden and tag == "a":
+            href = (dict(attrs).get("href") or "").strip()
+            if re.fullmatch(r"https?://[^\s<>\\]+", href, re.IGNORECASE):
+                self.link = (len(self.parts), href)
         elif not self.hidden and tag in ("br", "p", "div", "li", "tr", "h1", "h2", "h3"):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "head"):
             self.hidden = max(0, self.hidden - 1)
+        elif not self.hidden and tag == "a" and self.link is not None:
+            start, href = self.link
+            self.link = None
+            caption = " ".join("".join(self.parts[start:]).split())
+            if not caption or caption == href:
+                self.parts[start:] = [f"<{href}>"]
+            elif len(caption) <= 300 and "[" not in caption and "]" not in caption:
+                self.parts[start:] = [f"[{caption}](<{href}>)"]
+            else:
+                self.parts.append(f" <{href}>")
         elif not self.hidden and tag in ("p", "div", "li", "tr"):
             self.parts.append("\n")
 

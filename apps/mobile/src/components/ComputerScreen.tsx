@@ -50,7 +50,7 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
 
   return <main key={section ?? 'main'} className="app-screen computer-screen"
     data-computer-transition={section ? 'push' : returningToOverview ? 'pop' : undefined}>
-    <header className="top-bar computer-top-bar">
+    <header className={section ? 'top-bar computer-top-bar' : 'top-bar main-top-bar computer-top-bar'}>
       {section ? <button className="nav-icon-button" type="button" aria-label="返回电脑" onClick={() => onSection()}><ArrowLeftIcon /></button>
         : <span className="project-symbol"><MonitorIcon /></span>}
       <h1>{section ? computerSections[section] : '电脑'}</h1>

@@ -1,4 +1,5 @@
 import { AssistantSelect } from './AssistantSelect';
+import { DisclosurePanel } from './DisclosurePanel';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Assistant, ModelOption } from '../types/protocol';
 import { isAbsoluteHostPath } from '../lib/hostPath';
@@ -147,7 +148,8 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <span>模型高级设置</span><ChevronDownIcon />
           </button>}
           {!desktopOnly && !usingAntigravity && (
-            <div className="advanced-fields computer-reveal" id="new-thread-model-settings" hidden={!showAdvanced}>
+            <DisclosurePanel id="new-thread-model-settings" open={showAdvanced}>
+            <div className="advanced-fields">
               <label>
                 <span>模型（可选）</span>
                 <AssistantSelect value={model} onChange={(event) => setModel(event.target.value)}>
@@ -157,6 +159,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
               </label>
               <label><span>模型提供方（自定义端点时可选）</span><input value={modelProvider} onChange={(event) => setModelProvider(event.target.value)} placeholder="使用主机默认值" autoCapitalize="none" /></label>
             </div>
+            </DisclosurePanel>
           )}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="sheet-actions balanced-sheet-actions">

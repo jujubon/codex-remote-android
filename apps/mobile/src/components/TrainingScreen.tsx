@@ -193,7 +193,7 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
   const plan = part && data ? data.templates[part] : undefined;
   const didComplete = data?.active && completedSets(data.active.exercises).length > 0;
   return <main className="app-screen training-screen">
-    <header className="top-bar training-top-bar">
+    <header className="top-bar main-top-bar training-top-bar">
       <div className="training-identity">
         {onBack && <button className="nav-icon-button" type="button" aria-label="返回连接设置" onClick={onBack}><ArrowLeftIcon /></button>}
         <span className="training-title-icon"><DumbbellIcon /></span>

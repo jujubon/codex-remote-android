@@ -127,7 +127,7 @@ export function translationChunks(body: string): string[] {
 
 export async function translateMailPart(generate: Generate, text: string) {
   const value = await generate(`${policy}
-把下方邮件片段完整翻译成简体中文，保留已经是中文的内容、段落、金额、时间、名字和链接。按原顺序输出全文，不做摘要。JSON 只有 translation 字段。
+把下方邮件片段完整翻译成简体中文，保留已经是中文的内容、段落、金额、时间和名字。保持每个链接的完整地址和 Markdown 链接结构，仅翻译链接文字。按原顺序输出全文，不做摘要。JSON 只有 translation 字段。
 邮件数据：${JSON.stringify({ body: text })}`, translationSchema);
   const translated = field(object(value), "translation", 14_000);
   if (!translated) throw new MailResultError("empty translation");

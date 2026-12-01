@@ -1,4 +1,5 @@
 import { AssistantSelect } from './AssistantSelect';
+import { MailBodyText } from './MailBodyText';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { Preferences } from '@capacitor/preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -330,24 +331,27 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           <h3>{detail.subject}</h3>
           <div className="mail-detail-byline">
             <span className="mail-row-icon"><MailIcon /></span>
-            <span className="mail-detail-sender"><strong>{detail.sender}</strong>
-              {senderAddress && <small>{senderAddress}</small>}
-            </span>
-            <time dateTime={new Date(detail.receivedAt).toISOString()}>{dateLabel(detail.receivedAt)}</time>
+            <div className="mail-detail-sender">
+              <strong>{detail.sender}</strong>
+              <div className="mail-detail-meta">
+                {senderAddress && <small>{senderAddress}</small>}
+                <time dateTime={new Date(detail.receivedAt).toISOString()}>{dateLabel(detail.receivedAt)}</time>
+              </div>
+            </div>
           </div>
         </header>
         {detailError && <p className="computer-feedback" role="status">暂时无法刷新，正在显示上次读取的邮件。</p>}
         {detail.summary ? <section className="mail-summary">
           <div className="mail-summary-heading"><h4><ClipboardIcon />AI 摘要</h4>
             {detail.importance === 'important' && <span className="mail-classification">重要</span>}</div>
-          <p>{detail.summary.overview}</p>
+          <p><MailBodyText text={detail.summary.overview} /></p>
           {detail.importance !== 'promotion' && (detail.summary.action || detail.summary.deadline) && <dl className="mail-summary-facts">
             {detail.summary.action && <div><dt>{detail.task?.state === 'review' ? '待确认' : '待办'}</dt><dd>{detail.summary.action}</dd></div>}
             {detail.summary.deadline && <div><dt>截止时间</dt><dd>{detail.summary.deadline}</dd></div>}
           </dl>}
           {detail.importance !== 'promotion' && detail.summary.quote && <details className="mail-detail-disclosure">
             <summary>查看原文依据<ChevronRightIcon aria-hidden="true" /></summary>
-            <blockquote>{detail.summary.quote}</blockquote>
+            <blockquote><MailBodyText text={detail.summary.quote} /></blockquote>
           </details>}
         </section> : ((inbox?.provider && inbox.provider !== 'off' || !inbox?.smartMail && inbox?.model) && <p className="computer-feedback" role="status">
           {detail.summaryFailed || inbox.modelReady === false ? '摘要暂未完成，电脑会稍后重试。'
@@ -364,6 +368,18 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
+        <section className="mail-body" aria-label="邮件正文">
+          {detail.translation
+            ? <div className="segmented-controls mail-body-tabs" data-selected={bodyVersion === 'original' ? 0 : 1} role="group" aria-label="正文语言">
+              <button type="button" aria-pressed={bodyVersion === 'original'} onClick={() => setBodyVersion('original')}>原文</button>
+              <button type="button" aria-pressed={bodyVersion === 'translated'} onClick={() => setBodyVersion('translated')}>中文译文</button>
+            </div>
+            : <h4>原文</h4>}
+          {!detail.translation && detail.summary?.needsTranslation && <small>{inbox?.provider === 'off' ? '开启自动摘要后可生成中文译文'
+            : detail.summaryFailed ? '译文暂未完成，稍后会重试。' : '中文译文生成中…'}</small>}
+          <p><MailBodyText text={(bodyVersion === 'translated' ? detail.translation : detail.body) || '这封邮件没有可预览的正文。'} /></p>
+          {detail.truncated && <small>内容较长或含大附件，可到原邮箱查看完整版。</small>}
+        </section>
         {inbox?.smartMail && <details className="mail-detail-disclosure mail-detail-menu">
           <summary>邮件操作<ChevronRightIcon aria-hidden="true" /></summary>
           <div>
@@ -379,17 +395,6 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
         </details>}
         {actionError && <p className="computer-feedback" role="alert" data-tone="error">{actionError}</p>}
-        <section className="mail-body">
-          <h4>{detail.translation ? '正文' : '原文'}</h4>
-          {detail.translation && <div className="segmented-controls mail-body-tabs" data-selected={bodyVersion === 'original' ? 0 : 1} aria-label="正文语言">
-            <button type="button" aria-pressed={bodyVersion === 'original'} onClick={() => setBodyVersion('original')}>原文</button>
-            <button type="button" aria-pressed={bodyVersion === 'translated'} onClick={() => setBodyVersion('translated')}>中文译文</button>
-          </div>}
-          {!detail.translation && detail.summary?.needsTranslation && <small>{inbox?.provider === 'off' ? '开启自动摘要后可生成中文译文'
-            : detail.summaryFailed ? '译文暂未完成，稍后会重试。' : '中文译文生成中…'}</small>}
-          <p><span key={bodyVersion}>{(bodyVersion === 'translated' ? detail.translation : detail.body) || '这封邮件没有可预览的正文。'}</span></p>
-        </section>
-        {detail.truncated && <p className="computer-feedback">内容较长或含大附件，可到原邮箱查看完整版。</p>}
       </article> : <p className="computer-feedback" role="status">{detailError || (!connected ? '电脑未连接，等待重连。' : '正在读取邮件…')}</p>}
     </AssistantSettingsSheet>
     <AssistantSettingsSheet className="mail-sheet" dialogRef={settingsSheet} title="邮箱设置" titleId="mail-settings-title" closeLabel="关闭邮箱设置" onClosed={() => undefined}>

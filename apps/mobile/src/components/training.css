@@ -500,12 +500,12 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .training-set-check[aria-pressed=true] > span { animation: training-check-in var(--spring-snappy-time) var(--spring-snappy); }
-  :is(.training-month-grid, .training-day-records, .training-set-options) {
+  :is(.training-month-grid, .training-day-records) {
     transition: translate var(--motion-fade) var(--ease-out), opacity var(--motion-fade) var(--ease-out);
   }
   .training-rest { transition: translate 210ms var(--spring-snappy), opacity var(--motion-fade) var(--ease-out); }
   @starting-style {
-    :is(.training-month-grid, .training-day-records, .training-set-options, .training-rest) { opacity: 0; translate: 0 4px; }
+    :is(.training-month-grid, .training-day-records, .training-rest) { opacity: 0; translate: 0 4px; }
   }
 }
 @keyframes training-check-in { from { transform: scale(.84); } to { transform: scale(1); } }

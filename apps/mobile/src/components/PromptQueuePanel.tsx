@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { AttentionTarget } from '../lib/attention';
 import type { PromptQueueItem } from '../types/protocol';
 import { ChevronDownIcon } from './Icons';
+import { DisclosurePanel } from './DisclosurePanel';
 
 interface PromptQueuePanelProps {
   items: PromptQueueItem[];
@@ -22,6 +23,7 @@ const statusLabel: Record<PromptQueueItem['status'], string> = {
 
 export function PromptQueuePanel({ items, attention, onCancel, onPromote, onResume, running }: PromptQueuePanelProps) {
   const [expanded, setExpanded] = useState(true);
+  const panelId = useId();
   useEffect(() => { if (attention) setExpanded(true); }, [attention]);
   const ordered = useMemo(() => [...items].sort((a, b) => a.createdAt - b.createdAt), [items]);
   if (ordered.length === 0) return null;
@@ -29,12 +31,12 @@ export function PromptQueuePanel({ items, attention, onCancel, onPromote, onResu
 
   return (
     <section className="prompt-queue-panel" aria-label="提示词队列">
-      <button className="prompt-queue-summary" type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
+      <button className="prompt-queue-summary" type="button" onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded} aria-controls={panelId}>
         <span><strong>下一轮队列</strong><small>{ordered.length} 条等待处理</small></span>
         <ChevronDownIcon className="queue-chevron" />
       </button>
-      {expanded && (
-        <>
+      <DisclosurePanel id={panelId} open={expanded}>
           {paused && <div className="queue-paused-banner"><span>当前 turn 被中断，队列不会自动继续。</span><button type="button" onClick={onResume}>恢复队列</button></div>}
           <ol className="prompt-queue-list">
             {ordered.map((item, index) => {
@@ -66,8 +68,7 @@ export function PromptQueuePanel({ items, attention, onCancel, onPromote, onResu
               );
             })}
           </ol>
-        </>
-      )}
+      </DisclosurePanel>
     </section>
   );
 }

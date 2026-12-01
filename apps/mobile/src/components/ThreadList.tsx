@@ -331,14 +331,50 @@ const historyFilters: { value: HistoryVisibility; label: string; hint: string }[
 ];
 const projectFilters = ['全部项目', '最近', '进行中', '待处理'];
 
-export function ThreadList({ assistant, onChangeAssistant, returningFromThread, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, phaseDetail, onSelect, onCreate, onReconnect, hidden, hiddenThreads, removed }: ThreadListProps) {
+export function ThreadList(props: ThreadListProps) {
+  const { assistant, onChangeAssistant, returningFromThread, canCreate, onCreate, phase, phaseDetail, onReconnect } = props;
+  const [swipe, setSwipe] = useState<string | null>(null);
+  return <main className="app-screen thread-screen" data-returning-from-thread={returningFromThread || undefined} onPointerDownCapture={event => {
+    if (swipe && (!(event.target instanceof Element) || event.target.closest<HTMLElement>('[data-swipe-id]')?.dataset.swipeId !== swipe)) setSwipe(null);
+  }}>
+    <header className="top-bar main-top-bar thread-top-bar">
+      <div className="app-identity">
+        <span className="project-symbol" aria-hidden="true"><ChatIcon /></span>
+        <div className="home-title"><h1>助手</h1>
+          {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}
+        </div>
+      </div>
+      <div className="top-actions">
+        <button className="new-thread-button" type="button" onClick={() => onCreate()} disabled={!canCreate}>
+          <PlusIcon /> <span>新聊天</span>
+        </button>
+      </div>
+    </header>
+    {(phase !== 'connected' || phaseDetail) && <div className="status-row">
+      <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
+    </div>}
+    <div className="thread-provider-bar">
+      <div className="segmented-controls assistant-switcher" role="group" aria-label="选择助手" data-selected={assistant === 'codex' ? 0 : 1}>
+        {(['codex', 'antigravity'] as const).map(provider => <button key={provider} type="button" aria-pressed={provider === assistant}
+          onClick={() => { if (provider !== assistant) { setSwipe(null); onChangeAssistant(provider); } }}>
+          {provider === 'codex' ? 'Codex' : 'Antigravity'}
+        </button>)}
+      </div>
+    </div>
+    <ThreadListContent key={assistant} {...props} swipe={swipe} setSwipe={setSwipe} />
+  </main>;
+}
+
+function ThreadListContent({ assistant, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
+  swipe: string | null;
+  setSwipe: (id: string | null) => void;
+}) {
   const [visibility, setVisibility] = useState(readHistoryVisibility);
   const listRef = useRef<HTMLElement>(null);
   const manageRef = useRef<HTMLDialogElement>(null);
   const quotaRef = useRef<HTMLDialogElement>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [query, setQuery] = useState(position.current.query);
-  const [swipe, setSwipe] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const [hiddenAction, setHiddenAction] = useState<{ kind: 'project' | 'thread'; id: string }>();
   useEffect(() => {
@@ -415,34 +451,8 @@ export function ThreadList({ assistant, onChangeAssistant, returningFromThread, 
   };
 
   return (
-    <main className="app-screen thread-screen" data-returning-from-thread={returningFromThread || undefined} onPointerDownCapture={event => {
-      if (swipe && (!(event.target instanceof Element) || event.target.closest<HTMLElement>('[data-swipe-id]')?.dataset.swipeId !== swipe)) setSwipe(null);
-    }}>
-      <header className="top-bar thread-top-bar">
-        <div className="app-identity">
-          <span className="project-symbol" aria-hidden="true"><ChatIcon /></span>
-          <div>
-            <div className="home-title"><h1>助手</h1>
-              {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}
-            </div>
-          </div>
-        </div>
-        <div className="top-actions">
-          <button className="new-thread-button" type="button" onClick={() => onCreate()} disabled={!canCreate}>
-            <PlusIcon /> <span>新聊天</span>
-          </button>
-        </div>
-      </header>
-
-      {(phase !== 'connected' || phaseDetail) && <div className="status-row">
-        <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
-      </div>}
+    <>
       <div className="thread-browser">
-        <div className="segmented-controls assistant-switcher" role="group" aria-label="选择助手"
-          data-selected={assistant === 'codex' ? 0 : 1}>
-          <button type="button" aria-pressed={assistant === 'codex'} onClick={() => onChangeAssistant('codex')}>Codex</button>
-          <button type="button" aria-pressed={assistant === 'antigravity'} onClick={() => onChangeAssistant('antigravity')}>Antigravity</button>
-        </div>
         <div className="project-search-row">
           <SearchField label="搜索项目或对话" placeholder="搜索项目、对话或消息" value={query} onChange={updateQuery} />
           <button type="button" className="nav-icon-button project-management-button" title="管理项目与对话"
@@ -586,6 +596,6 @@ export function ThreadList({ assistant, onChangeAssistant, returningFromThread, 
           setHiddenAction(undefined);
         }}>撤销</button>
       </div></FloatingNotice>}
-    </main>
+    </>
   );
 }

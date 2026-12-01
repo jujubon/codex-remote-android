@@ -1,5 +1,6 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { DevicePairingDialog } from './DevicePairingDialog';
+import { DisclosurePanel } from './DisclosurePanel';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -26,7 +27,9 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [showPairing, setShowPairing] = useState(false);
   const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
   const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl));
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const lanId = useId();
+  const maintenanceId = useId();
   const manualHeadingId = useId();
   const tokenId = useId();
   const lanPanel = useRef<HTMLDivElement>(null);
@@ -73,64 +76,66 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           <button className="secondary-button" type="button" aria-expanded={manualOpen} aria-controls="setup-manual" onClick={() => setManualOpen(open => !open)}>手动连接</button>
           {onPreview && <button className="secondary-button" type="button" onClick={onPreview}>先体验</button>}
         </div>}
-        <form onSubmit={handleSubmit} className="setup-form setup-card setup-connection" id="setup-manual" hidden={!manualOpen} aria-labelledby={manualHeadingId}>
-          <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
-          <label>
-            <span>服务器地址</span>
-            <input
-              value={serverUrl}
-              onChange={(event) => setServerUrl(event.target.value)}
-              placeholder="https://codex.example.com"
-              autoCapitalize="none"
-              autoCorrect="off"
-              inputMode="url"
-              enterKeyHint="next"
-              required
-            />
-            <small>跨网连接使用固定 HTTPS 或 WSS 地址。</small>
-          </label>
-          <div className="setup-field">
-            <label htmlFor={tokenId}>配对令牌</label>
-            <div className="secret-input">
+        <DisclosurePanel id="setup-manual" className="setup-manual-panel" open={manualOpen}>
+          <form onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
+            <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
+            <label>
+              <span>服务器地址</span>
               <input
-                id={tokenId}
-                value={pairingToken}
-                onChange={(event) => setPairingToken(event.target.value)}
-                placeholder="粘贴主机端生成的令牌"
-                type={showToken ? 'text' : 'password'}
-                enterKeyHint="go"
+                value={serverUrl}
+                onChange={(event) => setServerUrl(event.target.value)}
+                placeholder="https://codex.example.com"
                 autoCapitalize="none"
                 autoCorrect="off"
+                inputMode="url"
+                enterKeyHint="next"
                 required
               />
-              <button type="button" onClick={() => setShowToken((value) => !value)} aria-label={showToken ? '隐藏令牌' : '显示令牌'}>
-                <EyeIcon off={showToken} />
-              </button>
-            </div>
-          </div>
-          <div className="setup-lan">
-            <button className="setup-lan-toggle" type="button" aria-expanded={lanExpanded} aria-controls={lanId} onClick={event => {
-              if (lanExpanded && lanPanel.current?.contains(document.activeElement)) event.currentTarget.focus();
-              setLanExpanded(open => !open);
-            }}>
-              <span>局域网备用地址</span><small>{localUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
-            </button>
-            <div className="setup-lan-panel disclosure-motion" ref={lanPanel} id={lanId} inert={!lanExpanded}>
-              <div className="setup-lan-content">
-                <label>
-                  <span>手动局域网地址（可选）</span>
-                  <input value={localUrl} onChange={event => setLocalUrl(event.target.value)}
-                    placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
-                  <small>使用固定 HTTPS 主地址时，可填写内网备用地址。</small>
-                </label>
+              <small>跨网连接使用固定 HTTPS 或 WSS 地址。</small>
+            </label>
+            <div className="setup-field">
+              <label htmlFor={tokenId}>配对令牌</label>
+              <div className="secret-input">
+                <input
+                  id={tokenId}
+                  value={pairingToken}
+                  onChange={(event) => setPairingToken(event.target.value)}
+                  placeholder="粘贴主机端生成的令牌"
+                  type={showToken ? 'text' : 'password'}
+                  enterKeyHint="go"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  required
+                />
+                <button type="button" onClick={() => setShowToken((value) => !value)} aria-label={showToken ? '隐藏令牌' : '显示令牌'}>
+                  <EyeIcon off={showToken} />
+                </button>
               </div>
             </div>
-          </div>
-          {error && <div className="form-error" role="alert">{error}</div>}
-          <button className="primary-button setup-submit" type="submit" disabled={saving}>
-            {saving ? '正在保存…' : '保存并连接'}
-          </button>
-        </form>
+            <div className="setup-lan">
+              <button className="setup-lan-toggle" type="button" aria-expanded={lanExpanded} aria-controls={lanId} onClick={event => {
+                if (lanExpanded && lanPanel.current?.contains(document.activeElement)) event.currentTarget.focus();
+                setLanExpanded(open => !open);
+              }}>
+                <span>局域网备用地址</span><small>{localUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
+              </button>
+              <div className="setup-lan-panel disclosure-motion" ref={lanPanel} id={lanId} inert={!lanExpanded}>
+                <div className="setup-lan-content">
+                  <label>
+                    <span>手动局域网地址（可选）</span>
+                    <input value={localUrl} onChange={event => setLocalUrl(event.target.value)}
+                      placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
+                    <small>使用固定 HTTPS 主地址时，可填写内网备用地址。</small>
+                  </label>
+                </div>
+              </div>
+            </div>
+            {error && <div className="form-error" role="alert">{error}</div>}
+            <button className="primary-button setup-submit" type="submit" disabled={saving}>
+              {saving ? '正在保存…' : '保存并连接'}
+            </button>
+          </form>
+        </DisclosurePanel>
         {(initialConfig || onOpenTraining || hasMaintenance) && <div className="setup-card setup-options">
           {initialConfig && pairingAction}
           {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
@@ -138,28 +143,31 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             <span className="setup-row-copy"><strong>先使用健身记录</strong><small>可离线记录训练</small></span>
             <ChevronRightIcon />
           </button>}
-          {hasMaintenance && <details className="setup-maintenance">
-            <summary className="setup-option">
+          {hasMaintenance && <div className="setup-maintenance">
+            <button className="setup-option" type="button" aria-expanded={maintenanceOpen} aria-controls={maintenanceId}
+              onClick={() => setMaintenanceOpen(open => !open)}>
               <span className="setup-option-icon"><ShieldIcon /></span>
               <span className="setup-row-copy"><strong>本机数据</strong><small>管理连接信息和缓存</small></span>
               <ChevronDownIcon />
-            </summary>
-            <div className="setup-maintenance-actions">
-              {onFullRefresh && <button className="setup-data-action" type="button" disabled={saving}
-                aria-haspopup="dialog" onClick={() => setConfirmation('refresh')}>
-                <UpdateIcon /><span className="setup-row-copy"><strong>清空缓存并全量刷新</strong><small>保留连接信息，重新同步对话。</small></span>
-                <ChevronRightIcon />
-              </button>}
-              {onForget && <button className="setup-data-action" type="button" disabled={saving} aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>
-                <TrashIcon /><span>清除本机连接信息</span><ChevronRightIcon />
-              </button>}
-              {onClearRemoteData && <button className="setup-data-action" type="button" data-danger disabled={saving} aria-haspopup="dialog"
-                onClick={() => setConfirmation('clear')}>
-                <TrashIcon /><span>清除本机远程数据</span><ChevronRightIcon />
-              </button>}
-              <p className="setup-security">{storageDescription()}</p>
-            </div>
-          </details>}
+            </button>
+            <DisclosurePanel id={maintenanceId} open={maintenanceOpen}>
+              <div className="setup-maintenance-actions">
+                {onFullRefresh && <button className="setup-data-action" type="button" disabled={saving}
+                  aria-haspopup="dialog" onClick={() => setConfirmation('refresh')}>
+                  <UpdateIcon /><span className="setup-row-copy"><strong>清空缓存并全量刷新</strong><small>保留连接信息，重新同步对话。</small></span>
+                  <ChevronRightIcon />
+                </button>}
+                {onForget && <button className="setup-data-action" type="button" disabled={saving} aria-haspopup="dialog" onClick={() => setConfirmation('forget')}>
+                  <TrashIcon /><span>清除本机连接信息</span><ChevronRightIcon />
+                </button>}
+                {onClearRemoteData && <button className="setup-data-action" type="button" data-danger disabled={saving} aria-haspopup="dialog"
+                  onClick={() => setConfirmation('clear')}>
+                  <TrashIcon /><span>清除本机远程数据</span><ChevronRightIcon />
+                </button>}
+                <p className="setup-security">{storageDescription()}</p>
+              </div>
+            </DisclosurePanel>
+          </div>}
         </div>}
       </div>
       {showPairing && <DevicePairingDialog onClose={() => setShowPairing(false)} onPaired={config => {

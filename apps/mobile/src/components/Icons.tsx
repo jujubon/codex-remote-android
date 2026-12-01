@@ -14,6 +14,10 @@ export function ArrowLeftIcon(props: IconProps) {
   return <IconBase {...props}><path d="M15 18 9 12l6-6" /></IconBase>;
 }
 
+export function ExternalLinkIcon(props: IconProps) {
+  return <IconBase {...props}><path d="M13 5h6v6m0-6-9 9m7-1v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" /></IconBase>;
+}
+
 export function PlusIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 5v14M5 12h14" /></IconBase>;
 }

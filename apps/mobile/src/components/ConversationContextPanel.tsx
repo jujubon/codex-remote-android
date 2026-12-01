@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { RemoteMessage, RemoteThread } from '../types/protocol';
 import { Markdown } from './Markdown';
 import { ChevronDownIcon } from './Icons';
+import { DisclosurePanel } from './DisclosurePanel';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -80,6 +81,7 @@ function latestPlanContent(messages: RemoteMessage[]): string {
 
 export function ConversationContextPanel({ thread, messages }: { thread: RemoteThread; messages: RemoteMessage[] }) {
   const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
   const goal = useMemo(() => findGoal(thread.source), [thread.source]);
   const plan = useMemo(() => latestPlanContent(messages), [messages]);
   const progress = useMemo(() => checklistCount(plan), [plan]);
@@ -101,6 +103,7 @@ export function ConversationContextPanel({ thread, messages }: { thread: RemoteT
         type="button"
         onClick={() => setExpanded((current) => !current)}
         aria-expanded={expanded}
+        aria-controls={panelId}
       >
         <span className="context-heading">
           <span className="context-mark" aria-hidden="true" />
@@ -109,7 +112,7 @@ export function ConversationContextPanel({ thread, messages }: { thread: RemoteT
         </span>
         <ChevronDownIcon className="context-chevron" />
       </button>
-      {expanded && (
+      <DisclosurePanel id={panelId} open={expanded}>
         <div className="context-content">
           {goal && (
             <section>
@@ -124,7 +127,7 @@ export function ConversationContextPanel({ thread, messages }: { thread: RemoteT
             </section>
           )}
         </div>
-      )}
+      </DisclosurePanel>
     </section>
   );
 }

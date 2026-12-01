@@ -561,7 +561,7 @@ export function App() {
             onSettings={() => setShowSettings(true)}
             onUpdates={() => openUpdates('computer')} />
         ) : (
-          <ThreadList key={homePage}
+          <ThreadList
             assistant={homePage}
             onChangeAssistant={assistant => { if (assistant !== homePage) goToPage(assistant); }}
             returningFromThread={returningToList}

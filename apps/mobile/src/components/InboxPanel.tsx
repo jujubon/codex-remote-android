@@ -6,6 +6,7 @@ import { deviceRequest, loadInboxImage, type InboxFile } from '../lib/deviceTool
 import { ArchiveIcon, ChevronDownIcon, CloseIcon, EyeIcon, MoreIcon, TrashIcon } from './Icons';
 import { SwipeActions } from './SwipeActions';
 import { ComputerCardHeading } from './ComputerCardHeading';
+import { DisclosurePanel } from './DisclosurePanel';
 
 const INBOX_PAGE_SIZE = 6;
 
@@ -98,6 +99,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
 }) {
   const bodyId = useId();
   const [open, setOpen] = useState(false);
+  const [visited, setVisited] = useState(false);
   const [files, setFiles] = useState<InboxFile[]>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -161,12 +163,13 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
     <ComputerCardHeading title="手机收件箱" icon={<ArchiveIcon />}>
       <button className="inbox-disclosure secondary-button" type="button" aria-controls={bodyId} aria-expanded={open} onClick={() => {
         setOpen(!open);
+        if (!open) setVisited(true);
         if (!open && !loading) { setVisibleCount(INBOX_PAGE_SIZE); void refresh(); }
         if (open) setSwiped(null);
       }}>{open ? '收起' : '展开'}<ChevronDownIcon aria-hidden="true" /></button>
     </ComputerCardHeading>
-    <div id={bodyId} hidden={!open} className="inbox-body">
-      {open && <>
+    <DisclosurePanel id={bodyId} open={open}>
+      {visited && <div className="inbox-body">
       <label className="computer-setting-row computer-switch">
         <span><strong>任务结束后自动清理附件</strong><small>仅影响之后上传到对话的文件。</small></span>
         <input type="checkbox" role="switch" aria-label="任务结束后自动清理附件" checked={deleteAfterTurn === true}
@@ -205,8 +208,8 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
       })}</ul>}
       {files && visibleCount < files.length && <button className="secondary-button inbox-show-more" type="button"
         onClick={() => setVisibleCount(count => count + INBOX_PAGE_SIZE)}>显示更多 · 还剩 {files.length - visibleCount} 项</button>}
-      </>}
-    </div>
+      </div>}
+    </DisclosurePanel>
     {deleteTarget && <ConfirmationDialog title={deleteTarget === 'clear' ? '清空手机收件箱？' : '删除电脑上的文件？'}
       icon={<TrashIcon />} tone="danger" confirmLabel={deleteTarget === 'clear' ? '清空收件箱' : '删除文件'} pendingLabel="正在删除…"
       onConfirm={() => deleteFile(deleteTarget)} onClose={() => setDeleteTarget(undefined)}>
