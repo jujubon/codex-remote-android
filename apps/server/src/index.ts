@@ -30,12 +30,15 @@ import { CockpitAccounts } from "./cockpit-accounts.js";
 import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
+import { doubaoDictation } from "./doubao-dictation.js";
 import { GatewayRequestError } from "./gateway-values.js";
 
 const config = loadConfig();
 const adminKey = process.env.CMR_DEVICE_ADMIN_KEY;
+const dictate = doubaoDictation(process.env.CMR_DOUBAO_API_KEY?.trim());
 delete process.env.CMR_DEVICE_ADMIN_KEY;
 delete process.env.CMR_TOKEN;
+delete process.env.CMR_DOUBAO_API_KEY;
 const bridge = new AppServerBridge({
   codexBin: config.codexBin,
   codexArgs: config.codexArgs,
@@ -268,6 +271,10 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (request.url === "/api/device/voice/dictation" && (request.method === "GET" || request.method === "POST")) {
+    await dictate(request, response);
+    return;
+  }
   if (request.method === "POST" && request.url === "/api/device/training/review") {
     await reviewTraining(request, response);
     return;

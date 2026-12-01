@@ -44,6 +44,7 @@ const deviceRead = new Set([
 const deviceChat = new Set([
   "POST /api/device/thread/rename", "POST /api/device/antigravity/thread/delete", "POST /api/device/antigravity/models",
   "POST /api/device/training/review",
+  "GET /api/device/voice/dictation", "POST /api/device/voice/dictation",
 ]);
 
 const deviceFiles = new Set([

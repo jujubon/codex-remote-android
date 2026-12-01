@@ -66,8 +66,14 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 - **离开电脑后继续任务。** 手机上可以搜索项目、对话和消息。点「用时」展开执行过程，向上翻历史时暂停自动跟随，点「回到最新」继续看。已有桌面对话的实时操作取决于 Codex Desktop 的本地连接能力和会话状态。[桌面连接说明](docs/desktop-ipc.md)
 - **启动或关闭两位助手的桌面。** 在各自的页面点「启动」。绿点表示窗口已打开，橙点表示正在启停。搜索框旁的「⋯」可管理项目和对话。Antigravity 的「进入桌面对话」需要在桌面设置中启用 Remote Control，并在官方面板使用同一 Google 账号。
 - **查看额度。** 工作台直接显示 Codex 和 Antigravity Gemini 分组各自的 5 小时剩余额度。点开额度卡或助手页的圆环，可查看分组额度和重置时间。
-- **发截图和文件。** 从 Android 分享菜单选「发送到电脑」，或在聊天输入框添加多个附件。图片可在手机收件箱预览。文件接收位置和附件清理可分别配置。[文件传输说明](docs/file-transfer.md)
+- **发截图和文件。** 点聊天输入框的「＋」可现场拍照或选择多个文件。也可从 Android 分享菜单选「发送到电脑」。[文件传输说明](docs/file-transfer.md)
 - **用电脑看手机。** 在「电脑 → 手机投屏」选择本地 Wi-Fi 或跨网方式。本地投屏需配对 scrcpy，跨网共享由 Android 确认。电脑端翻页的权限和步骤见阅读窗说明。[手机阅读窗说明](docs/phone-reader.md)
+
+## 豆包语音输入
+
+将手机和 Windows 配套服务更新到 1.13.0 或以上。先在火山引擎开通豆包语音的「录音文件识别极速版」，在 Windows 配套程序目录运行 `Set-DoubaoVoice.cmd`，在隐藏输入框填入 API Key，再重启配套服务。密钥使用 Windows 当前用户的 DPAPI 加密。[火山引擎接入文档](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh)
+
+聊天时按住麦克风说话，松开后经配对电脑发送录音给豆包，上滑松手取消。每段最长 30 秒。识别结果填入草稿，可修改后发送。
 
 ## Cockpit Tools 切换 Codex 账号
 

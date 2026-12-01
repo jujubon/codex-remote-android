@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { ModelOption, SkillOption } from '../types/protocol';
 import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
-import { CloseIcon, PlusIcon, SendIcon, StopIcon } from './Icons';
+import { CloseIcon, SendIcon, StopIcon } from './Icons';
+import { AttachmentPicker } from './AttachmentPicker';
+import { DictationButton } from './DictationButton';
+import { appendDictation } from '../lib/dictation';
+import type { RemoteConfig } from '../lib/configStore';
 import type { InboxFile } from '../lib/deviceTools';
 import { AttachmentDraftPreview, isImageFile, type AttachmentDraft } from './AttachmentDraftPreview';
 import { emptyAttachmentDraft, onAttachmentDraftChange, readAttachmentDraft, saveAttachmentDraft } from '../lib/attachmentDrafts';
@@ -25,6 +29,7 @@ interface CommandOption {
 }
 
 interface ComposerProps {
+  dictationConfig?: RemoteConfig;
   assistantName?: string;
   waitForIdle?: boolean;
   modelSwitchPending?: boolean;
@@ -43,7 +48,7 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true }: ComposerProps) {
+export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, dictationConfig }: ComposerProps) {
   const [content, setContent] = useState(() => readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(false);
@@ -60,7 +65,6 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   const measureRef = useRef<HTMLTextAreaElement>(null);
   const fitFrame = useRef<number | null>(null);
   const [multiline, setMultiline] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => onComposerDraftSent(draftKey, () => setContent(readComposerDraft(draftKey))), [draftKey]);
   useEffect(() => {
     let active = true;
@@ -172,7 +176,6 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           });
         }
         if (deliveryMode === 'queue') setSelectedDeliveryMode('steer');
-        if (fileInputRef.current) fileInputRef.current.value = '';
       }
     } finally {
       finish();
@@ -261,19 +264,8 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
         aria-busy={sending} onSubmit={(event) => void submit(event)}>
         <textarea ref={measureRef} className="composer-measure" aria-hidden="true" tabIndex={-1} rows={1}
           value={displayedContent} readOnly />
-        <input
-          ref={fileInputRef}
-          className="file-picker-input"
-          type="file"
-          multiple
-          onChange={(event) => {
-            const selected = Array.from(event.currentTarget.files ?? []);
-            event.currentTarget.value = '';
-            if (selected.length) updateAttachments({ files: [...files, ...selected], inbox: inboxFile });
-          }}
-          disabled={!connected || sending || !draftReady}
-        />
-        {allowAttachments && <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} disabled={!connected || sending || !draftReady} aria-label="上传图片或文件" title="可选择多个附件"><PlusIcon /></button>}
+        {allowAttachments && <AttachmentPicker composer disabled={!connected || sending || !draftReady}
+          onFiles={selected => updateAttachments({ files: [...files, ...selected], inbox: inboxFile })} />}
         <textarea
           ref={textareaRef}
           className="composer-input"
@@ -297,6 +289,8 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           readOnly={sending}
           disabled={!connected}
         />
+        {dictationConfig && <DictationButton config={dictationConfig} disabled={!connected || sending}
+          onText={text => changeContent(appendDictation(readComposerDraft(draftKey), text))} />}
         {waitingForTurn ? <button
           className="send-button send-mode-stop"
           type="button"

@@ -9,8 +9,13 @@ import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { SheetGrip } from './SheetGrip';
+import { AttachmentPicker } from './AttachmentPicker';
+import { DictationButton } from './DictationButton';
+import { appendDictation } from '../lib/dictation';
+import type { RemoteConfig } from '../lib/configStore';
 
 interface NewThreadSheetProps {
+  dictationConfig?: RemoteConfig;
   initialDirectory?: string;
   desktopOnly: boolean;
   antigravityAttachments?: boolean;
@@ -27,7 +32,7 @@ interface NewThreadSheetProps {
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart, dictationConfig }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [prompt, setPrompt] = useState('');
   const usingAntigravity = assistant === 'antigravity';
@@ -100,20 +105,23 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <option value="codex">Codex</option>
             <option value="antigravity" disabled={!canUseAntigravity}>Antigravity</option>
           </AssistantSelect></label>
-          {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
+          {(desktopOnly || usingAntigravity) && <div className="new-thread-prompt">
+            <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>
+            {dictationConfig && <div className="new-thread-dictation">
+              <DictationButton config={dictationConfig} disabled={sending}
+                onText={text => setPrompt(current => appendDictation(current, text, 4000))} />
+            </div>}
+          </div>}
           {useAttachments && <div className="new-thread-attachments">
-            <label className="secondary-button">添加附件
-              <input type="file" multiple aria-label="添加附件" disabled={sending} onChange={event => {
-                const selected = [...files, ...Array.from(event.target.files ?? [])];
-                event.target.value = '';
+            <AttachmentPicker disabled={sending} onFiles={added => {
+                const selected = [...files, ...added];
                 if (selected.length > 10 || selected.reduce((total, file) => total + file.size, 0) > 12 * 1024 * 1024) {
                   setError('最多可附带 10 个文件，合计不超过 12 MB。');
                   return;
                 }
                 setFiles(selected);
                 setError('');
-              }} />
-            </label>
+            }} />
             {files.length > 0 && <div className="attachment-chips">
               {files.map((file, index) => <div className="attachment-chip" key={index}>
                 <button className="attachment-chip-body" type="button" onClick={() => setPreview(file)} aria-label={`预览 ${file.name}`}><span>{file.name}</span></button>
