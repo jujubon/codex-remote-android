@@ -22,10 +22,8 @@ import { afterDialogClose, closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import type { RemoteConfig } from '../lib/configStore';
 
 interface ConversationScreenProps {
-  dictationConfig?: RemoteConfig;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
@@ -409,7 +407,7 @@ export function visibleConversationContentKey(
   return `${entryKey}::${approvalKey}`;
 }
 
-export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, dictationConfig, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const screenRef = useRef<HTMLElement>(null);
   const focusedAttention = useRef<AttentionTarget | undefined>(undefined);
   const streamRef = useRef<HTMLElement>(null);
@@ -993,7 +991,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
         </section>
       )}
       {readOnly ? <p className="composer-status device-read-only" role="status">此设备可查看对话。发送消息需要在电脑端授权。</p>
-        : <Composer draftKey={draftKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending} dictationConfig={dictationConfig}
+        : <Composer draftKey={draftKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
         allowAttachments={canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {

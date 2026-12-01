@@ -3,9 +3,6 @@ import type { ModelOption, SkillOption } from '../types/protocol';
 import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
 import { CloseIcon, SendIcon, StopIcon } from './Icons';
 import { AttachmentPicker } from './AttachmentPicker';
-import { DictationButton } from './DictationButton';
-import { appendDictation } from '../lib/dictation';
-import type { RemoteConfig } from '../lib/configStore';
 import type { InboxFile } from '../lib/deviceTools';
 import { AttachmentDraftPreview, isImageFile, type AttachmentDraft } from './AttachmentDraftPreview';
 import { emptyAttachmentDraft, onAttachmentDraftChange, readAttachmentDraft, saveAttachmentDraft } from '../lib/attachmentDrafts';
@@ -29,7 +26,6 @@ interface CommandOption {
 }
 
 interface ComposerProps {
-  dictationConfig?: RemoteConfig;
   assistantName?: string;
   waitForIdle?: boolean;
   modelSwitchPending?: boolean;
@@ -48,7 +44,7 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, dictationConfig }: ComposerProps) {
+export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true }: ComposerProps) {
   const [content, setContent] = useState(() => readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(false);
@@ -289,8 +285,6 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           readOnly={sending}
           disabled={!connected}
         />
-        {dictationConfig && <DictationButton config={dictationConfig} disabled={!connected || sending}
-          onText={text => changeContent(appendDictation(readComposerDraft(draftKey), text))} />}
         {waitingForTurn ? <button
           className="send-button send-mode-stop"
           type="button"

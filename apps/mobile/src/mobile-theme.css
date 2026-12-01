@@ -478,17 +478,6 @@
   grid-template-areas: "message send";
 }
 .composer.composer-text-only.composer-multiline { grid-template-areas: "message message" ". send"; }
-.composer:has(.dictation-button) {
-  --composer-measure-end: calc(4px + 2 * (var(--composer-control) + var(--composer-gap)) + 10px);
-  grid-template-columns: var(--composer-control) minmax(0, 1fr) repeat(2, var(--composer-control));
-  grid-template-areas: "attach message dictation send";
-}
-.composer.composer-multiline:has(.dictation-button) { grid-template-areas: "message message message message" "attach . dictation send"; }
-.composer.composer-text-only:has(.dictation-button) {
-  grid-template-columns: minmax(0, 1fr) repeat(2, var(--composer-control));
-  grid-template-areas: "message dictation send";
-}
-.composer.composer-text-only.composer-multiline:has(.dictation-button) { grid-template-areas: "message message message" ". dictation send"; }
 .composer.composer-text-only .composer-input { padding-inline: 10px; }
 .composer:focus-within { border-color: #9580d8; box-shadow: 0 0 0 2px var(--accent-soft); }
 .composer .composer-input, .composer .composer-measure {
@@ -532,34 +521,6 @@
 .composer .attach-button, .composer .send-button { display: grid; place-items: center; width: var(--composer-control); min-width: var(--composer-control); height: var(--composer-control); padding: 0; border-radius: 14px; }
 .composer .attach-button { grid-area: attach; background: var(--accent-soft); color: var(--accent); }
 .composer .send-button { grid-area: send; }
-.dictation-button {
-  grid-area: dictation;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 13px;
-  background: var(--surface-subtle);
-  color: var(--accent);
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-.dictation-button svg { width: 20px; height: 20px; }
-.dictation-button[data-state=recording] { background: var(--accent); color: white; }
-.dictation-button[data-state=cancel] { background: #faecef; color: #a12f48; }
-.dictation-status { color: var(--muted); font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
-.dictation-status:empty { display: none; }
-.composer .dictation-status {
-  position: absolute; z-index: 1; inset: auto 0 calc(100% + 7px); margin: 0 auto;
-  width: fit-content; max-width: 100%; padding: 7px 11px; border: 1px solid var(--line);
-  border-radius: 12px; background: var(--surface); box-shadow: var(--surface-shadow); pointer-events: none;
-}
-.new-thread-prompt, .new-thread-dictation { display: grid; gap: 5px; min-width: 0; }
-.new-thread-dictation { grid-template-columns: 44px minmax(0, 1fr); align-items: center; }
-.new-thread-dictation .dictation-button { grid-area: auto; }
 .attachment-source-menu {
   position: fixed; inset: auto; margin: 0; width: min(184px, calc(100vw - 16px)); padding: 5px;
   background: var(--surface); color: var(--ink); border: 1px solid var(--line);

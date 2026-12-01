@@ -26,10 +26,6 @@ export function CameraIcon(props: IconProps) {
   return <IconBase {...props}><path d="M4 7h4l2-2h4l2 2h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" /><circle cx="12" cy="13" r="3" /></IconBase>;
 }
 
-export function MicrophoneIcon(props: IconProps) {
-  return <IconBase {...props}><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6" /></IconBase>;
-}
-
 export function HomeIcon(props: IconProps) {
   return <IconBase {...props}><path d="m3 10 9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9Zm6 10v-7h6v7" /></IconBase>;
 }

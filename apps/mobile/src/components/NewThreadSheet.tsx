@@ -10,12 +10,8 @@ import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { SheetGrip } from './SheetGrip';
 import { AttachmentPicker } from './AttachmentPicker';
-import { DictationButton } from './DictationButton';
-import { appendDictation } from '../lib/dictation';
-import type { RemoteConfig } from '../lib/configStore';
 
 interface NewThreadSheetProps {
-  dictationConfig?: RemoteConfig;
   initialDirectory?: string;
   desktopOnly: boolean;
   antigravityAttachments?: boolean;
@@ -32,7 +28,7 @@ interface NewThreadSheetProps {
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart, dictationConfig }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [prompt, setPrompt] = useState('');
   const usingAntigravity = assistant === 'antigravity';
@@ -105,13 +101,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <option value="codex">Codex</option>
             <option value="antigravity" disabled={!canUseAntigravity}>Antigravity</option>
           </AssistantSelect></label>
-          {(desktopOnly || usingAntigravity) && <div className="new-thread-prompt">
-            <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>
-            {dictationConfig && <div className="new-thread-dictation">
-              <DictationButton config={dictationConfig} disabled={sending}
-                onText={text => setPrompt(current => appendDictation(current, text, 4000))} />
-            </div>}
-          </div>}
+          {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
           {useAttachments && <div className="new-thread-attachments">
             <AttachmentPicker disabled={sending} onFiles={added => {
                 const selected = [...files, ...added];

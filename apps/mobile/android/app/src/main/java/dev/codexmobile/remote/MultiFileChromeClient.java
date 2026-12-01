@@ -20,12 +20,12 @@ import java.util.Objects;
 
 final class MultiFileChromeClient extends BridgeWebChromeClient {
     private final ActivityResultLauncher<String[]> documentPicker;
-    private final ActivityResultLauncher<String> mediaPermission;
+    private final ActivityResultLauncher<String> cameraPermission;
     private final Bridge bridge;
     private final Uri localOrigin;
     private ValueCallback<Uri[]> pendingSelection;
-    private PermissionRequest pendingMedia;
-    private boolean requestingMedia;
+    private PermissionRequest pendingCamera;
+    private boolean requestingCamera;
 
     MultiFileChromeClient(Bridge bridge) {
         super(bridge);
@@ -33,41 +33,38 @@ final class MultiFileChromeClient extends BridgeWebChromeClient {
         localOrigin = Uri.parse(bridge.getLocalUrl());
         documentPicker = bridge.registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(),
             documents -> finishSelection(documents.isEmpty() ? null : documents.toArray(new Uri[0])));
-        mediaPermission = bridge.registerForActivityResult(new ActivityResultContracts.RequestPermission(), this::finishMediaPermission);
+        cameraPermission = bridge.registerForActivityResult(new ActivityResultContracts.RequestPermission(), this::finishCameraPermission);
     }
 
     @Override
     public void onPermissionRequest(PermissionRequest request) {
         Uri origin = request.getOrigin();
-        String[] resources = request.getResources();
-        String permission = Arrays.equals(resources, new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE }) ? Manifest.permission.CAMERA
-            : Arrays.equals(resources, new String[]{ PermissionRequest.RESOURCE_AUDIO_CAPTURE }) ? Manifest.permission.RECORD_AUDIO : null;
         if (!Objects.equals(origin.getScheme(), localOrigin.getScheme()) ||
             !Objects.equals(origin.getAuthority(), localOrigin.getAuthority()) ||
-            permission == null) {
+            !Arrays.equals(request.getResources(), new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE })) {
             request.deny();
-        } else if (ContextCompat.checkSelfPermission(bridge.getActivity(), permission) == PackageManager.PERMISSION_GRANTED) {
-            request.grant(resources);
-        } else if (requestingMedia) {
+        } else if (ContextCompat.checkSelfPermission(bridge.getActivity(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+        } else if (requestingCamera) {
             request.deny();
         } else {
-            pendingMedia = request;
-            requestingMedia = true;
-            mediaPermission.launch(permission);
+            pendingCamera = request;
+            requestingCamera = true;
+            cameraPermission.launch(Manifest.permission.CAMERA);
         }
     }
 
     @Override
     public void onPermissionRequestCanceled(PermissionRequest request) {
-        if (pendingMedia == request) pendingMedia = null;
+        if (pendingCamera == request) pendingCamera = null;
     }
 
-    private void finishMediaPermission(boolean granted) {
-        PermissionRequest request = pendingMedia;
-        pendingMedia = null;
-        requestingMedia = false;
+    private void finishCameraPermission(boolean granted) {
+        PermissionRequest request = pendingCamera;
+        pendingCamera = null;
+        requestingCamera = false;
         if (request == null) return;
-        if (granted) request.grant(request.getResources());
+        if (granted) request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
         else request.deny();
     }
 

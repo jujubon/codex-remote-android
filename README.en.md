@@ -69,12 +69,6 @@ To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manua
 - **Send photos and files.** Tap **+** in a chat to take a photo or attach multiple files. The Android share sheet can also send files directly to your PC. [File transfers (Chinese)](docs/file-transfer.md)
 - **See your phone on your PC.** Open phone mirroring from the Computer tab. Local mirroring uses scrcpy and wireless debugging. Android asks for permission when you start cross-network screen sharing. [Phone mirroring setup (Chinese)](docs/phone-reader.md)
 
-## Doubao dictation
-
-Update Android and the Windows companion to 1.13.0 or newer. Enable Doubao Voice **Fast Recording File Recognition** in the Volcengine console. Run `Set-DoubaoVoice.cmd` from the installed Windows companion folder, enter the API key in the hidden prompt, and restart the companion. Windows encrypts the key for your user. [Volcengine API documentation](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=en)
-
-Hold the microphone to record for up to 30 seconds. Release to transcribe or slide up and release to cancel. The recording goes to Doubao through your paired computer. Edit the returned text in your draft before sending.
-
 ## Switch Codex accounts with Cockpit Tools
 
 1. Open **Cockpit Tools 1.5.3 or later** under the same Windows user as the companion. Enable its local WebSocket service and add your Codex accounts in Cockpit. [Get Cockpit Tools](https://github.com/jlcodes99/cockpit-tools/releases/latest)

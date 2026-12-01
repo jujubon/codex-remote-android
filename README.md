@@ -69,12 +69,6 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 - **发截图和文件。** 点聊天输入框的「＋」可现场拍照或选择多个文件。也可从 Android 分享菜单选「发送到电脑」。[文件传输说明](docs/file-transfer.md)
 - **用电脑看手机。** 在「电脑 → 手机投屏」选择本地 Wi-Fi 或跨网方式。本地投屏需配对 scrcpy，跨网共享由 Android 确认。电脑端翻页的权限和步骤见阅读窗说明。[手机阅读窗说明](docs/phone-reader.md)
 
-## 豆包语音输入
-
-将手机和 Windows 配套服务更新到 1.13.0 或以上。先在火山引擎开通豆包语音的「录音文件识别极速版」，在 Windows 配套程序目录运行 `Set-DoubaoVoice.cmd`，在隐藏输入框填入 API Key，再重启配套服务。密钥使用 Windows 当前用户的 DPAPI 加密。[火山引擎接入文档](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh)
-
-聊天时按住麦克风说话，松开后经配对电脑发送录音给豆包，上滑松手取消。每段最长 30 秒。识别结果填入草稿，可修改后发送。
-
 ## Cockpit Tools 切换 Codex 账号
 
 1. 在同一个 Windows 用户下打开 **Cockpit Tools 1.5.3 或更新版本**，启用它的本地 WebSocket 服务，并在 Cockpit 中添加 Codex 账号。[Cockpit Tools 下载](https://github.com/jlcodes99/cockpit-tools/releases/latest)

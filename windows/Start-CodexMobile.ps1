@@ -114,14 +114,6 @@ try {
     } catch {
         Write-Warning 'Local device pairing is unavailable.'
     }
-    $doubaoKeyPath = Join-Path $stateDir 'doubao-voice.dpapi'
-    if (Test-Path -LiteralPath $doubaoKeyPath) {
-        try {
-            $doubaoSecret = Get-Content -LiteralPath $doubaoKeyPath | ConvertTo-SecureString
-            try { $env:CMR_DOUBAO_API_KEY = [Net.NetworkCredential]::new('', $doubaoSecret).Password }
-            finally { $doubaoSecret.Dispose() }
-        } catch { Write-Warning 'Could not read the saved Doubao Voice API Key.' }
-    }
     $shown = ''
     do {
         $lanIP = Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.NetAdapter.HardwareInterface -and $_.IPv4DefaultGateway } |
@@ -153,5 +145,4 @@ try {
     $lock.Dispose()
     Remove-Item Env:\CMR_TOKEN -ErrorAction SilentlyContinue
     Remove-Item Env:\CMR_DEVICE_ADMIN_KEY -ErrorAction SilentlyContinue
-    Remove-Item Env:\CMR_DOUBAO_API_KEY -ErrorAction SilentlyContinue
 }

@@ -450,7 +450,6 @@ export function App() {
         <ConversationScreen
           key={draftKey}
           draftKey={draftKey}
-          dictationConfig={deviceConfig ?? undefined}
           readOnly={!canWriteChat}
           canTransfer={canTransfer}
           canChangePermissionMode={!pairedDevice}
@@ -619,7 +618,6 @@ export function App() {
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
         <NewThreadSheet initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
-          dictationConfig={deviceConfig ?? undefined}
           assistant={newAssistant}
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
