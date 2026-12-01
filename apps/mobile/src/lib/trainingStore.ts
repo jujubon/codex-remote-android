@@ -64,7 +64,7 @@ export async function saveTrainingTemplates(templates: TrainingTemplates) {
   await finish(transaction);
 }
 
-type SavedTrainingReview = { snapshot: string; text: TrainingReviewText };
+export type SavedTrainingReview = { snapshot: string; text: TrainingReviewText };
 
 export async function loadTrainingReview(key: string): Promise<SavedTrainingReview | undefined> {
   const db = await openTrainingDatabase();

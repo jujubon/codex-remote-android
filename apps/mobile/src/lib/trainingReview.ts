@@ -9,6 +9,18 @@ import {
 const loads: TrainingLoad[] = ['weight', 'bodyweight', 'added', 'assistance'];
 const dayLength = 86_400_000;
 
+export function trainingAnalysisSnapshot({ end: _end, ...records }: TrainingReviewInput): string {
+  // Advancing the calendar without new comparison data does not require another analysis.
+  return JSON.stringify(records);
+}
+
+export function matchesTrainingAnalysis(snapshot: string | undefined, current: string): boolean {
+  if (!snapshot) return false;
+  if (snapshot === current) return true;
+  try { return trainingAnalysisSnapshot(JSON.parse(snapshot)) === current; }
+  catch { return false; }
+}
+
 function date(value: string) {
   const [year, month, day] = value.split('-').map(Number);
   return new Date(year!, month! - 1, day!, 12);

@@ -91,8 +91,8 @@ export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnT
   let active = false;
   return async (request: IncomingMessage, response: ServerResponse) => {
     const input = parseTrainingReview(await readJsonBody(request, 12 * 1024));
-    if (!input) { json(response, 400, { error: "训练统计不完整，请重新打开小结再试。" }); return; }
-    if (active) { json(response, 409, { error: "已有一份训练小结在生成，稍后再试。" }); return; }
+    if (!input) { json(response, 400, { error: "训练统计不完整，请重新打开分析页再试。" }); return; }
+    if (active) { json(response, 409, { error: "已有一份训练分析正在生成，请稍后重试。" }); return; }
     if (response.destroyed) return;
     const abort = new AbortController();
     const disconnect = () => abort.abort();
@@ -110,7 +110,7 @@ export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnT
       const message = error instanceof MailQuotaError ? "Antigravity 暂无可用额度，可以先查看本机统计。"
         : signal.aborted ? "生成时间较长，请稍后重试。"
         : error instanceof Error && error.message === "login" ? "请先在电脑登录 Antigravity CLI。"
-        : "Antigravity 暂时无法生成小结，请稍后重试。";
+        : "Antigravity 暂时无法生成分析，请稍后重试。";
       json(response, 422, { error: message });
     } finally {
       response.off("close", disconnect);

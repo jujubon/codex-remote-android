@@ -83,9 +83,9 @@ Cockpit manages account credentials on Windows. The phone receives masked labels
 
 Open **Fitness** in the bottom navigation or start with it from the connection setup screen. **Today** shows the day's plan in the chest, back, shoulders, legs, and rest cycle, then shows what you trained after saving a session. You can also pick a workout manually. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
 
-Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Review** summarizes workout days, working sets, and exercise comparisons by day, week, or month. In-progress weeks and months use the elapsed days for the previous-period comparison.
+Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Analysis** summarizes workout days, working sets, and exercise comparisons by day, week, or month. In-progress weeks and months use the elapsed days for the previous-period comparison.
 
-With Windows companion 1.12.0 and a signed-in Antigravity CLI, you can also generate a workout recap, performance observations, and a focus for your next session. After you confirm, the companion sends the period totals and selected exercise comparisons to Antigravity. The recap is stored on the phone for offline access.
+Enable automatic analysis on the **Analysis** tab. While viewing a period with recorded workouts, the app sends period totals and selected exercise comparisons through your paired Windows companion to Antigravity when a report is missing or the data has changed. This requires a signed-in Antigravity CLI. Reports are stored on the phone for offline access, and you can turn automatic analysis off at any time.
 
 ## Mail
 

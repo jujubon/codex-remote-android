@@ -16,13 +16,13 @@ import { previousTrainingExercises, WorkoutRestPanel, WorkoutSession, type SetEd
 import './training.css';
 
 type TrainingData = Awaited<ReturnType<typeof loadTraining>>;
-const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'review', title: '小结' }] as const;
+const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'review', title: '分析' }] as const;
 type TrainingView = typeof trainingViews[number]['id'];
 let trainingWrites = Promise.resolve();
 const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
-export function TrainingScreen({ onBack, reviewConfig, reviewUnavailable }: {
-  onBack?: () => void; reviewConfig?: RemoteConfig; reviewUnavailable?: string;
+export function TrainingScreen({ onBack, reviewConfig, reviewScope, reviewUnavailable }: {
+  onBack?: () => void; reviewConfig?: RemoteConfig; reviewScope?: string; reviewUnavailable?: string;
 }) {
   const [view, setView] = useState<TrainingView>('today');
   const [today, setToday] = useState(() => trainingDateKey(new Date()));
@@ -256,7 +256,7 @@ export function TrainingScreen({ onBack, reviewConfig, reviewUnavailable }: {
       </>)}
       {view === 'calendar' && data && <TrainingCalendar history={data.history} />}
       {view === 'review' && data && <TrainingReview history={data.history} today={today}
-        config={reviewConfig} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可以生成 AI 小结。' : undefined)} />}
+        config={reviewConfig} scope={reviewScope} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可使用 Antigravity 分析。' : undefined)} />}
     </div>
     <footer ref={footer}>
       {view === 'today' && part && plan && !data?.active && <div className="training-start-bar">
