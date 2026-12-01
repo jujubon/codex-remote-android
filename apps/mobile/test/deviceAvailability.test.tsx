@@ -5,6 +5,7 @@ import { PhoneReader } from '../src/components/CrossNetworkReader';
 import { DeviceTools } from '../src/components/DeviceTools';
 import { MessageBubble } from '../src/components/MessageBubble';
 import { shareFileToComputer } from '../src/lib/deviceTools';
+import type { DeviceStatus } from '../src/lib/deviceTools';
 
 vi.mock('@capacitor/core', async (original) => ({
   ...await original<typeof import('@capacitor/core')>(),
@@ -12,6 +13,33 @@ vi.mock('@capacitor/core', async (original) => ({
 }));
 
 const config = { serverUrl: 'https://host.example', pairingToken: 'test' };
+const legacyStatus: DeviceStatus = { supported: true, computerControls: true, receiveFolder: null, autoOpen: false, awakeUntil: null };
+
+test.each([
+  { connected: false, status: undefined },
+  { connected: true, status: undefined },
+  { connected: true, status: legacyStatus },
+])('keeps the four computer controls while display capability is unknown or unavailable (%j)', ({ connected, status }) => {
+  const view = renderToStaticMarkup(<DeviceTools config={config} status={status} updateStatus={() => undefined} connected={connected} />);
+
+  expect(view).toContain('computer-control-grid');
+  expect(view.match(/role="switch"/g)).toHaveLength(2);
+  expect(view).toMatch(/aria-label="熄屏挂机，状态未确认"[^>]*disabled/);
+  expect(view).toContain('电脑静音');
+  expect(view).toContain('锁定电脑');
+  expect(view).toContain('关闭电脑');
+  expect(view).not.toContain('保持唤醒');
+  expect(view).not.toContain('<select');
+});
+
+test('keeps the timed hold selector in the conversation power dialog', () => {
+  const view = renderToStaticMarkup(<DeviceTools config={config} status={legacyStatus} updateStatus={() => undefined}
+    runningThreadId="running-conversation" connected />);
+
+  expect(view).toContain('保持唤醒');
+  expect(view).toContain('到当前任务结束');
+  expect(view).not.toContain('computer-control-grid');
+});
 
 test('casting and clipboard actions stay available before the device status reply', () => {
   const reader = renderToStaticMarkup(<PhoneReader config={config} />);

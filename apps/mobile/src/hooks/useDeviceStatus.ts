@@ -19,14 +19,18 @@ export function useDeviceStatus(config: RemoteConfig, connected: boolean, watchR
   useEffect(() => {
     if (!connected) return;
     let active = true;
+    let receivedStatus = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       if (!document.hidden) {
         const before = revision.current;
         const next = await deviceRequest<DeviceStatus>(config, 'status').catch(() => undefined);
-        if (active && next && before === revision.current) setStatus(next);
+        if (active && next) {
+          receivedStatus = true;
+          if (before === revision.current) setStatus(next);
+        }
       }
-      if (active && poll) timer = setTimeout(() => void refresh(), 5000);
+      if (active && (poll || !receivedStatus)) timer = setTimeout(() => void refresh(), 5000);
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };

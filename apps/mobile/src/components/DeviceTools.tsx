@@ -87,19 +87,20 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   }
 
   const controlsDisabled = disabled || !connected;
-  const lockButton = <button type="button" className="computer-control-button" disabled={controlsDisabled}
+  const lockButton = <button type="button" className="computer-control-button" disabled={controlsDisabled || status?.supported !== true}
     onClick={() => void run('screen', async () => {
       await deviceRequest(config, 'power/lock');
       return 'Windows 已接收锁屏请求。';
     })}><ShieldIcon /><span>锁定电脑</span></button>;
-  const muteSwitch = <ComputerControlSwitch label="电脑静音" icon={<VolumeOffIcon />} checked={muted} disabled={controlsDisabled}
+  const muteSwitch = <ComputerControlSwitch label="电脑静音" icon={<VolumeOffIcon />} checked={connected ? muted : undefined}
+    disabled={controlsDisabled || !computerControls}
     pending={activeTool === 'mute'} error={feedback?.tool === 'mute' ? feedback.text : undefined}
     onToggle={() => void run('mute', async () => {
       const audio = await deviceRequest<{ muted: boolean }>(config, 'audio/mute', { muted: !muted });
       setMuted(audio.muted);
     })} />;
   const shutdownButton = <button type="button" className="computer-control-button computer-shutdown-button"
-    disabled={controlsDisabled || status?.shutdownPending} aria-haspopup="dialog"
+    disabled={controlsDisabled || !computerControls || status?.shutdownPending} aria-haspopup="dialog"
     onClick={() => setConfirmShutdown(true)}>
     <PowerIcon /><span>{status?.shutdownPending ? '已请求关机' : '关闭电脑'}</span>
   </button>;
@@ -132,9 +133,10 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<MonitorIcon />}>
           {status?.awakeUntil && <span className="computer-status-pill" data-tone="success">挂机中</span>}
         </ComputerCardHeading>}
-        {displayControl ? <div className="computer-control-grid">
+        {!runningThreadId ? <div className="computer-control-grid">
           <div className="computer-control-row" role="group" aria-label="屏幕与声音">
-            <ComputerControlSwitch label="熄屏挂机" icon={<MonitorOffIcon />} checked={displayOff} disabled={controlsDisabled}
+            <ComputerControlSwitch label="熄屏挂机" icon={<MonitorOffIcon />} checked={connected ? displayOff : undefined}
+              disabled={controlsDisabled || !displayControl}
               pending={activeTool === 'display'} error={feedback?.tool === 'display' ? feedback.text : undefined}
               onToggle={() => void run('display', async () => {
                 const display = await deviceRequest<{ displayOff: boolean }>(config, 'display/power', { displayOff: !displayOff });
@@ -155,17 +157,14 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
               {runningThreadId && <option value="task">到当前任务结束（最多 2 小时）</option>}
             </AssistantSelect>
           </label>
-          {!runningThreadId && lockButton}
           <button type="button" className="primary-button" disabled={controlsDisabled} onClick={() => void run('screen', async () => {
             updateStatus(await deviceRequest<DeviceStatus>(config, 'power/hold', { minutes, threadId: runningThreadId }));
             return 'Windows 已接收熄屏请求，保持唤醒已启用。';
           })}>熄屏挂机</button>
-          {computerControls && <>{muteSwitch}{shutdownButton}</>}
-          {status?.awakeUntil && <button type="button" className="secondary-button device-release" disabled={controlsDisabled} onClick={releaseHold}>停止挂机</button>}
         </div>}
         {status?.awakeUntil && <div className="computer-hold-status">
           <p className="computer-feedback" data-tone="success">最晚保持至 {new Date(status.awakeUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-          {displayControl && <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={releaseHold}>停止保持唤醒</button>}
+          <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={releaseHold}>停止挂机</button>
         </div>}
         {computerControls && status?.shutdownError
           ? <p className="computer-feedback" data-tone="error" role="alert">{status.shutdownError}</p>

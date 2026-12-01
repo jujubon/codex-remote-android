@@ -1906,7 +1906,6 @@
 .computer-reader .reader-action { width: 100%; }
 .device-duration.computer-setting-row { justify-content: space-between; flex-wrap: nowrap; }
 .device-duration select { padding-block: 6px; min-height: 40px; }
-.computer-scroll .device-actions .device-release { grid-column: 1 / -1; }
 .computer-disclosure-trigger {
   display: flex;
   align-items: center;
