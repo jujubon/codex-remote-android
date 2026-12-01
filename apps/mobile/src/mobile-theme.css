@@ -1471,7 +1471,6 @@
 .mail-account-count, .mail-account-current { flex: none; font-size: .72rem; white-space: nowrap; }
 .mail-account-count { color: var(--muted); }
 .mail-account-current { color: var(--accent); font-weight: 650; }
-.mail-view-tabs { --segments: 2; }
 .mail-enable-ai { display: flex; align-items: center; justify-content: space-between; color: var(--accent); text-align: start; }
 .mail-enable-ai svg { width: 16px; height: 16px; }
 .mail-summary-heading, .mail-importance-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1507,7 +1506,6 @@
 .mail-list-controls, .mail-row-meta { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-width: 0; }
 .mail-list-controls small, .mail-row-meta time { color: var(--muted); font-size: .72rem; white-space: nowrap; }
 .mail-filters { width: fit-content; max-width: 100%; background: var(--surface-pressed); }
-.mail-filters.mail-task-filters { --segments: 3; }
 .mail-filters > button { min-height: 44px; padding-inline: clamp(5px, 2.2vw, 12px); }
 .mail-empty { margin: 12px 0; text-align: center; }
 .mail-list { min-width: 0; display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }

@@ -91,7 +91,7 @@ Enable automatic analysis on the **Analysis** tab. While viewing a period with r
 
 1. **Get mailbox credentials.** Create a mail client password in CSU webmail. For QQ Mail, enable IMAP and generate an authorization code. [CSU webmail](https://mail.csu.edu.cn/) · [QQ Mail](https://mail.qq.com/)
 2. **Add the account on Windows.** Run `Set-CampusMail.cmd -Provider csu` or `Set-CampusMail.cmd -Provider qq` from the active Windows companion folder. Enter the full address and the client password or authorization code when prompted. Use `-Address` when adding another account from the same provider. Windows encrypts the credentials for your user. The cache defaults to the `mail` subfolder of the configured update directory. Use `-DataDirectory` to choose a different location.
-3. **Open Mail on Android.** Tap the mailbox name at the top to switch inboxes and to-dos. Each account first imports up to 20 recent messages and then syncs independently in the background. On reconnect, the app can deliver eligible notifications from the past 24 hours.
+3. **Open Mail on Android.** Tap the mailbox name at the top to switch inboxes. Each account first imports up to 20 recent messages and then syncs independently in the background. On reconnect, the app can deliver eligible notifications from the past 24 hours.
 
 Open Mail settings to choose an analysis provider and manage priority contacts for the selected account. Antigravity uses the signed-in Windows CLI to send the subject and relevant body text to Google for summaries, importance, to-dos, and Chinese translations. Mail credentials and attachments stay on the PC.
 
@@ -99,7 +99,11 @@ Starting with Windows companion **1.6.0**, analysis uses **Gemini 4 Hydrogen (Hi
 
 For local processing, install an Ollama model and run `Set-CampusMail.cmd -Address you@example.com -Model model-name`. Press Enter at the client password prompt to reuse your saved credentials, then choose the local model in Mail settings on Android. [Ollama local-only mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
-Routine and promotional messages stay in your inbox. Important mail can notify you, and explicit action requests appear under To-dos. Open a message to switch between the original and its Chinese translation, adjust its classification, or complete or snooze a to-do. Run `Set-CampusMail.cmd -Address you@example.com -Disconnect` to stop syncing that account.
+Routine and promotional messages stay in your inbox. Important mail can notify you, and explicit action requests appear under **Workbench → Shortcuts → To-dos**. Open a message to switch between the original and its Chinese translation, adjust its classification, or complete or snooze a to-do. Run `Set-CampusMail.cmd -Address you@example.com -Disconnect` to stop syncing that account.
+
+## To-dos
+
+Open **Workbench → Shortcuts → To-dos** to see AI-generated tasks across your mailboxes. Tap a task to read the source email. Use **Add** to create a personal task offline, with an optional one-time Android notification. Personal tasks are stored on the current phone. Email tasks sync through the Windows companion.
 
 ## Background operation and updates
 

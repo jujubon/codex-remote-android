@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { MailTodo } from "@codex-mobile/protocol";
 import { analyzeMail, createAntigravityMailRouter, isVoluntaryPetition, MailQuotaError, MailResultError,
   openTextGenerator, translateMailPart, translationChunks, type Importance, type MailSummary } from "./mail-analysis.js";
 
@@ -137,6 +138,18 @@ export class CampusMail {
       if (row.task?.state === "pending") pending++;
     }
     return { recent, pending };
+  }
+
+  tasks(mailbox: MailTodo["mailbox"]): MailTodo[] {
+    const tasks: MailTodo[] = [];
+    for (const row of this.cache?.rows ?? []) {
+      if (!row.task || row.task.state === "ignored") continue;
+      tasks.push({
+        id: row.id, mailbox, title: row.summary?.action || row.subject,
+        state: row.task.state, receivedAt: row.receivedAt, deadline: row.summary?.deadline, remindAt: row.task.remindAt,
+      });
+    }
+    return tasks;
   }
 
   list() {

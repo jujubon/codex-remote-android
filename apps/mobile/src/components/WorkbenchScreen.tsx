@@ -2,11 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { loadTraining } from '../lib/trainingStore';
+import { loadPersonalTodos } from '../lib/personalTodos';
 import { nextTrainingPart, trainingDateKey, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DisclosurePanel } from './DisclosurePanel';
-import { AlertIcon, ChatIcon, ChevronRightIcon, DumbbellIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 
 type Quota = { percent?: number; panel: ReactNode; refresh: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
@@ -15,7 +16,7 @@ const assistants = { codex: 'Codex', antigravity: 'Antigravity' };
 const trainingFocus = () => trainingDateKey(new Date());
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, onSettings, onReconnect,
-  onNew, onThread, onAssistant, onTraining, onMail, onConnection }: {
+  onNew, onThread, onAssistant, onTraining, onMail, onTodos, onConnection }: {
   phase: ConnectionPhase;
   detail: string;
   threads: RemoteThread[];
@@ -30,6 +31,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onAssistant: () => void;
   onTraining: () => void;
   onMail?: () => void;
+  onTodos: () => void;
   onConnection?: () => void;
 }) {
   const quotaSheet = useRef<HTMLDialogElement>(null);
@@ -40,6 +42,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const [showPending, setShowPending] = useState(false);
   const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>>>();
   const [day, setDay] = useState(trainingFocus);
+  const [personalPending, setPersonalPending] = useState(0);
   useEffect(() => {
     let mounted = true;
     let timer = 0;
@@ -53,6 +56,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     syncDay();
     document.addEventListener('visibilitychange', syncDay);
     void loadTraining().then(data => { if (mounted) setTraining(data); }).catch(() => undefined);
+    void loadPersonalTodos().then(todos => {
+      if (mounted) setPersonalPending(todos.filter(todo => !todo.done).length);
+    }).catch(() => undefined);
     return () => { mounted = false; window.clearTimeout(timer); document.removeEventListener('visibilitychange', syncDay); };
   }, []);
 
@@ -71,8 +77,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     : finished?.date === day ? `今天已练${trainingPartLabel[finished.part]}`
     : trainingPlan === 'rest' ? '今天休息' : trainingPlan ? `今天练${trainingPartLabel[trainingPlan]}` : '健身';
   const mailLabel = mail?.configured
-    ? [mail.recent ? `近 24 小时 ${mail.recent} 封新邮件` : '近 24 小时无新邮件', mail.pending ? `${mail.pending} 项待办` : ''].filter(Boolean).join(' · ')
-    : '收件箱与待办';
+    ? mail.recent ? `近 24 小时 ${mail.recent} 封新邮件` : '近 24 小时无新邮件'
+    : '收件箱';
+  const todoCount = personalPending + (mail?.pending ?? 0);
 
   function taskRow(thread: RemoteThread) {
     const target = attention[thread.id];
@@ -136,6 +143,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <section className="dock-group dock-shortcuts" aria-labelledby="dock-shortcuts">
         <h2 id="dock-shortcuts">快捷入口</h2>
         <div className="dock-list">
+          <button type="button" className="dock-list-row" onClick={onTodos}>
+            <span className="dock-row-icon"><ClipboardIcon /></span>
+            <span className="dock-row-copy"><strong>待办</strong><small>{todoCount ? `${todoCount} 项待处理` : '个人与邮件待办'}</small></span>
+            <ChevronRightIcon />
+          </button>
           <button type="button" className="dock-list-row" onClick={onTraining}>
             <span className="dock-row-icon"><DumbbellIcon /></span><span className="dock-row-copy"><strong>{trainingTitle}</strong><small>健身记录</small></span><ChevronRightIcon />
           </button>

@@ -113,3 +113,78 @@
   .dock-quota-card { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
   .dock-quota-card:active { transform: scale(.975); transition-duration: 90ms; }
 }
+.todo-screen .computer-top-bar { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; }
+.todo-add { min-height: 44px; white-space: nowrap; }
+.todo-scroll { padding-block-start: 12px; gap: 16px; }
+.todo-filters { --segments: 3; }
+.todo-filters button { min-height: 44px; white-space: nowrap; }
+.todo-filters small {
+  margin-inline-start: 4px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.todo-list { list-style: none; margin: 0; padding: 0; }
+.todo-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 58px;
+}
+.todo-row + .todo-row { border-top: 1px solid var(--line); }
+.todo-row[data-highlighted=true] { background: var(--accent-soft); }
+.todo-check, .todo-title {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+}
+.todo-check { display: grid; place-items: center; }
+.todo-check > span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  color: var(--accent);
+}
+.todo-check svg, .todo-title > svg { width: 16px; height: 16px; }
+.todo-row[data-done=true] .todo-check > span { background: var(--accent-soft); }
+.todo-row[data-done=true] .todo-title strong { color: var(--muted); }
+.todo-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 2px;
+  color: var(--ink);
+  text-align: start;
+}
+.todo-title:active { background: var(--surface-pressed); }
+.todo-title:focus-visible, .todo-check:focus-visible { outline-offset: -3px; }
+.todo-title > span { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.todo-title strong { font-size: .9375rem; }
+.todo-title small, .todo-title > svg { color: var(--muted); }
+.todo-title small svg { display: inline-block; width: 13px; height: 13px; vertical-align: -.14em; }
+.todo-empty { display: grid; justify-items: center; gap: 10px; padding: 24px 12px; text-align: center; }
+.todo-empty h2 { margin: 0; font-size: .9375rem; }
+.todo-editor { display: grid; gap: 12px; min-width: 0; }
+.todo-editor label { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-weight: 600; }
+.todo-editor label small { color: var(--muted); font-weight: 400; }
+.todo-editor input {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+}
+.todo-editor .dock-link { justify-self: start; }
+.todo-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.todo-editor-actions > button { flex: 1; min-height: 44px; }
+.todo-delete { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.todo-delete svg { width: 16px; height: 16px; }

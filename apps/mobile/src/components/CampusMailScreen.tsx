@@ -53,9 +53,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [inbox, setInbox] = useState<Inbox>();
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'inbox' | 'tasks'>('inbox');
   const [filter, setFilter] = useState<'all' | 'important'>('all');
-  const [taskFilter, setTaskFilter] = useState<Task['state']>('pending');
   const [bodyVersion, setBodyVersion] = useState<'original' | 'translated'>('original');
   const [selected, setSelected] = useState<string>();
   const [detail, setDetail] = useState<Detail>();
@@ -145,7 +143,6 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
     setError('');
     setQuery('');
     setFilter('all');
-    setView('inbox');
     void load();
   }, [load, rememberMailbox]);
 
@@ -229,12 +226,9 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
 
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return inbox?.rows.filter(row => (view === 'tasks' ? row.task?.state === taskFilter :
-      filter === 'all' || row.importance === filter || (filter === 'important' && !row.importance && row.priority)) &&
+    return inbox?.rows.filter(row => (filter === 'all' || row.importance === filter || (filter === 'important' && !row.importance && row.priority)) &&
       (!term || `${row.subject} ${row.sender} ${row.summary ?? ''} ${row.action ?? ''}`.toLowerCase().includes(term))) ?? [];
-  }, [inbox, view, filter, taskFilter, query]);
-  const pendingTasks = inbox?.rows.filter(row => row.task?.state === 'pending').length ?? 0;
-  const reviewing = inbox?.rows.filter(row => row.task?.state === 'review').length ?? 0;
+  }, [inbox, filter, query]);
   const canChange = connected && !actionBusy;
   const mailboxLabel = inbox?.mailbox ? mailboxName(inbox.mailbox) : '邮件';
   const accounts = inbox?.mailboxes ?? [];
@@ -246,9 +240,9 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const sendersChanged = senderList.length !== savedSenders.length || senderList.some(address => !savedSenders.includes(address));
   const senderAddress = detail?.address && detail.address.toLowerCase() !== detail.sender.trim().toLowerCase() ? detail.address : '';
 
-  return <main className="app-screen computer-screen campus-mail-screen">
+  return <main className="app-screen computer-screen campus-mail-screen" data-computer-transition="push">
     <header className="top-bar computer-top-bar">
-      <button type="button" className="nav-icon-button" aria-label="返回工作台" onClick={onBack}><ArrowLeftIcon /></button>
+      <button type="button" className="nav-icon-button" aria-label="返回" onClick={onBack}><ArrowLeftIcon /></button>
       <div className="mail-account-heading">
         <h1>{accounts.length > 1 ? <button type="button" className="mail-account-trigger" aria-label="切换邮箱"
           aria-haspopup="dialog" onClick={() => accountSheet.current?.showModal()}>
@@ -273,39 +267,26 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         <button className="primary-button" type="button" onClick={openSettings}>查看连接方法</button>
       </section>}
       {inbox?.configured && <>
-        {inbox.smartMail && <nav className="segmented-controls mail-view-tabs" data-selected={view === 'inbox' ? 0 : 1} aria-label="邮件与待办">
-          <button type="button" aria-pressed={view === 'inbox'} onClick={() => { setView('inbox'); setQuery(''); }}>收件箱</button>
-          <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks'); setQuery(''); }}>待办{pendingTasks ? ` ${pendingTasks}` : ''}</button>
-        </nav>}
         <SearchField label="搜索邮件" placeholder="搜索主题、发件人或摘要" value={query} onChange={setQuery} />
         <div className="mail-list-controls">
-          {view === 'tasks' ? <div className="segmented-controls mail-filters mail-task-filters" role="group"
-            aria-label="筛选待办" data-selected={taskFilter === 'pending' ? 0 : taskFilter === 'review' ? 1 : 2}>
-            <button type="button" aria-pressed={taskFilter === 'pending'} onClick={() => setTaskFilter('pending')}>待处理</button>
-            <button type="button" aria-pressed={taskFilter === 'review'} onClick={() => setTaskFilter('review')}>待确认{reviewing ? ` ${reviewing}` : ''}</button>
-            <button type="button" aria-pressed={taskFilter === 'done'} onClick={() => setTaskFilter('done')}>已完成</button>
-          </div> : <>
-            <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : 1}>
-              <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
-              <button type="button" aria-pressed={filter === 'important'} onClick={() => setFilter('important')}>{inbox.smartMail ? '重要' : '重点'}</button>
-            </div>
-            <small role="status">{inbox.syncing || syncRequested ? '同步中…' : inbox.pendingAnalysis ? `${inbox.pendingAnalysis} 封待分析`
-              : inbox.lastSyncAt ? `${dateLabel(inbox.lastSyncAt)} 同步` : ''}</small>
-          </>}
+          <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : 1}>
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
+            <button type="button" aria-pressed={filter === 'important'} onClick={() => setFilter('important')}>{inbox.smartMail ? '重要' : '重点'}</button>
+          </div>
+          <small role="status">{inbox.syncing || syncRequested ? '同步中…' : inbox.pendingAnalysis ? `${inbox.pendingAnalysis} 封待分析`
+            : inbox.lastSyncAt ? `${dateLabel(inbox.lastSyncAt)} 同步` : ''}</small>
         </div>
-        {view === 'inbox' && inbox.smartMail && inbox.provider === 'off' && <button type="button" className="secondary-button mail-enable-ai"
+        {inbox.smartMail && inbox.provider === 'off' && <button type="button" className="secondary-button mail-enable-ai"
           onClick={openSettings}>开启自动摘要与分类<ChevronRightIcon aria-hidden="true" /></button>}
-        {rows.length === 0 && <p className="mail-empty">{view === 'tasks' ? '这个列表暂时是空的' : query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
+        {rows.length === 0 && <p className="mail-empty">{query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
         <ul className="mail-list">{rows.map(row => <li key={row.id}>
           <button className="mail-row" type="button" onClick={() => showMail(row.id)}>
             <span className="mail-row-icon" data-priority={row.importance === 'important' || row.priority}><MailIcon /></span>
             <span className="mail-row-copy">
               <span className="mail-row-meta"><span>{row.sender}</span>{row.importance === 'important' && <strong>重要</strong>}
                 {!row.importance && row.priority && <strong>重点</strong>}<time>{dateLabel(row.receivedAt)}</time></span>
-              <strong className="mail-subject">{view === 'tasks' ? row.action || row.subject : row.subject}</strong>
-              {view === 'tasks' ? <span className="mail-preview">{row.deadline || '未注明截止时间'}
-                {row.task?.remindAt && row.task.remindAt > Date.now() ? ` · ${dateLabel(row.task.remindAt)} 提醒` : ''}</span>
-                : row.summary && <span className="mail-preview">{row.summary}</span>}
+              <strong className="mail-subject">{row.subject}</strong>
+              {row.summary && <span className="mail-preview">{row.summary}</span>}
             </span>
             <ChevronRightIcon className="mail-row-arrow" />
           </button>

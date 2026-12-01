@@ -1,0 +1,68 @@
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { Preferences } from '@capacitor/preferences';
+
+export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?: number };
+
+const storageKey = 'codex.remote.personal-todos';
+const channelId = 'personal_todos';
+let pending = Promise.resolve();
+
+async function readTodos(): Promise<PersonalTodo[]> {
+  const { value } = await Preferences.get({ key: storageKey });
+  return value ? JSON.parse(value) as PersonalTodo[] : [];
+}
+
+export async function loadPersonalTodos() {
+  await pending;
+  return readTodos();
+}
+
+export function supportsTodoReminders() {
+  return Capacitor.getPlatform() === 'android';
+}
+
+async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
+  if (!supportsTodoReminders()) return '';
+  if (previous?.remindAt) {
+    await LocalNotifications.cancel({ notifications: [{ id: todo.id }] });
+    const { notifications } = await LocalNotifications.getDeliveredNotifications();
+    const matching = notifications.filter(item => item.id === todo.id);
+    if (matching.length) await LocalNotifications.removeDeliveredNotifications({ notifications: matching });
+  }
+  if (todo.done || !todo.remindAt || todo.remindAt <= Date.now()) return '';
+  let permission = await LocalNotifications.checkPermissions();
+  if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions();
+  if (permission.display !== 'granted') return '已保存待办。开启系统通知权限后，重新保存提醒时间即可启用通知。';
+  if (todo.remindAt <= Date.now()) return '所选时间已过，请重新设置提醒。';
+  await LocalNotifications.createChannel({ id: channelId, name: '待办提醒', importance: 4, vibration: false });
+  await LocalNotifications.schedule({ notifications: [{
+    id: todo.id, channelId, title: '待办提醒', body: todo.title,
+    schedule: { at: new Date(todo.remindAt), allowWhileIdle: true }, extra: { personalTodoId: todo.id },
+  }] });
+  const exact = await LocalNotifications.checkExactNotificationSetting();
+  return exact.exact_alarm === 'granted' ? '' : '提醒已安排。系统未允许精确定时，通知可能延迟。';
+}
+
+export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: number }, remove = false) {
+  const operation = pending.then(async () => {
+    const todos = await readTodos();
+    const previous = todos.find(item => item.id === change.id);
+    if (change.id !== undefined && !previous) throw new Error('这条待办已不存在。');
+    let id = change.id;
+    if (id === undefined) {
+      do {
+        id = -1_000_000_000 - crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000_000;
+      } while (todos.some(item => item.id === id));
+    }
+    const todo = { ...change, id };
+    const next = remove ? todos.filter(item => item.id !== id)
+      : previous ? todos.map(item => item.id === id ? todo : item) : [todo, ...todos];
+    await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
+    const notice = await updateReminder(remove ? { ...todo, done: true } : todo, previous)
+      .catch(() => '待办已更新，但系统未能更新提醒通知。');
+    return { todos: next, notice };
+  });
+  pending = operation.then(() => undefined, () => undefined);
+  return operation;
+}

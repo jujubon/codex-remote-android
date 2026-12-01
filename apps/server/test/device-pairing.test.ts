@@ -96,6 +96,7 @@ it("expires invitations and enforces independent scopes at both ingress paths", 
     expect(canSendRequest(actor, { type: "turn.start", threadId: "example", text: "hi", attachments: [{ uploadId: "id", type: "file" }] })).toBe(false);
     expect(canSendRequest(actor, { type: "approval.resolve", approvalRequestId: 2, decision: "accept" })).toBe(false);
     expect(canAccessHttp(actor, "GET", "/api/device/mail")).toBe(false);
+    expect(canAccessHttp(actor, "GET", "/api/device/mail/tasks")).toBe(false);
     expect(canAccessHttp(actor, "POST", "/api/device/cockpit/switch")).toBe(false);
     expect(canAccessHttp(actor, "POST", "/api/device/thread/rename")).toBe(true);
     expect(canAccessHttp(actor, "POST", "/api/device/power/shutdown")).toBe(false);

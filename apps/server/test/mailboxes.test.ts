@@ -18,6 +18,9 @@ describe("mailbox registry", () => {
     const account = (address: string) => ({ address, secret: "fixture-protected-secret", dataDir: root });
     const put = (file: string, address: string) => writeFile(join(root, file), JSON.stringify(account(address)));
     const start = vi.spyOn(CampusMail.prototype, "start").mockImplementation(() => undefined);
+    vi.spyOn(CampusMail.prototype, "tasks").mockImplementation(mailbox => [{
+      id: mailbox, mailbox, title: "待办", state: mailbox === "qq" ? "review" : "pending", receivedAt: mailbox === "qq" ? 2 : 1,
+    }]);
     const boxes = new Mailboxes(root, () => undefined);
     try {
       await put("campus-mail.json", school);
@@ -26,6 +29,7 @@ describe("mailbox registry", () => {
       expect(start).toHaveBeenCalledTimes(2);
       expect(boxes.list().mailboxes.map(x => x.id)).toEqual(ids.slice(0, 2));
       expect(boxes.list(ids[1]).mailbox).toBe("qq");
+      expect(boxes.tasks().map(({ mailbox, state }) => [mailbox, state])).toEqual([["qq", "review"], ["csu", "pending"]]);
       expect(JSON.parse(await readFile(join(root, "mail-accounts", `${ids[0]}.json`), "utf8"))).toEqual(account(school));
       expect(await readdir(join(root, "mail-accounts"))).toHaveLength(3);
 

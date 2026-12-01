@@ -127,6 +127,11 @@ export class Mailboxes {
     return { configured: this.accounts.size > 0, recent, pending };
   }
 
+  tasks() {
+    return [...this.accounts.values()].flatMap(({ mail, kind }) => mail.tasks(kind))
+      .sort((a, b) => b.receivedAt - a.receivedAt);
+  }
+
   private defaultAccount() {
     return [...this.accounts.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.address.localeCompare(b.address))[0];
   }

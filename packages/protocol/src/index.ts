@@ -2,6 +2,16 @@ export type {
   TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals,
 } from "./training-review.js";
 
+export type MailTodo = {
+  id: string;
+  mailbox: "csu" | "qq";
+  title: string;
+  state: "pending" | "review" | "done";
+  receivedAt: number;
+  deadline?: string;
+  remindAt?: number;
+};
+
 export const WIRE_PROTOCOL = "codex-mobile-v1" as const;
 
 export type Assistant = "codex" | "antigravity";

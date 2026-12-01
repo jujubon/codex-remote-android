@@ -277,6 +277,11 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     json(response, 200, campusMail.overview());
     return;
   }
+  if (campusMail && request.method === "GET" && request.url === "/api/device/mail/tasks") {
+    await campusMail.discover();
+    json(response, 200, campusMail.tasks());
+    return;
+  }
   const mailboxRoute = /^\/api\/device\/mail(?:\/account\/([a-f0-9]{64}))?(?:\/(sync|settings))?$/.exec(request.url ?? "");
   const mailboxId = mailboxRoute?.[1];
   const mailboxAction = mailboxRoute?.[2];

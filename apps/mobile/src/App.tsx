@@ -2,6 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
 import { ConversationScreen } from './components/ConversationScreen';
@@ -18,6 +19,7 @@ import { RenameThreadDialog, type RenameThreadTarget } from './components/Rename
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
 import { TrainingScreen } from './components/TrainingScreen';
+import { TodoScreen } from './components/TodoScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
 import { useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
@@ -71,6 +73,9 @@ export function App() {
   const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
   const [mailTarget, setMailTarget] = useState<string>();
+  const mailReturnPage = useRef<'workbench' | 'todos'>('workbench');
+  const [todoTarget, setTodoTarget] = useState<number>();
+  const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
   const lastAssistantPage = useRef<Assistant>(savedAssistantPage());
@@ -136,11 +141,21 @@ export function App() {
     setReturningToComputer(false);
     setHomePage(page);
     setComputerSection(undefined);
+    if (page !== 'mail') setMailTarget(undefined);
+    if (page !== 'todos') setTodoTarget(undefined);
     if (page === 'codex' || page === 'antigravity') {
       lastAssistantPage.current = page;
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
     }
   }, []);
+
+  const openMail = useCallback((id?: string, from: 'workbench' | 'todos' = 'workbench') => {
+    mailReturnPage.current = from;
+    setMailTarget(id);
+    goToPage('mail');
+  }, [goToPage]);
+
+  const closeMail = useCallback(() => goToPage(mailReturnPage.current), [goToPage]);
 
   const openUpdates = useCallback((from: 'workbench' | 'computer') => {
     updateReturnPage.current = from;
@@ -251,8 +266,7 @@ export function App() {
         remote.selectThread(null);
         setShowNewThread(false);
         setShowSettings(false);
-        setMailTarget(mailId);
-        goToPage('mail');
+        openMail(mailId);
         return;
       }
       if (action.threadId && action.threadId !== 'global') openRootThread(action.threadId, parseAttentionAction(action.action));
@@ -263,7 +277,7 @@ export function App() {
     });
     void CodexBackground.consumePendingAction().then(({ action }) => { if (action) openAction(action); }).catch(() => undefined);
     return () => { disposed = true; void listener?.remove(); };
-  }, [config, goToPage, openRootThread, pairedDevice, remote.selectThread]);
+  }, [config, openMail, openRootThread, pairedDevice, remote.selectThread]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -278,6 +292,7 @@ export function App() {
       else if (preview) setPreview(false);
       else if (homePage === 'computer' && computerSection) changeComputerSection();
       else if (homePage === 'updates') closeUpdates();
+      else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
       else void CapacitorApp.exitApp();
     }).then((handle) => {
@@ -288,7 +303,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeUpdates, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
+  }, [changeComputerSection, closeMail, closeUpdates, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
 
 
   useEffect(() => {
@@ -296,7 +311,17 @@ export function App() {
     let listener: { remove: () => Promise<void> } | null = null;
     void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
       if (clearingRemoteData.current) return;
-      const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown } | undefined;
+      const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown; personalTodoId?: number } | undefined;
+      if (typeof extra?.personalTodoId === 'number') {
+        remote.selectThread(null);
+        setShowNewThread(false);
+        setShowSettings(false);
+        setPreview(false);
+        setTodoTarget(extra.personalTodoId);
+        setTodoFilter('pending');
+        goToPage('todos');
+        return;
+      }
       if (extra?.trainingRest === true) {
         remote.selectThread(null);
         setShowNewThread(false);
@@ -378,6 +403,13 @@ export function App() {
   if (!config && homePage === 'training' && !showSettings) {
     return <div className="home-shell training-offline-shell">
       <TrainingScreen onBack={() => goToPage('workbench')} />
+    </div>;
+  }
+
+  if (!config && homePage === 'todos' && !showSettings) {
+    return <div className="home-shell training-offline-shell">
+      <TodoScreen canLoadMail={false} mailRevision={0} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
+        onBack={() => goToPage('workbench')} onOpenMail={openMail} />
     </div>;
   }
 
@@ -521,18 +553,26 @@ export function App() {
             onNew={() => openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant)}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
             onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
-            onMail={pairedDevice ? undefined : () => goToPage('mail')}
+            onMail={pairedDevice ? undefined : () => openMail()}
+            onTodos={() => { setTodoFilter('pending'); goToPage('todos'); }}
             onConnection={() => { goToPage('computer'); setComputerSection('connection'); }} />
         ) : homePage === 'training' ? (
           <TrainingScreen reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能使用 Antigravity 分析。' : undefined
           } />
+        ) : homePage === 'todos' ? (
+          <TodoScreen mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}
+            mailRevision={remote.mailRevision} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
+            onBack={() => goToPage('workbench')}
+            onOpenMail={id => openMail(id, 'todos')} />
         ) : homePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
             <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
-              revision={remote.mailRevision} target={mailTarget} onTargetClosed={() => setMailTarget(undefined)}
-              onBack={() => goToPage('workbench')} />
+              revision={remote.mailRevision} target={mailTarget} onTargetClosed={() => {
+                if (mailTarget && mailReturnPage.current === 'todos') closeMail();
+                else setMailTarget(undefined);
+              }} onBack={closeMail} />
           </Suspense>
         ) : homePage === 'updates' ? (
           <UpdatesScreen config={deviceConfig ?? config} hostVersion={remote.hostVersion} connected={connected}
