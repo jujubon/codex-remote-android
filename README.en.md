@@ -85,7 +85,7 @@ Open **Fitness** in the bottom navigation or start with it from the connection s
 
 Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Analysis** summarizes workout days, working sets, and exercise comparisons by day, week, or month. In-progress weeks and months use the elapsed days for the previous-period comparison.
 
-Enable automatic analysis on the **Analysis** tab. While viewing a period with recorded workouts, the app sends period totals and selected exercise comparisons through your paired Windows companion to Antigravity when a report is missing or the data has changed. This requires a signed-in Antigravity CLI. Reports are stored on the phone for offline access, and you can turn automatic analysis off at any time.
+Enable automatic analysis on the **Analysis** tab. While viewing a period with recorded workouts, the app sends period totals and selected exercise comparisons through your paired Windows companion to a signed-in Antigravity CLI and displays the response directly. Reports stay in memory while the app is running and are generated again when you revisit the period after restarting the app. The upgrade removes previously cached reports and keeps workout records and templates on the phone.
 
 ## Mail
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { SavedWorkout, TrainingSet } from '../src/lib/training';
-import { compareTrainingSets, matchesTrainingAnalysis, summarizeTraining, trainingAnalysisSnapshot, trainingReviewRange } from '../src/lib/trainingReview';
+import { compareTrainingSets, summarizeTraining, trainingAnalysisSnapshot, trainingReviewRange } from '../src/lib/trainingReview';
 
 function session(date: string, reps: number, extra: Partial<TrainingSet> = {}): SavedWorkout {
   const startedAt = new Date(date + 'T18:00:00').getTime();
@@ -43,11 +43,11 @@ test('uses same-load observations and describes assistance and bodyweight correc
     { ...earlier, weight: null })).toBe('比上次多做 1 次');
 });
 
-test('reuses earlier reports when dates advance without new data', () => {
+test('reuses in-session reports when dates advance without new data', () => {
   const history = [session('2026-11-30', 8)];
   const first = summarizeTraining(history, '2026-12-01', 'week', 0).input;
   const next = summarizeTraining(history, '2026-12-02', 'week', 0).input;
   const changed = summarizeTraining([...history, session('2026-12-02', 10)], '2026-12-02', 'week', 0).input;
-  expect(matchesTrainingAnalysis(JSON.stringify(first), trainingAnalysisSnapshot(next))).toBe(true);
-  expect(matchesTrainingAnalysis(trainingAnalysisSnapshot(first), trainingAnalysisSnapshot(changed))).toBe(false);
+  expect(trainingAnalysisSnapshot(first)).toBe(trainingAnalysisSnapshot(next));
+  expect(trainingAnalysisSnapshot(first)).not.toBe(trainingAnalysisSnapshot(changed));
 });

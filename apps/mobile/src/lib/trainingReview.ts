@@ -14,13 +14,6 @@ export function trainingAnalysisSnapshot({ end: _end, ...records }: TrainingRevi
   return JSON.stringify(records);
 }
 
-export function matchesTrainingAnalysis(snapshot: string | undefined, current: string): boolean {
-  if (!snapshot) return false;
-  if (snapshot === current) return true;
-  try { return trainingAnalysisSnapshot(JSON.parse(snapshot)) === current; }
-  catch { return false; }
-}
-
 function date(value: string) {
   const [year, month, day] = value.split('-').map(Number);
   return new Date(year!, month! - 1, day!, 12);

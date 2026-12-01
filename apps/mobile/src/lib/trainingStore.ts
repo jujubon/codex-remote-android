@@ -1,4 +1,3 @@
-import type { TrainingReviewText } from '@codex-mobile/protocol';
 import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
 
 let database: Promise<IDBDatabase> | undefined;
@@ -6,7 +5,7 @@ export class TrainingDatabaseBlockedError extends Error {}
 
 function openTrainingDatabase() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('codex-mobile-training', 3);
+    const request = indexedDB.open('codex-mobile-training', 4);
     let blocked = false;
     request.onblocked = () => {
       blocked = true;
@@ -20,10 +19,14 @@ function openTrainingDatabase() {
         return;
       }
       const settings = request.transaction!.objectStore('settings');
-      const read = settings.get('templates');
-      read.onsuccess = () => {
-        if (read.result) settings.put(upgradeTrainingTemplateGroups(read.result, event.oldVersion), 'templates');
-      };
+      // Version 4 drops only generated reports. Training history and the active workout remain in place.
+      settings.delete(IDBKeyRange.bound('review:', 'review;', false, true));
+      if (event.oldVersion < 3) {
+        const read = settings.get('templates');
+        read.onsuccess = () => {
+          if (read.result) settings.put(upgradeTrainingTemplateGroups(read.result, event.oldVersion), 'templates');
+        };
+      }
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -61,23 +64,6 @@ export async function saveTrainingTemplates(templates: TrainingTemplates) {
   const db = await openTrainingDatabase();
   const transaction = db.transaction('settings', 'readwrite');
   transaction.objectStore('settings').put(templates, 'templates');
-  await finish(transaction);
-}
-
-export type SavedTrainingReview = { snapshot: string; text: TrainingReviewText };
-
-export async function loadTrainingReview(key: string): Promise<SavedTrainingReview | undefined> {
-  const db = await openTrainingDatabase();
-  const transaction = db.transaction('settings');
-  const result = transaction.objectStore('settings').get('review:' + key);
-  await finish(transaction);
-  return result.result;
-}
-
-export async function saveTrainingReview(key: string, review: SavedTrainingReview) {
-  const db = await openTrainingDatabase();
-  const transaction = db.transaction('settings', 'readwrite');
-  transaction.objectStore('settings').put(review, 'review:' + key);
   await finish(transaction);
 }
 
