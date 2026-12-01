@@ -1,14 +1,11 @@
-import { AssistantSelect } from './AssistantSelect';
 import { useMemo, useState } from 'react';
-import { bestTrainingSet, completedSets, trainingDateKey, trainingDuration, trainingPartLabel, trainingParts, trainingSetLabel,
-  workStats, type SavedWorkout, type TrainingLoad } from '../lib/training';
+import { completedSets, trainingDateKey, trainingDuration, trainingPartLabel, trainingParts, trainingSetLabel, type SavedWorkout } from '../lib/training';
 import { ChevronRightIcon } from './Icons';
 
 const monthLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long' });
 const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
 const weekdayLabel = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' });
 const timeLabel = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
-const rounded = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
 export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
   const [month, setMonth] = useState(() => new Date());
@@ -115,122 +112,6 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
           </li>;
         })}</ol>
       </details>)}
-    </section>
-  </div>;
-}
-
-type ChartRow = { key: string; label: string; value: number; result: string; period: string };
-function TrainingColumns({ rows, selected, onSelect }: {
-  rows: ChartRow[];
-  selected: ChartRow;
-  onSelect: (key: string) => void;
-}) {
-  const maximum = Math.max(1, ...rows.map(row => row.value));
-  return <ul className="training-columns" aria-label="最近六周训练量">
-    {rows.map(row => <li key={row.key}>
-      <button type="button" aria-pressed={row.key === selected.key} aria-label={`${row.period}，${row.result}`}
-        onClick={() => onSelect(row.key)}>
-        <span className="training-column-track" aria-hidden="true">
-          <span style={{ transform: `scaleY(${row.value / maximum})` }} />
-        </span>
-        <span className="training-column-label">{row.label}</span>
-      </button>
-    </li>)}
-  </ul>;
-}
-
-export function TrainingTrends({ history }: { history: SavedWorkout[] }) {
-  const [exerciseId, setExerciseId] = useState('');
-  const [metric, setMetric] = useState<'sets' | 'volume'>('sets');
-  const [mode, setMode] = useState<TrainingLoad>();
-  const [selectedWeek, setSelectedWeek] = useState<string>();
-  const catalog = useMemo(() => {
-    const items = new Map<string, string>();
-    for (const session of history) for (const item of session.exercises) {
-      if (item.sets.some(set => set.completedAt !== null && !set.warmup)) items.set(item.id, item.name);
-    }
-    return items;
-  }, [history]);
-  const selected = catalog.has(exerciseId) ? exerciseId : catalog.keys().next().value;
-  const records = history.flatMap(session => {
-    const exercise = session.exercises.find(item => item.id === selected);
-    return exercise ? [{ session, exercise }] : [];
-  });
-  const modes = new Set(records.flatMap(({ exercise }) => exercise.sets.filter(set => set.completedAt !== null && !set.warmup).map(set => set.load)));
-  const activeMode = mode && modes.has(mode) ? mode : modes.values().next().value;
-  const modeLabel: Record<TrainingLoad, string> = { weight: '重量', added: '额外负重', assistance: '辅助重量', bodyweight: '自重次数' };
-  const points = records.flatMap(({ session, exercise }) => {
-    const best = bestTrainingSet({ ...exercise, sets: exercise.sets.filter(set => set.load === activeMode) });
-    return best ? [{ key: session.id, when: session.startedAt, result: trainingSetLabel(best),
-      value: (best.load === 'bodyweight' ? best.reps : best.weight) ?? 0 }] : [];
-  }).slice(-6).reverse();
-  const exerciseMaximum = Math.max(1, ...points.map(point => point.value));
-  const monday = new Date();
-  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-  const weeks = Array.from({ length: 6 }, (_, index) => {
-    const start = new Date(monday);
-    start.setDate(start.getDate() - (5 - index) * 7);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    const key = trainingDateKey(start);
-    const until = trainingDateKey(end);
-    const value = history.filter(item => key <= item.date && item.date < until)
-      .reduce((sum, item) => sum + workStats(item.exercises)[metric], 0);
-    const lastDay = new Date(end);
-    lastDay.setDate(lastDay.getDate() - 1);
-    const current = index === 5;
-    return { key, label: current ? '本周' : key.slice(5).replace('-', '/'), value,
-      period: `${current ? '本周 ' : ''}${dateLabel.format(start)}–${dateLabel.format(lastDay)}`,
-      result: `${rounded.format(value)} ${metric === 'sets' ? '组' : 'kg'}` };
-  });
-  const currentWeek = weeks.find(week => week.key === selectedWeek) ?? weeks[5]!;
-
-  return <div className="training-history">
-    <section className="training-card training-trend">
-      <div className="training-section-heading">
-        <h2>每周训练量</h2>
-        <span>最近 6 周</span>
-      </div>
-      <div className="segmented-controls training-subtabs" data-selected={metric === 'sets' ? 0 : 1} role="group" aria-label="每周训练量指标">
-        <button type="button" aria-pressed={metric === 'sets'} onClick={() => setMetric('sets')}>工作组数</button>
-        <button type="button" aria-pressed={metric === 'volume'} onClick={() => setMetric('volume')}>负重训练量</button>
-      </div>
-      {history.length ? <>
-        <div className="training-chart-stat" aria-live="polite">
-          <span>{currentWeek.period}</span>
-          <strong>{currentWeek.result}</strong>
-        </div>
-        <TrainingColumns rows={weeks} selected={currentWeek} onSelect={setSelectedWeek} />
-      </> : <p className="training-empty">保存训练后，这里会显示每周训练量。</p>}
-      {history.length > 0 && metric === 'volume' && <p className="training-muted">统计工作组的重量 × 次数，自重和辅助组单独查看。</p>}
-    </section>
-    <section className="training-card training-trend">
-      <h2>单动作表现</h2>
-      {!catalog.size ? <p className="training-empty">完成工作组后，这里会显示动作趋势。</p> : <>
-        <div className="training-trend-fields">
-          <label><span>选择动作</span><AssistantSelect value={selected ?? ''} onChange={event => { setExerciseId(event.target.value); setMode(undefined); }}>
-            {[...catalog].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </AssistantSelect></label>
-          {modes.size > 1 && <label><span>记录方式</span><AssistantSelect value={activeMode ?? ''} onChange={event => setMode(event.target.value as TrainingLoad)}>
-            {[...modes].map(value => <option key={value} value={value}>{modeLabel[value]}</option>)}
-          </AssistantSelect></label>}
-        </div>
-        {points[0] && <>
-          <div className="training-chart-stat">
-            <span>最近一次最佳组</span>
-            <strong>{points[0].result}</strong>
-          </div>
-          <ul className="training-trend-sessions" aria-label="最近六次最佳组">
-            {points.map(point => <li key={point.key}>
-              <time dateTime={new Date(point.when).toISOString()}>{dateLabel.format(point.when)}<small>{timeLabel.format(point.when)}</small></time>
-              <span className="training-trend-meter" aria-hidden="true">
-                <span style={{ transform: `scaleX(${point.value / exerciseMaximum})` }} />
-              </span>
-              <strong>{point.result}</strong>
-            </li>)}
-          </ul>
-        </>}
-      </>}
     </section>
   </div>;
 }

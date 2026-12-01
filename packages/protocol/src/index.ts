@@ -1,3 +1,7 @@
+export type {
+  TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals,
+} from "./training-review.js";
+
 export const WIRE_PROTOCOL = "codex-mobile-v1" as const;
 
 export type Assistant = "codex" | "antigravity";

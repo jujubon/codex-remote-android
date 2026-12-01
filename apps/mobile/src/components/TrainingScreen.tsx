@@ -5,21 +5,25 @@ import { beginWorkout, completedSets, completeTrainingSet, finishWorkout, nextTr
 import { requestTrainingNotifications, supportsTrainingNotifications, trainingNotificationStatus,
   updateTrainingRestNotification } from '../lib/trainingNotifications';
 import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemplates, TrainingDatabaseBlockedError } from '../lib/trainingStore';
+import type { RemoteConfig } from '../lib/configStore';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useHomeNoticeClearance } from './HomeNoticeStack';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon } from './Icons';
-import { TrainingCalendar, TrainingTrends } from './TrainingHistory';
+import { TrainingCalendar } from './TrainingHistory';
+import { TrainingReview } from './TrainingReview';
 import { TrainingTemplateSheet } from './TrainingTemplateSheet';
 import { previousTrainingExercises, WorkoutRestPanel, WorkoutSession, type SetEdits } from './WorkoutSession';
 import './training.css';
 
 type TrainingData = Awaited<ReturnType<typeof loadTraining>>;
-const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'trends', title: '趋势' }] as const;
+const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'review', title: '小结' }] as const;
 type TrainingView = typeof trainingViews[number]['id'];
 let trainingWrites = Promise.resolve();
 const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
-export function TrainingScreen({ onBack }: { onBack?: () => void }) {
+export function TrainingScreen({ onBack, reviewConfig, reviewUnavailable }: {
+  onBack?: () => void; reviewConfig?: RemoteConfig; reviewUnavailable?: string;
+}) {
   const [view, setView] = useState<TrainingView>('today');
   const [today, setToday] = useState(() => trainingDateKey(new Date()));
   const [selection, selectPart] = useState<{ date: string; part: TrainingPart }>();
@@ -251,7 +255,8 @@ export function TrainingScreen({ onBack }: { onBack?: () => void }) {
         </section>
       </>)}
       {view === 'calendar' && data && <TrainingCalendar history={data.history} />}
-      {view === 'trends' && data && <TrainingTrends history={data.history} />}
+      {view === 'review' && data && <TrainingReview history={data.history} today={today}
+        config={reviewConfig} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可以生成 AI 小结。' : undefined)} />}
     </div>
     <footer ref={footer}>
       {view === 'today' && part && plan && !data?.active && <div className="training-start-bar">

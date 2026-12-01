@@ -1,0 +1,44 @@
+import { expect, test } from 'vitest';
+import type { SavedWorkout, TrainingSet } from '../src/lib/training';
+import { compareTrainingSets, summarizeTraining, trainingReviewRange } from '../src/lib/trainingReview';
+
+function session(date: string, reps: number, extra: Partial<TrainingSet> = {}): SavedWorkout {
+  const startedAt = new Date(date + 'T18:00:00').getTime();
+  return { date, id: date, revision: 0, part: 'chest', startedAt, endedAt: startedAt + 35 * 60_000,
+    exercises: [{ id: 'bench-press', name: '卧推', bodyweight: false, reps: null, rest: 120,
+      sets: [{ id: 'work', weight: 60, reps, load: 'weight', warmup: false, completedAt: startedAt, ...extra },
+        { id: 'warmup', weight: 85, reps: 10, load: 'weight', warmup: true, completedAt: startedAt },
+        { id: 'pending', weight: 90, reps: 15, load: 'weight', warmup: false, completedAt: null }] },
+    ],
+  };
+}
+
+test('partial periods compare only past days with a cap for shorter months', () => {
+  expect(trainingReviewRange('2026-12-02', 'week', 0)).toEqual({
+    start: '2026-11-30', end: '2026-12-02', previousStart: '2026-11-23', previousEnd: '2026-11-25',
+  });
+  expect(trainingReviewRange('2026-03-31', 'month', 0).previousEnd).toBe('2026-02-28');
+  expect(trainingReviewRange('2027-01-01', 'month', -1).end).toBe('2026-12-31');
+});
+
+test('compares completed working sets with the last matching load and excludes other days from totals', () => {
+  const history = [session('2026-11-24', 8), session('2026-11-27', 9),
+    session('2026-11-30', 8, { weight: 16, load: 'assistance' }), session('2026-12-02', 10), session('2026-12-03', 12)];
+  const { input } = summarizeTraining(history, '2026-12-02', 'week', 0);
+  expect(input.current).toMatchObject({ days: 2, sessions: 2, workSets: 2, minutes: 70 });
+  expect(input.previous?.sessions).toBe(1);
+  expect(input.movements[0]).toEqual({ name: '卧推', load: 'weight',
+    latest: { date: '2026-12-02', reps: 10, weight: 60 }, previous: { date: '2026-11-27', reps: 9, weight: 60 } });
+  expect(input.movements[1]?.previous).toBeUndefined();
+  const day = summarizeTraining(history, '2026-12-02', 'day', 0).input;
+  expect(day.previous).toBeUndefined();
+  expect(day.current.sessions).toBe(1);
+});
+
+test('uses same-load observations and describes assistance and bodyweight correctly', () => {
+  const earlier = { date: '2026-12-01', reps: 8, weight: 20 };
+  expect(compareTrainingSets('assistance', { date: '2026-12-02', reps: 8, weight: 15 }, earlier)).toBe('同次数，辅助重量减少 5 kg');
+  expect(compareTrainingSets('weight', { date: '2026-12-02', reps: 6, weight: 30 }, earlier)).toBe('重量和次数都变了');
+  expect(compareTrainingSets('bodyweight', { date: '2026-12-02', reps: 9, weight: null },
+    { ...earlier, weight: null })).toBe('比上次多做 1 次');
+});

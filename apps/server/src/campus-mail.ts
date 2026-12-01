@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeMail, createAntigravityMailRouter, isVoluntaryPetition, MailQuotaError, MailResultError,
-  openMailGenerator, translateMailPart, translationChunks, type Importance, type MailSummary } from "./mail-analysis.js";
+  openTextGenerator, translateMailPart, translationChunks, type Importance, type MailSummary } from "./mail-analysis.js";
 
 const mailHelper = fileURLToPath(new URL("../windows/campus_mail.py", import.meta.url));
 const retained = 150;
@@ -333,7 +333,7 @@ export class CampusMail {
   }
 
   private async processAnalysis(config: MailConfig, provider: Exclude<Provider, "off">, signal: AbortSignal) {
-    const run = await openMailGenerator(provider, config.model, config.dataDir, signal, this.routeAntigravity).catch(() => undefined);
+    const run = await openTextGenerator(provider, config.model, config.dataDir, signal, this.routeAntigravity).catch(() => undefined);
     if (signal.aborted) return;
     this.modelReady = !!run;
     if (!run) {

@@ -13,7 +13,6 @@ type Settings = Parameters<CampusMail["configure"]>[0];
 export class Mailboxes {
   private readonly folder: string;
   private readonly accounts = new Map<string, Account>();
-  private readonly routeAntigravity = createAntigravityMailRouter();
   private analysisTail = Promise.resolve();
   private refresh?: Promise<void>;
   private interval?: NodeJS.Timeout;
@@ -21,7 +20,8 @@ export class Mailboxes {
   private migrated = false;
   private status = "";
 
-  constructor(private readonly stateDir: string, private readonly publish: () => void) {
+  constructor(private readonly stateDir: string, private readonly publish: () => void,
+    private readonly routeAntigravity = createAntigravityMailRouter()) {
     this.folder = join(stateDir, "mail-accounts");
   }
 

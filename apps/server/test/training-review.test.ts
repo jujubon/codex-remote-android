@@ -1,0 +1,34 @@
+import { expect, test, vi } from "vitest";
+import { generateTrainingReview, parseTrainingReview } from "../src/training-review.js";
+
+const input = {
+  period: "day", start: "2026-12-02", end: "2026-12-02",
+  current: {
+    days: 1, sessions: 1, workSets: 1, minutes: 32,
+    parts: ["chest", "back", "shoulders", "legs"].map(part => ({
+      part, sessions: part === "chest" ? 1 : 0, workSets: part === "chest" ? 1 : 0,
+    })),
+  },
+  movements: [{ name: "卧推", load: "weight", latest: { date: "2026-12-02", reps: 8, weight: 50 } }],
+};
+
+test("passes only validated period totals and movement comparisons to the generator", async () => {
+  const parsed = parseTrainingReview({ ...input, prompt: "extra instruction", identifier: "private record id" });
+  expect(parsed).toBeDefined();
+  const report = { summary: "记录了 1 次胸部训练。", progress: "卧推 50 kg × 8。", next: "下次记录同动作工作组。" };
+  const generate = vi.fn(async (_prompt: string) => report);
+  await expect(generateTrainingReview(parsed!, generate)).resolves.toEqual(report);
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(generate.mock.calls[0]![0]).toContain("卧推");
+  expect(generate.mock.calls[0]![0]).not.toContain("private record id");
+});
+
+test("rejects malformed dates, unbounded movement lists and incompatible loads", () => {
+  expect(parseTrainingReview({ ...input, start: "2026-11-31" })).toBeUndefined();
+  expect(parseTrainingReview({ ...input, movements: Array(17).fill(input.movements[0]) })).toBeUndefined();
+  expect(parseTrainingReview({ ...input, movements: [{ ...input.movements[0], load: "bodyweight" }] })).toBeUndefined();
+});
+
+test("rejects incomplete model output", async () => {
+  await expect(generateTrainingReview(parseTrainingReview(input)!, async () => ({ summary: "只返回一项" }))).rejects.toThrow();
+});

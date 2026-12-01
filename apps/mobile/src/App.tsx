@@ -524,7 +524,9 @@ export function App() {
             onMail={pairedDevice ? undefined : () => goToPage('mail')}
             onConnection={() => { goToPage('computer'); setComputerSection('connection'); }} />
         ) : homePage === 'training' ? (
-          <TrainingScreen />
+          <TrainingScreen reviewConfig={deviceConfig ?? undefined} reviewUnavailable={
+            !connected ? '连接电脑后可以生成 AI 小结。' : !canWriteChat ? '此设备需要聊天权限才能生成 AI 小结。' : undefined
+          } />
         ) : homePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>

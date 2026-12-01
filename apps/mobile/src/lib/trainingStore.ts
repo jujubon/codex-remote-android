@@ -1,3 +1,4 @@
+import type { TrainingReviewText } from '@codex-mobile/protocol';
 import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
 
 let database: Promise<IDBDatabase> | undefined;
@@ -60,6 +61,23 @@ export async function saveTrainingTemplates(templates: TrainingTemplates) {
   const db = await openTrainingDatabase();
   const transaction = db.transaction('settings', 'readwrite');
   transaction.objectStore('settings').put(templates, 'templates');
+  await finish(transaction);
+}
+
+type SavedTrainingReview = { snapshot: string; text: TrainingReviewText };
+
+export async function loadTrainingReview(key: string): Promise<SavedTrainingReview | undefined> {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction('settings');
+  const result = transaction.objectStore('settings').get('review:' + key);
+  await finish(transaction);
+  return result.result;
+}
+
+export async function saveTrainingReview(key: string, review: SavedTrainingReview) {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction('settings', 'readwrite');
+  transaction.objectStore('settings').put(review, 'review:' + key);
   await finish(transaction);
 }
 

@@ -25,7 +25,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | **Assistants** | Switch between Codex and Antigravity with separate projects, searches, and list positions. Handle Codex approvals and account switching, or use Antigravity through its Windows CLI and Google's desktop remote panel. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
-| **Fitness** | Log weights and reps offline, time your rests, compare with your previous session, and follow your progress in a calendar and charts. |
+| **Fitness** | Log weights and reps offline, time your rests, and review your workouts by day, week, or month. Antigravity can write a recap of recorded performance. |
 
 The bottom tabs are Workbench, Assistants, Fitness, and Computer. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, quota, mail, and conversation sheets. The app respects the system's reduced-motion setting.
 
@@ -81,9 +81,11 @@ Cockpit manages account credentials on Windows. The phone receives masked labels
 
 ## Training log
 
-Open **Training** in the bottom navigation or start with it from the connection setup screen. **Today** shows the day's plan in the chest, back, shoulders, legs, and rest cycle, then shows what you trained after saving a session. You can also pick a workout manually. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
+Open **Fitness** in the bottom navigation or start with it from the connection setup screen. **Today** shows the day's plan in the chest, back, shoulders, legs, and rest cycle, then shows what you trained after saving a session. You can also pick a workout manually. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
 
-Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows each session and its duration, while **Trends** shows working sets, weighted volume, and exercise performance.
+Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Review** summarizes workout days, working sets, and exercise comparisons by day, week, or month. In-progress weeks and months use the elapsed days for the previous-period comparison.
+
+With Windows companion 1.12.0 and a signed-in Antigravity CLI, you can also generate a workout recap, performance observations, and a focus for your next session. After you confirm, the companion sends the period totals and selected exercise comparisons to Antigravity. The recap is stored on the phone for offline access.
 
 ## Mail
 

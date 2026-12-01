@@ -134,7 +134,7 @@ export async function translateMailPart(generate: Generate, text: string) {
   return translated;
 }
 
-export async function openMailGenerator(provider: "antigravity" | "ollama", model: string | undefined, dataDir: string, signal: AbortSignal,
+export async function openTextGenerator(provider: "antigravity" | "ollama", model: string | undefined, dataDir: string, signal: AbortSignal,
   routeAntigravity: ReturnType<typeof createAntigravityMailRouter>): Promise<Generate | undefined> {
   if (provider === "antigravity") {
     const executable = await findAntigravityCli();
@@ -171,7 +171,7 @@ const restricted = JSON.stringify({
 
 async function askAntigravity(executable: string, model: MailModel, dataDir: string, prompt: string, schema: object, signal: AbortSignal) {
   signal.throwIfAborted();
-  const workspace = await mkdtemp(join(dataDir, "mail-ai-"));
+  const workspace = await mkdtemp(join(dataDir, "text-ai-"));
   try {
     const result = await new Promise<{ output: string; diagnostics: string; code: number | null }>((resolve, reject) => {
       const child = spawn(executable, [
