@@ -10,6 +10,18 @@ import org.json.JSONArray;
 @CapacitorPlugin(name = "TodoDailyReminders")
 public final class TodoDailyRemindersPlugin extends Plugin {
     @PluginMethod
+    public void dismiss(PluginCall call) {
+        Integer id = call.getInt("id");
+        String time = call.getString("time");
+        if (id == null || !TodoDailyAlarmReceiver.validId(id) || !TodoDailyAlarmReceiver.validTime(time)) {
+            call.reject("Invalid daily todo reminder");
+            return;
+        }
+        TodoDailyAlarmReceiver.dismiss(getContext(), id, time);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void update(PluginCall call) {
         Integer id = call.getInt("id");
         if (id == null || !TodoDailyAlarmReceiver.validId(id)) {

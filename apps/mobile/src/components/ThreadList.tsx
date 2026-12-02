@@ -1,7 +1,7 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { threadStateLabel } from '../hooks/remote-thread-state';
-import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
+import type { ConnectionPhase, RemoteThread } from '../types/protocol';
 import { AssistantSwitcher, type AssistantPage } from './AssistantSwitcher';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ElapsedTime } from './ElapsedTime';
@@ -139,7 +139,7 @@ export interface ThreadListPosition {
 }
 
 interface ThreadListProps {
-  assistant: Assistant;
+  assistant: AssistantPage;
   onChangeAssistant: (assistant: AssistantPage) => void;
   returningFromThread?: boolean;
   canCreate: boolean;
@@ -148,7 +148,10 @@ interface ThreadListProps {
   onArchives?: () => void;
   quota?: React.ReactNode;
   quotaPercent?: number;
+  quotaLabel?: string;
   onOpenQuota?: () => void;
+  listEmpty?: React.ReactNode;
+  listNotice?: React.ReactNode;
   onArchive?: (thread: RemoteThread) => void;
   onRename?: (thread: RemoteThread) => void;
   onDelete?: (thread: RemoteThread) => void;
@@ -359,7 +362,8 @@ export function ThreadList(props: ThreadListProps) {
   </main>;
 }
 
-function ThreadListContent({ assistant, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent, onOpenQuota, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
+function ThreadListContent({ assistant, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
+  quotaLabel, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
@@ -377,7 +381,8 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
     return () => window.clearTimeout(timer);
   }, [hiddenAction]);
   const [filter, setFilter] = useState(position.current.filter);
-  const assistantName = assistant === 'antigravity' ? 'Antigravity' : 'Codex';
+  const assistantName = assistant === 'copilot' ? 'Copilot' : assistant === 'antigravity' ? 'Antigravity' : 'Codex';
+  const filters = assistant === 'copilot' ? projectFilters.slice(0, 3) : projectFilters;
   const quotaTitle = `${assistantName} 额度`;
 
   useLayoutEffect(() => {
@@ -431,8 +436,13 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
   const flatList = filter !== '全部项目' || Boolean(query.trim());
   const recent = useMemo(() => flatList ? [...filtered].sort((a, b) => b.updatedAt - a.updatedAt) : [], [filtered, flatList]);
 
+  const collapseKey = (cwd: string) => assistant === 'copilot' ? `copilot:${cwd}` : cwd;
+  const collapsedFor = (cwd: string, items: RemoteThread[], preferences: ProjectCollapsePreferences) => {
+    const value = preferences[collapseKey(cwd)];
+    return typeof value === 'boolean' ? value : projectCollapsed(cwd, items, {});
+  };
   const toggleProject = (cwd: string, items: RemoteThread[]) => {
-    setProjectCollapsePreferences((current) => toggleProjectCollapsePreference(cwd, items, current));
+    setProjectCollapsePreferences(current => ({ ...current, [collapseKey(cwd)]: !collapsedFor(cwd, items, current) }));
   };
 
   const wrapThread = (thread: RemoteThread, card: React.ReactNode) => {
@@ -452,7 +462,8 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           <button type="button" className="nav-icon-button project-management-button" title="管理项目与对话"
             aria-label="管理项目与对话" aria-haspopup="dialog" onClick={() => manageRef.current?.showModal()}><MoreIcon /></button>
         </div>
-        <nav className="segmented-controls project-filters" data-selected={Math.max(0, projectFilters.indexOf(filter))} aria-label="对话筛选">{projectFilters.map(label =>
+        <nav className="segmented-controls project-filters" style={{ '--segments': filters.length } as CSSProperties}
+          data-selected={Math.max(0, filters.indexOf(filter))} aria-label="对话筛选">{filters.map(label =>
           <button key={label} type="button" aria-pressed={label === filter} onClick={() => { if (label !== filter) updateFilter(label); }}>{label}</button>
         )}</nav>
         <div className="project-list-toolbar">
@@ -462,7 +473,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           </div>
           <div className="project-list-actions">
             {desktopAction}
-            {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${assistant === 'antigravity' ? 'Gemini ' : ''}5 小时${quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
+            {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 5 小时' : '5 小时')}${quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
               aria-haspopup="dialog" onClick={() => { setQuotaOpen(true); quotaRef.current?.showModal(); onOpenQuota?.(); }}>
               <span className="quota-ring" data-known={quotaPercent !== undefined} aria-hidden="true" style={{ '--quota-fill': `${quotaPercent ?? 0}%` } as CSSProperties}>
                 <span>{quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>
@@ -470,6 +481,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
             </button>}
           </div>
         </div>
+        {listNotice}
       </div>
 
       {quota && <AssistantSettingsSheet dialogRef={quotaRef} titleId="project-quota-title" title={quotaTitle} closeLabel="关闭额度"
@@ -504,7 +516,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
             </fieldset>
             <RestoreGroup label="已隐藏项目" items={hidden.paths.map(path => ({ id: path, title: projectName(path), detail: compactPath(path) }))}
               icon={<FolderIcon />} onRestore={path => hidden.setHidden(path, false)} />
-            <RestoreGroup label="已隐藏对话" items={hiddenThreads.paths.filter(id => (id.startsWith('antigravity:') ? 'antigravity' : 'codex') === assistant)
+            <RestoreGroup label="已隐藏对话" items={hiddenThreads.paths.filter(id => (id.startsWith('copilot:') ? 'copilot' : id.startsWith('antigravity:') ? 'antigravity' : 'codex') === assistant)
               .map(id => ({ id, title: titles.get(id) || '隐藏的对话' }))}
               icon={<ChatIcon />} onRestore={id => hiddenThreads.setHidden(id, false)} />
             <RestoreGroup label="已移除项目卡片" items={removed.paths.map(path => ({ id: path, title: projectName(path), detail: compactPath(path) }))}
@@ -520,7 +532,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
 
       <section ref={listRef} className="thread-list" aria-label="任务列表"
         onScroll={event => { position.current.scrollTop = event.currentTarget.scrollTop; }}>
-        {threads.length === 0 ? (
+        {threads.length === 0 ? listEmpty ?? (
           <div className="empty-state">
             <div className="empty-glyph" aria-hidden="true"><span /></div>
             <h2>{phase === 'connected' ? '暂无对话' : `正在连接 ${assistantName}`}</h2>
@@ -543,7 +555,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
             childrenByParent.set(thread.parentThreadId, list);
           }
           const roots = items.filter((thread) => !thread.parentThreadId || !ids.has(thread.parentThreadId));
-          const collapsed = projectCollapsed(cwd, items, projectCollapsePreferences);
+          const collapsed = collapsedFor(cwd, items, projectCollapsePreferences);
           const id = `project:${cwd}`;
           const group = (
             <section className={`project-group ${collapsed ? 'project-group-collapsed' : ''}`}>
@@ -559,7 +571,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
                   <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : <FolderIcon />}</span>
                   <span className="project-heading-copy">
                     <strong>{projectName(cwd)}</strong>
-                    {cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
+                    {assistant !== 'copilot' && cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
                   </span>
                   <span className="project-heading-meta">
                     <span className="project-task-count">{items.length}</span>

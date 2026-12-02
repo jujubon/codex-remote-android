@@ -21,10 +21,11 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 
 | Page | What you can do from your phone |
 | --- | --- |
-| **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and go to Mail. |
+| **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and open To-dos or Mail. |
 | **Assistants** | Switch between Codex, Antigravity, and GitHub Copilot. Handle Codex approvals and account switching, use Antigravity's CLI or desktop panel, and resume Copilot text chats with Auto model selection. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
+| **To-dos** | Open personal and mail to-dos from the Workbench. Check off each time on a recurring daily to-do independently, and start fresh the next day. |
 | **Fitness** | Log weights and reps offline, time your rests, and review your workouts by day, week, or month. Antigravity can write a recap of recorded performance. |
 
 The bottom tabs are Workbench, Assistants, Fitness, and Computer. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, quota, mail, and conversation sheets. The app respects the system's reduced-motion setting.

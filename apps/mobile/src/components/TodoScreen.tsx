@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
-import { loadPersonalTodos, maxDailyReminderTimes, orderedDailyTimes, savePersonalTodo, supportsTodoReminders, type PersonalTodo } from '../lib/personalTodos';
+import { dailyCompletedTimes, loadPersonalTodos, localTodoDay, maxDailyReminderTimes, orderedDailyTimes, personalTodoDone,
+  savePersonalTodo, setDailyTodoCompleted, supportsTodoReminders, type PersonalTodo } from '../lib/personalTodos';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, ClipboardIcon, MailIcon, PlusIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -28,6 +29,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   onBack: () => void; onOpenMail: (id: string) => void;
 }) {
   const [local, setLocal] = useState<PersonalTodo[]>();
+  const [day, setDay] = useState(localTodoDay);
   const [mail, setMail] = useState<MailTodo[]>();
   const [localError, setLocalError] = useState('');
   const [mailError, setMailError] = useState('');
@@ -46,6 +48,23 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const editor = useRef<HTMLDialogElement>(null);
   const editorTitle = useId();
   const request = useRef(0);
+
+  useEffect(() => {
+    let midnight: number;
+    function updateDay() {
+      window.clearTimeout(midnight);
+      const now = new Date();
+      setDay(localTodoDay(now));
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      midnight = window.setTimeout(updateDay, next.getTime() - now.getTime() + 100);
+    }
+    updateDay();
+    document.addEventListener('visibilitychange', updateDay);
+    return () => {
+      window.clearTimeout(midnight);
+      document.removeEventListener('visibilitychange', updateDay);
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -107,7 +126,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       const result = await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done });
       setLocal(result.todos);
       setNotice(result.notice || '已保存待办。');
-      onFilter(done ? 'done' : 'pending');
+      const saved = result.todos.find(todo => todo.id === editing?.id);
+      onFilter(saved && personalTodoDone(saved, localTodoDay()) ? 'done' : 'pending');
       editor.current?.close();
     } catch {
       setFormError('暂时无法保存待办，请重试。');
@@ -124,6 +144,21 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       setNotice(result.notice || (todo.done ? '已恢复待办。' : '已完成。'));
     } catch {
       setLocalError('暂时无法更新待办，请重试。');
+    } finally { setBusy(false); }
+  }
+
+  async function toggleDailyTime(todo: PersonalTodo, time: string, done: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setLocalError('');
+    try {
+      const result = await setDailyTodoCompleted(todo.id, time, done, day);
+      setLocal(result.todos);
+      const saved = result.todos.find(item => item.id === todo.id);
+      setNotice(done ? (saved && personalTodoDone(saved, day) ? '今天的待办已全部完成，明天会自动重置。' : `${time} 已完成。`) : `已撤销 ${time} 的完成记录。`);
+    } catch (error) {
+      setDay(localTodoDay());
+      setLocalError(error instanceof Error ? error.message : '暂时无法更新待办，请重试。');
     } finally { setBusy(false); }
   }
 
@@ -166,7 +201,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     void loadMail();
   }
 
-  const personalRows = local?.filter(todo => filter === (todo.done ? 'done' : 'pending')) ?? [];
+  const personalRows = local?.filter(todo => filter === (personalTodoDone(todo, day) ? 'done' : 'pending')) ?? [];
   const mailRows = mail?.filter(todo => todo.state === filter) ?? [];
   const reviewCount = mail?.filter(todo => todo.state === 'review').length ?? 0;
   return <main className="app-screen computer-screen todo-screen" data-computer-transition="push">
@@ -191,18 +226,33 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       {personalRows.length > 0 && <section className="dock-group" aria-label="个人待办">
         <h2>个人待办</h2>
         <ul className="dock-list todo-list">
-          {personalRows.map(todo => row(String(todo.id), { kind: 'personal', todo }, <div className="todo-row" id={`todo-${todo.id}`} data-done={todo.done}
-            data-highlighted={target === todo.id || undefined}>
-            {todo.dailyTimes?.length ? <span className="todo-repeat" aria-hidden="true"><UpdateIcon /></span>
+          {personalRows.map(todo => {
+            const times = todo.dailyTimes;
+            const completed = dailyCompletedTimes(todo, day);
+            return row(String(todo.id), { kind: 'personal', todo }, <div>
+              <div className="todo-row" id={`todo-${todo.id}`} data-done={personalTodoDone(todo, day)}
+                data-highlighted={target === todo.id || undefined}>
+            {times?.length ? <span className="todo-repeat" aria-hidden="true"><UpdateIcon /></span>
               : <button className="todo-check" type="button" disabled={busy} aria-label={`${todo.done ? '恢复' : '完成'} ${todo.title}`}
                 onClick={() => void toggleTodo(todo)}><span>{todo.done && <CheckIcon aria-hidden="true" />}</span></button>}
             <button className="todo-title" type="button" disabled={busy} onClick={() => openEditor(todo)}>
               <span><strong>{todo.title}</strong>
-                {todo.dailyTimes?.length ? <small>每天 · {todo.dailyTimes.join('、')}</small>
+                {times?.length ? <small>每天 · 今天已完成 {completed.length}/{times.length}</small>
                   : todo.remindAt && !todo.done && <small>单次提醒 · {dateFormat.format(todo.remindAt)}</small>}
               </span><ChevronRightIcon aria-hidden="true" />
             </button>
-          </div>))}
+              </div>
+              {times?.length ? <div className="todo-daily-checks" role="group" aria-label={`${todo.title}今天的提醒`}>
+                {times.map(time => {
+                  const checked = completed.includes(time);
+                  return <button key={time} className="todo-daily-check" type="button" disabled={busy} aria-pressed={checked}
+                    aria-label={`${todo.title} ${time}`} onClick={() => void toggleDailyTime(todo, time, !checked)}>
+                    <span>{checked && <CheckIcon aria-hidden="true" />}</span><time>{time}</time>
+                  </button>;
+                })}
+              </div> : null}
+            </div>);
+          })}
         </ul>
       </section>}
       {mailConfig && <section className="dock-group" aria-label="邮件待办">

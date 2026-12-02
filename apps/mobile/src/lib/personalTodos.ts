@@ -2,11 +2,15 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
 
-export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[] };
+export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[];
+  dailyCompletion?: { day: string; times: string[] } };
 
 const storageKey = 'codex.remote.personal-todos';
 const channelId = 'personal_todos';
-const dailyReminders = registerPlugin<{ update(options: { id: number; previousTimes: string[] }): Promise<void> }>('TodoDailyReminders');
+const dailyReminders = registerPlugin<{
+  update(options: { id: number; previousTimes: string[] }): Promise<void>;
+  dismiss(options: { id: number; time: string }): Promise<void>;
+}>('TodoDailyReminders');
 export const maxDailyReminderTimes = 6;
 let pending = Promise.resolve();
 
@@ -26,6 +30,20 @@ export function supportsTodoReminders() {
 
 export function orderedDailyTimes(values: string[]) {
   return [...new Set(values.filter(time => /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)))].sort().slice(0, maxDailyReminderTimes);
+}
+
+export function localTodoDay(date = new Date()) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+export function dailyCompletedTimes(todo: PersonalTodo, day: string): string[] {
+  return todo.dailyCompletion?.day === day ? todo.dailyCompletion.times : [];
+}
+
+export function personalTodoDone(todo: PersonalTodo, day: string) {
+  if (!todo.dailyTimes?.length) return todo.done;
+  const completed = dailyCompletedTimes(todo, day);
+  return todo.dailyTimes.every(time => completed.includes(time));
 }
 
 async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
@@ -59,8 +77,7 @@ async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
 }
 
 export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: number }, remove = false) {
-  const operation = pending.then(async () => {
-    const todos = await readTodos();
+  return updateTodos(async todos => {
     const previous = todos.find(item => item.id === change.id);
     if (change.id !== undefined && !previous) throw new Error('这条待办已不存在。');
     let id = change.id;
@@ -69,7 +86,10 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
         id = -1_000_000_000 - crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000_000;
       } while (todos.some(item => item.id === id));
     }
-    const todo = { ...change, id };
+    const completion = previous?.dailyCompletion;
+    const todo = { ...change, id, dailyCompletion: completion && change.dailyTimes?.length ? {
+      day: completion.day, times: completion.times.filter(time => change.dailyTimes?.includes(time)),
+    } : undefined };
     const next = remove ? todos.filter(item => item.id !== id)
       : previous ? todos.map(item => item.id === id ? todo : item) : [todo, ...todos];
     await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
@@ -77,6 +97,24 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
       .catch(() => '待办已更新，但系统未能更新提醒通知。');
     return { todos: next, notice };
   });
+}
+
+export function setDailyTodoCompleted(id: number, time: string, done: boolean, day = localTodoDay()) {
+  return updateTodos(async todos => {
+    if (day !== localTodoDay()) throw new Error('日期已变更，请重新勾选。');
+    const todo = todos.find(item => item.id === id);
+    if (!todo?.dailyTimes?.includes(time)) throw new Error('这条提醒已不存在。');
+    const times = dailyCompletedTimes(todo, day).filter(item => item !== time);
+    if (done) times.push(time);
+    const next = todos.map(item => item.id === id ? { ...item, dailyCompletion: { day, times } } : item);
+    await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
+    if (done && supportsTodoReminders()) await dailyReminders.dismiss({ id, time }).catch(() => undefined);
+    return { todos: next, notice: '' };
+  });
+}
+
+function updateTodos<T>(update: (todos: PersonalTodo[]) => Promise<T>): Promise<T> {
+  const operation = pending.then(async () => update(await readTodos()));
   pending = operation.then(() => undefined, () => undefined);
   return operation;
 }

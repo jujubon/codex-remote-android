@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import androidx.test.core.app.ApplicationProvider;
 import java.util.Calendar;
+import java.util.Locale;
 import java.util.TimeZone;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -58,5 +59,30 @@ public class TodoDailyAlarmReceiverTest {
         new TodoDailyAlarmReceiver().onReceive(context, event);
         assertEquals(0, Shadows.shadowOf(manager).getScheduledAlarms().size());
         assertEquals(0, notices.getActiveNotifications().length);
+    }
+
+    @Test
+    public void suppressesOnlyTheCompletedTimeAndKeepsTomorrowArmed() {
+        Context context = ApplicationProvider.getApplicationContext();
+        var prefs = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE);
+        Calendar now = Calendar.getInstance();
+        String day = String.format(Locale.ROOT, "%04d-%02d-%02d", now.get(Calendar.YEAR),
+                now.get(Calendar.MONTH) + 1, now.get(Calendar.DATE));
+        int id = -1000000002;
+        prefs.edit().putString("codex.remote.personal-todos", "[{\"id\":" + id
+                + ",\"title\":\"test\",\"dailyTimes\":[\"12:30\",\"18:30\"],\"dailyCompletion\":{\"day\":\""
+                + day + "\",\"times\":[\"12:30\"]}}]").apply();
+        var alarms = context.getSystemService(AlarmManager.class);
+        var notices = context.getSystemService(NotificationManager.class);
+        TodoDailyAlarmReceiver.rearmAll(context);
+        var receiver = new TodoDailyAlarmReceiver();
+        var event = new Intent("dev.codexmobile.remote.DAILY_TODO_ALARM").putExtra("todoId", id);
+        receiver.onReceive(context, event.putExtra("time", "12:30"));
+        assertEquals(0, notices.getActiveNotifications().length);
+        assertEquals(2, Shadows.shadowOf(alarms).getScheduledAlarms().size());
+        receiver.onReceive(context, event.putExtra("time", "18:30"));
+        assertEquals(1, notices.getActiveNotifications().length);
+        now.add(Calendar.DATE, 1);
+        assertEquals(false, TodoDailyAlarmReceiver.completedToday(TodoDailyAlarmReceiver.findTodo(context, id), now, "12:30"));
     }
 }

@@ -13,6 +13,7 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import java.util.Calendar;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -35,7 +36,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         if (!validTime(time) || !hasTime(todo, time)) return;
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
         arm(context, id, time);
-        showNotification(context, id, time, todo.optString("title"));
+        if (!completedToday(todo, Calendar.getInstance(), time)) showNotification(context, id, time, todo.optString("title"));
     }
 
     static JSONArray todos(Context context) {
@@ -69,6 +70,20 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     }
 
     static boolean validId(int id) { return id <= -1_000_000_000 && id > -2_000_000_000; }
+
+    static boolean completedToday(JSONObject todo, Calendar now, String time) {
+        JSONObject completion = todo.optJSONObject("dailyCompletion");
+        if (completion == null) return false;
+        String day = String.format(Locale.ROOT, "%04d-%02d-%02d", now.get(Calendar.YEAR),
+                now.get(Calendar.MONTH) + 1, now.get(Calendar.DATE));
+        if (!day.equals(completion.optString("day"))) return false;
+        JSONArray times = completion.optJSONArray("times");
+        if (times == null) return false;
+        for (int index = 0; index < times.length(); index++) {
+            if (time.equals(times.optString(index))) return true;
+        }
+        return false;
+    }
 
     static void rearmAll(Context context) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
@@ -126,6 +141,10 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
             context.getSystemService(AlarmManager.class).cancel(intent);
             intent.cancel();
         }
+        dismiss(context, id, time);
+    }
+
+    static void dismiss(Context context, int id, String time) {
         context.getSystemService(NotificationManager.class).cancel(time, id);
     }
 

@@ -1,10 +1,11 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { loadPersonalTodos, orderedDailyTimes, savePersonalTodo } from '../src/lib/personalTodos';
+import { loadPersonalTodos, localTodoDay, orderedDailyTimes, personalTodoDone, savePersonalTodo, setDailyTodoCompleted } from '../src/lib/personalTodos';
 
 const storage = vi.hoisted(() => new Map<string, string>());
 const updateDaily = vi.hoisted(() => vi.fn());
-vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily }) }));
+const dismissDaily = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily, dismiss: dismissDaily }) }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: {
   schedule: vi.fn(),
   cancel: vi.fn(),
@@ -24,6 +25,7 @@ beforeEach(() => {
   storage.clear();
   vi.clearAllMocks();
 });
+afterEach(() => vi.useRealTimers());
 
 test('edits a reminder in place, cancels it on completion and deletes the completed todo', async () => {
   const remindAt = Date.now() + 60_000;
@@ -68,4 +70,28 @@ test('keeps one daily todo with several times and cancels all former times on de
   expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:45', '18:45'] });
   expect(await loadPersonalTodos()).toEqual([]);
   expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+});
+
+test('completes and restores individual reminders, and starts a new day with both times incomplete', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 2, 12, 0));
+  const day = localTodoDay();
+  const { todos: [todo] } = await savePersonalTodo({ title: '吃药', done: false, dailyTimes: ['12:30', '18:30'] });
+  const id = todo!.id;
+  const { todos: [first] } = await setDailyTodoCompleted(id, '12:30', true, day);
+  expect(first?.dailyCompletion).toEqual({ day, times: ['12:30'] });
+  expect(personalTodoDone(first!, day)).toBe(false);
+  const { todos: [second] } = await setDailyTodoCompleted(id, '18:30', true, day);
+  expect(personalTodoDone(second!, day)).toBe(true);
+  expect(updateDaily).toHaveBeenCalledTimes(1);
+  expect(dismissDaily.mock.calls).toEqual([[{ id, time: '12:30' }], [{ id, time: '18:30' }]]);
+  const { todos: [restored] } = await setDailyTodoCompleted(id, '18:30', false, day);
+  expect(personalTodoDone(restored!, day)).toBe(false);
+  await setDailyTodoCompleted(id, '18:30', true, day);
+  vi.setSystemTime(new Date(2026, 11, 3, 0, 0));
+  const [today] = await loadPersonalTodos();
+  expect(personalTodoDone(today!, localTodoDay())).toBe(false);
+  await expect(setDailyTodoCompleted(id, '12:30', true, day)).rejects.toThrow('日期已变更');
+  const { todos: [next] } = await setDailyTodoCompleted(id, '12:30', true);
+  expect(next?.dailyCompletion).toEqual({ day: localTodoDay(), times: ['12:30'] });
 });

@@ -156,7 +156,7 @@ export class CopilotCompanion {
   private threads(login: string) {
     return [...this.history.values()].filter(thread => thread.login === login)
       .sort((left, right) => right.updatedAt - left.updatedAt)
-      .map(({ id, title, project, updatedAt }) => ({ id, title, project, updatedAt }));
+      .map(({ id, title, project, updatedAt, turns }) => ({ id, title, project, updatedAt, state: turns.at(-1)?.state }));
   }
 
   private thread(id: unknown, login: string) {

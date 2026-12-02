@@ -19,7 +19,7 @@ import { RenameThreadDialog, type RenameThreadTarget } from './components/Rename
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
 import type { AssistantPage } from './components/AssistantSwitcher';
-import { CopilotScreen } from './components/CopilotScreen';
+import { CopilotScreen, type CopilotOverview } from './components/CopilotScreen';
 import { TrainingScreen } from './components/TrainingScreen';
 import { TodoScreen } from './components/TodoScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
@@ -89,6 +89,7 @@ export function App() {
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
   const lastAssistantPage = useRef<AssistantPage>(savedAssistantPage());
   const [copilotConversation, setCopilotConversation] = useState<string>();
+  const [copilotOverview, setCopilotOverview] = useState<CopilotOverview>();
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameThreadTarget>();
@@ -369,6 +370,7 @@ export function App() {
     antigravityPosition.current = emptyListPosition();
     setShowSettings(false);
     setConfig(null);
+    setCopilotOverview(undefined);
     setInboxSelection(undefined);
     setAttention(undefined);
     setMailTarget(undefined);
@@ -459,6 +461,7 @@ export function App() {
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
             void stopCrossNetworkReader();
+            setCopilotOverview(undefined);
             setInboxSelection(undefined);
             setAttention(undefined);
           }
@@ -649,7 +652,8 @@ export function App() {
             onUpdateStarted={() => setRequestedUpdate(undefined)} />
         ) : visiblePage === 'copilot' ? (
           <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
-            phase={remote.phase} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
             projects={[...new Set([...remote.desktopProjects.map(project => project.path),
               ...remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd)]
               .filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))]}

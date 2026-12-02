@@ -134,6 +134,36 @@
 .todo-filter-note { margin: 0; color: var(--muted); font-size: .8125rem; }
 .todo-repeat { display: grid; place-items: center; color: var(--accent); }
 .todo-repeat svg { width: 20px; height: 20px; }
+.todo-daily-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  gap: 6px;
+  padding: 0 10px 10px 12px;
+}
+.todo-daily-check {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.todo-daily-check > span {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+}
+.todo-daily-check[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.todo-daily-check[aria-pressed=true] > span { background: var(--accent); color: white; }
+.todo-daily-check svg { width: 13px; height: 13px; }
 .todo-row[data-highlighted=true] { background: var(--accent-soft); }
 .todo-check, .todo-title {
   min-height: 44px;
