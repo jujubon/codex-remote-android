@@ -86,7 +86,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     deviceRequest<T>(config, 'copilot/' + action, body), [config]);
   const selected = conversation?.id === conversationId ? conversation : undefined;
   const running = selected?.turns.at(-1)?.state === 'running';
-  const canChat = online && statusChecked && account?.state === 'connected';
+  const hasAccount = account?.state === 'connected';
+  const canOpenChat = online && hasAccount;
+  const canChat = canOpenChat && statusChecked;
 
   const setAccount = useCallback((next: Account) => {
     setOverview(current => next.state === 'connected' && current?.account.state === 'connected' && next.login === current.account.login
@@ -299,6 +301,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
             {projects.map(name => <option value={name} key={name}>{name}</option>)}
           </AssistantSelect>
           <p>项目用于整理对话。你在输入框发送的文字会交给 GitHub Copilot。</p>
+          {online && statusChecked && !hasAccount && <p role="status">请返回助手页连接 GitHub Copilot 后再发送。</p>}
         </section>}
         {conversationId !== 'new' && !selected && <p role="status">{online ? '正在读取对话…' : '电脑离线，连接恢复后读取对话。'}</p>}
         {selected?.turns.map(turn => <div className="copilot-turn" key={turn.id}>
@@ -313,13 +316,13 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       {retryStatus}
       <Composer draftKey={composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), 'copilot:' + (account?.login ?? '') + ':' + conversationId)}
         assistantName="Copilot" connected={Boolean(canChat && (selected || conversationId === 'new'))}
+        allowDisconnectedDraft={conversationId === 'new' && hasAccount}
         running={Boolean(running)} waitForIdle canInterrupt={Boolean(running && online)} canSteer={false} models={[]} skills={[]}
         allowAttachments={false} loadInboxPreview={async () => { throw new Error('暂不支持附件。'); }} onClearInboxFile={() => {}}
         onSend={send} onInterrupt={() => void stop()} />
     </main>;
   }
 
-  const hasAccount = account?.state === 'connected';
   const featuredQuota = ['ai_credits', 'premium_interactions', 'chat'].map(id => quotas?.find(quota => quota.id === id))
     .find(quota => quotaPercent(quota) !== undefined);
   const listEmpty = <div className="copilot-list-state">
@@ -340,6 +343,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
             <button type="button" className="primary-button" onClick={() => void openGitHub()}>打开 GitHub</button>
           </div>
         </section>
+        : hasAccount && online && !threads && !error && !statusError ? <p role="status">正在同步 Copilot 对话…</p>
         : account?.state === 'signedOut' ? <section className="copilot-card">
           <h2>连接 GitHub Copilot</h2><p>使用你在 VS Code 中的 GitHub 账号。授权由这台电脑保存。</p>
           <button type="button" className="primary-button" disabled={!online || !statusChecked || accountBusy} onClick={() => void connect()}>
@@ -349,7 +353,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const issue = error || statusError || account?.message;
   return <>
     <ThreadList key={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
-      canCreate={canChat} onCreate={cwd => openChat('new', cwd)}
+      canCreate={canOpenChat} onCreate={cwd => openChat('new', cwd)}
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}
       position={position} threads={threads?.map(listThread) ?? []} attention={emptyAttention} phase={phase} phaseDetail={phaseDetail}
       hidden={hidden} hiddenThreads={hiddenThreads} removed={removed}

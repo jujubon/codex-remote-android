@@ -384,6 +384,10 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
   const assistantName = assistant === 'copilot' ? 'Copilot' : assistant === 'antigravity' ? 'Antigravity' : 'Codex';
   const filters = assistant === 'copilot' ? projectFilters.slice(0, 3) : projectFilters;
   const quotaTitle = `${assistantName} 额度`;
+  const emptyHint = phase !== 'connected' ? '连接就绪后会同步历史对话。'
+    : canCreate ? '点「新聊天」开始任务。'
+    : assistant === 'antigravity' ? '请在电脑上安装并登录 Antigravity CLI。'
+    : undefined;
 
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = position.current.scrollTop;
@@ -536,7 +540,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           <div className="empty-state">
             <div className="empty-glyph" aria-hidden="true"><span /></div>
             <h2>{phase === 'connected' ? '暂无对话' : `正在连接 ${assistantName}`}</h2>
-            <p>{phase !== 'connected' ? '连接就绪后会同步历史对话。' : canCreate ? '点「新聊天」开始任务。' : '请在电脑上安装并登录 Antigravity CLI。'}</p>
+            {emptyHint && <p>{emptyHint}</p>}
           </div>
         ) : !filtered.length ? (
           <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); }}>查看全部项目</button></div>

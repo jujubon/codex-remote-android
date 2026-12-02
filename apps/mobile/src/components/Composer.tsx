@@ -30,6 +30,7 @@ interface ComposerProps {
   waitForIdle?: boolean;
   modelSwitchPending?: boolean;
   allowAttachments?: boolean;
+  allowDisconnectedDraft?: boolean;
   draftKey: string;
   connected: boolean;
   running: boolean;
@@ -44,7 +45,7 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true }: ComposerProps) {
+export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
   const [content, setContent] = useState(() => readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(false);
@@ -188,7 +189,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
 
   const placeholder = sending
     ? '正在发送…'
-    : !connected ? '等待重新连接…' : modelSwitchPending ? '正在保存模型…'
+    : !connected && !allowDisconnectedDraft ? '等待重新连接…' : modelSwitchPending ? '正在保存模型…'
       : `给 ${assistantName} 发消息…`;
   const sendLabel = deliveryMode === 'queue' ? '排队' : deliveryMode === 'steer' ? '引导' : '发送';
 
@@ -283,7 +284,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           aria-label="消息"
           rows={1}
           readOnly={sending}
-          disabled={!connected}
+          disabled={!connected && !allowDisconnectedDraft}
         />
         {waitingForTurn ? <button
           className="send-button send-mode-stop"

@@ -971,12 +971,12 @@
   .project-counts span + span::before { content: none; }
 }
 .project-list-actions > button { min-height: 44px; padding-inline: 8px; }
-.project-list-actions .quota-button { width: 44px; color: var(--accent); }
+.project-list-actions .quota-button { width: 44px; padding-inline: 0; color: var(--accent); }
 .quota-ring {
   display: grid;
   place-items: center;
-  width: 29px;
-  height: 29px;
+  width: 36px;
+  height: 36px;
   flex: 0 0 auto;
   border-radius: 50%;
   background: conic-gradient(var(--accent) var(--quota-fill), var(--line-strong) var(--quota-fill));
@@ -984,11 +984,13 @@
 .quota-ring > span {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--surface);
-  font-size: .58rem;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
   font-weight: 750;
   font-variant-numeric: tabular-nums;
 }
