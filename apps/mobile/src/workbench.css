@@ -130,7 +130,10 @@
   align-items: stretch;
   min-height: 58px;
 }
-.todo-row + .todo-row { border-top: 1px solid var(--line); }
+.todo-list > li + li { border-top: 1px solid var(--line); }
+.todo-filter-note { margin: 0; color: var(--muted); font-size: .8125rem; }
+.todo-repeat { display: grid; place-items: center; color: var(--accent); }
+.todo-repeat svg { width: 20px; height: 20px; }
 .todo-row[data-highlighted=true] { background: var(--accent-soft); }
 .todo-check, .todo-title {
   min-height: 44px;
@@ -184,6 +187,10 @@
   font-size: 1rem;
 }
 .todo-editor .dock-link { justify-self: start; }
+.todo-reminder-fields { display: grid; gap: 10px; min-width: 0; }
+.todo-daily-time { display: flex; gap: 8px; align-items: end; }
+.todo-daily-time label { flex: 1; min-width: 0; }
+.todo-daily-time > button { flex: none; min-width: 44px; min-height: 44px; }
 .todo-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .todo-editor-actions > button { flex: 1; min-height: 44px; }
 .todo-delete { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }

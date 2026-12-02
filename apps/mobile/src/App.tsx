@@ -73,6 +73,7 @@ export function App() {
   const [mailTarget, setMailTarget] = useState<string>();
   const mailReturnPage = useRef<'workbench' | 'todos'>('workbench');
   const [todoTarget, setTodoTarget] = useState<number>();
+  const todoLaunchRead = useRef(false);
   const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
@@ -297,20 +298,31 @@ export function App() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    let listener: { remove: () => Promise<void> } | null = null;
-    void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
-      if (clearingRemoteData.current) return;
+    let disposed = false;
+    function openTodo(id: number) {
+      if (disposed || clearingRemoteData.current) return;
+      remote.selectThread(null);
+      setShowNewThread(false);
+      setShowSettings(false);
+      setPreview(false);
+      setTodoTarget(id);
+      setTodoFilter('pending');
+      goToPage('todos');
+    }
+    function openTodoUrl(url: string | undefined) {
+      const id = /^rovedock-todo:\/\/open\/(-\d{10})$/.exec(url ?? '')?.[1];
+      if (id && Number(id) <= -1_000_000_000 && Number(id) > -2_000_000_000) openTodo(Number(id));
+    }
+    const urlListener = CapacitorApp.addListener('appUrlOpen', ({ url }) => openTodoUrl(url));
+    if (!todoLaunchRead.current) void CapacitorApp.getLaunchUrl().then(value => {
+      if (disposed) return;
+      todoLaunchRead.current = true;
+      openTodoUrl(value?.url);
+    }).catch(() => undefined);
+    const localListener = LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+      if (disposed || clearingRemoteData.current) return;
       const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown; personalTodoId?: number } | undefined;
-      if (typeof extra?.personalTodoId === 'number') {
-        remote.selectThread(null);
-        setShowNewThread(false);
-        setShowSettings(false);
-        setPreview(false);
-        setTodoTarget(extra.personalTodoId);
-        setTodoFilter('pending');
-        goToPage('todos');
-        return;
-      }
+      if (typeof extra?.personalTodoId === 'number') { openTodo(extra.personalTodoId); return; }
       if (extra?.trainingRest === true) {
         remote.selectThread(null);
         setShowNewThread(false);
@@ -319,10 +331,11 @@ export function App() {
         return;
       }
       if (typeof extra?.threadId === 'string') openRootThread(extra.threadId, parseAttentionAction(extra.action));
-    }).then((handle) => {
-      listener = handle;
     });
-    return () => void listener?.remove();
+    return () => {
+      disposed = true;
+      void Promise.allSettled([urlListener.then(handle => handle.remove()), localListener.then(handle => handle.remove())]);
+    };
   }, [goToPage, openRootThread, remote.selectThread]);
 
   function resetConnectionView() {

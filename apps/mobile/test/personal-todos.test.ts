@@ -1,9 +1,10 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { loadPersonalTodos, savePersonalTodo } from '../src/lib/personalTodos';
+import { loadPersonalTodos, orderedDailyTimes, savePersonalTodo } from '../src/lib/personalTodos';
 
 const storage = vi.hoisted(() => new Map<string, string>());
-vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' } }));
+const updateDaily = vi.hoisted(() => vi.fn());
+vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily }) }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: {
   schedule: vi.fn(),
   cancel: vi.fn(),
@@ -51,5 +52,20 @@ test('keeps the todo when Android notification permission is denied', async () =
   const result = await savePersonalTodo({ title: '回电', done: false, remindAt: Date.now() + 60_000 });
   expect(result.notice).toContain('开启系统通知权限');
   expect(await loadPersonalTodos()).toEqual(result.todos);
+  expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+});
+
+test('keeps one daily todo with several times and cancels all former times on deletion', async () => {
+  const dailyTimes = orderedDailyTimes(['19:30', '12:30', '12:30', '25:00']);
+  expect(dailyTimes).toEqual(['12:30', '19:30']);
+  const saved = await savePersonalTodo({ title: '每日提醒', done: false, dailyTimes });
+  const todo = saved.todos[0]!;
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: [] });
+  expect(await loadPersonalTodos()).toEqual([todo]);
+  await savePersonalTodo({ ...todo, dailyTimes: ['12:45', '18:45'] });
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:30', '19:30'] });
+  await savePersonalTodo(todo, true);
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:45', '18:45'] });
+  expect(await loadPersonalTodos()).toEqual([]);
   expect(LocalNotifications.schedule).not.toHaveBeenCalled();
 });

@@ -105,7 +105,7 @@ Routine and promotional messages stay in your inbox. Important mail can notify y
 
 ## To-dos
 
-Open **Workbench → Shortcuts → To-dos** to see AI-generated tasks across your mailboxes. Tap a task to read the source email. Use **Add** to create a personal task offline, with an optional one-time Android notification. Personal tasks are stored on the current phone. Email tasks sync through the Windows companion.
+Open **Workbench → Shortcuts → To-dos** to see AI-generated tasks across your mailboxes. Review AI suggestions before adding them to your active list. Create personal to-dos offline, with either one-time or daily Android reminders. A daily to-do can have multiple reminder times. Swipe left to delete with confirmation. Removing an email to-do keeps the source message in the inbox.
 
 ## Background operation and updates
 

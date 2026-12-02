@@ -16,9 +16,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CrossNetworkReaderPlugin.class);
         registerPlugin(AntigravityRemotePlugin.class);
         registerPlugin(CompanionUpdatePlugin.class);
+        registerPlugin(TodoDailyRemindersPlugin.class);
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setWebChromeClient(new MultiFileChromeClient(getBridge()));
         Context app = getApplicationContext();
+        TodoDailyAlarmReceiver.rearmAll(app);
         new Thread(() -> CompanionUpdatePlugin.clearInstalledArchives(app), "companion-update-cleanup").start();
     }
 }
