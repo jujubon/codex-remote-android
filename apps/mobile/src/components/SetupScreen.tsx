@@ -3,20 +3,21 @@ import { DevicePairingDialog } from './DevicePairingDialog';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
 interface SetupScreenProps {
   initialConfig?: RemoteConfig | null;
   onSaved: (config: RemoteConfig) => void;
   onCancel?: () => void;
   onOpenTraining?: () => void;
+  onOpenNotes?: () => void;
   onForget?: () => Promise<void>;
   onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
   onPreview?: () => void;
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
@@ -136,11 +137,16 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             </button>
           </form>
         </DisclosurePanel>
-        {(initialConfig || onOpenTraining || hasMaintenance) && <div className="setup-card setup-options">
+        {(initialConfig || onOpenTraining || onOpenNotes || hasMaintenance) && <div className="setup-card setup-options">
           {initialConfig && pairingAction}
           {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
             <span className="setup-option-icon"><DumbbellIcon /></span>
             <span className="setup-row-copy"><strong>先使用健身记录</strong><small>可离线记录训练</small></span>
+            <ChevronRightIcon />
+          </button>}
+          {onOpenNotes && <button className="setup-option" type="button" disabled={saving} onClick={onOpenNotes}>
+            <span className="setup-option-icon"><EditIcon /></span>
+            <span className="setup-row-copy"><strong>打开备忘录</strong><small>可离线写笔记和查看密码箱</small></span>
             <ChevronRightIcon />
           </button>}
           {hasMaintenance && <div className="setup-maintenance">

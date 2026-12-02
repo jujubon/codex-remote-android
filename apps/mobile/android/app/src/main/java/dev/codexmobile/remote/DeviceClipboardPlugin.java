@@ -20,6 +20,10 @@ public class DeviceClipboardPlugin extends Plugin {
             }
             ClipboardManager clipboard = getActivity().getSystemService(ClipboardManager.class);
             ClipData clip = clipboard.getPrimaryClip();
+            if (clip != null && String.valueOf(clip.getDescription().getLabel()).startsWith(VaultActivity.CLIP_LABEL)) {
+                call.reject("密码箱复制的内容不能发送到电脑。");
+                return;
+            }
             CharSequence text = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).getText() : null;
             JSObject result = new JSObject();
             result.put("text", text == null ? "" : text.toString());

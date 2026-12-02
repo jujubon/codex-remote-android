@@ -30,6 +30,7 @@ import { CockpitAccounts } from "./cockpit-accounts.js";
 import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
+import { bodyReviewHandler } from "./body-review.js";
 import { GatewayRequestError } from "./gateway-values.js";
 
 const config = loadConfig();
@@ -83,6 +84,7 @@ const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const routeAntigravity = createAntigravityMailRouter();
 const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity);
+const reviewBody = bodyReviewHandler(process.env.CMR_BODY_MODEL);
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
   ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), () => gateway.publishMail(), routeAntigravity) : undefined;
 if (campusMail) {
@@ -268,6 +270,10 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if ((request.method === "GET" || request.method === "POST") && request.url === "/api/device/body-review") {
+    await reviewBody(request, response);
+    return;
+  }
   if (request.method === "POST" && request.url === "/api/device/training/review") {
     await reviewTraining(request, response);
     return;

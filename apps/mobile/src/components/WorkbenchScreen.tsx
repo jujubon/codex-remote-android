@@ -7,7 +7,7 @@ import { nextTrainingPart, trainingDateKey, trainingPartLabel } from '../lib/tra
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DisclosurePanel } from './DisclosurePanel';
-import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 
 type Quota = { percent?: number; panel: ReactNode; refresh: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
@@ -16,7 +16,7 @@ const assistants = { codex: 'Codex', antigravity: 'Antigravity' };
 const trainingFocus = () => trainingDateKey(new Date());
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, onSettings, onReconnect,
-  onNew, onThread, onAssistant, onTraining, onMail, onTodos, onConnection }: {
+  onNew, onThread, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection }: {
   phase: ConnectionPhase;
   detail: string;
   threads: RemoteThread[];
@@ -32,6 +32,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onTraining: () => void;
   onMail?: () => void;
   onTodos: () => void;
+  onNotes?: () => void;
   onConnection?: () => void;
 }) {
   const quotaSheet = useRef<HTMLDialogElement>(null);
@@ -141,7 +142,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         })}</div>
       </section>
       <section className="dock-group dock-shortcuts" aria-labelledby="dock-shortcuts">
-        <h2 id="dock-shortcuts">快捷入口</h2>
+        <h2 id="dock-shortcuts">常用工具</h2>
         <div className="dock-list">
           <button type="button" className="dock-list-row" onClick={onTodos}>
             <span className="dock-row-icon"><ClipboardIcon /></span>
@@ -153,6 +154,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           </button>
           {onMail && <button type="button" className="dock-list-row" onClick={onMail}>
             <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
+          </button>}
+          {onNotes && <button type="button" className="dock-list-row" onClick={onNotes}>
+            <span className="dock-row-icon"><EditIcon /></span>
+            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记、身材记录和密码箱</small></span>
+            <ChevronRightIcon />
           </button>}
         </div>
       </section>

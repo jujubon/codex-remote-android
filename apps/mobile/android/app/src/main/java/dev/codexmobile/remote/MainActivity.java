@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AntigravityRemotePlugin.class);
         registerPlugin(CompanionUpdatePlugin.class);
         registerPlugin(TodoDailyRemindersPlugin.class);
+        registerPlugin(PrivateJournalPlugin.class);
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setWebChromeClient(new MultiFileChromeClient(getBridge()));
         Context app = getApplicationContext();

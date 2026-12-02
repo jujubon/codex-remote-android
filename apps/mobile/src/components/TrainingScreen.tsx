@@ -21,10 +21,11 @@ type TrainingView = typeof trainingViews[number]['id'];
 let trainingWrites = Promise.resolve();
 const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
-export function TrainingScreen({ onBack, reviewConfig, reviewScope, reviewUnavailable }: {
+export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewConfig, reviewScope, reviewUnavailable }: {
   onBack?: () => void; reviewConfig?: RemoteConfig; reviewScope?: string; reviewUnavailable?: string;
+  onBodyRecords?: () => void; startInAnalysis?: boolean;
 }) {
-  const [view, setView] = useState<TrainingView>('today');
+  const [view, setView] = useState<TrainingView>(startInAnalysis ? 'review' : 'today');
   const [today, setToday] = useState(() => trainingDateKey(new Date()));
   const [selection, selectPart] = useState<{ date: string; part: TrainingPart }>();
   const [data, setData] = useState<TrainingData>();
@@ -255,8 +256,15 @@ export function TrainingScreen({ onBack, reviewConfig, reviewScope, reviewUnavai
         </section>
       </>)}
       {view === 'calendar' && data && <TrainingCalendar history={data.history} />}
-      {view === 'review' && data && <TrainingReview history={data.history} today={today}
-        config={reviewConfig} scope={reviewScope} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可使用 Antigravity 分析。' : undefined)} />}
+      {view === 'review' && data && <>
+        {onBodyRecords && <div className="dock-list"><button type="button" className="dock-list-row" onClick={onBodyRecords}>
+          <span className="dock-row-icon"><DumbbellIcon /></span>
+          <span className="dock-row-copy"><strong>身材记录</strong><small>按日期对比同角度的照片</small></span>
+          <ChevronRightIcon />
+        </button></div>}
+        <TrainingReview history={data.history} today={today}
+          config={reviewConfig} scope={reviewScope} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可使用 Antigravity 分析。' : undefined)} />
+      </>}
     </div>
     <footer ref={footer}>
       {view === 'today' && part && plan && !data?.active && <div className="training-start-bar">

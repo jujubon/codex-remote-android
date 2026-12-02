@@ -14,6 +14,7 @@ import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { NewThreadSheet } from './components/NewThreadSheet';
+import { NotesScreen } from './components/NotesScreen';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
@@ -40,6 +41,7 @@ import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updat
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { homeQuotaPercent } from './lib/usageDisplay';
+import { supportsPrivateNotes } from './lib/privateNotes';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
@@ -63,6 +65,8 @@ export function App() {
   const clearingRemoteData = useRef(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
   const [homePage, setHomePage] = useState<HomePage>('workbench');
+  const notesOrigin = useRef<'workbench' | 'training'>('workbench');
+  const [startTrainingInAnalysis, setStartTrainingInAnalysis] = useState(false);
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
   const [computerSection, setComputerSection] = useState<ComputerSection>();
   const visiblePage = computerSection ? 'computer' : homePage;
@@ -142,6 +146,7 @@ export function App() {
     setHomePage(page);
     setComputerSection(undefined);
     setUpdatesExpanded(false);
+    setStartTrainingInAnalysis(false);
     if (page !== 'mail') setMailTarget(undefined);
     if (page !== 'todos') setTodoTarget(undefined);
     if (page === 'codex' || page === 'antigravity') {
@@ -149,6 +154,16 @@ export function App() {
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
     }
   }, []);
+
+  const openNotes = useCallback((from: 'workbench' | 'training') => {
+    notesOrigin.current = from;
+    goToPage('notes');
+  }, [goToPage]);
+
+  const closeNotes = useCallback(() => {
+    goToPage(notesOrigin.current);
+    if (notesOrigin.current === 'training') setStartTrainingInAnalysis(true);
+  }, [goToPage]);
 
   const openMail = useCallback((id?: string, from: 'workbench' | 'todos' = 'workbench') => {
     mailReturnPage.current = from;
@@ -283,6 +298,7 @@ export function App() {
       else if (preview) setPreview(false);
       else if (computerSection) changeComputerSection();
       else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
+      else if (homePage === 'notes') closeNotes();
       else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
       else void CapacitorApp.exitApp();
@@ -294,7 +310,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeMail, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
+  }, [changeComputerSection, closeMail, closeNotes, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
   useEffect(() => {
@@ -402,10 +418,19 @@ export function App() {
   const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
+  const localNotes = supportsPrivateNotes();
+  const showBodyRecords = localNotes ? () => openNotes('training') : undefined;
+  const notesScreen = <NotesScreen initialBody={notesOrigin.current === 'training'} onBack={closeNotes}
+    backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
+    reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://') ? config : undefined} />;
+
+  if (!config && homePage === 'notes' && !showSettings) {
+    return <div className="home-shell training-offline-shell">{notesScreen}</div>;
+  }
 
   if (!config && homePage === 'training' && !showSettings) {
     return <div className="home-shell training-offline-shell">
-      <TrainingScreen onBack={() => goToPage('workbench')} />
+      <TrainingScreen onBack={() => goToPage('workbench')} onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis} />
     </div>;
   }
 
@@ -434,6 +459,7 @@ export function App() {
         }}
         onCancel={config ? () => setShowSettings(false) : undefined}
         onOpenTraining={!config ? () => { setShowSettings(false); goToPage('training'); } : undefined}
+        onOpenNotes={!config && localNotes ? () => openNotes('workbench') : undefined}
         onPreview={!config ? () => setPreview(true) : undefined}
         onFullRefresh={config ? async () => {
           await remote.fullRefresh();
@@ -558,9 +584,11 @@ export function App() {
             onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : () => openMail()}
             onTodos={() => { setTodoFilter('pending'); goToPage('todos'); }}
+            onNotes={localNotes ? () => openNotes('workbench') : undefined}
             onConnection={() => changeComputerSection('connection')} />
-        ) : visiblePage === 'training' ? (
-          <TrainingScreen reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
+        ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
+          <TrainingScreen onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis}
+            reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能使用 Antigravity 分析。' : undefined
           } />
         ) : visiblePage === 'todos' ? (
@@ -634,7 +662,7 @@ export function App() {
           />
         )}
         </HomeNoticeStack>
-        <HomeNav page={homePage}
+        <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}
           onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />
       </div>}
 
