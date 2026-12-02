@@ -1,5 +1,12 @@
 import { expect, test, vi } from "vitest";
-import { generateTrainingReview, parseTrainingReview } from "../src/training-review.js";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { trainingAnalysisSnapshot, type TrainingReviewInput } from "@codex-mobile/protocol";
+import { generateTrainingReview, parseTrainingReview, trainingReviewHandler } from "../src/training-review.js";
 
 const input = {
   period: "day", start: "2026-12-02", end: "2026-12-02",
@@ -56,4 +63,46 @@ test("forwards only limited profile context, scoped measurements, and matching w
   const weekly = parseTrainingReview({ ...input, period: "week", context });
   expect(weekly?.context).toEqual({ goal: "recomposition", experienceMonths: 2,
     body: { weightKg: { current: { average: 68, samples: 2 } } } });
+});
+
+test("reuses reports after reconnecting and restarting, and regenerates for edited training data", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "training-report-test-"));
+  const report = { summary: "完成胸部训练。", progress: "卧推 50 kg × 8。", next: "下次继续记录工作组。" };
+  const open = vi.fn(async () => async () => report);
+  const unavailable = vi.fn(async () => undefined);
+  const noRoute = vi.fn(async () => { throw new Error("unexpected live model call"); });
+  const requestInput = { ...input, period: "week" } as TrainingReviewInput;
+  const snapshot = createHash("sha256").update(trainingAnalysisSnapshot(requestInput)).digest("hex");
+  const request = (url: string, body: object, path = "/", device = "phone") => fetch(url + path, {
+    method: "POST", body: JSON.stringify(body), headers: { "x-test-device": device },
+  });
+
+  async function run(openModel: typeof open | typeof unavailable, check: (url: string) => Promise<void>) {
+    const handler = trainingReviewHandler(dir, noRoute, openModel);
+    const server = createServer((req, res) => {
+      void handler(req, res, String(req.headers["x-test-device"]), req.url === "/saved");
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    try { await check(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
+    finally { await new Promise<void>(done => server.close(() => done())); }
+  }
+
+  try {
+    await run(open, async url => {
+      const responses = await Promise.all([request(url, requestInput), request(url, requestInput)]);
+      for (const response of responses) expect(await response.json()).toEqual(report);
+      expect(open).toHaveBeenCalledTimes(1);
+      const changed = await request(url, { ...requestInput, current: { ...requestInput.current, minutes: 36 } });
+      expect(changed.status).toBe(200);
+      expect(open).toHaveBeenCalledTimes(2);
+    });
+    await run(unavailable, async url => {
+      expect(await (await request(url, { ...requestInput, end: "2026-12-03" })).json()).toEqual(report);
+      expect(await (await request(url, { snapshot }, "/saved")).json()).toEqual({ report });
+      expect(await (await request(url, { snapshot }, "/saved", "other-phone")).json()).toEqual({ report: null });
+      expect(unavailable).not.toHaveBeenCalled();
+    });
+    const stored = await readFile(join(dir, "training-reports.json"), "utf8");
+    expect(stored).not.toContain('"movements"');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

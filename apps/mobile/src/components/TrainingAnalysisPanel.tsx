@@ -12,16 +12,26 @@ const reports = new Map<string, AnalysisReport>();
 const reportLimit = 12;
 let active: { key: string; snapshot: string; job: Promise<AnalysisReport> } | undefined;
 
+function rememberReport(key: string, report: AnalysisReport) {
+  reports.delete(key);
+  reports.set(key, report);
+  if (reports.size > reportLimit) reports.delete(reports.keys().next().value!);
+  return report;
+}
+
 async function runAnalysis(config: RemoteConfig, key: string, input: TrainingReviewInput, snapshot: string) {
   const text = readTrainingReviewText(await deviceRequest<unknown>(config, 'training/review', input));
   if (!text) {
     throw new Error('Antigravity 没有返回可用的训练结论，请重试。');
   }
-  const result = { snapshot, text };
-  reports.delete(key);
-  reports.set(key, result);
-  if (reports.size > reportLimit) reports.delete(reports.keys().next().value!);
-  return result;
+  return rememberReport(key, { snapshot, text });
+}
+
+async function readSavedAnalysis(config: RemoteConfig, snapshot: string) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot));
+  const fingerprint = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const { report } = await deviceRequest<{ report: unknown }>(config, 'training/review/saved', { snapshot: fingerprint });
+  return readTrainingReviewText(report);
 }
 
 export function TrainingAnalysisPanel({ reportKey, input, config, scope, unavailable }: {
@@ -75,7 +85,7 @@ export function TrainingAnalysisPanel({ reportKey, input, config, scope, unavail
     {settingsError && <p className="training-review-error" role="alert">{settingsError}</p>}
     {confirm && <ConfirmationDialog title="开启自动训练分析？" icon={<GaugeIcon />} confirmLabel="开启自动分析"
       onConfirm={enable} onClose={() => setConfirm(false)}>
-      <p>打开「分析」查看有记录的周期时，手机会通过已配对的电脑把该周期的训练统计和部分动作对照发给 Antigravity。返回的报告会直接显示，只在 App 运行期间保留。</p>
+      <p>查看有记录的周期时，会先使用电脑上已保存的报告。训练统计或对照数据变化后，才会通过已配对的电脑请 Antigravity 重新分析。</p>
     </ConfirmationDialog>}
   </section>;
 }
@@ -84,7 +94,7 @@ function AnalysisResult({ enabled, reportKey, input, config, unavailable }: {
   enabled: boolean; reportKey: string; input: TrainingReviewInput; config?: RemoteConfig; unavailable?: string;
 }) {
   const [report, setReport] = useState(() => reports.get(reportKey));
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'read' | 'generate'>();
   const [lastError, setLastError] = useState<{ snapshot: string; message: string }>();
   const [visible, setVisible] = useState(() => !document.hidden);
   const snapshot = trainingAnalysisSnapshot(input);
@@ -102,7 +112,7 @@ function AnalysisResult({ enabled, reportKey, input, config, unavailable }: {
   }, [unavailable]);
 
   useEffect(() => {
-    if (!enabled || !config || unavailable || fresh || error || !visible) return;
+    if (!config || unavailable || fresh || error || !visible) return;
     const connection = config;
     let current = true;
     const maySend = () => current && !document.hidden;
@@ -110,8 +120,16 @@ function AnalysisResult({ enabled, reportKey, input, config, unavailable }: {
 
     async function generate() {
       if (!maySend()) return;
-      setBusy(true);
+      setOperation('read');
       try {
+        const text = await readSavedAnalysis(connection, snapshot).catch(() => undefined);
+        if (!maySend()) return;
+        if (text) {
+          setReport(rememberReport(reportKey, { snapshot, text }));
+          return;
+        }
+        if (!enabled) return;
+        setOperation('generate');
         while (maySend()) {
           if (active) {
             if (active.key === reportKey && active.snapshot === snapshot) {
@@ -136,26 +154,27 @@ function AnalysisResult({ enabled, reportKey, input, config, unavailable }: {
       } catch (failure) {
         if (current) setLastError({ snapshot, message: failure instanceof Error ? failure.message : '分析暂时无法完成。' });
       } finally {
-        if (current) setBusy(false);
+        if (current) setOperation(undefined);
       }
     }
 
     return () => { current = false; window.clearTimeout(timer); };
   }, [config, enabled, error, fresh, input, reportKey, snapshot, unavailable, visible]);
 
-  const running = busy && enabled && !unavailable && visible && !fresh && !error;
+  const running = operation && !unavailable && visible && !fresh && !error;
   return <>
     {report && <dl className="training-ai-text">
       <div><dt>训练回顾</dt><dd>{report.text.summary}</dd></div>
       <div><dt>表现变化</dt><dd>{report.text.progress}</dd></div>
       <div><dt>下次关注</dt><dd>{report.text.next}</dd></div>
     </dl>}
-    {running && <p className="training-ai-note" role="status">{report ? '正在更新分析…' : 'Antigravity 正在分析这段训练…'}</p>}
+    {running && <p className="training-ai-note" role="status">{operation === 'read' ? '正在读取已保存的报告…'
+      : report ? '正在更新分析…' : 'Antigravity 正在分析这段训练…'}</p>}
     {!running && unavailable && !fresh && <p className="training-ai-note">{unavailable}</p>}
-    {!unavailable && !enabled && !fresh && <p className="training-ai-note">开启后，查看训练周期时会自动生成分析。</p>}
+    {!running && !unavailable && !enabled && !fresh && <p className="training-ai-note">开启后，有新训练数据时会自动生成分析。</p>}
     {error && enabled && !unavailable && <div className="training-ai-retry">
       <p className="training-review-error" role="alert">{error}</p>
-      <button className="training-text-button" type="button" onClick={() => { setBusy(false); setLastError(undefined); }}>重试</button>
+      <button className="training-text-button" type="button" onClick={() => { setOperation(undefined); setLastError(undefined); }}>重试</button>
     </div>}
   </>;
 }

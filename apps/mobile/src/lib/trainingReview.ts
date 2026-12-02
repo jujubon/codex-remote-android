@@ -9,10 +9,7 @@ import {
 const loads: TrainingLoad[] = ['weight', 'bodyweight', 'added', 'assistance'];
 const dayLength = 86_400_000;
 
-export function trainingAnalysisSnapshot({ end: _end, ...records }: TrainingReviewInput): string {
-  // Advancing the calendar without new comparison data does not require another analysis.
-  return JSON.stringify(records);
-}
+export { trainingAnalysisSnapshot } from '@codex-mobile/protocol';
 
 function date(value: string) {
   const [year, month, day] = value.split('-').map(Number);

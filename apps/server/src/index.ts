@@ -274,8 +274,8 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     await reviewBody(request, response);
     return;
   }
-  if (request.method === "POST" && request.url === "/api/device/training/review") {
-    await reviewTraining(request, response);
+  if (request.method === "POST" && (request.url === "/api/device/training/review" || request.url === "/api/device/training/review/saved")) {
+    await reviewTraining(request, response, actor.kind === "owner" ? "owner" : actor.id, request.url.endsWith("/saved"));
     return;
   }
   if (campusMail && request.method === "GET" && request.url === "/api/device/mail/overview") {

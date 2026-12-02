@@ -1,11 +1,14 @@
 import { mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import {
-  readTrainingReviewText, type TrainingBodyTrend, type TrainingReviewContext, type TrainingReviewInput,
+  readTrainingReviewText, trainingAnalysisSnapshot, type TrainingBodyTrend, type TrainingReviewContext, type TrainingReviewInput,
   type TrainingReviewMovement, type TrainingReviewSet, type TrainingReviewText, type TrainingReviewTotals, type TrainingReviewWorkSet,
 } from "@codex-mobile/protocol";
 import { json, readJsonBody } from "./http-api.js";
 import { MailQuotaError, MailResultError, openTextGenerator, type createAntigravityMailRouter } from "./mail-analysis.js";
+import { TrainingReportStore } from "./training-report-store.js";
 
 const reportSchema = {
   type: "object",
@@ -136,35 +139,62 @@ next 给一条下次可直接执行的观察或记录建议。可参考 context.
   throw new MailResultError("invalid training review");
 }
 
-export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnType<typeof createAntigravityMailRouter>) {
-  let active = false;
-  return async (request: IncomingMessage, response: ServerResponse) => {
+export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnType<typeof createAntigravityMailRouter>,
+  startGenerator = openTextGenerator) {
+  const store = new TrainingReportStore(join(dataDir, "training-reports.json"));
+  let active: { device: string; snapshot: string; job: Promise<TrainingReviewText> } | undefined;
+  let unsaved: { device: string; snapshot: string; report: TrainingReviewText } | undefined;
+  return async (request: IncomingMessage, response: ServerResponse, device: string, lookupOnly = false) => {
+    if (lookupOnly) {
+      const { snapshot } = await readJsonBody(request, 200);
+      if (typeof snapshot !== "string" || !/^[a-f0-9]{64}$/.test(snapshot)) {
+        json(response, 400, { error: "训练报告编号无效。" });
+        return;
+      }
+      const report = await store.read(device, snapshot);
+      json(response, 200, { report: report ?? null });
+      return;
+    }
     const input = parseTrainingReview(await readJsonBody(request, 20 * 1024));
     if (!input) { json(response, 400, { error: "训练统计不完整，请重新打开分析页再试。" }); return; }
-    if (active) { json(response, 409, { error: "已有一份训练分析正在生成，请稍后重试。" }); return; }
+    const snapshot = createHash("sha256").update(trainingAnalysisSnapshot(input)).digest("hex");
+    const saved = await store.read(device, snapshot);
     if (response.destroyed) return;
-    const abort = new AbortController();
-    const disconnect = () => abort.abort();
-    response.once("close", disconnect);
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(80_000)]);
-    active = true;
+    if (saved) { json(response, 200, saved); return; }
+    if (active && (active.device !== device || active.snapshot !== snapshot)) {
+      json(response, 409, { error: "已有一份训练分析正在生成，请稍后重试。" });
+      return;
+    }
+    const signal = AbortSignal.timeout(80_000);
+    async function generateAndSave() {
+      let report = unsaved?.device === device && unsaved?.snapshot === snapshot ? unsaved.report : undefined;
+      if (!report) {
+        await mkdir(dataDir, { recursive: true });
+        const generate = await startGenerator("antigravity", undefined, dataDir, signal, routeAntigravity, "direct");
+        if (!generate) throw new Error("missing");
+        report = await generateTrainingReview(input!, generate);
+        unsaved = { device, snapshot, report };
+      }
+      try { await store.save(device, snapshot, report); }
+      catch { throw new Error("storage"); }
+      unsaved = undefined;
+      return report;
+    }
+    active ??= { device, snapshot, job: generateAndSave().finally(() => { active = undefined; }) };
     try {
-      await mkdir(dataDir, { recursive: true });
-      const generate = await openTextGenerator("antigravity", undefined, dataDir, signal, routeAntigravity, "direct");
-      if (!generate) { json(response, 409, { error: "电脑未检测到 Antigravity CLI。" }); return; }
-      const result = await generateTrainingReview(input, generate);
+      const result = await active.job;
       if (!response.destroyed) json(response, 200, result);
     } catch (error) {
       if (response.destroyed) return;
+      const reason = error instanceof Error ? error.message : "";
       const message = error instanceof MailQuotaError ? "Antigravity 暂无可用额度，可以先查看本机统计。"
+        : reason === "missing" ? "电脑未检测到 Antigravity CLI。"
+        : reason === "storage" ? "报告已生成，但电脑暂时无法保存。请检查电脑存储后重试。"
+        : reason === "login" ? "请先在电脑登录 Antigravity CLI。"
         : signal.aborted ? "生成时间较长，请稍后重试。"
-        : error instanceof Error && error.message === "login" ? "请先在电脑登录 Antigravity CLI。"
         : error instanceof MailResultError ? "Antigravity 没有返回可用的训练结论，请重试。"
         : "Antigravity 暂时无法生成分析，请稍后重试。";
-      json(response, 422, { error: message });
-    } finally {
-      response.off("close", disconnect);
-      active = false;
+      json(response, reason === "missing" ? 409 : 422, { error: message });
     }
   };
 }

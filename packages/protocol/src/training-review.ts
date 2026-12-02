@@ -41,6 +41,15 @@ export type TrainingReviewInput = {
 
 export type TrainingReviewText = { summary: string; progress: string; next: string };
 
+export function trainingAnalysisSnapshot({ end: _end, ...records }: TrainingReviewInput): string {
+  // A week or month can advance without changing its recorded workouts or comparison data.
+  return JSON.stringify(records, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const fields = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(fields).sort().map(key => [key, fields[key]]));
+  });
+}
+
 const processText = /\bjson\b|\bsummary\b.{0,60}\b(?:progress|next)\b|^(?:已按要求|(?:请)?输出(?:最终|指定))|未调用任何.{0,20}(?:工具|资源)|已完成.{0,12}统计分析.{0,8}文本生成/iu;
 
 export function readTrainingReviewText(value: unknown): TrainingReviewText | undefined {
