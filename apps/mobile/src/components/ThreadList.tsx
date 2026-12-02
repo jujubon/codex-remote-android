@@ -559,7 +559,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
                   type="button"
                   onClick={() => toggleProject(cwd, items)}
                   aria-expanded={!collapsed}
-                  aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft ArrowRight' : undefined}
+                  aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft' : undefined}
                   aria-label={`${projectName(cwd)}，${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
                 >
                   <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : <FolderIcon />}</span>

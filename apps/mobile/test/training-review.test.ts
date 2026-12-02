@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { SavedWorkout, TrainingSet } from '../src/lib/training';
 import { compareTrainingSets, summarizeTraining, trainingAnalysisSnapshot, trainingReviewRange } from '../src/lib/trainingReview';
+import { bodyTrends, trainingReviewContext, type TrainingProfile } from '../src/lib/trainingPersonalData';
 
 function session(date: string, reps: number, extra: Partial<TrainingSet> = {}): SavedWorkout {
   const startedAt = new Date(date + 'T18:00:00').getTime();
@@ -27,8 +28,9 @@ test('compares completed working sets with the last matching load and excludes o
   const { input } = summarizeTraining(history, '2026-12-02', 'week', 0);
   expect(input.current).toMatchObject({ days: 2, sessions: 2, workSets: 2, minutes: 70 });
   expect(input.previous?.sessions).toBe(1);
-  expect(input.movements[0]).toEqual({ name: '卧推', load: 'weight',
+  expect(input.movements[0]).toMatchObject({ name: '卧推', load: 'weight',
     latest: { date: '2026-12-02', reps: 10, weight: 60 }, previous: { date: '2026-11-27', reps: 9, weight: 60 } });
+  expect(input.movements[0]?.recentBest?.map(set => set.date)).toEqual(['2026-11-24', '2026-11-27', '2026-12-02']);
   expect(input.movements[1]?.previous).toBeUndefined();
   const day = summarizeTraining(history, '2026-12-02', 'day', 0).input;
   expect(day.previous).toBeUndefined();
@@ -61,5 +63,23 @@ test('daily review compares with the last matching workout before the day, even 
   expect(input.current).toMatchObject({ days: 1, sessions: 2, workSets: 2 });
   expect(input.movements[0]).toMatchObject({
     latest: { date: '2026-12-02', reps: 10 }, previous: { date: '2026-11-28', reps: 7 },
+    latestSets: [{ reps: 10, weight: 60 }], previousSets: [{ reps: 7, weight: 60 }],
   });
+});
+
+test('body measurements are optional, comparable by period, and shared only after opt-in', () => {
+  const history = [session('2026-12-02', 10)];
+  const { input, referenceRange } = summarizeTraining(history, '2026-12-02', 'week', 0);
+  const body = bodyTrends([
+    { date: '2026-11-24', weightKg: 74, waistCm: 83 }, { date: '2026-11-26', waistCm: 60 },
+    { date: '2026-12-01', weightKg: 73.6 }, { date: '2026-12-02', weightKg: 73.8 },
+    { date: '2026-12-03', weightKg: 60 },
+  ], input, referenceRange);
+  expect(body).toEqual({ weightKg: { current: { average: 73.7, samples: 2 },
+    previous: { average: 74, samples: 1 } }, waistCm: undefined });
+  const profile: TrainingProfile = { heightCm: 176, sex: 'male', startedMonth: '2026-10', goal: 'recomposition', shareWithAnalysis: false };
+  expect(trainingReviewContext(profile, input, body)).toBeUndefined();
+  profile.shareWithAnalysis = true;
+  expect(trainingReviewContext(profile, input, body)).toEqual({ goal: 'recomposition', experienceMonths: 2, body });
+  expect(trainingReviewContext(profile, { ...input, period: 'day' }, body)).toEqual({ goal: 'recomposition', experienceMonths: 2 });
 });

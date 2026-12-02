@@ -45,3 +45,15 @@ test("retries a schema-shaped process response and only returns the actual repor
   await expect(generateTrainingReview(parseTrainingReview(input)!, generate)).resolves.toEqual(report);
   expect(generate).toHaveBeenCalledTimes(2);
 });
+
+test("forwards only limited profile context, scoped measurements, and matching work sets", () => {
+  const body = { weightKg: { current: { average: 68, samples: 2, values: [67, 69] } } };
+  const context = { goal: "recomposition", experienceMonths: 2, sex: "male", heightCm: 180, body };
+  const daily = parseTrainingReview({ ...input, context,
+    movements: [{ ...input.movements[0], latestSets: [{ weight: 50, reps: 8 }, { weight: 50, reps: 7 }] }] });
+  expect(daily?.context).toEqual({ goal: "recomposition", experienceMonths: 2 });
+  expect(daily?.movements[0]?.latestSets).toEqual([{ weight: 50, reps: 8 }, { weight: 50, reps: 7 }]);
+  const weekly = parseTrainingReview({ ...input, period: "week", context });
+  expect(weekly?.context).toEqual({ goal: "recomposition", experienceMonths: 2,
+    body: { weightKg: { current: { average: 68, samples: 2 } } } });
+});

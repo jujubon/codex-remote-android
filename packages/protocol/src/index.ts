@@ -1,5 +1,6 @@
 export type {
-  TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals,
+  TrainingBodySample, TrainingBodyTrend, TrainingGoal, TrainingReviewContext, TrainingReviewInput, TrainingReviewMovement,
+  TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals, TrainingReviewWorkSet,
 } from "./training-review.js";
 export { readTrainingReviewText } from "./training-review.js";
 

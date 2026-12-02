@@ -1,4 +1,12 @@
 export type TrainingReviewPeriod = "day" | "week" | "month";
+export type TrainingGoal = "recomposition" | "muscle" | "fat-loss" | "strength" | "maintenance";
+export type TrainingBodySample = { average: number; samples: number };
+export type TrainingBodyTrend = { current: TrainingBodySample; previous?: TrainingBodySample };
+export type TrainingReviewContext = {
+  goal?: TrainingGoal;
+  experienceMonths?: number;
+  body?: { weightKg?: TrainingBodyTrend; waistCm?: TrainingBodyTrend };
+};
 
 export type TrainingReviewTotals = {
   days: number;
@@ -9,12 +17,16 @@ export type TrainingReviewTotals = {
 };
 
 export type TrainingReviewSet = { date: string; reps: number; weight: number | null };
+export type TrainingReviewWorkSet = Pick<TrainingReviewSet, "reps" | "weight">;
 
 export type TrainingReviewMovement = {
   name: string;
   load: "weight" | "bodyweight" | "added" | "assistance";
   latest: TrainingReviewSet;
   previous?: TrainingReviewSet;
+  latestSets?: TrainingReviewWorkSet[];
+  previousSets?: TrainingReviewWorkSet[];
+  recentBest?: TrainingReviewSet[];
 };
 
 export type TrainingReviewInput = {
@@ -23,6 +35,7 @@ export type TrainingReviewInput = {
   end: string;
   current: TrainingReviewTotals;
   previous?: TrainingReviewTotals;
+  context?: TrainingReviewContext;
   movements: TrainingReviewMovement[];
 };
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 
 interface SwipeAction {
   label: string;
@@ -12,7 +12,6 @@ interface SwipeGesture {
   x: number;
   y: number;
   start: number;
-  direction: -1 | 1;
   width: number;
   lastX: number;
   lastAt: number;
@@ -46,7 +45,6 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
   const actionSelected = useRef(false);
   const labels = useRef<Array<HTMLSpanElement | null>>([]);
   const preventClick = useRef(false);
-  const [direction, setDirection] = useState<-1 | 1>(-1);
   const isForeground = (target: EventTarget | null, root: HTMLElement) =>
     target instanceof Element && target.closest('[data-swipe-id]') === root && !target.closest('.swipe-options');
 
@@ -73,7 +71,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     const width = panel.current?.offsetWidth ?? 0;
     if (!width) return;
     gesture.current = {
-      id: event.pointerId, x: event.clientX, y: event.clientY, start: open ? width : 0, direction, width,
+      id: event.pointerId, x: event.clientX, y: event.clientY, start: open ? width : 0, width,
       lastX: event.clientX, lastAt: event.timeStamp, velocity: 0, horizontal: false, offset: 0,
     };
   }
@@ -92,13 +90,12 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
       // Pick up the actual position if the previous swipe is still settling.
       const transform = getComputedStyle(foreground.current).transform;
       const offset = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
-      if (!project && dx > 0 && offset >= -.5) {
+      if (dx > 0 && offset >= -.5) {
         gesture.current = null;
         return;
       }
-      const settling = Math.abs(offset - pointer.direction * pointer.start) > .5;
-      pointer.direction = Math.abs(offset) > .5 ? (offset > 0 ? 1 : -1) : (dx > 0 ? 1 : -1);
-      const shown = Math.abs(offset);
+      const settling = Math.abs(offset + pointer.start) > .5;
+      const shown = Math.max(0, -offset);
       if (shown <= pointer.width) pointer.start = shown;
       else {
         // Reverse the rubber band so a re-grab starts where the surface is currently drawn.
@@ -111,7 +108,6 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
         dx = 0;
       }
       pointer.horizontal = true;
-      setDirection(pointer.direction);
       preventClick.current = true;
       event.currentTarget.dataset.swipeDragging = 'true';
       foreground.current.style.transform = `translate3d(${offset}px, 0, 0)`;
@@ -121,7 +117,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     if (elapsed > 0) pointer.velocity = elapsed > 90 ? 0 : .35 * pointer.velocity + .65 * (event.clientX - pointer.lastX) / elapsed;
     pointer.lastX = event.clientX;
     pointer.lastAt = event.timeStamp;
-    pointer.offset = pointer.direction * resistedReveal(pointer.start + pointer.direction * dx, pointer.width);
+    pointer.offset = -resistedReveal(pointer.start - dx, pointer.width);
     if (pointer.frame === undefined) pointer.frame = requestAnimationFrame(() => {
       pointer.frame = undefined;
       if (gesture.current === pointer) track(pointer);
@@ -144,7 +140,7 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
     if (!cancelled) {
       const dx = event.clientX - pointer.x;
       const flick = Math.abs(dx) > 23 && event.timeStamp - pointer.lastAt < 90 && Math.abs(pointer.velocity) > 0.4;
-      const reveal = flick ? pointer.velocity * pointer.direction > 0 : pointer.start + pointer.direction * dx > pointer.width / 2;
+      const reveal = flick ? pointer.velocity < 0 : pointer.start - dx > pointer.width / 2;
       onChange(reveal ? id : null);
     }
     delete event.currentTarget.dataset.swipeDragging;
@@ -157,7 +153,6 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
 
   return (
     <div className={`swipe-shell${project ? ' project-swipe' : ''}`} data-swipe-id={id}
-      data-swipe-side={direction === 1 ? 'left' : 'right'}
       data-swipe-open={open || undefined}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish}
       onPointerCancel={event => finish(event, true)}
@@ -184,9 +179,8 @@ export function SwipeActions({ id, open, onChange, actions, project = false, chi
           onChange(null);
         }
         if (!isForeground(event.target, event.currentTarget)) return;
-        if ((event.key === 'ArrowLeft' || (project && event.key === 'ArrowRight')) && !open) {
+        if (event.key === 'ArrowLeft' && !open) {
           event.preventDefault();
-          setDirection(event.key === 'ArrowRight' ? 1 : -1);
           onChange(id);
           requestAnimationFrame(() => panel.current?.querySelector('button')?.focus());
         }

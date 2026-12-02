@@ -85,6 +85,8 @@ Open **Fitness** in the bottom navigation or start with it from the connection s
 
 Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Analysis** opens on today's workout and compares exercises with the latest earlier record for the same exercise and load type. Week and month views compare the elapsed days with the equivalent part of the previous period.
 
+Open **Training Profile** from **Analysis** to set a training goal and start month. Record weight or waist circumference by date. Week and month views show the averages, sample counts, and comparisons where available. Profile details and raw measurements stay on your phone. Opting in lets automatic reports use your goal, training experience, and period measurement summaries.
+
 Enable automatic analysis on the **Analysis** tab. While viewing a period with recorded workouts, the app sends period totals and selected exercise comparisons through your paired Windows companion to a signed-in Antigravity CLI and displays the response directly. Reports stay in memory while the app is running and are generated again when you revisit the period after restarting the app. The upgrade removes previously cached reports and keeps workout records and templates on the phone.
 
 ## Mail

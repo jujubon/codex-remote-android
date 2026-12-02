@@ -1,9 +1,9 @@
 import type {
-  TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewTotals,
+  TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewTotals, TrainingReviewWorkSet,
 } from '@codex-mobile/protocol';
 import {
   bestTrainingSet, trainingDateKey, trainingParts, validTrainingSet, workStats,
-  type SavedWorkout, type TrainingLoad, type TrainingSet,
+  type SavedWorkout, type TrainingLoad, type TrainingPart, type TrainingSet,
 } from './training';
 
 const loads: TrainingLoad[] = ['weight', 'bodyweight', 'added', 'assistance'];
@@ -72,7 +72,7 @@ export function compareTrainingSets(load: TrainingLoad, latest: TrainingReviewSe
   return '重量和次数都变了';
 }
 
-export function formatReviewSet(load: TrainingLoad, set: TrainingReviewSet) {
+export function formatReviewSet(load: TrainingLoad, set: TrainingReviewWorkSet) {
   if (load === 'bodyweight') return `自重 × ${set.reps}`;
   const prefix = load === 'assistance' ? '辅助 ' : load === 'added' ? '+' : '';
   return `${prefix}${set.weight} kg × ${set.reps}`;
@@ -86,8 +86,9 @@ export function summarizeTraining(history: SavedWorkout[], today: string, period
   const range = trainingReviewRange(today, period, offset);
   const sessions = history.filter(item => range.start <= item.date && item.date <= range.end);
   const reference = history.filter(item => range.previousStart <= item.date && item.date <= range.previousEnd);
-  const latest = new Map<string, TrainingReviewSet>();
+  const latest = new Map<string, { best: TrainingReviewSet; sets: NonNullable<TrainingReviewMovement['latestSets']> }>();
   const movements = new Map<string, TrainingReviewMovement>();
+  const byPart = new Map<TrainingPart, Map<string, TrainingReviewMovement>>();
 
   for (const session of history) {
     if (session.date > range.end) continue;
@@ -99,11 +100,22 @@ export function summarizeTraining(history: SavedWorkout[], today: string, period
         const set = movementSet(bestTrainingSet({ ...exercise, sets })!, session.date);
         const key = exercise.id + ':' + load;
         const previous = latest.get(key);
+        const workSets = period === 'day' ? sets.slice(0, 4).map(item => ({ reps: item.reps!, weight: item.load === 'bodyweight' ? null : item.weight })) : [];
         // Daily reviews compare against a workout before the selected date, even after two sessions that day.
-        if (period !== 'day' || session.date < range.start) latest.set(key, set);
+        if (period !== 'day' || session.date < range.start) latest.set(key, { best: set, sets: workSets });
+        const name = [...exercise.name].slice(0, 80).join('');
+        if (period !== 'day') {
+          const entries = byPart.get(session.part) ?? new Map<string, TrainingReviewMovement>();
+          const series = entries.get(key)?.recentBest ?? [];
+          const recentBest = [...series.filter(item => item.date !== session.date), set].slice(-5);
+          entries.set(key, { name, load, latest: set, previous: recentBest.at(-2), recentBest });
+          byPart.set(session.part, entries);
+        }
         if (session.date < range.start) continue;
         movements.delete(key);
-        movements.set(key, { name: [...exercise.name].slice(0, 80).join(''), load, latest: set, previous });
+        movements.set(key, { name, load, latest: set, previous: previous?.best,
+          latestSets: workSets.length ? workSets : undefined,
+          previousSets: previous?.sets.length ? previous.sets : undefined });
       }
     }
   }
@@ -111,7 +123,16 @@ export function summarizeTraining(history: SavedWorkout[], today: string, period
   const recent = [...movements.entries()].reverse().map(([id, movement]) => ({ id, movement }));
   const changed = ({ movement: { latest, previous } }: typeof recent[number]) =>
     Boolean(previous && (latest.reps !== previous.reps || latest.weight !== previous.weight));
-  const featured = [...recent.filter(changed), ...recent.filter(item => !changed(item))];
+  const tracked = new Map<string, TrainingReviewMovement>();
+  for (const part of trainingParts) {
+    const candidates = [...(byPart.get(part) ?? [])].filter(([id, item]) => item.latest.date >= range.start && !tracked.has(id))
+      .sort(([, a], [, b]) => b.recentBest!.length - a.recentBest!.length);
+    const selected = candidates[0];
+    if (selected) tracked.set(...selected);
+  }
+  const others = recent.filter(item => !tracked.has(item.id));
+  const featured = [...[...tracked].map(([id, movement]) => ({ id, movement })),
+    ...others.filter(changed), ...others.filter(item => !changed(item))];
   const input: TrainingReviewInput = {
     period, start: range.start, end: range.end, current: totals(sessions),
     previous: period === 'day' || !reference.length ? undefined : totals(reference),

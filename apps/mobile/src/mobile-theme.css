@@ -221,7 +221,6 @@
   transition: transform var(--spring-snappy-time) var(--spring-snappy);
 }
 .swipe-shell[data-swipe-open] > .swipe-content { transform: translate3d(calc(-1 * var(--swipe-reveal)), 0, 0); }
-.swipe-shell[data-swipe-open][data-swipe-side="left"] > .swipe-content { transform: translate3d(var(--swipe-reveal), 0, 0); }
 .swipe-shell[data-swipe-dragging] > .swipe-content { transition: none; user-select: none; }
 .swipe-options {
   position: absolute;
@@ -229,7 +228,6 @@
   display: flex;
   align-items: stretch;
 }
-.swipe-shell[data-swipe-side="left"] > .swipe-options { inset-inline: 0 auto; flex-direction: row-reverse; }
 .swipe-options[inert] { pointer-events: none; }
 .swipe-options::before {
   content: ''; position: absolute; inset: 0 auto 0 -18px; width: 18px; pointer-events: none;
@@ -237,7 +235,6 @@
 }
 .swipe-options:has(> .swipe-action-archive:first-child)::before { background: var(--accent); }
 .swipe-options:has(> .swipe-action-delete:first-child)::before { background: #a63a50; }
-.swipe-shell[data-swipe-side="left"] > .swipe-options::before { inset-inline: auto -18px; }
 .swipe-action {
   width: var(--swipe-action-width);
   display: flex;
@@ -280,7 +277,6 @@
 }
 .project-swipe > .swipe-content > .project-group { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 .project-swipe > .swipe-options > .swipe-action + .swipe-action { box-shadow: inset 1px 0 rgb(255 255 255 / 14%); }
-.project-swipe[data-swipe-side="left"] > .swipe-options > .swipe-action + .swipe-action { box-shadow: inset -1px 0 rgb(255 255 255 / 14%); }
 .swipe-delete-confirm { min-height: 44px; width: 100%; border: 0; border-radius: 10px; font-weight: 650; }
 .project-heading-button { min-height: 64px; justify-content: flex-start; gap: 10px; padding: 8px 2px 8px 11px; }
 .project-symbol {

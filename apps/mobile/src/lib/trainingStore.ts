@@ -1,4 +1,5 @@
 import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
+import type { BodyMeasurement, TrainingPersonalData, TrainingProfile } from './trainingPersonalData';
 
 let database: Promise<IDBDatabase> | undefined;
 export class TrainingDatabaseBlockedError extends Error {}
@@ -65,6 +66,41 @@ export async function saveTrainingTemplates(templates: TrainingTemplates) {
   const transaction = db.transaction('settings', 'readwrite');
   transaction.objectStore('settings').put(templates, 'templates');
   await finish(transaction);
+}
+
+export async function loadTrainingPersonalData(): Promise<TrainingPersonalData> {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction('settings');
+  const settings = transaction.objectStore('settings');
+  const profile = settings.get('profile');
+  const measurements = settings.get('bodyMeasurements');
+  await finish(transaction);
+  return {
+    profile: profile.result ?? { shareWithAnalysis: false },
+    measurements: measurements.result ?? [],
+  };
+}
+
+export async function saveTrainingProfile(profile: TrainingProfile) {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction('settings', 'readwrite');
+  transaction.objectStore('settings').put(profile, 'profile');
+  await finish(transaction);
+}
+
+export async function saveBodyMeasurement(entry: BodyMeasurement): Promise<BodyMeasurement[]> {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction('settings', 'readwrite');
+  const settings = transaction.objectStore('settings');
+  const request = settings.get('bodyMeasurements');
+  let measurements: BodyMeasurement[] = [];
+  request.onsuccess = () => {
+    const previous = (request.result as BodyMeasurement[] | undefined) ?? [];
+    measurements = [...previous.filter(item => item.date !== entry.date), entry].sort((a, b) => a.date.localeCompare(b.date));
+    settings.put(measurements, 'bodyMeasurements');
+  };
+  await finish(transaction);
+  return measurements;
 }
 
 export async function saveActiveTraining(workout: Workout, previous: Workout | null) {
