@@ -5,7 +5,7 @@ import { trainingDateKey } from '../lib/training';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { ArrowLeftIcon, CameraIcon, ChevronRightIcon, ClipboardIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
+import { ArrowLeftIcon, CameraIcon, ChevronRightIcon, ClipboardIcon, FolderIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
 import { NotesComparison } from './NotesComparison';
 import { NotesCamera } from './NotesCamera';
 import { SearchField } from './SearchField';
@@ -64,8 +64,8 @@ export function NotesScreen({ initialBody, onBack, backLabel, reviewConfig }: {
     <header className="top-bar computer-top-bar">
       <button type="button" className="nav-icon-button" aria-label={backLabel} onClick={onBack}><ArrowLeftIcon /></button>
       <h1>备忘录</h1>
-      {supported && <button type="button" className="nav-icon-button notes-add" aria-label={body ? '新建身材记录' : '新建备忘'}
-        disabled={!notes} onClick={add}><PlusIcon /></button>}
+      {supported && <button type="button" className="secondary-button notes-add" aria-label={body ? '新建身材记录' : '新建备忘'}
+        disabled={!notes} onClick={add}><PlusIcon aria-hidden="true" />新建</button>}
     </header>
     <div className="computer-scroll private-notes-scroll">
       {!supported ? <p className="computer-feedback" role="status">请在 Android App 中打开本机备忘录和密码箱。</p> : <>
@@ -79,22 +79,27 @@ export function NotesScreen({ initialBody, onBack, backLabel, reviewConfig }: {
         {!body ? <>
           <button type="button" className="dock-list-row notes-vault" onClick={openVault}>
             <span className="dock-row-icon"><ShieldIcon /></span>
-            <span className="dock-row-copy"><strong>密码箱</strong><small>独立加密，解锁后查看</small></span><ChevronRightIcon />
+            <span className="dock-row-copy"><strong>密码箱</strong><small>独立加密 · 验证后查看</small></span><ChevronRightIcon />
           </button>
           <SearchField label="搜索备忘录" placeholder="搜索标题或正文" value={search} onChange={setSearch} />
         </> : <div className="notes-body-heading">
-          <div><h2>照片时间线</h2><p>在相近光线下拍摄，选择同角度对比。</p></div>
+          <div><h2>照片时间线</h2><p>{comparable.length < 2 ? '添加两条记录后可对比。' : '选两条记录，查看同角度照片。'}</p></div>
           <button type="button" className="secondary-button" disabled={comparable.length < 2}
             onClick={() => setCompare(true)}>对比照片</button>
         </div>}
-        {notes ? visible.length ? <div className="dock-list">
+        {notes ? visible.length ? <div className="dock-list notes-list">
           {visible.map(note => <div className="notes-record" key={note.id}>
             <button type="button" className="dock-list-row" onClick={() => setEditing(note)}>
               <span className="dock-row-icon">{note.kind === 'body' ? <CameraIcon /> : <ClipboardIcon />}</span>
-              <span className="dock-row-copy"><strong>{note.title || (note.kind === 'body' ? note.date : '无标题备忘')}</strong>
-                <small>{note.pinned && note.kind === 'note' ? '已置顶 · ' : ''}{note.kind === 'body'
+              <span className="dock-row-copy">
+                <span className="notes-record-title">
+                  <strong>{note.title || (note.kind === 'body' ? note.date : '无标题备忘')}</strong>
+                  {note.pinned && note.kind === 'note' && <span className="notes-pin">置顶</span>}
+                </span>
+                <small>{note.kind === 'body'
                   ? [note.title && note.date, note.photos.map(photo => photoAngles[photo.angle]).join(' · ')].filter(Boolean).join(' · ')
-                  : note.text.trim().replace(/\s+/g, ' ') || (note.photos.length ? note.photos.length + ' 张照片' : note.date)}</small></span>
+                  : note.text.trim().replace(/\s+/g, ' ') || (note.photos.length ? note.photos.length + ' 张照片' : note.date)}</small>
+              </span>
             </button>
             <button type="button" className="nav-icon-button notes-delete" aria-label={`删除 ${note.title || note.date}`}
               onClick={() => setDeleting(note)}><TrashIcon /></button>
@@ -102,8 +107,7 @@ export function NotesScreen({ initialBody, onBack, backLabel, reviewConfig }: {
         </div> : <section className="notes-empty">
           <span className="dock-row-icon">{body ? <CameraIcon /> : <ClipboardIcon />}</span>
           <h2>{query && !body ? '没有匹配的备忘' : body ? '记录第一次对比照' : '还没有备忘录'}</h2>
-          <p>{query && !body ? '可以换一个关键词。' : body ? '拍一张正面、侧面或背面照，从今天开始。' : '记下一件事，或者拍一张照片。'}</p>
-          {(!query || body) && <button type="button" className="primary-button" onClick={add}><PlusIcon />{body ? '添加记录' : '新建备忘'}</button>}
+          <p>{query && !body ? '试试标题或正文里的其他关键词。' : body ? '点「新建」添加正面、侧面或背面照。' : '点「新建」写备忘或拍照。'}</p>
         </section> : !error && <p className="utility-muted" role="status">正在读取本机备忘录…</p>}
       </>}
     </div>
@@ -191,7 +195,7 @@ function NoteEditor({ note, onSave, onClose }: {
   }
 
   return <><AssistantSettingsSheet dialogRef={dialog} titleId="notes-editor-title" title={existing ? '编辑记录' : isBody ? '新建身材记录' : '新建备忘'}
-    closeLabel="关闭编辑" onClosed={onClose} locked={busy} className="notes-sheet"
+    closeLabel="关闭编辑" onClosed={onClose} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
     footer={<div className="notes-sheet-footer"><button type="button" className="primary-button" disabled={busy}
       onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button></div>}>
     <div className="notes-form">
@@ -203,37 +207,44 @@ function NoteEditor({ note, onSave, onClose }: {
         onChange={event => setDraft({ ...draft, text: event.target.value })} placeholder="写点什么…" /></label>
       {!isBody && <label className="notes-check"><input type="checkbox" checked={draft.pinned}
         onChange={event => setDraft({ ...draft, pinned: event.target.checked })} />置顶这条备忘</label>}
-      <div className="notes-photo-actions">
-        <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => setCameraOpen(true)}>拍照</button>
-        <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => picker.current?.click()}>从相册选择</button>
-        <input hidden ref={picker} type="file" accept="image/*" onChange={selectPhoto} />
-      </div>
-      {draft.photos.length > 0 && <div className="notes-editor-photos">
-        {draft.photos.map((photo, index) => {
-          const source = images[photo.id] ?? sources[photo.id];
-          return <figure key={photo.id} className="notes-photo">
-            {source ? <img alt={isBody ? photoAngles[photo.angle] : `照片 ${index + 1}`} src={photoUrl(source)} />
-              : <span className="notes-photo-placeholder">正在读取照片…</span>}
-            {isBody && <AssistantSelect aria-label={`照片 ${index + 1} 的拍摄角度`} value={photo.angle}
-              onChange={event => {
-                const angle = event.target.value as PhotoAngle;
-                setDraft(current => ({ ...current, photos: current.photos.map(value => value.id === photo.id ? { ...value, angle } : value) }));
-              }}>
-              {angles.map(angle => <option key={angle} value={angle}
-                disabled={draft.photos.some(value => value.id !== photo.id && value.angle === angle)}>{photoAngles[angle]}</option>)}
-            </AssistantSelect>}
-            <div className="notes-photo-actions">
-              {isBody && source && <button type="button" className="secondary-button" disabled={busy}
-                onClick={() => void crop(photo.id, source)}>裁掉顶部 ¼</button>}
-              {sources[photo.id] && <button type="button" className="secondary-button" disabled={busy}
-                onClick={() => setExporting(photo.id)}>导出</button>}
-              <button type="button" className="nav-icon-button notes-delete" aria-label={`移除照片 ${index + 1}`} disabled={busy}
-                onClick={() => setDraft(current => ({ ...current, photos: current.photos.filter(value => value.id !== photo.id) }))}><TrashIcon /></button>
-            </div>
-          </figure>;
-        })}
-      </div>}
-      {isBody && <p className="utility-muted">裁剪后请预览，确认脸和其他私人信息已经移除。</p>}
+      <section className="notes-attachments" aria-label="照片附件">
+        <div className="notes-section-heading"><strong>照片</strong><small>{draft.photos.length} / 3</small></div>
+        <div className="notes-action-grid">
+          <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => setCameraOpen(true)}>
+            <CameraIcon aria-hidden="true" />拍照</button>
+          <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => picker.current?.click()}>
+            <FolderIcon aria-hidden="true" />从相册选择</button>
+          <input hidden ref={picker} type="file" accept="image/*" onChange={selectPhoto} />
+        </div>
+        {draft.photos.length > 0 && <div className="notes-editor-photos">
+          {draft.photos.map((photo, index) => {
+            const source = images[photo.id] ?? sources[photo.id];
+            return <figure key={photo.id} className="notes-photo notes-editor-photo">
+              {source ? <img alt={isBody ? photoAngles[photo.angle] : `照片 ${index + 1}`} src={photoUrl(source)} />
+                : <span className="notes-photo-placeholder">正在读取照片…</span>}
+              <div className="notes-photo-controls">
+                {isBody && <AssistantSelect aria-label={`照片 ${index + 1} 的拍摄角度`} value={photo.angle}
+                  onChange={event => {
+                    const angle = event.target.value as PhotoAngle;
+                    setDraft(current => ({ ...current, photos: current.photos.map(value => value.id === photo.id ? { ...value, angle } : value) }));
+                  }}>
+                  {angles.map(angle => <option key={angle} value={angle}
+                    disabled={draft.photos.some(value => value.id !== photo.id && value.angle === angle)}>{photoAngles[angle]}</option>)}
+                </AssistantSelect>}
+                <div className="notes-photo-actions">
+                  {isBody && source && <button type="button" className="secondary-button" disabled={busy}
+                    onClick={() => void crop(photo.id, source)}>裁掉顶部 ¼</button>}
+                  {sources[photo.id] && <button type="button" className="secondary-button" disabled={busy}
+                    onClick={() => setExporting(photo.id)}>导出</button>}
+                  <button type="button" className="nav-icon-button notes-delete" aria-label={`移除照片 ${index + 1}`} disabled={busy}
+                    onClick={() => setDraft(current => ({ ...current, photos: current.photos.filter(value => value.id !== photo.id) }))}><TrashIcon /></button>
+                </div>
+              </div>
+            </figure>;
+          })}
+        </div>}
+        {isBody && draft.photos.length > 0 && <p className="notes-help">裁剪后可预览，确认脸和其他私人信息已移除。</p>}
+      </section>
       {exported && <p className="computer-feedback" role="status">照片已导出到相册。</p>}
       {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
     </div>

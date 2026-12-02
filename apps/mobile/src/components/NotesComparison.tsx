@@ -4,7 +4,7 @@ import { checkBodyReview, loadBodyContext, photoAngles, photoUrl, privateJournal
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { ShieldIcon } from './Icons';
+import { GaugeIcon, ShieldIcon } from './Icons';
 
 export function NotesComparison({ notes, config, onClose }: { notes: Note[]; config?: RemoteConfig; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -61,30 +61,33 @@ export function NotesComparison({ notes, config, onClose }: { notes: Note[]; con
 
   return <>
     <AssistantSettingsSheet dialogRef={dialog} titleId="notes-compare-title" title="对比照片"
-      closeLabel="关闭对比" onClosed={onClose} className="notes-sheet">
+      closeLabel="关闭对比" onClosed={onClose} className="notes-sheet notes-comparison">
       <div className="notes-form">
-        <div className="notes-compare-grid">
-          <label>第一条记录<AssistantSelect value={earlierId} onChange={event => setEarlierId(event.target.value)}>
-            {notes.map(note => <option key={note.id} value={note.id} disabled={note.id === laterId}>{label(note)}</option>)}
-          </AssistantSelect></label>
-          <label>第二条记录<AssistantSelect value={laterId} onChange={event => setLaterId(event.target.value)}>
-            {notes.map(note => <option key={note.id} value={note.id} disabled={note.id === earlierId}>{label(note)}</option>)}
-          </AssistantSelect></label>
+        <div className="notes-compare-settings">
+          <div className="notes-compare-grid">
+            <label>第一条记录<AssistantSelect value={earlierId} onChange={event => setEarlierId(event.target.value)}>
+              {notes.map(note => <option key={note.id} value={note.id} disabled={note.id === laterId}>{label(note)}</option>)}
+            </AssistantSelect></label>
+            <label>第二条记录<AssistantSelect value={laterId} onChange={event => setLaterId(event.target.value)}>
+              {notes.map(note => <option key={note.id} value={note.id} disabled={note.id === earlierId}>{label(note)}</option>)}
+            </AssistantSelect></label>
+          </div>
+          {chosen ? <label>对比角度<AssistantSelect value={chosen} onChange={event => setAngle(event.target.value as PhotoAngle)}>
+            {common.map(value => <option key={value} value={value}>{photoAngles[value]}</option>)}
+          </AssistantSelect></label> : <p className="computer-feedback">这两条记录没有相同角度的照片，可以再选一条记录。</p>}
         </div>
-        {chosen ? <label>对比角度<AssistantSelect value={chosen} onChange={event => setAngle(event.target.value as PhotoAngle)}>
-          {common.map(value => <option key={value} value={value}>{photoAngles[value]}</option>)}
-        </AssistantSelect></label> : <p className="computer-feedback">这两条记录没有相同角度的照片，可以再选一条记录。</p>}
-        {images && first && second ? <div className="notes-compare-grid">
+        {pairKey && first && second && <div className="notes-compare-grid notes-compare-photos" aria-busy={!images && !photoError}>
           {([first, second] as const).map((note, index) => <figure key={note.id} className="notes-photo">
-            <img alt={`${note.date} 的对比照片`} src={photoUrl(images[index]!)} /><figcaption>{note.date}</figcaption>
+            <figcaption>{note.date}</figcaption>
+            {images ? <img alt={`${note.date} 的对比照片`} src={photoUrl(images[index]!)} />
+              : <span className="notes-photo-placeholder" role={photoError ? 'alert' : 'status'}>{photoError ? '无法读取' : '读取中…'}</span>}
           </figure>)}
-        </div> : photoError ? <p className="computer-feedback" data-tone="error">无法读取选中的照片。</p>
-          : pairKey ? <p className="utility-muted" role="status">正在准备对比照片…</p> : null}
+        </div>}
         {images && <div className="notes-ai">
           <button type="button" className="secondary-button" disabled={!config || !available}
-            onClick={() => { setIncludeTraining(false); setShowConfirm(true); }}>用 AI 分析对比</button>
-          <small className="utility-muted">{!config ? '使用主设备通过 HTTPS 连接电脑后可使用 AI 分析。'
-            : available === undefined ? '正在检查电脑模型…' : available ? '由电脑上的本地视觉模型分析。' : '电脑未就绪，请确认已配置本地视觉模型。'}</small>
+            onClick={() => { setIncludeTraining(false); setShowConfirm(true); }}><GaugeIcon aria-hidden="true" />用 AI 分析对比</button>
+          <small className="notes-help">{!config ? '使用主设备通过 HTTPS 连接电脑后可分析。'
+            : available === undefined ? '正在检查电脑模型…' : available ? '由电脑上的本地视觉模型分析。' : '电脑上的本地视觉模型尚未就绪。'}</small>
         </div>}
         {report && <section className="notes-report" aria-live="polite">
           <h3>AI 对比</h3>
