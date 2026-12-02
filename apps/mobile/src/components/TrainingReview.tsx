@@ -34,8 +34,8 @@ function durationParts(minutes: number) {
   return hours ? [[hours, '小时'], ...(remaining ? [[remaining, '分']] : [])] : [[minutes, '分钟']];
 }
 
-export function TrainingReview({ history, today, config, scope, unavailable }: {
-  history: SavedWorkout[]; today: string; config?: RemoteConfig; scope?: string; unavailable?: string;
+export function TrainingReview({ history, today, config, scope, unavailable, copilotAvailable }: {
+  history: SavedWorkout[]; today: string; config?: RemoteConfig; scope?: string; unavailable?: string; copilotAvailable?: boolean;
 }) {
   const [period, setPeriod] = useState<TrainingReviewPeriod>('day');
   const [offset, setOffset] = useState(0);
@@ -128,7 +128,7 @@ export function TrainingReview({ history, today, config, scope, unavailable }: {
     </section>}
     {(personal || personalError) && (scope || current.sessions > 0) && <TrainingAnalysisPanel key={scope ?? 'offline'}
       reportKey={reportKey + (input.context ? ':personal' : ':standard')}
-      input={input} config={config} scope={scope} unavailable={unavailable} />}
+      input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable} />}
     {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
     {personal && sheet === 'profile' && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setSheet(undefined)}
       onSave={async profile => { await saveTrainingProfile(profile); setPersonal(current => current && { ...current, profile }); }} />}

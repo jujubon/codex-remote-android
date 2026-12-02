@@ -11,6 +11,8 @@ export type MailSummary = {
 };
 export type MailText = { subject: string; body: string; receivedAt: number; priority?: boolean; address?: string };
 type Generate = (prompt: string, schema: object) => Promise<unknown>;
+export type CopilotTextGenerator = (prompt: string, schema: object, signal: AbortSignal) => Promise<unknown>;
+export type AnalysisProvider = "antigravity" | "copilot" | "auto" | "ollama";
 export class MailResultError extends Error {}
 export class MailQuotaError extends Error {
   constructor(readonly retryAt = Date.now() + 15 * 60_000) { super("quota"); }
@@ -134,13 +136,40 @@ export async function translateMailPart(generate: Generate, text: string) {
   return translated;
 }
 
-export async function openTextGenerator(provider: "antigravity" | "ollama", model: string | undefined, dataDir: string, signal: AbortSignal,
-  routeAntigravity: ReturnType<typeof createAntigravityMailRouter>, mode: "plan" | "direct" = "plan"): Promise<Generate | undefined> {
-  if (provider === "antigravity") {
+export function withCopilotFallback(primary: Generate | undefined, copilot: Generate | undefined, signal: AbortSignal): Generate | undefined {
+  if (!primary) return copilot;
+  if (!copilot) return primary;
+  let retryPrimaryAt = 0;
+  return async (prompt, schema) => {
+    signal.throwIfAborted();
+    if (Date.now() >= retryPrimaryAt) {
+      try { return await primary(prompt, schema); }
+      catch (error) {
+        signal.throwIfAborted();
+        // Invalid JSON is specific to the input. Avoid repeatedly trying an unavailable service for a mail batch.
+        if (!(error instanceof MailResultError)) retryPrimaryAt = error instanceof MailQuotaError ? error.retryAt : Date.now() + 120_000;
+      }
+    }
+    return copilot(prompt, schema);
+  };
+}
+
+export async function openTextGenerator(provider: AnalysisProvider, model: string | undefined, dataDir: string, signal: AbortSignal,
+  routeAntigravity: ReturnType<typeof createAntigravityMailRouter>, mode: "plan" | "direct" = "plan",
+  askCopilot?: CopilotTextGenerator): Promise<Generate | undefined> {
+  const copilot: Generate | undefined = askCopilot && ((prompt, schema) => {
+    signal.throwIfAborted();
+    return askCopilot(prompt, schema, AbortSignal.any([signal, AbortSignal.timeout(60_000)]));
+  });
+  if (provider === "copilot") return copilot;
+  if (provider === "antigravity" || provider === "auto") {
     const executable = await findAntigravityCli();
-    return executable ? (prompt, schema) => routeAntigravity(
-      selected => askAntigravity(executable, selected, dataDir, prompt, schema, signal, mode), signal,
-    ) : undefined;
+    const primary: Generate | undefined = executable ? (prompt, schema) => {
+      const attempt = provider === "auto" && copilot
+        ? AbortSignal.any([signal, AbortSignal.timeout(mode === "direct" ? 45_000 : 145_000)]) : signal;
+      return routeAntigravity(selected => askAntigravity(executable, selected, dataDir, prompt, schema, attempt, mode), attempt);
+    } : undefined;
+    return provider === "auto" ? withCopilotFallback(primary, copilot, signal) : primary;
   }
   if (!model || !/^[A-Za-z0-9_./:-]{1,100}$/.test(model) || /cloud/i.test(model)) return undefined;
   const tags = await fetch("http://127.0.0.1:11434/api/tags", { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)]) });
@@ -159,8 +188,8 @@ export async function openTextGenerator(provider: "antigravity" | "ollama", mode
   };
 }
 
-function parseModelJson(text: string): unknown {
-  try { return JSON.parse(text); }
+export function parseModelJson(text: string): unknown {
+  try { return JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "")); }
   catch { throw new MailResultError("invalid model JSON"); }
 }
 
@@ -211,7 +240,7 @@ async function askAntigravity(executable: string, model: MailModel, dataDir: str
       throw new Error("Antigravity unavailable");
     }
     if (final.structured_output != null) return typeof final.structured_output === "string" ? parseModelJson(final.structured_output) : final.structured_output;
-    return parseModelJson(String(final.response ?? "").trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""));
+    return parseModelJson(String(final.response ?? ""));
   } finally {
     await rmdir(workspace).catch(() => undefined);
   }

@@ -605,8 +605,9 @@ export function App() {
             onConnection={() => changeComputerSection('connection')} />
         ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
           <TrainingScreen onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis}
+            copilotAvailable={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.20.0') ?? -1) >= 0}
             reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
-            !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能使用 Antigravity 分析。' : undefined
+            !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能生成训练分析。' : undefined
           } />
         ) : visiblePage === 'todos' ? (
           <TodoScreen mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}

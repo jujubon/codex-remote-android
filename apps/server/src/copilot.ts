@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { CopilotClient as Client, CopilotSession } from "@microsoft/copilot-sdk";
 import { CopilotAuth, replaceCopilotFile } from "./copilot-auth.js";
 import { json, readJsonBody } from "./http-api.js";
+import { MailQuotaError, MailResultError, parseModelJson } from "./mail-analysis.js";
 
 type State = "running" | "completed" | "stopped" | "failed";
 interface Turn {
@@ -39,6 +40,9 @@ export class CopilotCompanion {
   private client?: { value: Client; token: string };
   private clientOpening?: Promise<Client>;
   private changingAccount = false;
+  private readonly stopAnalysis = new AbortController();
+  private analysisTail = Promise.resolve();
+  private analysisJobs = 0;
   private quota?: { token: string; until: number; values: object[] };
   private readingQuota?: Promise<object[]>;
 
@@ -55,7 +59,7 @@ export class CopilotCompanion {
     return companion;
   }
 
-  get busy() { return this.active !== undefined || this.changingAccount; }
+  get busy() { return this.active !== undefined || this.changingAccount || this.analysisJobs > 0; }
 
   private async loadHistory() {
     const source = await readFile(join(this.root, "threads.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -127,14 +131,70 @@ export class CopilotCompanion {
   }
 
   async close() {
+    this.stopAnalysis.abort();
     await this.auth.cancel();
     const active = this.active;
     if (active) active.cancelled = true;
     await this.clientOpening?.catch(() => undefined);
     await active?.session?.abort().catch(() => {});
+    await this.analysisTail;
     await this.closeRuntime();
     await active?.task;
     await this.writes;
+  }
+
+  generateText(prompt: string, schema: object, signal: AbortSignal): Promise<unknown> {
+    const attempt = AbortSignal.any([signal, this.stopAnalysis.signal]);
+    this.analysisJobs++;
+    const job = this.analysisTail.then(() => this.analyze(prompt, schema, attempt))
+      .finally(() => { this.analysisJobs--; });
+    this.analysisTail = job.then(() => undefined, () => undefined);
+    return job;
+  }
+
+  private sessionOptions(token: string, streaming: boolean) {
+    return {
+      model: "auto", github: { token, capi: { enabled: true }, telemetryEnabled: false },
+      events: { streaming }, tools: { availableTools: [] },
+      permissions: { onRequest: () => ({ kind: "denied-interactively-by-user" as const }) },
+      workingDirectory: this.workspace, enableConfigDiscovery: false,
+    };
+  }
+
+  private async analyze(prompt: string, schema: object, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.changingAccount) throw new Error("Copilot 正在切换登录状态。");
+    const { token } = await this.requireAccount();
+    signal.throwIfAborted();
+    const client = await this.runtime(token);
+    signal.throwIfAborted();
+    const id = randomUUID();
+    let session: CopilotSession | undefined;
+    let rejectAborted: (() => void) | undefined;
+    try {
+      session = await client.createSession({ ...this.sessionOptions(token, false), sessionId: id });
+      signal.throwIfAborted();
+      const canceled = new Promise<never>((_, reject) => {
+        rejectAborted = () => reject(signal.reason);
+        signal.addEventListener("abort", rejectAborted, { once: true });
+      });
+      const reply = await Promise.race([
+        session.sendAndWait({ prompt, responseSchema: { ...schema, additionalProperties: false } }, 55_000),
+        canceled,
+      ]);
+      return parseModelJson(reply?.data.content ?? "");
+    } catch (error) {
+      await session?.abort().catch(() => {});
+      signal.throwIfAborted();
+      if (error instanceof MailResultError) throw error;
+      if (error instanceof Error && /quota|resource.exhausted|rate.limit|\b429\b/i.test(error.message)) throw new MailQuotaError();
+      throw new Error("Copilot 暂时无法生成分析。");
+    } finally {
+      if (rejectAborted) signal.removeEventListener("abort", rejectAborted);
+      await session?.disconnect().catch(() => {});
+      await client.deleteSession(id).catch(() => {});
+      if (this.quota) this.quota.until = 0;
+    }
   }
 
   private async usage() {
@@ -219,12 +279,7 @@ export class CopilotCompanion {
       if (active.cancelled) return;
       const client = await this.runtime(token);
       if (active.cancelled) return;
-      const options = {
-        model: "auto", github: { token, capi: { enabled: true }, telemetryEnabled: false },
-        events: { streaming: true }, tools: { availableTools: [] },
-        permissions: { onRequest: () => ({ kind: "denied-interactively-by-user" as const }) },
-        workingDirectory: this.workspace, enableConfigDiscovery: false,
-      };
+      const options = this.sessionOptions(token, true);
       const session = thread.opened ? await client.resumeSession(thread.id, options)
         : await client.createSession({ ...options, sessionId: thread.id });
       active.session = session;

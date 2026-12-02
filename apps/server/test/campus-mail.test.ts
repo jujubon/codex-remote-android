@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { classifyMailRow, mailAlerts, taskFromSummary } from "../src/campus-mail.js";
-import { createAntigravityMailRouter, MailQuotaError, translationChunks, validateSummary } from "../src/mail-analysis.js";
+import { createAntigravityMailRouter, MailQuotaError, translationChunks, validateSummary, withCopilotFallback } from "../src/mail-analysis.js";
 
 const now = Date.UTC(2026, 10, 28, 10);
 const mail = {
@@ -63,6 +63,43 @@ describe("Antigravity mail model routing", () => {
     await expect(route(generate, signal)).rejects.toThrow("login");
     await expect(route(generate, controller.signal)).rejects.toBe(stopped);
     expect(generate.mock.calls.flat()).toEqual([gemini, gemini]);
+  });
+});
+
+describe("cloud analysis fallback", () => {
+  it("uses both Antigravity groups before Copilot and returns to Gemini when its quota resets", async () => {
+    vi.useFakeTimers();
+    try {
+      const signal = new AbortController().signal;
+      const route = createAntigravityMailRouter();
+      const models = vi.fn(async model => model);
+      const primary = vi.fn(async () => route(models, signal));
+      const copilot = vi.fn(async () => "copilot");
+      const run = withCopilotFallback(primary, copilot, signal)!;
+      await expect(run("one", {})).resolves.toBe("gemini-4-hydrogen-high");
+      expect(copilot).not.toHaveBeenCalled();
+      const retryAt = Date.now() + 60_000;
+      models.mockRejectedValueOnce(new MailQuotaError(retryAt)).mockRejectedValueOnce(new MailQuotaError(retryAt + 10_000));
+      await expect(run("two", {})).resolves.toBe("copilot");
+      await expect(run("three", {})).resolves.toBe("copilot");
+      expect(primary).toHaveBeenCalledTimes(2);
+      expect(copilot).toHaveBeenCalledWith("two", {});
+      expect(models.mock.calls.flat()).toEqual(["gemini-4-hydrogen-high", "gemini-4-hydrogen-high", "claude-opus-4-6-thinking"]);
+      vi.advanceTimersByTime(60_000);
+      await expect(run("four", {})).resolves.toBe("gemini-4-hydrogen-high");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("falls back when the CLI is unavailable and stops before disclosing data if analysis is canceled", async () => {
+    const controller = new AbortController();
+    const fallback = vi.fn(async () => "copilot");
+    const primary = vi.fn(async () => { throw new Error("login"); });
+    await expect(withCopilotFallback(undefined, fallback, controller.signal)!("one", {})).resolves.toBe("copilot");
+    await expect(withCopilotFallback(primary, fallback, controller.signal)!("two", {})).resolves.toBe("copilot");
+    const stop = new Error("account settings changed");
+    primary.mockImplementationOnce(async () => { controller.abort(stop); throw new Error("aborted"); });
+    await expect(withCopilotFallback(primary, fallback, controller.signal)!("three", {})).rejects.toBe(stop);
+    expect(fallback).toHaveBeenCalledTimes(2);
   });
 });
 

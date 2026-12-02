@@ -11,7 +11,8 @@ import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardI
 import { SearchField } from './SearchField';
 
 type Importance = 'important' | 'normal' | 'promotion';
-type Provider = 'antigravity' | 'ollama' | 'off';
+type Provider = 'antigravity' | 'copilot' | 'auto' | 'ollama' | 'off';
+type CloudProvider = Extract<Provider, 'antigravity' | 'copilot' | 'auto'>;
 type Task = { state: 'pending' | 'review' | 'done'; remindAt?: number };
 type Row = { id: string; subject: string; sender: string; receivedAt: number; priority: boolean; summary?: string;
   importance?: Importance; task?: Task; action?: string; deadline?: string };
@@ -22,7 +23,7 @@ type Detail = Omit<Row, 'summary'> & { mailboxId?: string; address: string; body
 type Inbox = { configured: boolean; mailbox?: 'csu' | 'qq'; mailboxId?: string; syncing: boolean; status: string;
   mailboxes?: Mailbox[];
   lastSyncAt: number | null; model: string | null; modelReady: boolean | null;
-  smartMail?: boolean; antigravityModelFallback?: boolean; provider?: Provider; prioritySenders?: string[];
+  smartMail?: boolean; antigravityModelFallback?: boolean; copilotAnalysis?: boolean; provider?: Provider; prioritySenders?: string[];
   analysisStatus?: string; analyzingId?: string; pendingAnalysis?: number; rows: Row[] };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dateLabel = (date: number) => dateFormat.format(date);
@@ -31,10 +32,14 @@ const mailboxPath = (id?: string) => id ? `mail/account/${id}` : 'mail';
 const notificationModeKey = 'codex.remote.mail-notification-mode';
 type NotificationMode = 'all' | 'important' | 'off';
 const analysisOptions = [
-  { id: 'antigravity', name: 'Antigravity', icon: UpdateIcon },
+  { id: 'auto', name: '自动选择', icon: UpdateIcon },
+  { id: 'antigravity', name: '仅 Antigravity', icon: UpdateIcon },
+  { id: 'copilot', name: '仅 Copilot', icon: UpdateIcon },
   { id: 'ollama', name: '本地模型', icon: MonitorIcon },
   { id: 'off', name: '关闭自动分析', icon: PowerIcon },
 ] as const;
+const cloudServices = { auto: 'Google Antigravity，必要时切换到 GitHub Copilot',
+  antigravity: 'Google Antigravity', copilot: 'GitHub Copilot' };
 
 function savedMailbox(key: string) {
   try {
@@ -70,7 +75,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const request = useRef(0);
   const detailSheet = useRef<HTMLDialogElement>(null);
   const settingsSheet = useRef<HTMLDialogElement>(null);
-  const [confirmConsent, setConfirmConsent] = useState(false);
+  const [confirmConsent, setConfirmConsent] = useState<CloudProvider>();
   const accountSheet = useRef<HTMLDialogElement>(null);
   const activeMailbox = useRef<string | undefined>(undefined);
 
@@ -136,7 +141,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
       setSelected(undefined);
       setDetail(undefined);
     }
-    setConfirmConsent(false);
+    setConfirmConsent(undefined);
     settingsSheet.current?.close();
     rememberMailbox(id);
     setInbox(undefined);
@@ -399,17 +404,20 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           <section className="mail-settings-panel" aria-labelledby="mail-analysis-heading">
             <h3 id="mail-analysis-heading">自动摘要与分类</h3>
             <div className="mail-analysis-options" role="group" aria-labelledby="mail-analysis-heading">
-              {analysisOptions.map(({ id, name, icon: Icon }) => <button type="button" className="mail-analysis-option" key={id}
+              {analysisOptions.filter(({ id }) => inbox.copilotAnalysis || (id !== 'auto' && id !== 'copilot'))
+                .map(({ id, name, icon: Icon }) => <button type="button" className="mail-analysis-option" key={id}
                 aria-pressed={provider === id} disabled={!allowSettings || (id === 'ollama' && !inbox.model && provider !== id)}
                 onClick={() => {
                   if (provider === id) return;
-                  if (id === 'antigravity') { setSettingsError(''); setConfirmConsent(true); }
+                  if (id === 'antigravity' || id === 'copilot' || id === 'auto') { setSettingsError(''); setConfirmConsent(id); }
                   else void saveSettings({ provider: id });
                 }}>
                 <span className="mail-row-icon"><Icon /></span>
                 <span className="mail-analysis-copy"><strong>{name}</strong>
+                  {id === 'auto' && <small>先用 Antigravity，不可用时切到 Copilot</small>}
                   {id === 'antigravity' && <small>{inbox.antigravityModelFallback
                     ? 'Gemini 优先 · 额度用完切换 Claude' : '使用 CLI 模型 · 额度不足时稍后重试'}</small>}
+                  {id === 'copilot' && <small>使用助手页已登录的 GitHub 账号</small>}
                   {id === 'ollama' && <small>{inbox.model ?? '电脑尚未配置 Ollama'}</small>}
                 </span>
                 <span className="mail-option-check" aria-hidden="true">{provider === id && <CheckIcon />}</span>
@@ -446,12 +454,12 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           {inbox?.model && <p>摘要模型 <strong>{inbox.model}</strong>{inbox.modelReady === false ? ' · 未连接' : ''}</p>}</>}
       </section>
     </AssistantSettingsSheet>
-    {confirmConsent && <ConfirmationDialog title="开启 Antigravity 邮件分析？" icon={<MailIcon />}
-      confirmLabel="开启邮件分析" pendingLabel="正在保存…" disabled={!connected || settingsBusy} onClose={() => setConfirmConsent(false)}
+    {confirmConsent && <ConfirmationDialog title="启用云端邮件分析？" icon={<MailIcon />}
+      confirmLabel="确认启用" pendingLabel="正在保存…" disabled={!connected || settingsBusy} onClose={() => setConfirmConsent(undefined)}
       onConfirm={async () => {
-        if (!await saveSettings({ provider: 'antigravity', cloudConsent: true }, true)) throw new Error('邮箱设置暂未保存，请重试。');
+        if (!await saveSettings({ provider: confirmConsent, cloudConsent: true }, true)) throw new Error('邮箱设置暂未保存，请重试。');
       }}>
-      <p>电脑会把该邮箱已同步邮件的标题和所需正文发送给 Google Antigravity，用于摘要、分类、待办和翻译，并使用你已登录账号的额度。</p>
+      <p>电脑会把该邮箱已同步邮件的标题和所需正文发送给 {cloudServices[confirmConsent]}。用于摘要、分类、待办和翻译，使用相应账号的额度。</p>
       <p>邮箱凭据与附件留在电脑上。你可以在邮箱设置里关闭自动分析。</p>
     </ConfirmationDialog>}
   </main>;

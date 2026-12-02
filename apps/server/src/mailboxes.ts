@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CampusMail, mailAccountId, mailKind, parseMailConfig, type MailAlert } from "./campus-mail.js";
-import { createAntigravityMailRouter } from "./mail-analysis.js";
+import { createAntigravityMailRouter, type CopilotTextGenerator } from "./mail-analysis.js";
 
 const legacyFiles = ["campus-mail.json", "campus-mail-csu.json", "campus-mail-qq.json"];
 const accountFile = /^([a-f0-9]{64})\.json$/;
@@ -21,7 +21,7 @@ export class Mailboxes {
   private status = "";
 
   constructor(private readonly stateDir: string, private readonly publish: () => void,
-    private readonly routeAntigravity = createAntigravityMailRouter()) {
+    private readonly routeAntigravity = createAntigravityMailRouter(), private readonly askCopilot?: CopilotTextGenerator) {
     this.folder = join(stateDir, "mail-accounts");
   }
 
@@ -80,7 +80,8 @@ export class Mailboxes {
     }
     for (const account of entries.values()) {
       if (this.accounts.has(account.id)) continue;
-      const mail = new CampusMail(join(this.folder, `${account.id}.json`), this.update, this.scheduleAnalysis, account.id, this.routeAntigravity);
+      const mail = new CampusMail(join(this.folder, `${account.id}.json`), this.update, this.scheduleAnalysis, account.id,
+        this.routeAntigravity, this.askCopilot);
       this.accounts.set(account.id, { ...account, mail });
       mail.start();
       changed = true;

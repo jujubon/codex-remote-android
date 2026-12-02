@@ -86,10 +86,11 @@ const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(
   .catch(() => { console.warn("[copilot] could not open the local conversation store"); return undefined; }) : undefined;
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const routeAntigravity = createAntigravityMailRouter();
-const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity);
+const askCopilot = copilot?.generateText.bind(copilot);
+const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity, undefined, askCopilot);
 const reviewBody = bodyReviewHandler(process.env.CMR_BODY_MODEL);
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
-  ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), () => gateway.publishMail(), routeAntigravity) : undefined;
+  ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), () => gateway.publishMail(), routeAntigravity, askCopilot) : undefined;
 if (campusMail) {
   gateway.mailAlerts = routine => campusMail.alerts(routine);
   campusMail.start();
@@ -284,7 +285,7 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "POST" && (request.url === "/api/device/training/review" || request.url === "/api/device/training/review/saved")) {
-    await reviewTraining(request, response, actor.kind === "owner" ? "owner" : actor.id, request.url.endsWith("/saved"));
+    await reviewTraining(request, response, actor.kind === "owner" ? "owner" : actor.id, request.url.endsWith("/saved"), actor.kind === "owner");
     return;
   }
   if (campusMail && request.method === "GET" && request.url === "/api/device/mail/overview") {

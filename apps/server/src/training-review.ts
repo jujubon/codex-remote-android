@@ -7,7 +7,7 @@ import {
   type TrainingReviewMovement, type TrainingReviewSet, type TrainingReviewText, type TrainingReviewTotals, type TrainingReviewWorkSet,
 } from "@codex-mobile/protocol";
 import { json, readJsonBody } from "./http-api.js";
-import { MailQuotaError, MailResultError, openTextGenerator, type createAntigravityMailRouter } from "./mail-analysis.js";
+import { MailQuotaError, MailResultError, openTextGenerator, type createAntigravityMailRouter, type CopilotTextGenerator } from "./mail-analysis.js";
 import { TrainingReportStore } from "./training-report-store.js";
 
 const reportSchema = {
@@ -140,11 +140,11 @@ next 给一条下次可直接执行的观察或记录建议。可参考 context.
 }
 
 export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnType<typeof createAntigravityMailRouter>,
-  startGenerator = openTextGenerator) {
+  startGenerator = openTextGenerator, askCopilot?: CopilotTextGenerator) {
   const store = new TrainingReportStore(join(dataDir, "training-reports.json"));
   let active: { device: string; snapshot: string; job: Promise<TrainingReviewText> } | undefined;
   let unsaved: { device: string; snapshot: string; report: TrainingReviewText } | undefined;
-  return async (request: IncomingMessage, response: ServerResponse, device: string, lookupOnly = false) => {
+  return async (request: IncomingMessage, response: ServerResponse, device: string, lookupOnly = false, canUseCopilot = false) => {
     if (lookupOnly) {
       const { snapshot } = await readJsonBody(request, 200);
       if (typeof snapshot !== "string" || !/^[a-f0-9]{64}$/.test(snapshot)) {
@@ -155,22 +155,28 @@ export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnT
       json(response, 200, { report: report ?? null });
       return;
     }
-    const input = parseTrainingReview(await readJsonBody(request, 20 * 1024));
+    const body = await readJsonBody(request, 20 * 1024);
+    const input = parseTrainingReview(body);
     if (!input) { json(response, 400, { error: "训练统计不完整，请重新打开分析页再试。" }); return; }
     const snapshot = createHash("sha256").update(trainingAnalysisSnapshot(input)).digest("hex");
     const saved = await store.read(device, snapshot);
     if (response.destroyed) return;
     if (saved) { json(response, 200, saved); return; }
+    const provider = body.provider === "auto" || body.provider === "copilot" ? body.provider : "antigravity";
+    if (provider !== "antigravity" && (!askCopilot || !canUseCopilot)) {
+      json(response, 409, { error: "训练分析使用 Copilot 需要配套服务支持，并使用主配对设备连接。" });
+      return;
+    }
     if (active && (active.device !== device || active.snapshot !== snapshot)) {
       json(response, 409, { error: "已有一份训练分析正在生成，请稍后重试。" });
       return;
     }
-    const signal = AbortSignal.timeout(80_000);
+    const signal = AbortSignal.timeout(provider === "auto" ? 108_000 : 80_000);
     async function generateAndSave() {
       let report = unsaved?.device === device && unsaved?.snapshot === snapshot ? unsaved.report : undefined;
       if (!report) {
         await mkdir(dataDir, { recursive: true });
-        const generate = await startGenerator("antigravity", undefined, dataDir, signal, routeAntigravity, "direct");
+        const generate = await startGenerator(provider, undefined, dataDir, signal, routeAntigravity, "direct", askCopilot);
         if (!generate) throw new Error("missing");
         report = await generateTrainingReview(input!, generate);
         unsaved = { device, snapshot, report };
@@ -187,13 +193,14 @@ export function trainingReviewHandler(dataDir: string, routeAntigravity: ReturnT
     } catch (error) {
       if (response.destroyed) return;
       const reason = error instanceof Error ? error.message : "";
-      const message = error instanceof MailQuotaError ? "Antigravity 暂无可用额度，可以先查看本机统计。"
-        : reason === "missing" ? "电脑未检测到 Antigravity CLI。"
+      const message = error instanceof MailQuotaError ? "训练分析暂时没有可用额度，可以先查看本机统计。"
+        : reason === "missing" ? "电脑未检测到可用的训练分析服务。"
         : reason === "storage" ? "报告已生成，但电脑暂时无法保存。请检查电脑存储后重试。"
         : reason === "login" ? "请先在电脑登录 Antigravity CLI。"
+        : reason === "请先连接 GitHub Copilot。" ? "请到助手页连接 GitHub Copilot，再重试训练分析。"
         : signal.aborted ? "生成时间较长，请稍后重试。"
-        : error instanceof MailResultError ? "Antigravity 没有返回可用的训练结论，请重试。"
-        : "Antigravity 暂时无法生成分析，请稍后重试。";
+        : error instanceof MailResultError ? "没有生成可用的训练结论，请重试。"
+        : "训练分析暂时无法完成，请稍后重试。";
       json(response, reason === "missing" ? 409 : 422, { error: message });
     }
   };

@@ -21,9 +21,9 @@ type TrainingView = typeof trainingViews[number]['id'];
 let trainingWrites = Promise.resolve();
 const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
-export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewConfig, reviewScope, reviewUnavailable }: {
+export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewConfig, reviewScope, reviewUnavailable, copilotAvailable }: {
   onBack?: () => void; reviewConfig?: RemoteConfig; reviewScope?: string; reviewUnavailable?: string;
-  onBodyRecords?: () => void; startInAnalysis?: boolean;
+  onBodyRecords?: () => void; startInAnalysis?: boolean; copilotAvailable?: boolean;
 }) {
   const [view, setView] = useState<TrainingView>(startInAnalysis ? 'review' : 'today');
   const [today, setToday] = useState(() => trainingDateKey(new Date()));
@@ -263,7 +263,8 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
           <ChevronRightIcon />
         </button></div>}
         <TrainingReview history={data.history} today={today}
-          config={reviewConfig} scope={reviewScope} unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可使用 Antigravity 分析。' : undefined)} />
+          config={reviewConfig} scope={reviewScope} copilotAvailable={copilotAvailable}
+          unavailable={reviewUnavailable ?? (!reviewConfig ? '连接电脑后可使用训练分析。' : undefined)} />
       </>}
     </div>
     <footer ref={footer}>

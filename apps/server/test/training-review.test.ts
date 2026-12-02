@@ -78,9 +78,10 @@ test("reuses reports after reconnecting and restarting, and regenerates for edit
   });
 
   async function run(openModel: typeof open | typeof unavailable, check: (url: string) => Promise<void>) {
-    const handler = trainingReviewHandler(dir, noRoute, openModel);
+    const handler = trainingReviewHandler(dir, noRoute, openModel, async () => report);
     const server = createServer((req, res) => {
-      void handler(req, res, String(req.headers["x-test-device"]), req.url === "/saved");
+      const device = String(req.headers["x-test-device"]);
+      void handler(req, res, device, req.url === "/saved", device === "owner");
     });
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     try { await check(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
@@ -95,6 +96,13 @@ test("reuses reports after reconnecting and restarting, and regenerates for edit
       const changed = await request(url, { ...requestInput, current: { ...requestInput.current, minutes: 36 } });
       expect(changed.status).toBe(200);
       expect(open).toHaveBeenCalledTimes(2);
+      const noCopilot = await request(url, { ...requestInput, provider: "auto" }, "/", "guest");
+      expect(noCopilot.status).toBe(409);
+      expect(open).toHaveBeenCalledTimes(2);
+      const withCopilot = await request(url, { ...requestInput, provider: "auto" }, "/", "owner");
+      expect(await withCopilot.json()).toEqual(report);
+      expect(open).toHaveBeenLastCalledWith("auto", undefined, dir, expect.any(AbortSignal), noRoute, "direct", expect.any(Function));
+      expect(open).toHaveBeenCalledTimes(3);
     });
     await run(unavailable, async url => {
       expect(await (await request(url, { ...requestInput, end: "2026-12-03" })).json()).toEqual(report);

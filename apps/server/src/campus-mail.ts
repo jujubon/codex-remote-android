@@ -5,7 +5,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MailTodo } from "@codex-mobile/protocol";
 import { analyzeMail, createAntigravityMailRouter, isVoluntaryPetition, MailQuotaError, MailResultError,
-  openTextGenerator, translateMailPart, translationChunks, type Importance, type MailSummary } from "./mail-analysis.js";
+  openTextGenerator, translateMailPart, translationChunks, type AnalysisProvider, type CopilotTextGenerator,
+  type Importance, type MailSummary } from "./mail-analysis.js";
 
 const mailHelper = fileURLToPath(new URL("../windows/campus_mail.py", import.meta.url));
 const retained = 150;
@@ -13,7 +14,7 @@ const oneDay = 86_400_000;
 type MailConfig = { address: string; secret: string; dataDir: string; model?: string; prioritySenders?: string[] };
 type ScheduleAnalysis = <T>(task: () => Promise<T>) => Promise<T>;
 type MailContent = { uid: number; subject: string; sender: string; address: string; receivedAt: number; body: string; truncated: boolean };
-type Provider = "antigravity" | "ollama" | "off";
+type Provider = AnalysisProvider | "off";
 type Preferences = { provider?: Provider; prioritySenders?: string[] };
 type Task = { state: "pending" | "review" | "done" | "ignored"; remindAt?: number; manual?: boolean };
 type Message = MailContent & {
@@ -99,7 +100,7 @@ export class CampusMail {
 
   constructor(private readonly configFile: string, private readonly publish: (alerts: MailAlert[]) => void,
     private readonly scheduleAnalysis: ScheduleAnalysis = task => task(), private readonly expectedAccountId?: string,
-    private readonly routeAntigravity = createAntigravityMailRouter()) {}
+    private readonly routeAntigravity = createAntigravityMailRouter(), private readonly askCopilot?: CopilotTextGenerator) {}
 
   start() {
     void this.sync();
@@ -158,7 +159,8 @@ export class CampusMail {
       mailboxId: this.accountKey,
       syncing: Boolean(this.polling), status: this.status,
       model: this.settings?.model ?? null, modelReady: this.modelReady, lastSyncAt: this.cache?.lastSyncAt ?? null,
-      smartMail: true, antigravityModelFallback: true, provider: this.provider, prioritySenders: this.prioritySenders,
+      smartMail: true, antigravityModelFallback: true, copilotAnalysis: !!this.askCopilot,
+      provider: this.provider, prioritySenders: this.prioritySenders,
       analysisStatus: this.analysisStatus, analyzingId: this.analyzingId,
       pendingAnalysis: this.provider === "off" ? 0 : this.cache?.rows.filter(row =>
         !row.summary?.importance || row.summary.needsTranslation && !row.translation).length ?? 0,
@@ -181,11 +183,14 @@ export class CampusMail {
 
   async configure(input: { provider?: unknown; cloudConsent?: unknown; prioritySenders?: unknown }) {
     const provider = input.provider;
-    if (provider !== undefined && provider !== "off" && provider !== "ollama" && provider !== "antigravity")
+    if (provider !== undefined && provider !== "off" && provider !== "ollama" && provider !== "antigravity" &&
+        provider !== "auto" && provider !== "copilot")
       throw new Error("请选择有效的摘要方式。");
     if (provider === "ollama" && !this.settings?.model) throw new Error("请先在电脑配置 Ollama 模型。");
-    if (provider === "antigravity" && input.cloudConsent !== true)
-      throw new Error("请先确认 Antigravity 云端摘要授权。");
+    if ((provider === "auto" || provider === "copilot") && !this.askCopilot)
+      throw new Error("当前电脑未提供 Copilot 分析。");
+    if ((provider === "antigravity" || provider === "auto" || provider === "copilot") && input.cloudConsent !== true)
+      throw new Error("请先确认云端邮件分析授权。");
     const senders = input.prioritySenders;
     if (senders !== undefined && (!Array.isArray(senders) || senders.length > 60 ||
         senders.some(value => typeof value !== "string" || value.length > 254 || !normalizedAddress.test(value.trim())))) {
@@ -346,11 +351,13 @@ export class CampusMail {
   }
 
   private async processAnalysis(config: MailConfig, provider: Exclude<Provider, "off">, signal: AbortSignal) {
-    const run = await openTextGenerator(provider, config.model, config.dataDir, signal, this.routeAntigravity).catch(() => undefined);
+    const run = await openTextGenerator(provider, config.model, config.dataDir, signal, this.routeAntigravity, "plan", this.askCopilot)
+      .catch(() => undefined);
     if (signal.aborted) return;
     this.modelReady = !!run;
     if (!run) {
-      this.analysisStatus = provider === "antigravity" ? "未找到电脑上的 Antigravity CLI。" : "本地 Ollama 模型暂不可用。";
+      this.analysisStatus = provider === "antigravity" ? "未找到电脑上的 Antigravity CLI。"
+        : provider === "ollama" ? "本地 Ollama 模型暂不可用。" : "电脑未提供可用的邮件分析服务。";
       this.nextAnalysisAt = Date.now() + 120_000;
       return;
     }
@@ -392,8 +399,10 @@ export class CampusMail {
           continue;
         }
         const reason = error instanceof Error ? error.message : "";
-        this.analysisStatus = error instanceof MailQuotaError ? "Gemini 和 Claude 的额度暂不可用，邮件会保留并稍后补分析。"
-          : reason === "login" ? "请在电脑上登录 Antigravity CLI，邮件已保留。" : "邮件模型暂时无法处理，稍后会重试。";
+        this.analysisStatus = error instanceof MailQuotaError ? "邮件分析额度暂不可用，邮件会保留并稍后补分析。"
+          : reason === "login" ? "请在电脑上登录 Antigravity CLI，邮件已保留。"
+          : reason === "请先连接 GitHub Copilot。" ? "请到助手页连接 GitHub Copilot，邮件已保留。"
+          : "邮件分析暂时无法完成，稍后会重试。";
         const retryAt = error instanceof MailQuotaError ? error.retryAt : Date.now() + 120_000;
         this.nextAnalysisAt = retryAt;
         await this.changeCache(cache => ({ ...cache, rows: cache.rows.map(entry => entry.id === row.id

@@ -26,7 +26,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
 | **To-dos** | Open personal and mail to-dos from the Workbench. Check off each time on a recurring daily to-do independently, and start fresh the next day. |
-| **Fitness** | Log weights and reps offline, time your rests, and review your workouts by day, week, or month. Antigravity can write a recap of recorded performance. |
+| **Fitness** | Log weights and reps offline, time your rests, and review your workouts by day, week, or month. Generate training reports with Antigravity and an optional Copilot fallback. |
 
 The bottom tabs are Workbench, Assistants, Fitness, and Computer. Swipe project, chat, and phone inbox cards for actions. Drag the handle to dismiss the model, quota, mail, and conversation sheets. The app respects the system's reduced-motion setting.
 
@@ -98,7 +98,7 @@ Edit a template or start a workout from **Today**. Mark a set complete to start 
 
 Open **Training Profile** from **Analysis** to set a training goal and start month. Record weight or waist circumference by date. Week and month views show the averages, sample counts, and comparisons where available. Profile details and raw measurements stay on your phone. Opting in lets automatic reports use your goal, training experience, and period measurement summaries.
 
-Enable automatic analysis on the **Analysis** tab. While viewing a period with recorded workouts, the app sends period totals and selected exercise comparisons through your paired Windows companion to a signed-in Antigravity CLI and displays the response directly. Reports stay in memory while the app is running and are generated again when you revisit the period after restarting the app. The upgrade removes previously cached reports and keeps workout records and templates on the phone.
+Enable automatic analysis on the **Analysis** tab. The primary paired device can enable GitHub Copilot as a fallback when Antigravity is unavailable or out of quota. Use the GitHub account already connected under **Assistants → Copilot**. The Windows companion saves each report and reuses it for the same training data. Workout records and templates stay on the phone.
 
 ## Mail
 
@@ -106,7 +106,7 @@ Enable automatic analysis on the **Analysis** tab. While viewing a period with r
 2. **Add the account on Windows.** Run `Set-CampusMail.cmd -Provider csu` or `Set-CampusMail.cmd -Provider qq` from the active Windows companion folder. Enter the full address and the client password or authorization code when prompted. Use `-Address` when adding another account from the same provider. Windows encrypts the credentials for your user. The cache defaults to the `mail` subfolder of the configured update directory. Use `-DataDirectory` to choose a different location.
 3. **Open Mail on Android.** Tap the mailbox name at the top to switch inboxes. Each account first imports up to 20 recent messages and then syncs independently in the background. On reconnect, the app can deliver eligible notifications from the past 24 hours.
 
-Open Mail settings to choose an analysis provider and manage priority contacts for the selected account. Antigravity uses the signed-in Windows CLI to send the subject and relevant body text to Google for summaries, importance, to-dos, and Chinese translations. Mail credentials and attachments stay on the PC.
+Open Mail settings to choose a provider and manage priority contacts for the selected account. Automatic mode tries Antigravity first, then GitHub Copilot when needed. You can also choose one service. The selected service receives the subject and relevant text for summaries, importance, to-dos, and Chinese translations. Mail credentials and attachments stay on the PC.
 
 Starting with Windows companion **1.6.0**, analysis uses **Gemini 4 Hydrogen (High)** first and switches to **Claude Opus 4.6 (Thinking)** when Gemini reports a quota limit. The companion retries Gemini after about 15 minutes. If both groups are limited, mail keeps syncing and analysis resumes later. [1.6.0 release notes](docs/releases.md#160)
 
