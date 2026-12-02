@@ -247,7 +247,6 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .project-heading { min-height: 48px; border-bottom: 1px solid var(--line); background: #f4f4f1; }
 .project-group-collapsed .project-heading { border-bottom: 0; }
 .project-heading-button { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 13px; border: 0; background: transparent; text-align: left; }
-.project-heading-button:active { background: var(--surface-pressed); }
 .project-heading-copy { min-width: 0; display: grid; gap: 2px; }
 .project-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 680; }
 .project-heading code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 9px; }

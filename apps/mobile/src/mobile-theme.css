@@ -56,7 +56,7 @@
   transition: scale var(--spring-snappy-time) var(--spring-snappy);
 }
 :where(.primary-button, .secondary-button, .nav-icon-button, .top-actions .icon-button, .home-nav button, .segmented-controls button,
-  .project-heading button, .new-thread-button, .manage-button, .attach-button, .send-button, .new-content-button,
+  .new-thread-button, .manage-button, .attach-button, .send-button, .new-content-button,
   .delivery-mode-picker button, .command-palette button, .management-restore, .session-summary, .search-field button,
   .conversation-action-row, .computer-control-button, .new-thread-attachments > label, button.connection-status, .secret-input button,
   .approval-actions button, .queue-actions button, .queue-paused-banner button, .agent-open-thread,
@@ -194,6 +194,7 @@
   box-shadow: var(--surface-shadow);
 }
 .project-heading { background: var(--surface); }
+.project-heading:has(> .project-heading-button:active) { background: var(--surface-pressed); }
 .project-disclosure {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

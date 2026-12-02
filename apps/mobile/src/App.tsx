@@ -65,6 +65,7 @@ export function App() {
   const [homePage, setHomePage] = useState<HomePage>('workbench');
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
   const [computerSection, setComputerSection] = useState<ComputerSection>();
+  const visiblePage = computerSection ? 'computer' : homePage;
   const [returningToComputer, setReturningToComputer] = useState(false);
   const [preview, setPreview] = useState(false);
   const [mailSummary, setMailSummary] = useState<{ configured: boolean; recent: number; pending: number }>();
@@ -159,8 +160,8 @@ export function App() {
 
   const changeComputerSection = useCallback((section?: ComputerSection) => {
     setComputerSection(section);
-    setReturningToComputer(section === undefined);
-  }, []);
+    setReturningToComputer(homePage === 'computer' && section === undefined);
+  }, [homePage]);
 
   const openRootThread = useCallback((threadId: string, target?: AttentionTarget, fromWorkbench = false) => {
     threadBackStackRef.current = [];
@@ -280,7 +281,7 @@ export function App() {
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
       else if (preview) setPreview(false);
-      else if (homePage === 'computer' && computerSection) changeComputerSection();
+      else if (computerSection) changeComputerSection();
       else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
       else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
@@ -544,7 +545,7 @@ export function App() {
         />
       ) : <div className="home-shell">
         <HomeNoticeStack notice={notice}>
-        {homePage === 'workbench' ? (
+        {visiblePage === 'workbench' ? (
           <WorkbenchScreen phase={remote.phase} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
               codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
@@ -557,17 +558,17 @@ export function App() {
             onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : () => openMail()}
             onTodos={() => { setTodoFilter('pending'); goToPage('todos'); }}
-            onConnection={() => { goToPage('computer'); setComputerSection('connection'); }} />
-        ) : homePage === 'training' ? (
+            onConnection={() => changeComputerSection('connection')} />
+        ) : visiblePage === 'training' ? (
           <TrainingScreen reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能使用 Antigravity 分析。' : undefined
           } />
-        ) : homePage === 'todos' ? (
+        ) : visiblePage === 'todos' ? (
           <TodoScreen mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}
             mailRevision={remote.mailRevision} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
             onBack={() => goToPage('workbench')}
             onOpenMail={id => openMail(id, 'todos')} />
-        ) : homePage === 'mail' ? (
+        ) : visiblePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
             <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
@@ -576,7 +577,7 @@ export function App() {
                 else setMailTarget(undefined);
               }} onBack={closeMail} />
           </Suspense>
-        ) : homePage === 'computer' ? (
+        ) : visiblePage === 'computer' ? (
           <ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
             deviceAccess={remote.deviceAccess}
@@ -584,6 +585,7 @@ export function App() {
             canTransfer={canTransfer}
             section={computerSection}
             onSection={changeComputerSection}
+            backLabel={homePage === 'workbench' ? '返回工作台' : '返回电脑'}
             returningToOverview={returningToComputer}
             deleteAttachmentsAfterTurn={deleteAttachmentsAfterTurn}
             onChangeAttachmentCleanup={async (enabled) => {
@@ -605,21 +607,21 @@ export function App() {
             onUpdateStarted={() => setRequestedUpdate(undefined)} />
         ) : (
           <ThreadList
-            assistant={homePage}
-            onChangeAssistant={assistant => { if (assistant !== homePage) goToPage(assistant); }}
+            assistant={visiblePage}
+            onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
             returningFromThread={returningToList}
-            canCreate={canWriteChat && remote.phase === 'connected' && (homePage === 'codex' || remote.antigravityAvailable)}
-            desktopAction={config && canControl && <AssistantDesktopAction assistant={homePage} config={config}
+            canCreate={canWriteChat && remote.phase === 'connected' && (visiblePage === 'codex' || remote.antigravityAvailable)}
+            desktopAction={config && canControl && <AssistantDesktopAction assistant={visiblePage} config={config}
               connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />}
             attention={remote.threadAttention}
-            position={homePage === 'codex' ? codexPosition : antigravityPosition}
-            onArchives={homePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}
+            position={visiblePage === 'codex' ? codexPosition : antigravityPosition}
+            onArchives={visiblePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}
             quota={accountPanel}
             quotaPercent={quotaPercent}
             onOpenQuota={activeUsage.refresh}
-            onArchive={canWriteChat && homePage === 'codex' && remote.archiveSupported ? thread => setArchiveTarget({ id: thread.id, title: thread.title }) : undefined}
+            onArchive={canWriteChat && visiblePage === 'codex' && remote.archiveSupported ? thread => setArchiveTarget({ id: thread.id, title: thread.title }) : undefined}
             onRename={canWriteChat && (compareReleaseVersions(remote.hostVersion, '1.0.8') ?? -1) >= 0 ? setRenameTarget : undefined}
-            onDelete={canWriteChat && homePage === 'antigravity' ? thread => setDeleteAntigravityTarget({ id: thread.id, title: thread.title }) : undefined}
+            onDelete={canWriteChat && visiblePage === 'antigravity' ? thread => setDeleteAntigravityTarget({ id: thread.id, title: thread.title }) : undefined}
             hidden={hidden}
             hiddenThreads={hiddenThreads}
             removed={removed}
@@ -627,7 +629,7 @@ export function App() {
             phase={remote.phase}
             phaseDetail={phaseDetail}
             onSelect={openRootThread}
-            onCreate={cwd => openNewThread(homePage, cwd)}
+            onCreate={cwd => openNewThread(visiblePage, cwd)}
             onReconnect={remote.reconnect}
           />
         )}
