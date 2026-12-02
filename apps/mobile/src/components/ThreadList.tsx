@@ -2,6 +2,7 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { threadStateLabel } from '../hooks/remote-thread-state';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
+import { AssistantSwitcher, type AssistantPage } from './AssistantSwitcher';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ElapsedTime } from './ElapsedTime';
 import { ArchiveIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, EyeIcon, FolderIcon, MoreIcon, PlusIcon, TrashIcon } from './Icons';
@@ -139,7 +140,7 @@ export interface ThreadListPosition {
 
 interface ThreadListProps {
   assistant: Assistant;
-  onChangeAssistant: (assistant: Assistant) => void;
+  onChangeAssistant: (assistant: AssistantPage) => void;
   returningFromThread?: boolean;
   canCreate: boolean;
   desktopAction?: React.ReactNode;
@@ -353,14 +354,7 @@ export function ThreadList(props: ThreadListProps) {
     {(phase !== 'connected' || phaseDetail) && <div className="status-row">
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
-    <div className="thread-provider-bar">
-      <div className="segmented-controls assistant-switcher" role="group" aria-label="选择助手" data-selected={assistant === 'codex' ? 0 : 1}>
-        {(['codex', 'antigravity'] as const).map(provider => <button key={provider} type="button" aria-pressed={provider === assistant}
-          onClick={() => { if (provider !== assistant) { setSwipe(null); onChangeAssistant(provider); } }}>
-          {provider === 'codex' ? 'Codex' : 'Antigravity'}
-        </button>)}
-      </div>
-    </div>
+    <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
     <ThreadListContent key={assistant} {...props} swipe={swipe} setSwipe={setSwipe} />
   </main>;
 }

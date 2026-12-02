@@ -1,7 +1,7 @@
 <p align="center"><img src="apps/mobile/public/logo.svg" width="76" height="76" alt="RoveDock"></p>
 
 <h1 align="center">RoveDock · 随行台</h1>
-<p align="center"><strong>在 Android 上继续 Codex 和 Antigravity 任务，随时管理你的 Windows 电脑。</strong></p>
+<p align="center"><strong>在 Android 上继续 Codex、Antigravity 和 GitHub Copilot 对话，随时管理你的 Windows 电脑。</strong></p>
 <p align="center">原 Codex Remote</p>
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 <p align="center">
@@ -22,7 +22,7 @@
 | 页面 | 你可以在手机上做什么 |
 | --- | --- |
 | **工作台** | 打开待审批或待回复的对话，继续最近的任务，查看两个助手的 5 小时额度，并快速打开待办或邮件。 |
-| **助手** | 在 Codex 和 Antigravity 之间切换。两边各自保存项目、搜索和列表位置。Codex 支持审批、回复提问和切号，Antigravity 支持 CLI 对话及官方桌面远程面板。 |
+| **助手** | 在 Codex、Antigravity 和 GitHub Copilot 之间切换。Codex 支持审批、回复提问和切号。Antigravity 支持 CLI 对话及官方桌面远程面板。Copilot 支持额度、自动模型和文字续聊。 |
 | **电脑** | 自检连接、互传文件和剪贴板、锁屏、熄屏挂机、静音与关机，也可预览收件箱图片、使用手机阅读窗和安装更新。 |
 | **邮件** | 从工作台或通知进入。支持学校和 QQ 邮箱并行同步、AI 摘要、待办与中文翻译。普通邮件默认静默提醒，可在邮箱设置中改为仅提醒重要邮件，或关闭提醒。 |
 | **健身** | 离线记录重量、次数和组歇，按日历回顾。按日、周、月查看统计，支持 Antigravity 自动分析动作表现。 |
@@ -78,6 +78,16 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 双端更新到 **1.6.11** 后，如果 Cockpit Tools 已退出，可在手机的账号区点「启动 Cockpit 并读取账号」。配套服务会启动 Windows 已安装的 Cockpit Tools，等本地 WebSocket 就绪后加载账号。若选好账号后 Cockpit 才退出，确认切换时也会重新启动它。首次启用 WebSocket 和添加账号在电脑上完成。
 
 账号凭据由 Cockpit 在电脑上管理。手机收到脱敏标签、套餐、额度和操作状态。配套服务通过本机回环地址访问 Cockpit 的自动化接口，Cockpit 的 WebSocket 端口应留在本机。
+
+## GitHub Copilot
+
+更新手机和 Windows x64 配套服务到 **1.19.0** 或更新版本。Windows 包带有 Copilot 运行时。只要电脑配套服务在线，就可以从手机续聊。
+
+1. 在 GitHub 创建 OAuth App，打开 **Enable Device Flow**，保留 **Expire user access tokens**。设备授权使用 GitHub 官方页面。[创建 OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+2. 将公开的 **Client ID** 写入 Windows 服务数据目录的 `copilot/client-id.txt`，文件只有一行。默认数据目录是 `%LOCALAPPDATA%\CodexMobileRemote`。也可以设置 `CMR_COPILOT_CLIENT_ID`。重启配套服务后生效。
+3. 在主配对设备打开 **助手 → Copilot → 连接 GitHub**，复制设备码并在 GitHub 授权。Windows 保存加密凭证，并在需要时刷新。之后回到 Copilot 页面即可恢复账号。
+
+目前支持「自动」模型、额度、文字聊天、停止和续聊。归属项目用于整理列表，聊天内容由你主动发送。额度按 GitHub 账号的套餐计算。
 
 ## 训练记录
 

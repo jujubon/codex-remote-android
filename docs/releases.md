@@ -10,6 +10,11 @@
 4. 用该标签发布 GitHub Release，附上 APK、ZIP 和 SHA-256，说明变更、升级方式和已知限制。发布后检查 Release 页面和两个附件。
 5. 在发布说明中加上 `<!-- codex-remote:min-host=0.9.23 -->` 格式的兼容版本标记，把示例版本换成新版 App 使用全部功能所需的最低 Windows 版本。
 
+## 1.19.0
+
+- 助手页新增 GitHub Copilot。主设备可以完成一次 GitHub 设备授权，查看账号额度，并在自动模式下新建、停止和继续文字对话。
+- Windows x64 配套包包含官方 Copilot SDK 和运行时。凭证由 Windows DPAPI 加密，授权过期时尝试刷新。首次使用需在电脑端配置 OAuth Client ID。
+
 ## 1.18.1
 
 - 整理备忘录的列表、新建和密码箱入口，统一编辑表单及拍照、相册按钮的样式。

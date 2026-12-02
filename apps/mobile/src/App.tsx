@@ -18,6 +18,8 @@ import { NotesScreen } from './components/NotesScreen';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
+import type { AssistantPage } from './components/AssistantSwitcher';
+import { CopilotScreen } from './components/CopilotScreen';
 import { TrainingScreen } from './components/TrainingScreen';
 import { TodoScreen } from './components/TodoScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
@@ -45,8 +47,11 @@ import { supportsPrivateNotes } from './lib/privateNotes';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
-function savedAssistantPage(): Assistant {
-  try { return localStorage.getItem(assistantPageKey) === 'antigravity' ? 'antigravity' : 'codex'; }
+function savedAssistantPage(): AssistantPage {
+  try {
+    const page = localStorage.getItem(assistantPageKey);
+    return page === 'antigravity' || page === 'copilot' ? page : 'codex';
+  }
   catch { return 'codex'; }
 }
 
@@ -82,7 +87,8 @@ export function App() {
   const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
-  const lastAssistantPage = useRef<Assistant>(savedAssistantPage());
+  const lastAssistantPage = useRef<AssistantPage>(savedAssistantPage());
+  const [copilotConversation, setCopilotConversation] = useState<string>();
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameThreadTarget>();
@@ -129,7 +135,8 @@ export function App() {
         (!antigravityUsage.usage || Date.now() - antigravityUsage.usage.checkedAt >= 60_000)) void antigravityUsage.refresh();
   }, [config, homePage, remote.phase, remote.antigravityAvailable]);
   const listHost = remote.serverId ?? config?.serverUrl ?? '';
-  const activeAssistant = homePage === 'codex' || homePage === 'antigravity' ? homePage : lastAssistantPage.current;
+  const activeAssistant = homePage === 'codex' || homePage === 'antigravity' ? homePage
+    : lastAssistantPage.current === 'antigravity' ? 'antigravity' : 'codex';
   const projectHost = activeAssistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
   const hidden = useHiddenProjects(projectHost);
   const hiddenThreads = useHiddenThreads(listHost);
@@ -149,7 +156,8 @@ export function App() {
     setStartTrainingInAnalysis(false);
     if (page !== 'mail') setMailTarget(undefined);
     if (page !== 'todos') setTodoTarget(undefined);
-    if (page === 'codex' || page === 'antigravity') {
+    if (page !== 'copilot') setCopilotConversation(undefined);
+    if (page === 'codex' || page === 'antigravity' || page === 'copilot') {
       lastAssistantPage.current = page;
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
     }
@@ -298,6 +306,7 @@ export function App() {
       else if (preview) setPreview(false);
       else if (computerSection) changeComputerSection();
       else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
+      else if (homePage === 'copilot' && copilotConversation !== undefined) setCopilotConversation(undefined);
       else if (homePage === 'notes') closeNotes();
       else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
@@ -310,7 +319,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeMail, closeNotes, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
+  }, [changeComputerSection, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
   useEffect(() => {
@@ -579,7 +588,12 @@ export function App() {
                 panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
             }}
             canCreate={canCreate} mail={connected ? mailSummary : undefined} onSettings={() => setShowSettings(true)}
-            onNew={() => openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant)}
+            onNew={() => {
+              if (lastAssistantPage.current === 'copilot') {
+                goToPage('copilot');
+                setCopilotConversation('new');
+              } else openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant);
+            }}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
             onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : () => openMail()}
@@ -633,6 +647,13 @@ export function App() {
             hostVersion={remote.hostVersion} updatesExpanded={updatesExpanded}
             onToggleUpdates={() => setUpdatesExpanded(value => !value)} requestedUpdate={requestedUpdate}
             onUpdateStarted={() => setRequestedUpdate(undefined)} />
+        ) : visiblePage === 'copilot' ? (
+          <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
+            phase={remote.phase} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            projects={[...new Set([...remote.desktopProjects.map(project => project.path),
+              ...remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd)]
+              .filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))]}
+            conversationId={copilotConversation} onConversation={setCopilotConversation} />
         ) : (
           <ThreadList
             assistant={visiblePage}
@@ -662,8 +683,8 @@ export function App() {
           />
         )}
         </HomeNoticeStack>
-        <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}
-          onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />
+        {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}
+          onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />}
       </div>}
 
       {startupUpdate && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&

@@ -32,6 +32,7 @@ import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
 import { bodyReviewHandler } from "./body-review.js";
 import { GatewayRequestError } from "./gateway-values.js";
+import { CopilotCompanion } from "./copilot.js";
 
 const config = loadConfig();
 const adminKey = process.env.CMR_DEVICE_ADMIN_KEY;
@@ -81,6 +82,8 @@ const pairedDevices = adminKey && adminKey.length >= 32
     .catch(() => { console.warn("[devices] Could not load paired devices. Existing owner access is still available."); return undefined; })
   : undefined;
 const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices);
+const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(dirname(config.promptQueueFile), "copilot"))
+  .catch(() => { console.warn("[copilot] could not open the local conversation store"); return undefined; }) : undefined;
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const routeAntigravity = createAntigravityMailRouter();
 const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity);
@@ -91,7 +94,7 @@ if (campusMail) {
   gateway.mailAlerts = routine => campusMail.alerts(routine);
   campusMail.start();
 }
-const updates = new CompanionUpdates(() => gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
+const updates = new CompanionUpdates(() => !copilot?.busy && gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
 await updates.restoreGuard().catch(error => console.warn("[updates] Could not restore update guard", error));
 const heartbeat = gateway.startHeartbeat();
 const device = new DeviceTools(
@@ -270,6 +273,12 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (request.url?.startsWith("/api/device/copilot/")) {
+    if (!copilot) json(response, 404, { error: "当前电脑未提供 Copilot。" });
+    else if (actor.kind !== "owner") json(response, 403, { error: "请使用主设备连接 GitHub Copilot。" });
+    else await copilot.handle(request, response);
+    return;
+  }
   if ((request.method === "GET" || request.method === "POST") && request.url === "/api/device/body-review") {
     await reviewBody(request, response);
     return;
@@ -544,6 +553,7 @@ async function shutdown(signal: string): Promise<void> {
   campusMail?.stop();
   reader.close();
   gateway.close();
+  await copilot?.close();
   await desktopIpc.stop();
   await bridge.stop();
   await completions?.flush();

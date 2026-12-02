@@ -22,6 +22,15 @@ public class AntigravityRemotePlugin extends Plugin {
 
     @PluginMethod
     public void open(PluginCall call) {
+        openPage(call, PORTAL);
+    }
+
+    @PluginMethod
+    public void openGitHubAuthorization(PluginCall call) {
+        openPage(call, Uri.parse("https://github.com/login/device"));
+    }
+
+    private void openPage(PluginCall call, Uri destination) {
         Activity activity = getActivity();
         activity.runOnUiThread(() -> {
             String provider = findBrowser(activity);
@@ -33,10 +42,10 @@ public class AntigravityRemotePlugin extends Plugin {
             CustomTabsIntent tab = new CustomTabsIntent.Builder().setShowTitle(true).build();
             tab.intent.setPackage(provider);
             try {
-                tab.launchUrl(activity, PORTAL);
+                tab.launchUrl(activity, destination);
                 call.resolve();
             } catch (ActivityNotFoundException | SecurityException error) {
-                call.reject("Unable to open Antigravity Remote Control", error);
+                call.reject("Unable to open the requested page", error);
             }
         });
     }

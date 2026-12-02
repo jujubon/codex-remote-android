@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
-import type { Assistant } from '../types/protocol';
+import type { AssistantPage } from './AssistantSwitcher';
 import { ChatIcon, DumbbellIcon, HomeIcon, MonitorIcon } from './Icons';
 
-export type HomePage = Assistant | 'workbench' | 'computer' | 'mail' | 'todos' | 'training' | 'notes';
+export type HomePage = AssistantPage | 'workbench' | 'computer' | 'mail' | 'todos' | 'training' | 'notes';
 type HomeTab = 'workbench' | 'assistant' | 'training' | 'computer';
 
 const homeTabs = [
@@ -13,7 +13,7 @@ const homeTabs = [
 ] as const;
 
 export function HomeNav({ page, onNavigate }: { page: HomePage; onNavigate: (tab: HomeTab) => void }) {
-  const active = page === 'codex' || page === 'antigravity' ? 'assistant'
+  const active = page === 'codex' || page === 'antigravity' || page === 'copilot' ? 'assistant'
     : page === 'mail' || page === 'todos' || page === 'notes' ? 'workbench' : page;
   return <nav className="home-nav" aria-label="主导航"
     style={{ '--nav-index': homeTabs.findIndex(tab => tab.page === active), '--nav-count': homeTabs.length } as CSSProperties}>

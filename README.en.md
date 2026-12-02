@@ -1,7 +1,7 @@
 <p align="center"><img src="apps/mobile/public/logo.svg" width="76" height="76" alt="RoveDock"></p>
 
 <h1 align="center">RoveDock</h1>
-<p align="center"><strong>Continue Codex and Antigravity tasks and manage your Windows PC from Android.</strong></p>
+<p align="center"><strong>Continue Codex, Antigravity, and GitHub Copilot chats and manage your Windows PC from Android.</strong></p>
 <p align="center">Formerly Codex Remote</p>
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 <p align="center">
@@ -22,7 +22,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | Page | What you can do from your phone |
 | --- | --- |
 | **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and go to Mail. |
-| **Assistants** | Switch between Codex and Antigravity with separate projects, searches, and list positions. Handle Codex approvals and account switching, or use Antigravity through its Windows CLI and Google's desktop remote panel. |
+| **Assistants** | Switch between Codex, Antigravity, and GitHub Copilot. Handle Codex approvals and account switching, use Antigravity's CLI or desktop panel, and resume Copilot text chats with Auto model selection. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
 | **Fitness** | Log weights and reps offline, time your rests, and review your workouts by day, week, or month. Antigravity can write a recap of recorded performance. |
@@ -78,6 +78,16 @@ To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manua
 Starting with **1.6.11** on both devices, tap **Launch Cockpit and load accounts** (`启动 Cockpit 并读取账号`) if Cockpit Tools has exited. The companion opens the installed Windows app and waits for its local WebSocket before loading accounts. If Cockpit exits after you pick an account, confirming the switch starts it again. Enable WebSocket and add accounts on Windows during first-time setup.
 
 Cockpit manages account credentials on Windows. The phone receives masked labels, plans, quotas, and operation status. The companion connects to Cockpit over loopback. Keep Cockpit's WebSocket port local.
+
+## GitHub Copilot
+
+Update Android and the Windows x64 companion to **1.19.0** or later. The Windows package bundles the Copilot runtime, and your phone can resume chats whenever the companion is online.
+
+1. Register a GitHub OAuth app, enable **Device Flow**, and leave **Expire user access tokens** checked. Authorization runs on GitHub's device page. [Register a GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+2. Put the public **Client ID** on one line in `copilot/client-id.txt` inside the Windows data directory. The default directory is `%LOCALAPPDATA%\CodexMobileRemote`. You can also set `CMR_COPILOT_CLIENT_ID`. Restart the companion to load the setting.
+3. On the primary paired device, open **Assistants → Copilot → Connect GitHub**. Copy the device code and authorize on GitHub. Windows encrypts the credentials and refreshes them when needed. Reopen Copilot to resume your connection.
+
+This release supports Auto model selection, quota, text chat, stopping a reply, and resuming chats. Project labels help organize conversations. GitHub applies usage to your account's Copilot plan.
 
 ## Training log
 

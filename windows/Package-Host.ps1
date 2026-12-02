@@ -30,6 +30,17 @@ Copy-Item "$root\apps\server\windows" -Destination $target -Recurse -Force -Excl
 Copy-Item "$root\apps\server\package.json" -Destination $target -Force
 Copy-Item "$root\node_modules\ws" -Destination $modules -Force -Recurse
 Copy-Item "$root\node_modules\qrcode-generator" -Destination $modules -Force -Recurse
+$copilotPackages = @('@microsoft/copilot-sdk', '@microsoft/copilot-sdk-win32-x64', 'koffi',
+    '@koromix/koffi-win32-x64', 'lossless-json', 'vscode-jsonrpc', 'zod')
+foreach ($name in $copilotPackages) {
+    $package = Join-Path "$root\node_modules" $name
+    if (!(Test-Path -LiteralPath (Join-Path $package 'package.json') -PathType Leaf)) {
+        throw "Run npm ci with Windows x64 optional dependencies before packaging. Missing $name."
+    }
+    $destination = Join-Path $modules $name
+    New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
+    Copy-Item -LiteralPath $package -Destination $destination -Force -Recurse
+}
 Copy-Item "$root\packages\protocol\dist","$root\packages\protocol\package.json" -Destination $protocol -Recurse -Force
 Copy-Item "$root\LICENSE" -Destination $stage -Force
 New-Item -ItemType Directory -Force "$stage\python" | Out-Null
