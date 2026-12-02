@@ -51,3 +51,15 @@ test('reuses in-session reports when dates advance without new data', () => {
   expect(trainingAnalysisSnapshot(first)).toBe(trainingAnalysisSnapshot(next));
   expect(trainingAnalysisSnapshot(first)).not.toBe(trainingAnalysisSnapshot(changed));
 });
+
+test('daily review compares with the last matching workout before the day, even after a second session', () => {
+  const earlier = session('2026-11-28', 7);
+  const morning = session('2026-12-02', 8);
+  const evening = { ...session('2026-12-02', 10), id: 'evening', startedAt: morning.startedAt + 3_600_000 };
+  const future = session('2026-12-03', 12);
+  const { input } = summarizeTraining([earlier, morning, evening, future], '2026-12-02', 'day', 0);
+  expect(input.current).toMatchObject({ days: 1, sessions: 2, workSets: 2 });
+  expect(input.movements[0]).toMatchObject({
+    latest: { date: '2026-12-02', reps: 10 }, previous: { date: '2026-11-28', reps: 7 },
+  });
+});

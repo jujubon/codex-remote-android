@@ -11,9 +11,8 @@ import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
-import { ArrowLeftIcon, CloseIcon } from './components/Icons';
+import { CloseIcon } from './components/Icons';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
-import { UpdatePanel } from './components/ComputerUtilities';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
@@ -31,7 +30,6 @@ import { clearRemoteConfig, loadRemoteConfig, type RemoteConfig } from './lib/co
 import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
 import { deviceRequest, loadInboxImage, type InboxFile } from './lib/deviceTools';
-import { useDeviceStatus } from './hooks/useDeviceStatus';
 import { AssistantDesktopAction } from './components/AssistantDesktopAction';
 import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
@@ -65,7 +63,7 @@ export function App() {
   const clearingRemoteData = useRef(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
   const [homePage, setHomePage] = useState<HomePage>('workbench');
-  const updateReturnPage = useRef<'workbench' | 'computer'>('workbench');
+  const [updatesExpanded, setUpdatesExpanded] = useState(false);
   const [computerSection, setComputerSection] = useState<ComputerSection>();
   const [returningToComputer, setReturningToComputer] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -141,6 +139,7 @@ export function App() {
     setReturningToComputer(false);
     setHomePage(page);
     setComputerSection(undefined);
+    setUpdatesExpanded(false);
     if (page !== 'mail') setMailTarget(undefined);
     if (page !== 'todos') setTodoTarget(undefined);
     if (page === 'codex' || page === 'antigravity') {
@@ -156,16 +155,6 @@ export function App() {
   }, [goToPage]);
 
   const closeMail = useCallback(() => goToPage(mailReturnPage.current), [goToPage]);
-
-  const openUpdates = useCallback((from: 'workbench' | 'computer') => {
-    updateReturnPage.current = from;
-    goToPage('updates');
-  }, [goToPage]);
-
-  const closeUpdates = useCallback(() => {
-    goToPage(updateReturnPage.current);
-    setReturningToComputer(updateReturnPage.current === 'computer');
-  }, [goToPage]);
 
   const changeComputerSection = useCallback((section?: ComputerSection) => {
     setComputerSection(section);
@@ -291,7 +280,7 @@ export function App() {
       else if (remote.selectedThreadId) navigateBack();
       else if (preview) setPreview(false);
       else if (homePage === 'computer' && computerSection) changeComputerSection();
-      else if (homePage === 'updates') closeUpdates();
+      else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
       else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
       else void CapacitorApp.exitApp();
@@ -303,7 +292,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeMail, closeUpdates, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings]);
+  }, [changeComputerSection, closeMail, computerSection, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
   useEffect(() => {
@@ -574,9 +563,6 @@ export function App() {
                 else setMailTarget(undefined);
               }} onBack={closeMail} />
           </Suspense>
-        ) : homePage === 'updates' ? (
-          <UpdatesScreen config={deviceConfig ?? config} hostVersion={remote.hostVersion} connected={connected}
-            requestedUpdate={requestedUpdate} onUpdateStarted={() => setRequestedUpdate(undefined)} onBack={closeUpdates} />
         ) : homePage === 'computer' ? (
           <ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
@@ -601,7 +587,9 @@ export function App() {
             detail={phaseDetail}
             onReconnect={remote.reconnect}
             onSettings={() => setShowSettings(true)}
-            onUpdates={() => openUpdates('computer')} />
+            hostVersion={remote.hostVersion} updatesExpanded={updatesExpanded}
+            onToggleUpdates={() => setUpdatesExpanded(value => !value)} requestedUpdate={requestedUpdate}
+            onUpdateStarted={() => setRequestedUpdate(undefined)} />
         ) : (
           <ThreadList
             assistant={homePage}
@@ -631,7 +619,7 @@ export function App() {
           />
         )}
         </HomeNoticeStack>
-        <HomeNav page={homePage === 'updates' ? updateReturnPage.current : homePage}
+        <HomeNav page={homePage}
           onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />
       </div>}
 
@@ -639,7 +627,8 @@ export function App() {
         <StartupUpdateDialog update={startupUpdate} onLater={() => setStartupUpdateHandled(true)} onUpdate={update => {
           setStartupUpdateHandled(true);
           setRequestedUpdate(update);
-          openUpdates('workbench');
+          goToPage('computer');
+          setUpdatesExpanded(true);
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
         <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
@@ -679,21 +668,6 @@ export function App() {
 
     </>
   );
-}
-
-function UpdatesScreen({ config, hostVersion, connected, requestedUpdate, onUpdateStarted, onBack }: {
-  config: RemoteConfig; hostVersion: string; connected: boolean; requestedUpdate?: StartupUpdate;
-  onUpdateStarted: () => void; onBack: () => void;
-}) {
-  const { status } = useDeviceStatus(config, connected);
-  return <main className="app-screen computer-screen" data-computer-transition="push">
-    <header className="top-bar computer-top-bar">
-      <button className="nav-icon-button" type="button" aria-label="返回上一页" onClick={onBack}><ArrowLeftIcon /></button>
-      <h1>版本与更新</h1>
-    </header>
-    <div className="computer-scroll"><UpdatePanel config={config} hostVersion={hostVersion} connected={connected}
-      hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} /></div>
-  </main>;
 }
 
 function WorkbenchPreview({ onClose }: { onClose: () => void }) {

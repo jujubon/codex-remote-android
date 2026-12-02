@@ -27,3 +27,15 @@ export type TrainingReviewInput = {
 };
 
 export type TrainingReviewText = { summary: string; progress: string; next: string };
+
+const processText = /\bjson\b|\bsummary\b.{0,60}\b(?:progress|next)\b|^(?:已按要求|(?:请)?输出(?:最终|指定))|未调用任何.{0,20}(?:工具|资源)|已完成.{0,12}统计分析.{0,8}文本生成/iu;
+
+export function readTrainingReviewText(value: unknown): TrainingReviewText | undefined {
+  if (!value || typeof value !== "object") return;
+  const { summary, progress, next } = value as Partial<Record<keyof TrainingReviewText, unknown>>;
+  const valid = (text: unknown): text is string =>
+    typeof text === "string" && text.trim().length > 0 && text.trim().length <= 450 && !processText.test(text.trim());
+  if (valid(summary) && valid(progress) && valid(next)) {
+    return { summary: summary.trim(), progress: progress.trim(), next: next.trim() };
+  }
+}

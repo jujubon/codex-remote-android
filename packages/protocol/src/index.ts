@@ -1,6 +1,7 @@
 export type {
   TrainingReviewInput, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals,
 } from "./training-review.js";
+export { readTrainingReviewText } from "./training-review.js";
 
 export type MailTodo = {
   id: string;

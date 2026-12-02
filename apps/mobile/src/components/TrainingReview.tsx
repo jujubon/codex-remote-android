@@ -34,7 +34,7 @@ function durationParts(minutes: number) {
 export function TrainingReview({ history, today, config, scope, unavailable }: {
   history: SavedWorkout[]; today: string; config?: RemoteConfig; scope?: string; unavailable?: string;
 }) {
-  const [period, setPeriod] = useState<TrainingReviewPeriod>('week');
+  const [period, setPeriod] = useState<TrainingReviewPeriod>('day');
   const [offset, setOffset] = useState(0);
   const { input, featured, referenceRange } = useMemo(() => summarizeTraining(history, today, period, offset), [history, today, period, offset]);
   const { current, previous } = input;
@@ -82,11 +82,11 @@ export function TrainingReview({ history, today, config, scope, unavailable }: {
     </section>
     {(scope || current.sessions > 0) && <TrainingAnalysisPanel key={scope ?? 'offline'} reportKey={reportKey}
       input={input} config={config} scope={scope} unavailable={unavailable} />}
-    {featured.length > 0 && <MovementReview key={reportKey} movements={featured} />}
+    {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
   </div>;
 }
 
-function MovementReview({ movements }: { movements: { id: string; movement: TrainingReviewMovement }[] }) {
+function MovementReview({ movements, daily }: { movements: { id: string; movement: TrainingReviewMovement }[]; daily: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const remainderId = useId();
   const [first, rest] = [movements.slice(0, 3), movements.slice(3)];
@@ -99,7 +99,7 @@ function MovementReview({ movements }: { movements: { id: string; movement: Trai
     </li>;
   }
   return <section className="training-card training-review-movements" aria-label="动作对照">
-    <div className="training-section-heading"><h2>动作对照</h2><span>最近一次的最佳工作组</span></div>
+    <div className="training-section-heading"><h2>动作对照</h2><span>{daily ? '与此前同动作的最佳工作组对比' : '最近一次的最佳工作组'}</span></div>
     <ul>{first.map(movement)}</ul>
     {rest.length > 0 && <>
       <DisclosurePanel id={remainderId} open={expanded}><ul className="training-more-movements">{rest.map(movement)}</ul></DisclosurePanel>

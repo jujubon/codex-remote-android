@@ -32,3 +32,16 @@ test("rejects malformed dates, unbounded movement lists and incompatible loads",
 test("rejects incomplete model output", async () => {
   await expect(generateTrainingReview(parseTrainingReview(input)!, async () => ({ summary: "只返回一项" }))).rejects.toThrow();
 });
+
+test("retries a schema-shaped process response and only returns the actual report", async () => {
+  const generate = vi.fn<(_prompt: string, _schema: object) => Promise<unknown>>()
+    .mockResolvedValueOnce({
+      summary: "已按要求生成包含 summary、progress 与 next 字段的简体中文 JSON。",
+      progress: "已完成训练日志统计分析与文本生成，未调用任何外部资源。",
+      next: "输出最终简体中文分析结果。",
+    });
+  const report = { summary: "当天练胸，完成 1 个工作组。", progress: "卧推记录为 50 kg × 8。", next: "下次记下相同重量的次数。" };
+  generate.mockResolvedValueOnce(report);
+  await expect(generateTrainingReview(parseTrainingReview(input)!, generate)).resolves.toEqual(report);
+  expect(generate).toHaveBeenCalledTimes(2);
+});

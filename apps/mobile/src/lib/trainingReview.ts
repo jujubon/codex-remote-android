@@ -99,7 +99,8 @@ export function summarizeTraining(history: SavedWorkout[], today: string, period
         const set = movementSet(bestTrainingSet({ ...exercise, sets })!, session.date);
         const key = exercise.id + ':' + load;
         const previous = latest.get(key);
-        latest.set(key, set);
+        // Daily reviews compare against a workout before the selected date, even after two sessions that day.
+        if (period !== 'day' || session.date < range.start) latest.set(key, set);
         if (session.date < range.start) continue;
         movements.delete(key);
         movements.set(key, { name: [...exercise.name].slice(0, 80).join(''), load, latest: set, previous });

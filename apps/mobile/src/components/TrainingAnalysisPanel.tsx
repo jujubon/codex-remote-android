@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Preferences } from '@capacitor/preferences';
-import type { TrainingReviewInput, TrainingReviewText } from '@codex-mobile/protocol';
+import { readTrainingReviewText, type TrainingReviewInput, type TrainingReviewText } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { trainingAnalysisSnapshot } from '../lib/trainingReview';
@@ -13,9 +13,9 @@ const reportLimit = 12;
 let active: { key: string; snapshot: string; job: Promise<AnalysisReport> } | undefined;
 
 async function runAnalysis(config: RemoteConfig, key: string, input: TrainingReviewInput, snapshot: string) {
-  const text = await deviceRequest<TrainingReviewText>(config, 'training/review', input);
-  if ([text.summary, text.progress, text.next].some(value => typeof value !== 'string' || !value.trim())) {
-    throw new Error('Antigravity 返回的分析不完整。');
+  const text = readTrainingReviewText(await deviceRequest<unknown>(config, 'training/review', input));
+  if (!text) {
+    throw new Error('Antigravity 没有返回可用的训练结论，请重试。');
   }
   const result = { snapshot, text };
   reports.delete(key);

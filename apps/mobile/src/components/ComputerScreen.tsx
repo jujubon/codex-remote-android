@@ -1,13 +1,15 @@
-import { useMemo } from 'react';
+import { useEffect, useId, useMemo } from 'react';
 import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
 import type { CodexCompatibility, ConnectionPhase, DeviceAccess } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { PhoneReader } from './CrossNetworkReader';
 import { DeviceTools } from './DeviceTools';
-import { ArrowLeftIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, UpdateIcon } from './Icons';
 import type { InboxFile } from '../lib/deviceTools';
-import { ConnectionDiagnostics } from './ComputerUtilities';
+import type { StartupUpdate } from '../lib/updates';
+import { ConnectionDiagnostics, UpdatePanel } from './ComputerUtilities';
+import { DisclosurePanel } from './DisclosurePanel';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
 
@@ -17,7 +19,8 @@ export type ComputerSection = 'transfer' | 'reader' | 'connection';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情' };
 
 export function ComputerScreen({ config, connectionUrl, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
-  section, onSection, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, onReconnect, onSettings, onUpdates }: {
+  section, onSection, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup,
+  onReconnect, onSettings, hostVersion, updatesExpanded, onToggleUpdates, requestedUpdate, onUpdateStarted }: {
   config: RemoteConfig;
   connectionUrl?: string;
   phase: ConnectionPhase;
@@ -33,7 +36,11 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
   onUseInbox: (file: InboxFile) => void;
   onReconnect: () => void;
   onSettings: () => void;
-  onUpdates: () => void;
+  hostVersion: string;
+  updatesExpanded: boolean;
+  onToggleUpdates: () => void;
+  requestedUpdate?: StartupUpdate;
+  onUpdateStarted: () => void;
   deleteAttachmentsAfterTurn?: boolean;
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
 }) {
@@ -47,6 +54,20 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
   }, [active]);
   const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
+  const updatesId = useId();
+  useEffect(() => {
+    if (!updatesExpanded || section) return;
+    const panel = document.getElementById(updatesId);
+    if (!panel) return;
+    let current = true;
+    const frame = requestAnimationFrame(() => {
+      const animations = panel.getAnimations?.() ?? [];
+      void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+        if (current && panel.isConnected) panel.scrollIntoView({ block: 'nearest' });
+      });
+    });
+    return () => { current = false; cancelAnimationFrame(frame); };
+  }, [section, updatesExpanded, updatesId]);
 
   return <main key={section ?? 'main'} className="app-screen computer-screen"
     data-computer-transition={section ? 'push' : returningToOverview ? 'pop' : undefined}>
@@ -75,9 +96,16 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
           <button type="button" className="dock-list-row" onClick={() => onSection('connection')}>
             <span className="dock-row-icon"><GaugeIcon /></span><span className="dock-row-copy"><strong>连接详情</strong><small>通道检查与设备权限</small></span><ChevronRightIcon />
           </button>
-          <button type="button" className="dock-list-row" onClick={onUpdates}>
-            <span className="dock-row-icon"><UpdateIcon /></span><span className="dock-row-copy"><strong>版本与更新</strong><small>检查手机和电脑版本</small></span><ChevronRightIcon />
+          <button type="button" className="dock-list-row computer-updates-toggle" aria-expanded={updatesExpanded}
+            aria-controls={updatesId} onClick={onToggleUpdates}>
+            <span className="dock-row-icon"><UpdateIcon /></span>
+            <span className="dock-row-copy"><strong>版本与更新</strong><small>检查手机和电脑版本</small></span>
+            <ChevronDownIcon aria-hidden="true" />
           </button>
+          <DisclosurePanel id={updatesId} open={updatesExpanded}>
+            <UpdatePanel hostVersion={hostVersion} config={deviceConfig} connected={connected} open={updatesExpanded}
+              hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} />
+          </DisclosurePanel>
         </div>
       </>}
       {section === 'connection' && <section className="computer-utility computer-connection" aria-label="连接状态">

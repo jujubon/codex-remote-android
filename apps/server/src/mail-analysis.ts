@@ -135,11 +135,11 @@ export async function translateMailPart(generate: Generate, text: string) {
 }
 
 export async function openTextGenerator(provider: "antigravity" | "ollama", model: string | undefined, dataDir: string, signal: AbortSignal,
-  routeAntigravity: ReturnType<typeof createAntigravityMailRouter>): Promise<Generate | undefined> {
+  routeAntigravity: ReturnType<typeof createAntigravityMailRouter>, mode: "plan" | "direct" = "plan"): Promise<Generate | undefined> {
   if (provider === "antigravity") {
     const executable = await findAntigravityCli();
     return executable ? (prompt, schema) => routeAntigravity(
-      selected => askAntigravity(executable, selected, dataDir, prompt, schema, signal), signal,
+      selected => askAntigravity(executable, selected, dataDir, prompt, schema, signal, mode), signal,
     ) : undefined;
   }
   if (!model || !/^[A-Za-z0-9_./:-]{1,100}$/.test(model) || /cloud/i.test(model)) return undefined;
@@ -164,19 +164,22 @@ function parseModelJson(text: string): unknown {
   catch { throw new MailResultError("invalid model JSON"); }
 }
 
-const restricted = JSON.stringify({
+const restricted = {
   permissions: { deny: ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] },
   toolPermission: "request-review", historySize: 0,
-});
+};
 
-async function askAntigravity(executable: string, model: MailModel, dataDir: string, prompt: string, schema: object, signal: AbortSignal) {
+async function askAntigravity(executable: string, model: MailModel, dataDir: string, prompt: string, schema: object,
+  signal: AbortSignal, mode: "plan" | "direct") {
   signal.throwIfAborted();
   const workspace = await mkdtemp(join(dataDir, "text-ai-"));
   try {
     const result = await new Promise<{ output: string; diagnostics: string; code: number | null }>((resolve, reject) => {
+      const modeArgs = mode === "plan" ? ["--mode", "plan"] : [];
+      const settings = mode === "direct" ? { ...restricted, agentMode: "", toolPermission: "strict", allowNonWorkspaceAccess: false } : restricted;
       const child = spawn(executable, [
-        "--model", model, "--mode", "plan", "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
-        "--print-timeout", "70s", "--settings", restricted, "--json-schema", JSON.stringify(schema),
+        "--model", model, ...modeArgs, "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
+        "--print-timeout", "70s", "--settings", JSON.stringify(settings), "--json-schema", JSON.stringify(schema),
       ], {
         cwd: workspace, env: antigravityCliEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
         signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),

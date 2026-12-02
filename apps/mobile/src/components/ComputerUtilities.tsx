@@ -6,7 +6,6 @@ import { FloatingNotice } from './HomeNoticeStack';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
 import { CompanionUpdate, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
-import { ComputerCardHeading } from './ComputerCardHeading';
 import { AlertIcon, CheckIcon, CloseIcon, GaugeIcon, UpdateIcon } from './Icons';
 
 type CheckResult = { ms: number; error?: string };
@@ -127,8 +126,8 @@ function DownloadProgress({ label, detail, bytes }: { label: string; detail: str
   </div>;
 }
 
-export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupported, requestedUpdate, onUpdateStarted }: {
-  hostVersion: string; config: RemoteConfig; connected: boolean; hostUpdateSupported?: boolean;
+export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSupported, requestedUpdate, onUpdateStarted }: {
+  hostVersion: string; config: RemoteConfig; connected: boolean; open: boolean; hostUpdateSupported?: boolean;
   requestedUpdate?: StartupUpdate; onUpdateStarted: () => void;
 }) {
   const [mobileVersion, setMobileVersion] = useState('');
@@ -141,7 +140,6 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
   const [phoneProgress, setPhoneProgress] = useState<PhoneUpdateProgress>();
   const [dismissed, setDismissed] = useState(false);
   const [confirmation, setConfirmation] = useState<RemoteRelease>();
-  const card = useRef<HTMLElement>(null);
   const appliedRequest = useRef<StartupUpdate | undefined>(undefined);
   const native = Capacitor.getPlatform() === 'android';
   useEffect(() => {
@@ -166,7 +164,7 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
   }, [native]);
   const watchingHost = hostUpdateRunning(hostUpdate);
   useEffect(() => {
-    if (!hostUpdateSupported && !watchingHost) return;
+    if ((!open || !hostUpdateSupported) && !watchingHost) return;
     let valid = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -183,7 +181,7 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
     }
     void refresh();
     return () => { valid = false; clearTimeout(timer); };
-  }, [config, hostUpdateSupported, watchingHost, connected]);
+  }, [config, hostUpdateSupported, watchingHost, connected, open]);
 
   async function check() {
     setBusy(true);
@@ -236,10 +234,9 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
   }
 
   useEffect(() => {
-    if (!requestedUpdate || appliedRequest.current === requestedUpdate) return;
+    if (!open || !requestedUpdate || appliedRequest.current === requestedUpdate) return;
     appliedRequest.current = requestedUpdate;
     onUpdateStarted();
-    card.current?.scrollIntoView({ block: 'end' });
     setRelease(requestedUpdate.release);
     setDismissed(false);
     async function apply(update: StartupUpdate) {
@@ -256,7 +253,7 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
       if (update.phone && native) await updatePhone(update.release);
     }
     void apply(requestedUpdate);
-  }, [requestedUpdate, onUpdateStarted, config, connected, hostUpdateSupported, native]);
+  }, [requestedUpdate, onUpdateStarted, config, connected, hostUpdateSupported, native, open]);
 
   const mobileComparison = release ? compareReleaseVersions(mobileVersion, release.version) : undefined;
   const hostComparison = release ? compareReleaseVersions(hostVersion, release.version) : undefined;
@@ -282,16 +279,14 @@ export function UpdatePanel({ hostVersion, config, connected, hostUpdateSupporte
   const showActions = available && !pending;
   const transient = !pending && !showActions && !phoneStatus && tone !== 'error';
   const canCheck = !busy && !pending;
-  return <section ref={card} className="computer-utility" aria-busy={busy || pending}>
-    <ComputerCardHeading title="版本与更新" icon={<UpdateIcon />}>
-      <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>
-        {busy && <span className="update-check-spinner" aria-hidden="true" />}{busy ? '正在检查…' : '检查更新'}
-      </button>
-    </ComputerCardHeading>
+  return <section className="computer-update-content" aria-label="当前设备版本" aria-busy={busy || pending}>
     <dl className="computer-versions">
       <div className="computer-setting-row"><dt>手机</dt><dd>{mobileVersion || (native ? '待读取' : '浏览器预览')}</dd></div>
       <div className="computer-setting-row"><dt>电脑</dt><dd>{hostVersion || '待连接'}</dd></div>
     </dl>
+    <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>
+      {busy && <span className="update-check-spinner" aria-hidden="true" />}{busy ? '正在检查…' : '检查更新'}
+    </button>
     {!dismissed && message && <UpdateToast text={message} tone={tone} transient={transient}
       dismissible={!pending && !transient} onDismiss={() => setDismissed(true)}
       progress={phoneDownloading || hostDownloading ? <>
