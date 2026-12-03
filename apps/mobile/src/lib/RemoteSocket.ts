@@ -2,6 +2,7 @@ import type { ClientMessage, ConnectionPhase, ServerMessage } from '../types/pro
 import { isServerMessage, WIRE_PROTOCOL } from '../types/protocol';
 import { toWebSocketUrl } from './configStore';
 import { discoverLanUrl, supportsLanDiscovery, verifyLocalRoute } from './localRoute';
+import type { DefaultNetwork } from './defaultNetwork';
 
 interface RemoteSocketOptions {
   serverUrl: string;
@@ -9,6 +10,7 @@ interface RemoteSocketOptions {
   backupUrl?: string;
   onRoute?: (url: string) => void;
   onResume?: () => void;
+  onRemoteUnavailable?: () => void;
   token: string;
   onMessage: (message: ServerMessage) => void;
   onPhase: (phase: ConnectionPhase, detail?: string) => void;
@@ -16,7 +18,7 @@ interface RemoteSocketOptions {
 
 const MAX_RECONNECT_DELAY = 20_000;
 const HEARTBEAT_INTERVAL = 20_000;
-const PROBE_TIMEOUT = 5_000;
+const PROBE_TIMEOUT = 10_000;
 export const REVOKED_CONNECTION = '这台设备的授权已撤销，请重新扫码配对。';
 type Route = { kind: 'local' | 'primary' | 'backup'; url: string };
 const routeLabels = { local: '局域网', primary: '远程入口', backup: '备用远程入口' } as const;
@@ -48,6 +50,7 @@ export class RemoteSocket {
   private probe: { id: string; timer: number; resuming: boolean } | null = null;
   private probeSequence = 0;
   private suspended = false;
+  private network?: DefaultNetwork;
 
   constructor(private readonly options: RemoteSocketOptions) {}
 
@@ -58,7 +61,7 @@ export class RemoteSocket {
   connect(): void {
     this.manuallyClosed = false;
     this.installNetworkListeners();
-    if (navigator.onLine === false) {
+    if (!this.online()) {
       this.options.onPhase('offline', '手机当前没有网络连接；访问局域网主机时请连接同一 Wi-Fi');
       return;
     }
@@ -92,9 +95,23 @@ export class RemoteSocket {
 
   retry(): void {
     if (this.revoked || this.manualRecovery) return;
-    this.manualRecovery = navigator.onLine !== false;
+    this.manualRecovery = this.online();
     this.failedLocalRoute = undefined;
     this.reconnectNow(true);
+  }
+
+  networkChanged(network: DefaultNetwork): void {
+    if (this.network?.id === network.id && this.network.cellular === network.cellular) return;
+    this.network = network;
+    if (!this.networkListenersInstalled || this.manuallyClosed) return;
+    this.failedLocalRoute = undefined;
+    this.manualRecovery = false;
+    if (!network.id) this.setOffline();
+    else this.reconnectNow(true);
+  }
+
+  private online(): boolean {
+    return this.network ? Boolean(this.network.id) : navigator.onLine !== false;
   }
 
   suspend(): void {
@@ -104,7 +121,7 @@ export class RemoteSocket {
 
   resume(): void {
     this.suspended = false;
-    if (this.manuallyClosed || navigator.onLine === false) return;
+    if (this.manuallyClosed || !this.online()) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.welcomed) {
       if (!this.probe?.resuming) this.checkConnection(true);
     } else if (this.socket?.readyState !== WebSocket.CONNECTING && this.socket?.readyState !== WebSocket.OPEN) {
@@ -120,7 +137,7 @@ export class RemoteSocket {
 
   private async open(reconnecting: boolean, localRoute?: string | null): Promise<void> {
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
-    if (navigator.onLine === false) {
+    if (!this.online()) {
       this.manualRecovery = false;
       this.options.onPhase('offline', '手机当前没有网络连接；访问局域网主机时请连接同一 Wi-Fi');
       return;
@@ -147,6 +164,7 @@ export class RemoteSocket {
     if (!route) {
       this.manualRecovery = false;
       this.scheduleReconnect(failures.join(' · '));
+      this.options.onRemoteUnavailable?.();
       return;
     }
     const { kind, url: serverUrl } = route;
@@ -182,7 +200,7 @@ export class RemoteSocket {
       socket.close();
       markLocalFailure();
       next(`${label}连接超时`);
-    }, kind === 'local' ? 2600 : kind === 'primary' && this.options.backupUrl ? 6_000 : 12_000);
+    }, kind === 'local' ? 2600 : kind === 'primary' && this.options.backupUrl ? 14_000 : 24_000);
 
     socket.onopen = () => {
       if (socket !== this.socket) return;
@@ -245,6 +263,10 @@ export class RemoteSocket {
 
 
   private readonly handleNetworkOffline = (): void => {
+    if (!this.network) this.setOffline();
+  };
+
+  private setOffline(): void {
     if (this.manuallyClosed) return;
     this.routeGeneration++;
     this.clearTimers();
@@ -254,10 +276,10 @@ export class RemoteSocket {
     this.welcomed = false;
     socket?.close(1000, 'device offline');
     this.options.onPhase('offline', '手机当前没有网络连接；访问局域网主机时请连接同一 Wi-Fi');
-  };
+  }
 
   private readonly handleNetworkOnline = (): void => {
-    if (this.manuallyClosed) return;
+    if (this.network || this.manuallyClosed) return;
     if (!this.suspended) this.resume();
     else if (!this.socket) this.reconnectNow(true);
   };
@@ -266,7 +288,8 @@ export class RemoteSocket {
     if (this.networkListenersInstalled) return;
     window.addEventListener('offline', this.handleNetworkOffline);
     window.addEventListener('online', this.handleNetworkOnline);
-    if (this.canCheckLocalRoute()) this.routeTimer = window.setInterval(() => void this.refreshRoute(), 10_000);
+    if (this.options.localUrl || supportsLanDiscovery(this.options.serverUrl))
+      this.routeTimer = window.setInterval(() => void this.refreshRoute(), 10_000);
     this.networkListenersInstalled = true;
   }
 
@@ -297,7 +320,7 @@ export class RemoteSocket {
   }
 
   private canCheckLocalRoute(): boolean {
-    return Boolean(this.options.localUrl) || supportsLanDiscovery(this.options.serverUrl);
+    return !this.network?.cellular && (Boolean(this.options.localUrl) || supportsLanDiscovery(this.options.serverUrl));
   }
 
   private async findLocalRoute(): Promise<string | undefined> {

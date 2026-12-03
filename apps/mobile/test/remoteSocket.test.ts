@@ -91,7 +91,7 @@ describe('RemoteSocket foreground recovery', () => {
   it('reconnects once when the old connection stops returning pongs', () => {
     const { client, socket, onResume, onPhase } = connectedSocket();
     client.resume();
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(10_000);
     expect(TestWebSocket.instances).toHaveLength(2);
     expect(socket.close).toHaveBeenCalledOnce();
     expect(onResume).not.toHaveBeenCalled();
@@ -127,7 +127,7 @@ describe('RemoteSocket foreground recovery', () => {
       serverUrl: 'https://remote.example', token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn(),
     });
     client.connect();
-    vi.advanceTimersByTime(14_000);
+    vi.advanceTimersByTime(26_000);
     expect(TestWebSocket.instances).toHaveLength(2);
     expect(TestWebSocket.instances[0].close).toHaveBeenCalledOnce();
   });
@@ -167,7 +167,7 @@ describe('RemoteSocket foreground recovery', () => {
       serverUrl: 'https://remote.example', backupUrl: backup, token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn(),
     });
     client.connect();
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(14_000);
     expect(verifyLocalRoute).toHaveBeenCalledWith(backup, 'test-token', 3_000);
     expect(TestWebSocket.instances.map(socket => socket.url)).toEqual(['wss://remote.example/ws', 'wss://computer.example.ts.net:8443/ws']);
     TestWebSocket.instances[1].welcome();
@@ -195,5 +195,44 @@ describe('RemoteSocket foreground recovery', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(TestWebSocket.instances).toHaveLength(2);
     expect(onPhase).toHaveBeenLastCalledWith('error', REVOKED_CONNECTION);
+  });
+
+  it('leaves the old LAN socket immediately when Android switches to cellular without a browser offline event', async () => {
+    const lan = 'http://192.168.20.25:18788';
+    vi.mocked(supportsLanDiscovery).mockReturnValue(true);
+    vi.mocked(discoverLanUrl).mockResolvedValue(lan);
+    vi.mocked(verifyLocalRoute).mockResolvedValue(true);
+    const client = new RemoteSocket({
+      serverUrl: 'https://remote.example', localUrl: lan, token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn(),
+    });
+    client.networkChanged({ id: 'wifi-1', cellular: false });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    const [local] = TestWebSocket.instances;
+    local.welcome();
+    expect(client.serverUrl).toBe(lan);
+    vi.mocked(verifyLocalRoute).mockClear();
+    client.networkChanged({ id: 'mobile-1', cellular: true });
+    client.networkChanged({ id: 'mobile-1', cellular: true });
+    expect(local.close).toHaveBeenCalledOnce();
+    expect(TestWebSocket.instances).toHaveLength(2);
+    expect(TestWebSocket.instances[1].url).toBe('wss://remote.example/ws');
+    await vi.advanceTimersByTimeAsync(18_000);
+    TestWebSocket.instances[1].welcome();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(verifyLocalRoute).not.toHaveBeenCalled();
+    expect(client.serverUrl).toBe('https://remote.example');
+  });
+
+  it('signals that HTTPS quota can be attempted after the WebSocket routes fail', async () => {
+    const onRemoteUnavailable = vi.fn();
+    const client = new RemoteSocket({
+      serverUrl: 'https://remote.example', token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn(), onRemoteUnavailable,
+    });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onRemoteUnavailable).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4_001);
+    expect(onRemoteUnavailable).toHaveBeenCalledOnce();
   });
 });

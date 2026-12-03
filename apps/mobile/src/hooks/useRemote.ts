@@ -5,7 +5,8 @@ import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
-import { RemoteSocket } from '../lib/RemoteSocket';
+import { RemoteSocket, REVOKED_CONNECTION } from '../lib/RemoteSocket';
+import { defaultNetwork } from '../lib/defaultNetwork';
 import { describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
 import { deviceRequest, registerInboxUpload } from '../lib/deviceTools';
 import { attentionForThread, queueNeedsAttention } from '../lib/attention';
@@ -126,6 +127,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [mailRevision, setMailRevision] = useState(0);
   const usageSwitching = useRef(false);
   const usageRequest = useRef('');
+  const lastUsageFallback = useRef(0);
   const usageTimers = useRef<{ fallback?: number; deadline?: number }>({});
   const cancelUsageRequest = useCallback(() => {
     window.clearTimeout(usageTimers.current.fallback);
@@ -146,10 +148,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (usageRequest.current !== requestId) return;
       cancelUsageRequest();
       setUsageStatus('读取额度超时，可点击刷新重试。');
-    }, 9_000);
+    }, 33_000);
     const readOverHttp = () => {
       void deviceRequest<AccountUsage>({ ...config, serverUrl: socketRef.current?.serverUrl ?? config.serverUrl }, 'usage').then(next => {
-        if (usageRequest.current !== requestId) return;
+        if (usageRequest.current !== requestId || !Array.isArray(next.windows)) return;
         cancelUsageRequest();
         setUsage(next);
         setUsageStatus('');
@@ -163,7 +165,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         setUsageStatus(failure.status);
       });
     };
-    if (sent) usageTimers.current.fallback = window.setTimeout(readOverHttp, 2_500);
+    if (sent) usageTimers.current.fallback = window.setTimeout(readOverHttp, 3_000);
     else readOverHttp();
   }, [config, cancelUsageRequest]);
   const changeModelSettings = useCallback((model?: string, effort?: string) => {
@@ -1432,11 +1434,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     let cancelled = false;
     let socket: RemoteSocket | null = null;
     let appListener: { remove: () => Promise<void> } | null = null;
+    let networkListener: { remove: () => Promise<void> } | null = null;
     const scope = cacheScope(config.serverUrl, config.pairingToken);
     const cacheEpoch = beginCache(scope);
 
     setModels([]);
     cancelUsageRequest();
+    lastUsageFallback.current = 0;
     usageSwitching.current = false;
     setUsage(null);
     setUsageStatus('');
@@ -1520,6 +1524,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         },
         token: config.pairingToken,
         onMessage: (message) => handleMessageRef.current(message),
+        onRemoteUnavailable: () => {
+          if (!/^(https|wss):\/\//i.test(config.serverUrl) || Date.now() - lastUsageFallback.current < 45_000) return;
+          lastUsageFallback.current = Date.now();
+          refreshUsage();
+        },
         onResume: () => {
           refreshUsage();
           const threadId = selectedThreadRef.current;
@@ -1546,16 +1555,30 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setCodexReady(false);
             modelRequest.current = null;
             setModelPending(false);
-            usageSwitching.current = false;
-            cancelUsageRequest();
-            setUsage(null);
-            setUsageStatus('电脑未连接');
+            if (nextPhase === 'offline' || detail === REVOKED_CONNECTION) {
+              cancelUsageRequest();
+              setUsage(null);
+              setUsageStatus(detail === REVOKED_CONNECTION ? detail : '手机离线，额度暂不可用。');
+            }
           } else {
             setUsageStatus(current => current === '电脑未连接' ? '' : current);
           }
         },
       });
       socketRef.current = socket;
+      if (Capacitor.isPluginAvailable('DefaultNetwork')) {
+        try {
+          let receivedUpdate = false;
+          networkListener = await defaultNetwork.addListener('changed', network => {
+            receivedUpdate = true;
+            socket?.networkChanged(network);
+          });
+          if (cancelled) { void networkListener.remove(); return; }
+          const network = await defaultNetwork.getCurrent();
+          if (!receivedUpdate) socket.networkChanged(network);
+        } catch { /* Browser connectivity events remain available. */ }
+      }
+      if (cancelled) return;
       socket.connect();
 
       appListener = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
@@ -1581,6 +1604,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       socket?.disconnect();
       if (socketRef.current === socket) socketRef.current = null;
       void appListener?.remove();
+      void networkListener?.remove();
     };
   }, [config, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
 

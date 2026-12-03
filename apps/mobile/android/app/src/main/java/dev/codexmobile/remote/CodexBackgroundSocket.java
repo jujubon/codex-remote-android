@@ -238,7 +238,7 @@ final class CodexBackgroundSocket {
                 active.cancel();
             }
         };
-        handler.postDelayed(welcomeTimeout, backupUrl.isEmpty() ? 20_000 : backup ? 12_000 : 6_000);
+        handler.postDelayed(welcomeTimeout, backupUrl.isEmpty() || backup ? 24_000 : 14_000);
     }
 
     private void clearWelcomeTimeout() {
