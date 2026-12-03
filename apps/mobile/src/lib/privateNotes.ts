@@ -19,7 +19,8 @@ export type Note = {
 };
 export type BodyReview = { observations: string; limits: string; next: string };
 export type BodyReviewProvider = 'local' | 'antigravity' | 'copilot';
-export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; providers?: Record<BodyReviewProvider, boolean> };
+export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; timeline?: boolean; providers?: Record<BodyReviewProvider, boolean> };
+export type BodyReviewPart = { angle: PhotoAngle; start: string; end: string; report: BodyReview };
 
 export const privateJournal = registerPlugin<{
   list(): Promise<{ notes: Note[] }>;
@@ -83,9 +84,13 @@ export async function loadBodyContext(first: string, second: string) {
 }
 
 export async function requestBodyReview(config: RemoteConfig, input: {
-  dates: string[]; images: string[]; angle: PhotoAngle; provider: BodyReviewProvider; cloudConsent?: boolean;
+  provider: BodyReviewProvider; cloudConsent: boolean;
   training?: Awaited<ReturnType<typeof loadBodyContext>>;
-}) {
+} & ({
+  kind?: 'timeline-batch'; dates: string[]; images: string[]; angle: PhotoAngle;
+} | {
+  kind: 'timeline-summary'; parts: BodyReviewPart[];
+})) {
   const result = await deviceRequest<BodyReview>(config, 'body-review', input);
   if (!result.observations || !result.limits || !result.next) throw new Error('模型没有返回完整分析。');
   return result;

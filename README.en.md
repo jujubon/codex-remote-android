@@ -94,7 +94,7 @@ Copilot supports quota display, model selection, text chat, stopping a reply, an
 
 Open **Fitness** in the bottom navigation or start with it from the connection setup screen. **Today** shows the day's plan in the chest, back, shoulders, legs, and rest cycle, then shows what you trained after saving a session. You can also pick a workout manually. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
 
-Open **Fitness → Analysis → Progress Photos** to compare 2–6 photos from the same angle in date order. Photos are encrypted on the phone. After confirming, you can send selected photos for analysis with Antigravity, GitHub Copilot, or a local Ollama model.
+Open **Fitness → Analysis → Progress Photos** to select individual photos, every photo from the current angle, or the full timeline across all angles. Photos are encrypted on the phone. After you confirm, Antigravity, GitHub Copilot, or local Ollama can analyze the photos in date order and combine the results into one report.
 
 Edit a template or start a workout from **Today**. Mark a set complete to start a rest timer. Adjust it by 30 seconds or skip it. Enable Android notifications and exact alarms for lock-screen reminders. **Calendar** shows individual sets. **Analysis** opens on today's workout and compares exercises with the latest earlier record for the same exercise and load type. Week and month views compare the elapsed days with the equivalent part of the previous period.
 

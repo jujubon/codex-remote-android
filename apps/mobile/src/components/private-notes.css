@@ -173,6 +173,31 @@
   background: var(--surface);
 }
 .notes-compare-settings .assistant-select { min-width: 0; }
+.segmented-controls.notes-compare-modes { --segments: 3; }
+.notes-angle-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.notes-angle-counts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--control-radius);
+  background: var(--surface-subtle);
+  padding: 6px 9px;
+  font-size: .8125rem;
+  color: var(--muted);
+}
+.notes-angle-counts strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.notes-preview, .notes-analysis-progress, .notes-timeline-report { display: grid; gap: 8px; min-width: 0; }
+.notes-analysis-progress progress { appearance: auto; width: 100%; height: 8px; accent-color: var(--accent); }
+.notes-analysis-progress .dock-link { justify-self: start; min-height: 44px; }
+.notes-angle-report summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; }
+.notes-angle-report summary small { margin-inline-start: 8px; color: var(--muted); font-weight: 500; }
 .notes-photo-picks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

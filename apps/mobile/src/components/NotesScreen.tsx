@@ -43,8 +43,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt);
   const visible = body ? records : normalNotes;
   const comparable = records.filter(note => note.photos.length > 0);
-  const canCompare = angles.some(angle => comparable.filter(note =>
-    note.photos.some(photo => photo.angle === angle)).length >= 2);
+  const canCompare = comparable.reduce((total, note) => total + note.photos.length, 0) >= 2;
 
   function add() {
     setEditing({ id: crypto.randomUUID(), kind: body ? 'body' : 'note', title: '', text: '',
@@ -80,7 +79,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
           </button>
           <SearchField label="搜索备忘录" placeholder="搜索标题或正文" value={search} onChange={setSearch} />
         </> : <div className="notes-body-heading">
-          <div><h2>照片时间线</h2><p>{canCompare ? '按日期对比同角度的照片。' : '添加两条含同角度照片的记录后可对比。'}</p></div>
+          <div><h2>照片时间线</h2><p>{canCompare ? '按角度和日期回顾照片。' : '添加至少两张照片后可对比。'}</p></div>
           <button type="button" className="secondary-button" disabled={!canCompare}
             onClick={() => setCompare(true)}>对比照片</button>
         </div>}

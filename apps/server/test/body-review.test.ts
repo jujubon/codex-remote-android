@@ -20,7 +20,7 @@ describe("private photo review", () => {
       : Response.json({ response: JSON.stringify(report) }));
     await serve("vision", local, async url => {
       expect(await (await fetch(url)).json()).toEqual({
-        available: true, maxPhotos: 6, providers: { local: true, antigravity: false, copilot: false },
+        available: true, maxPhotos: 6, timeline: true, providers: { local: true, antigravity: false, copilot: false },
       });
       const image = Buffer.from([255, 216, 255, 217]).toString("base64");
       const result = await fetch(url, { method: "POST", body: JSON.stringify({
@@ -76,5 +76,24 @@ describe("private photo review", () => {
       antigravity: { available: async () => true, generate: antigravity },
       copilot: { available: async () => true, generate: copilot },
     });
+  });
+
+  it("includes angles with one photo and synthesizes checked reports without resending images", async () => {
+    const report = { observations: "可见情况。", limits: "拍摄角度不同。", next: "统一拍摄条件。" };
+    const generate = vi.fn(async () => report);
+    const photo = Buffer.from([255, 216, 255, 217]).toString("base64");
+    const start = "2026-11-01";
+    const end = "2026-12-01";
+    await serve(undefined, vi.fn<typeof fetch>(), async url => {
+      const post = (body: object) => fetch(url, { method: "POST", body: JSON.stringify({ provider: "copilot", cloudConsent: true, ...body }) });
+      expect((await post({ kind: "timeline-batch", dates: [start], images: [photo], angle: "side" })).status).toBe(200);
+      const parts = [{ angle: "front", start, end, report }, { angle: "side", start, end: start, report }];
+      expect((await post({ kind: "timeline-summary", parts, cloudConsent: false })).status).toBe(400);
+      expect((await post({ kind: "timeline-summary", parts, images: [photo] })).status).toBe(400);
+      expect((await post({ kind: "timeline-summary", parts: Array(9).fill(parts[0]) })).status).toBe(400);
+      expect(await (await post({ kind: "timeline-summary", parts })).json()).toEqual(report);
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(generate).toHaveBeenLastCalledWith(expect.stringContaining(JSON.stringify(parts)), expect.any(Object), [], expect.any(AbortSignal));
+    }, { copilot: { available: async () => true, generate } });
   });
 });
