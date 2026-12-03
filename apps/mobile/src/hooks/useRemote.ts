@@ -155,7 +155,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         setUsageStatus('');
       }).catch((error: unknown) => {
         if (usageRequest.current !== requestId) return;
-        const failure = codexUsageFailure(error instanceof Error ? error.message : undefined);
+        const code = record(error)?.code;
+        const failure = codexUsageFailure(error instanceof Error ? error.message : undefined, typeof code === 'string' ? code : undefined);
         if (sent && !failure.clearQuota) return;
         cancelUsageRequest();
         if (failure.clearQuota) setUsage(null);
@@ -945,13 +946,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (typeof message.syncCursor === 'number' && message.syncCursor <= syncCursorRef.current) return;
       switch (message.type) {
         case 'welcome': {
-          if (usageSwitching.current || message.codexAccountSwitching) {
-            usageSwitching.current = message.codexAccountSwitching === true;
-            cancelUsageRequest();
-            setUsage(null);
-            if (usageSwitching.current) setUsageStatus('正在切换账号，稍后自动读取新额度。');
-            else refreshUsage(true);
-          }
+          usageSwitching.current = message.codexAccountSwitching === true;
+          cancelUsageRequest();
+          setUsage(null);
+          if (usageSwitching.current) setUsageStatus('正在切换账号，稍后自动读取新额度。');
+          else if (message.codexReady) refreshUsage();
           setCompatibility(message.codexCompatibility);
           setDeviceAccess(message.deviceAccess);
           setAntigravityAvailable(message.antigravityAvailable === true);
@@ -1021,13 +1020,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setPhase('connected');
             setPhaseDetail('');
             setLastError('');
+            refreshUsage();
             socketRef.current?.send(syncVersionRef.current
               ? { type: 'threads.sync', requestId: createRequestId('threads-sync'), knownVersion: threadIndexVersionRef.current }
               : { type: 'threads.list', requestId: createRequestId('threads') });
           } else {
             const detail = message.detail || 'Bridge 已连接，但 Codex app-server 尚未就绪';
             setPhaseDetail(detail);
-            setLastError(detail);
+            if (!usageSwitching.current) setLastError(detail);
           }
           break;
         case 'threads': {
@@ -1244,8 +1244,17 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setUsage(null);
             if (switching) setUsageStatus('正在切换账号，稍后自动读取新额度。');
             else {
-              if (params?.applied === true) socketRef.current?.reconnectNow();
               refreshUsage(true);
+              if (params?.applied === true) {
+                socketRef.current?.send(syncVersionRef.current
+                  ? { type: 'threads.sync', requestId: createRequestId('threads-sync'), knownVersion: threadIndexVersionRef.current }
+                  : { type: 'threads.list', requestId: createRequestId('threads') });
+                const threadId = selectedThreadRef.current;
+                if (threadId) socketRef.current?.send({
+                  type: 'thread.open', requestId: createRequestId('open'), threadId, historyLimit: 20,
+                  knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
+                });
+              }
             }
           } else handleEvent(message.method, message.params);
           break;

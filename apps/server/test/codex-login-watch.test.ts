@@ -1,0 +1,49 @@
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { codexLoginIdentity, CodexLoginWatch } from "../src/codex-login-watch.js";
+
+describe("desktop Codex account changes", () => {
+  it("identifies account changes without treating routine token refresh as a switch", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cmr-login-"));
+    const auth = join(home, "auth.json");
+    async function login(subject: string, access: string) {
+      const jwt = "test." + Buffer.from(JSON.stringify({ sub: subject })).toString("base64url") + ".test";
+      await writeFile(auth, JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: "team", id_token: jwt, access_token: access } }));
+      return codexLoginIdentity(home);
+    }
+    try {
+      const first = await login("first", "old-synthetic-token");
+      expect(first).toMatch(/^[0-9a-f]{64}$/);
+      expect(await login("first", "new-synthetic-token")).toBe(first);
+      expect(await login("second", "another-synthetic-token")).not.toBe(first);
+    } finally { await rm(auth, { force: true }); await rmdir(home); }
+  });
+
+  it("waits for idle and ignores transient reads or already managed switches", async () => {
+    let identity: string | undefined = "first";
+    let idle = false;
+    const restart = vi.fn(async () => undefined);
+    const release = vi.fn();
+    const watch = new CodexLoginWatch(async () => identity, () => idle, restart, release);
+    await watch.start();
+    watch.stop();
+    identity = undefined;
+    await watch.check();
+    identity = "second";
+    await watch.check();
+    await watch.check();
+    expect(restart).not.toHaveBeenCalled();
+    idle = true;
+    await watch.check();
+    await watch.check();
+    expect(restart).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledWith(true);
+    identity = "third";
+    watch.markLoaded(identity);
+    await watch.check();
+    await watch.check();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+});

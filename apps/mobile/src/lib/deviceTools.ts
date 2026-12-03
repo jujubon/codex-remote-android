@@ -140,7 +140,8 @@ function deviceResult<T>(status: number, result: unknown): T {
   if (status === 502 || status === 503 || status === 504) throw new Error('电脑暂时无法响应，请检查 Windows 服务和隧道。');
   if (status < 200 || status >= 300 || !result || typeof result !== 'object') {
     const error = result && typeof result === 'object' && 'error' in result ? result.error : undefined;
-    throw new Error(typeof error === 'string' ? error : '电脑未确认操作。');
+    const code = result && typeof result === 'object' && 'code' in result && typeof result.code === 'string' ? result.code : undefined;
+    throw Object.assign(new Error(typeof error === 'string' ? error : '电脑未确认操作。'), { code });
   }
   return result as T;
 }

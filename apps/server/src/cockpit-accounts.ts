@@ -275,7 +275,8 @@ export class CockpitAccounts {
         for (let attempt = 0; attempt < 6 && !verified; attempt++) {
           if (attempt > 0) await delay(600);
           verified = await verifyUsageAccount();
-          if (!verified && attempt === 1 && !reloaded) await this.bridge.restart().catch(() => undefined);
+          // Cockpit can acknowledge before the new credentials become visible to the child.
+          if (!verified && attempt === (reloaded ? 2 : 1)) await this.bridge.restart().catch(() => undefined);
         }
       }
       if (verified) quotaGuard = undefined;

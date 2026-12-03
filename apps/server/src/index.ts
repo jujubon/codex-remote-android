@@ -27,6 +27,7 @@ import { antigravityUsageReader } from "./antigravity-usage.js";
 import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
 import { CockpitAccounts } from "./cockpit-accounts.js";
+import { codexLoginIdentity, CodexLoginWatch } from "./codex-login-watch.js";
 import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
@@ -116,7 +117,18 @@ const device = new DeviceTools(
   (threadId, turnId) => gateway.turnFinishedForPowerHold(threadId, turnId),
   path => inbox.recordShare(path),
 );
-const cockpit = new CockpitAccounts(bridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
+const readCodexLogin = () => codexLoginIdentity(config.codexHome);
+const loginWatch = new CodexLoginWatch(readCodexLogin, () => gateway.pauseForAccountSwitch(), () => bridge.restart(),
+  applied => gateway.resumeAfterAccountSwitch(undefined, applied));
+const cockpitBridge = {
+  request: bridge.request.bind(bridge),
+  async restart() {
+    const identity = await readCodexLogin();
+    await bridge.restart();
+    loginWatch.markLoaded(identity);
+  },
+};
+const cockpit = new CockpitAccounts(cockpitBridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
   () => device.ensureCodexDesktopOpen(), () => device.openCockpitTools(), config.codexHome);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
@@ -571,6 +583,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(fileCleanup);
   clearInterval(attachmentCleanup);
   clearInterval(localListenerTimer);
+  loginWatch.stop();
   closeDiscovery?.();
   device.stopHold();
   campusMail?.stop();
@@ -598,6 +611,7 @@ process.on("unhandledRejection", (error) => {
 });
 
 console.log(`[server] Codex home ${config.codexHome}`);
+await loginWatch.start();
 await bridge.start();
 await desktopIpc.start();
 server.listen(config.port, config.host, () => {
