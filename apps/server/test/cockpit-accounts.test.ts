@@ -170,7 +170,21 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
   it("distinguishes a successful receipt from a confirmed account change", async () => {
     reloadEmail = source.email;
     await cockpit.start((await cockpit.list()).accounts[1]?.key);
-    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("unverified"));
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("unverified"), { timeout: 4500 });
+    expect(sentSwitches).toEqual([target.id]);
+    activeEmail = target.email;
+    const verified = await cockpit.list();
+    expect(verified.operation?.stage).toBe("verified");
+    expect(verified.accounts[1]?.current).toBe(true);
+  });
+
+  it("waits for the newly restarted app server to report the selected account", async () => {
+    restart.mockImplementationOnce(async () => {
+      setTimeout(() => { activeEmail = target.email; }, 300);
+    });
+    await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("verified"), { timeout: 2500 });
+    expect(releaseIdle).toHaveBeenCalledWith(undefined, true);
     expect(sentSwitches).toEqual([target.id]);
   });
 

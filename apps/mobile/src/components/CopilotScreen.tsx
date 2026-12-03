@@ -2,11 +2,14 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AssistantSelect } from './AssistantSelect';
 import type { AssistantPage } from './AssistantSwitcher';
-import { ArrowLeftIcon, CloseIcon, GaugeIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, GaugeIcon, MoreIcon, TrashIcon, UpdateIcon } from './Icons';
 import { Composer } from './Composer';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { ConnectionStatus } from './ConnectionStatus';
 import { Markdown } from './Markdown';
+import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { RenameThreadDialog } from './RenameThreadDialog';
+import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { ThreadList, type ThreadListPosition } from './ThreadList';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { cacheScope } from '../lib/remoteCache';
@@ -23,9 +26,11 @@ interface Authorization { code: string; expiresAt: number }
 interface Account { state: 'connected' | 'pending' | 'signedOut' | 'unconfigured'; login?: string; message?: string; authorization?: Authorization }
 interface Quota { id: string; remaining?: number; reset?: string; unlimited: boolean; entitlement?: number }
 interface Thread { id: string; title: string; project?: string; updatedAt: number; state?: Turn['state'] }
-export interface CopilotOverview { account: Account; threads?: Thread[]; quotas?: Quota[] }
+type Model = { id: string; name: string };
+const autoModel: Model = { id: 'auto', name: '自动' };
+export interface CopilotOverview { account: Account; threads?: Thread[]; quotas?: Quota[]; models?: Model[] }
 interface Turn { id: string; text: string; response: string; state: 'running' | 'completed' | 'stopped' | 'failed'; error?: string }
-interface Conversation extends Thread { turns: Turn[] }
+interface Conversation extends Thread { model?: string; turns: Turn[] }
 const quotaLabels: Record<string, string> = { chat: '聊天', completions: '代码补全', premium_interactions: '高级请求', ai_credits: 'AI 积分' };
 const quotaHelp: Record<string, string> = {
   chat: '在 Copilot Chat 中提问、解释代码或排查问题。',
@@ -49,7 +54,7 @@ function listThread(thread: Thread): RemoteThread {
 function failure(error: unknown) { return error instanceof Error ? error.message : '操作失败，请稍后重试。'; }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  initialOverview, onOverviewChange }: {
+  initialOverview, onOverviewChange, manageConversations }: {
   config: RemoteConfig;
   phase: ConnectionPhase;
   phaseDetail: string;
@@ -61,9 +66,10 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   onConversation: (id?: string) => void;
   initialOverview?: CopilotOverview;
   onOverviewChange: (overview: CopilotOverview) => void;
+  manageConversations: boolean;
 }) {
   const [overview, setOverview] = useState(() => initialOverview);
-  const { account, threads, quotas } = overview ?? {};
+  const { account, threads, quotas, models } = overview ?? {};
   const [conversation, setConversation] = useState<Conversation>();
   const [statusChecked, setStatusChecked] = useState(false);
   const [statusError, setStatusError] = useState('');
@@ -72,10 +78,20 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const [disconnecting, setDisconnecting] = useState(false);
   const [quotaStatus, setQuotaStatus] = useState('');
   const [project, setProject] = useState('');
+  const [draftModel, setDraftModel] = useState('auto');
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelError, setModelError] = useState('');
+  const [renameTarget, setRenameTarget] = useState<Pick<Thread, 'id' | 'title'>>();
+  const [deleteTarget, setDeleteTarget] = useState<Pick<Thread, 'id' | 'title'>>();
   const [copied, setCopied] = useState(false);
   const requestId = useRef<{ fingerprint: string; id: string } | undefined>(undefined);
   const feed = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const modelSheet = useRef<HTMLDialogElement>(null);
+  const actionSheet = useRef<HTMLDialogElement>(null);
+  const listRevision = useRef(0);
+  const deletedConversation = useRef<string>(undefined);
   const position = useRef<ThreadListPosition>({ query: '', filter: '全部项目', scrollTop: 0, expandedParents: new Set() });
   const listScope = `copilot:${cacheScope(config.serverUrl, config.pairingToken)}:${account?.login ?? ''}`;
   const hidden = useHiddenProjects(listScope);
@@ -89,6 +105,8 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const hasAccount = account?.state === 'connected';
   const canOpenChat = online && hasAccount;
   const canChat = canOpenChat && statusChecked;
+  const model = conversationId === 'new' ? draftModel : selected?.model ?? 'auto';
+  const modelLabel = models?.find(option => option.id === model)?.name ?? (model === 'auto' ? '自动' : model);
 
   const setAccount = useCallback((next: Account) => {
     setOverview(current => next.state === 'connected' && current?.account.state === 'connected' && next.login === current.account.login
@@ -149,8 +167,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     if (!canChat || conversationId !== undefined) return;
     let live = true;
     const login = account?.login;
+    const revision = listRevision.current;
     void request<{ threads: Thread[] }>('threads').then(data => {
-      if (live) setOverview(current => current?.account.state === 'connected' && current.account.login === login
+      if (live && revision === listRevision.current) setOverview(current => current?.account.state === 'connected' && current.account.login === login
         ? { ...current, threads: data.threads } : current);
     }).catch(error => { if (live) setError(failure(error)); });
     return () => { live = false; };
@@ -246,20 +265,79 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   }
 
   function openChat(id: string, project = '') {
-    if (id === 'new') setProject(project);
+    if (id === 'new') { setProject(project); setDraftModel('auto'); }
     setError('');
     follow.current = true;
     requestId.current = undefined;
     onConversation(id);
   }
 
+  async function loadModels(refresh = false) {
+    if (!canChat || !manageConversations || modelsBusy) return;
+    setModelsBusy(true);
+    setModelError('');
+    const login = account?.login;
+    try {
+      const result = await request<{ models: Model[] }>('models', { refresh });
+      setOverview(current => current?.account.state === 'connected' && current.account.login === login
+        ? { ...current, models: result.models } : current);
+    } catch (error) { setModelError(failure(error)); }
+    finally { setModelsBusy(false); }
+  }
+
+  async function changeModel(value: string) {
+    if (!canChat || !manageConversations || running || modelSaving || value === model) return;
+    if (conversationId === 'new') { setDraftModel(value); return; }
+    if (!selected) return;
+    setModelSaving(true);
+    setModelError('');
+    try {
+      const result = await request<Conversation>('model', { threadId: selected.id, model: value });
+      setConversation(current => current?.id === result.id ? { ...current, model: result.model } : current);
+    } catch (error) { setModelError(failure(error)); }
+    finally { setModelSaving(false); }
+  }
+
+  async function renameChat(id: string, title: string) {
+    const updated = await request<Conversation>('rename', { threadId: id, title });
+    listRevision.current++;
+    setConversation(current => current?.id === id ? { ...current, title: updated.title } : current);
+    setOverview(current => current && { ...current, threads: current.threads?.map(thread =>
+      thread.id === id ? { ...thread, title: updated.title } : thread) });
+  }
+
+  async function deleteChat(id: string) {
+    await request('delete', { threadId: id, confirm: true });
+    listRevision.current++;
+    setOverview(current => current && { ...current, threads: current.threads?.filter(thread => thread.id !== id) });
+    setConversation(current => current?.id === id ? undefined : current);
+    if (conversationId === id) deletedConversation.current = id;
+  }
+
+  const conversationDialogs = <>
+    {renameTarget && <RenameThreadDialog key={renameTarget.id} target={renameTarget} connected={canChat}
+      storageNote="标题将保存到电脑配套服务" onClose={() => setRenameTarget(undefined)} onRename={renameChat} />}
+    {deleteTarget && <ConfirmationDialog title="删除 Copilot 对话？" icon={<TrashIcon />} tone="danger"
+      confirmLabel="删除对话" pendingLabel="正在删除…" disabled={!canChat} onClose={() => {
+        setDeleteTarget(undefined);
+        if (deletedConversation.current) {
+          const deleted = deletedConversation.current;
+          deletedConversation.current = undefined;
+          if (conversationId === deleted) onConversation();
+        }
+      }}
+      onConfirm={() => deleteChat(deleteTarget.id)}>
+      <p>将从配套服务和 Copilot 会话记录中删除「<strong>{deleteTarget.title}</strong>」。</p>
+    </ConfirmationDialog>}
+  </>;
+
   async function send(text: string) {
-    if (!canChat || running) return false;
-    const fingerprint = (conversationId ?? '') + '\n' + project + '\n' + text;
+    if (!canChat || running || modelSaving) return false;
+    const fingerprint = [conversationId, project, model, text].join('\n');
     if (requestId.current?.fingerprint !== fingerprint) requestId.current = { fingerprint, id: crypto.randomUUID() };
     const id = requestId.current.id;
     try {
-      const result = await request<Conversation>('send', conversationId === 'new' ? { id, text, project } : { id, text, threadId: conversationId });
+      const result = await request<Conversation>('send', conversationId === 'new' ? { id, text, project, model } : { id, text, threadId: conversationId });
       setError('');
       setConversation(result);
       requestId.current = undefined;
@@ -287,8 +365,14 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
           onClick={() => { setError(''); onConversation(); }}><ArrowLeftIcon /></button>
         <div className="conversation-title"><h1>{selected?.title ?? '新建 Copilot 对话'}</h1>
           <div className="session-controls"><span className="session-project">{selected?.project || 'GitHub Copilot'}</span>
-            <span className="session-project">自动</span></div></div>
-        <ConnectionStatus phase={phase} compact onReconnect={onReconnect} />
+            <button type="button" className="session-summary" aria-label="Copilot 模型与额度" aria-haspopup="dialog"
+              onClick={() => { modelSheet.current?.showModal(); void loadModels(); if (!quotas) void refreshQuotas(); }}>
+              <b>{modelLabel}</b><ChevronDownIcon className="session-chevron" /></button></div></div>
+        <div className="conversation-actions">
+          <ConnectionStatus phase={phase} compact onReconnect={onReconnect} />
+          {manageConversations && selected && <button type="button" className="nav-icon-button conversation-more" aria-label="对话操作"
+            aria-haspopup="dialog" onClick={() => actionSheet.current?.showModal()}><MoreIcon /></button>}
+        </div>
       </header>
       <div className="message-stream copilot-feed" ref={feed} onScroll={() => {
         const element = feed.current;
@@ -317,9 +401,42 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       <Composer draftKey={composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), 'copilot:' + (account?.login ?? '') + ':' + conversationId)}
         assistantName="Copilot" connected={Boolean(canChat && (selected || conversationId === 'new'))}
         allowDisconnectedDraft={conversationId === 'new' && hasAccount}
+        modelSwitchPending={modelSaving}
         running={Boolean(running)} waitForIdle canInterrupt={Boolean(running && online)} canSteer={false} models={[]} skills={[]}
         allowAttachments={false} loadInboxPreview={async () => { throw new Error('暂不支持附件。'); }} onClearInboxFile={() => {}}
         onSend={send} onInterrupt={() => void stop()} />
+      <AssistantSettingsSheet dialogRef={modelSheet} titleId="copilot-model-title" title="模型与额度" closeLabel="关闭模型设置" onClosed={() => {}}>
+        <section className="assistant-model-fields" aria-label="Copilot 模型">
+          <div className="agy-model-controls">
+            <label className="assistant-model-field"><span>Copilot 模型</span>
+              <AssistantSelect value={model} disabled={!canChat || !manageConversations || !models || running || modelSaving ||
+                (conversationId !== 'new' && !selected)} onChange={event => void changeModel(event.target.value)}>
+                {model !== 'auto' && !models?.some(option => option.id === model) && <option value={model} disabled>{modelLabel}</option>}
+                {(models ?? [autoModel]).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </AssistantSelect>
+            </label>
+            <button type="button" className="nav-icon-button agy-model-refresh" aria-label="刷新 Copilot 模型"
+              disabled={!canChat || !manageConversations || modelsBusy || modelSaving} onClick={() => void loadModels(true)}>
+              <UpdateIcon aria-hidden="true" /></button>
+          </div>
+          <small className="agy-model-note" role="status">
+            {!manageConversations ? '更新电脑配套服务后可更换模型。' : modelsBusy ? '正在读取账号可用模型…' : modelSaving ? '正在保存模型…'
+              : modelError || (running ? '本轮结束后可更换模型。' : models && models.every(option => option.id.startsWith('auto'))
+                ? '当前账号开放自动选模。所选档位在下一轮生效。' : '所选模型在下一轮生效。')}
+          </small>
+        </section>
+        <CopilotUsage login={account?.login} quotas={quotas} status={quotaStatus} canChat={canChat} refresh={() => void refreshQuotas()} />
+      </AssistantSettingsSheet>
+      {manageConversations && selected && <AssistantSettingsSheet dialogRef={actionSheet} titleId="copilot-actions-title" title="对话操作"
+        closeLabel="关闭对话操作" onClosed={() => {}}>
+        <button className="management-row management-card" type="button" disabled={!canChat || running} onClick={() => {
+          closeDialogForHandoff(actionSheet.current); setRenameTarget(selected);
+        }}><span className="management-icon"><EditIcon /></span><strong>重命名对话</strong><ChevronRightIcon /></button>
+        <button className="management-row management-card" type="button" disabled={!canChat || running} onClick={() => {
+          closeDialogForHandoff(actionSheet.current); setDeleteTarget(selected);
+        }}><span className="management-icon"><TrashIcon /></span><strong>删除对话</strong><ChevronRightIcon /></button>
+      </AssistantSettingsSheet>}
+      {conversationDialogs}
     </main>;
   }
 
@@ -357,6 +474,8 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}
       position={position} threads={threads?.map(listThread) ?? []} attention={emptyAttention} phase={phase} phaseDetail={phaseDetail}
       hidden={hidden} hiddenThreads={hiddenThreads} removed={removed}
+      onRename={manageConversations && canChat ? thread => setRenameTarget({ id: thread.id.slice('copilot:'.length), title: thread.title }) : undefined}
+      onDelete={manageConversations && canChat ? thread => setDeleteTarget({ id: thread.id.slice('copilot:'.length), title: thread.title }) : undefined}
       quota={hasAccount && <CopilotUsage login={account.login} quotas={quotas} status={quotaStatus}
         canChat={canChat} refresh={() => void refreshQuotas()} disconnect={() => setDisconnecting(true)} />}
       quotaPercent={quotaPercent(featuredQuota)} quotaLabel={featuredQuota && `${quotaLabels[featuredQuota.id]}，`}
@@ -364,6 +483,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       listNotice={issue && <div className="copilot-list-notice">
         <p className="usage-note" role="alert">{issue}</p>{retryStatus}
       </div>} />
+    {conversationDialogs}
     {disconnecting && <ConfirmationDialog title="断开 GitHub Copilot？" icon={<CloseIcon />} confirmLabel="断开"
       disabled={!online} onClose={() => setDisconnecting(false)} onConfirm={async () => {
         await request('disconnect', {});
@@ -374,7 +494,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
 }
 
 function CopilotUsage({ login, quotas, status, canChat, refresh, disconnect }: {
-  login?: string; quotas?: Quota[]; status: string; canChat: boolean; refresh: () => void; disconnect: () => void;
+  login?: string; quotas?: Quota[]; status: string; canChat: boolean; refresh: () => void; disconnect?: () => void;
 }) {
   return <section className="account-usage" aria-label="账号与额度">
     <div className="usage-card">
@@ -385,7 +505,7 @@ function CopilotUsage({ login, quotas, status, canChat, refresh, disconnect }: {
       </div>
       <div className="usage-heading copilot-account">
         <span>{login ? '@' + login : 'GitHub Copilot'}</span>
-        <button type="button" className="secondary-button" disabled={!canChat} onClick={disconnect}>断开</button>
+        {disconnect && <button type="button" className="secondary-button" disabled={!canChat} onClick={disconnect}>断开</button>}
       </div>
       {status && <p className="usage-note" role="status">{status}</p>}
       {!!quotas?.length && <div className="usage-group">

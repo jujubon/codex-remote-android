@@ -6,11 +6,12 @@ import { SheetGrip } from './SheetGrip';
 
 export type RenameThreadTarget = Pick<RemoteThread, 'id' | 'title' | 'assistant'>;
 
-export function RenameThreadDialog({ target, connected, onRename, onClose }: {
+export function RenameThreadDialog({ target, connected, onRename, onClose, storageNote }: {
   target: RenameThreadTarget;
   connected: boolean;
   onRename: (id: string, title: string) => Promise<void>;
   onClose: () => void;
+  storageNote?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -66,7 +67,7 @@ export function RenameThreadDialog({ target, connected, onRename, onClose }: {
             aria-describedby="rename-thread-detail" onChange={event => { setDraft(event.target.value); setError(''); }} />
         </label>
         <div className="rename-thread-detail" id="rename-thread-detail">
-          <span>{target.assistant === 'antigravity' ? '标题将保存到电脑配套服务' : '标题将同步到电脑 Codex'}</span>
+          <span>{storageNote ?? (target.assistant === 'antigravity' ? '标题将保存到电脑配套服务' : '标题将同步到电脑 Codex')}</span>
           <span data-invalid={!valid || undefined}>{count}/120</span>
         </div>
         {!connected && <p className="computer-feedback" role="status">连接电脑后可保存标题。</p>}

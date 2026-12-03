@@ -129,13 +129,14 @@ async function automation(home: string, command: Operation, timeout?: number): P
 
 export class CockpitAccounts {
   private operation?: SwitchStatus;
+  private pendingConfirmation?: { operationId: string; email: string };
   private accepting = false;
   private starting?: Promise<unknown>;
   private readonly refreshing = new Set<string>();
   private readonly home: string;
 
   constructor(private readonly bridge: Pick<AppServerBridge, "request" | "restart">,
-    private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount) => void,
+    private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
     private readonly ensureDesktopOpen: () => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
     codexHome: string, home = homedir()) {
@@ -197,11 +198,16 @@ export class CockpitAccounts {
     const savedQuotas = this.savedQuotas(accounts);
     const operation = this.operation;
     const email = operation?.stage === "switching" ? undefined : await this.currentEmail();
+    if (operation?.stage === "unverified" && operation === this.operation &&
+      this.pendingConfirmation?.operationId === operation.id && this.pendingConfirmation.email === email) {
+      this.operation = { ...operation, stage: "verified" };
+      this.pendingConfirmation = undefined;
+    }
     const quotas = await savedQuotas;
     const matches = email ? accounts.filter(account => account.email === email) : [];
     return { accounts: accounts.map(({ key, label, plan }) => ({
       key, label: `${label} · ${key.slice(0, 4)}`, plan, quota: quotas.get(key),
-      current: operation === this.operation && matches.length === 1 && matches[0]?.key === key,
+      current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
     })), operation: this.operation };
   }
 
@@ -243,6 +249,7 @@ export class CockpitAccounts {
       if (!this.acquireIdle()) throw conflict("电脑仍在处理任务或更新，请等当前操作结束再切号。");
       const operation: SwitchStatus = { id: randomUUID(), stage: "switching" };
       this.operation = operation;
+      this.pendingConfirmation = undefined;
       void this.complete(operation, target, Boolean(target.email && accounts.filter(account => account.email === target.email).length === 1));
       return operation;
     } finally { this.accepting = false; }
@@ -253,19 +260,30 @@ export class CockpitAccounts {
   private async complete(operation: SwitchStatus, target: Target, identifiable: boolean) {
     const verifyUsageAccount = async () => identifiable && await this.currentEmail() === target.email;
     let quotaGuard: VerifyAccount | undefined;
+    let applied = false;
     try {
       const receipt = row(await automation(this.home, { operation: "switch", platform: "codex", accountId: target.id }));
       if (receipt?.accountId !== target.id || receipt.platform !== "codex") throw conflict("切换回执不完整，请在电脑上核对账号。");
+      applied = true;
+      quotaGuard = verifyUsageAccount;
       const [reloaded, opened] = await Promise.all([
         this.bridge.restart().then(() => true, () => false),
         this.ensureDesktopOpen().catch(() => false),
       ]);
-      const verified = reloaded && await verifyUsageAccount();
-      if (!verified) quotaGuard = verifyUsageAccount;
+      let verified = false;
+      if (identifiable) {
+        for (let attempt = 0; attempt < 6 && !verified; attempt++) {
+          if (attempt > 0) await delay(600);
+          verified = await verifyUsageAccount();
+          if (!verified && attempt === 1 && !reloaded) await this.bridge.restart().catch(() => undefined);
+        }
+      }
+      if (verified) quotaGuard = undefined;
+      if (!verified && identifiable && target.email) this.pendingConfirmation = { operationId: operation.id, email: target.email };
       this.operation = { id: operation.id, stage: verified ? "verified" : "unverified", desktop: opened ? "open" : "unconfirmed" };
     } catch (error) {
       this.operation = { id: operation.id, stage: "failed", message: error instanceof FileTransferError
         ? error.message : "暂未确认切换，请在电脑上核对当前账号。" };
-    } finally { this.releaseIdle(quotaGuard); }
+    } finally { this.releaseIdle(quotaGuard, applied); }
   }
 }

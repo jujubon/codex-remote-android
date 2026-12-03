@@ -22,7 +22,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 | Page | What you can do from your phone |
 | --- | --- |
 | **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and open To-dos or Mail. |
-| **Assistants** | Switch between Codex, Antigravity, and GitHub Copilot. Handle Codex approvals and account switching, use Antigravity's CLI or desktop panel, and resume Copilot text chats with Auto model selection. |
+| **Assistants** | Switch between Codex, Antigravity, and GitHub Copilot. Handle Codex approvals and account switching, use Antigravity's CLI or desktop panel, and choose a model, resume, rename, or delete Copilot chats. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
 | **To-dos** | Open personal and mail to-dos from the Workbench. Check off each time on a recurring daily to-do independently, and start fresh the next day. |
@@ -88,7 +88,7 @@ Update Android and the Windows x64 companion to **1.19.0** or later. The Windows
 2. Put the public **Client ID** on one line in `copilot/client-id.txt` inside the Windows data directory. The default directory is `%LOCALAPPDATA%\CodexMobileRemote`. You can also set `CMR_COPILOT_CLIENT_ID`. Restart the companion to load the setting.
 3. On the primary paired device, open **Assistants → Copilot → Connect GitHub**. Copy the device code and authorize on GitHub. Windows encrypts the credentials and refreshes them when needed. Reopen Copilot to resume your connection.
 
-This release supports Auto model selection, quota, text chat, stopping a reply, and resuming chats. Project labels help organize conversations. GitHub applies usage to your account's Copilot plan.
+Copilot supports quota display, model selection, text chat, stopping a reply, and managing conversations. The model picker shows the models and Auto modes GitHub makes available to your account. Project labels help organize conversations. GitHub applies usage to your account's Copilot plan.
 
 ## Training log
 

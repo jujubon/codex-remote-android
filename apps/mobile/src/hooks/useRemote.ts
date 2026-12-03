@@ -944,6 +944,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (typeof message.syncCursor === 'number' && message.syncCursor <= syncCursorRef.current) return;
       switch (message.type) {
         case 'welcome': {
+          if (usageSwitching.current || message.codexAccountSwitching) {
+            usageSwitching.current = message.codexAccountSwitching === true;
+            cancelUsageRequest();
+            setUsage(null);
+            if (usageSwitching.current) setUsageStatus('正在切换账号，稍后自动读取新额度。');
+            else refreshUsage(true);
+          }
           setCompatibility(message.codexCompatibility);
           setDeviceAccess(message.deviceAccess);
           setAntigravityAvailable(message.antigravityAvailable === true);
@@ -1228,13 +1235,17 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             const threadId = record(message.params)?.threadId;
             if (typeof threadId === 'string') forgetAntigravityThread(threadId);
           } else if (message.method === 'codex/accountSwitch') {
-            const switching = record(message.params)?.switching;
+            const params = record(message.params);
+            const switching = params?.switching;
             if (typeof switching !== 'boolean') break;
             usageSwitching.current = switching;
             cancelUsageRequest();
             setUsage(null);
             if (switching) setUsageStatus('正在切换账号，稍后自动读取新额度。');
-            else refreshUsage(true);
+            else {
+              if (params?.applied === true) socketRef.current?.reconnectNow();
+              refreshUsage(true);
+            }
           } else handleEvent(message.method, message.params);
           break;
         case 'approvals.snapshot': {
@@ -1651,6 +1662,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const text = content.trim();
     if (!threadId || (!text && files.length === 0 && !inboxId)) return false;
     const antigravity = threadsRef.current.find(thread => thread.id === threadId)?.assistant === 'antigravity';
+    if (!antigravity && usageSwitching.current) {
+      setLastError('正在切换 Codex 账号，连接恢复后即可发送。');
+      return false;
+    }
     if (antigravity && (deliveryMode !== 'auto' || (!antigravityAttachments && (files.length || inboxId)))) {
       setLastError(deliveryMode === 'auto' ? '更新电脑配套服务后即可发送 Antigravity 附件。' : '请等 Antigravity 当前轮结束后再发送。');
       return false;

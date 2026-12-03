@@ -599,6 +599,7 @@ export class MobileGateway {
       version: HOST_VERSION,
       serverId: this.config.serverId,
       codexReady: this.bridge.ready,
+      codexAccountSwitching: hasPermission(actor, "chat") && this.accountSwitching,
       codexCompatibility: this.codexCompatibilityStatus(),
       completionReplay: Boolean(this.completions),
       syncVersion: this.syncJournal.version,
@@ -1266,15 +1267,16 @@ export class MobileGateway {
     return true;
   }
 
-  resumeAfterAccountSwitch(verifyUsageAccount?: () => Promise<boolean>): void {
+  resumeAfterAccountSwitch(verifyUsageAccount?: () => Promise<boolean>, applied = false): void {
     this.accountSwitching = false;
     this.verifyUsageAccount = verifyUsageAccount;
-    this.announceAccountSwitch(false);
+    if (applied) this.desktopIpc?.reconnect();
     this.resumeAfterHostUpdate();
+    this.announceAccountSwitch(false, applied);
   }
 
-  private announceAccountSwitch(switching: boolean) {
-    for (const socket of this.transport.clients) this.send(socket, { type: "event", method: "codex/accountSwitch", params: { switching } });
+  private announceAccountSwitch(switching: boolean, applied = false) {
+    for (const socket of this.transport.clients) this.send(socket, { type: "event", method: "codex/accountSwitch", params: { switching, applied } });
   }
 
   resumeAfterHostUpdate(): void {

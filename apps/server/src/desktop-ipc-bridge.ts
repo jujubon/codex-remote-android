@@ -190,6 +190,12 @@ export class DesktopIpcBridge extends EventEmitter {
     this.clientId = null;
   }
 
+  reconnect(): void {
+    if (!this.supported) return;
+    if (this.socket) this.socket.destroy();
+    else void this.start();
+  }
+
   getConversation(id: string): DesktopConversation | null {
     return this.conversations.get(id) ?? null;
   }

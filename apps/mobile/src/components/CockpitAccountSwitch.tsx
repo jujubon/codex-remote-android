@@ -46,6 +46,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const [quotaReading, setQuotaReading] = useState<string>();
   const [quotaError, setQuotaError] = useState<{ key: string; message: string }>();
   const latestOnVerified = useRef(onVerified);
+  const confirmedOperation = useRef<string>(undefined);
   latestOnVerified.current = onVerified;
   const switching = job?.stage === 'switching';
 
@@ -58,6 +59,10 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       const list = await deviceRequest<{ accounts: Account[]; operation?: Operation }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
       setAccounts(list.accounts);
       setJob(list.operation);
+      if (list.operation?.stage === 'verified' && confirmedOperation.current !== list.operation.id) {
+        confirmedOperation.current = list.operation.id;
+        latestOnVerified.current();
+      }
     } catch (failure) {
       setAccounts(undefined);
       setAccountError(failure);
@@ -104,7 +109,6 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       if (next?.id === job?.id && next && next.stage !== 'switching') {
         setJob(next);
         if (next.stage === 'verified' || next.stage === 'unverified') {
-          if (next.stage === 'verified') latestOnVerified.current();
           void refresh();
         }
         return;
@@ -124,7 +128,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     : job?.desktop === 'unconfirmed' ? '暂未确认桌面打开，可在 Codex 首页点「启动」。' : '';
   const status = switching ? '正在切换账号并连接 Codex…'
     : job?.stage === 'verified' ? `新账号已验证。${desktopStatus}`
-    : job?.stage === 'unverified' ? `Cockpit 已应用切换，手机暂未确认新账号。${desktopStatus}请在电脑上核对。`
+    : job?.stage === 'unverified' ? `Cockpit 已应用切换，Codex 登录状态仍待核对。${desktopStatus}可刷新账号列表重试。`
     : job?.message;
 
   const controlsDisabled = busy || switching || Boolean(quotaReading);

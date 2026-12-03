@@ -105,7 +105,7 @@ const device = new DeviceTools(
   (threadId, turnId) => gateway.turnFinishedForPowerHold(threadId, turnId),
   path => inbox.recordShare(path),
 );
-const cockpit = new CockpitAccounts(bridge, () => gateway.pauseForAccountSwitch(), verify => gateway.resumeAfterAccountSwitch(verify),
+const cockpit = new CockpitAccounts(bridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
   () => device.ensureCodexDesktopOpen(), () => device.openCockpitTools(), config.codexHome);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();

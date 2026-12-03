@@ -194,7 +194,7 @@ export type ClientMessage =
 
 export type ServerMessagePayload =
   | ArchiveResult
-  | { type: "welcome"; version: string; serverId: string; codexReady: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number; completionReplay?: boolean; codexCompatibility?: CodexCompatibility; deviceAccess?: DeviceAccess }
+  | { type: "welcome"; version: string; serverId: string; codexReady: boolean; codexAccountSwitching?: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number; completionReplay?: boolean; codexCompatibility?: CodexCompatibility; deviceAccess?: DeviceAccess }
   | { type: "completion.events"; generation: string; events: CompletionEvent[]; replay?: boolean }
   | { type: "codex.compatibility"; status: CodexCompatibility }
   | { type: "pong"; id?: string }

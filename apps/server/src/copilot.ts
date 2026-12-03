@@ -23,8 +23,12 @@ interface Conversation {
   project?: string;
   updatedAt: number;
   opened: boolean;
+  model?: string;
   turns: Turn[];
 }
+type ChatModel = { id: string; name: string; model: string; autoTier?: string };
+const defaultChatModel: ChatModel = { id: "auto", name: "自动", model: "auto" };
+const validModelId = /^[a-z0-9][a-z0-9._/:-]{0,159}$/i;
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const clientIdPattern = /^[a-zA-Z0-9_-]{8,80}$/;
@@ -45,6 +49,9 @@ export class CopilotCompanion {
   private analysisJobs = 0;
   private quota?: { token: string; until: number; values: object[] };
   private readingQuota?: Promise<object[]>;
+  private modelCatalog?: { token: string; until: number; models: ChatModel[] };
+  private readonly readingModels = new Map<string, Promise<ChatModel[]>>();
+  private readonly editing = new Set<string>();
 
   private constructor(private readonly root: string, id?: string) {
     this.workspace = join(root, "workspace");
@@ -59,7 +66,7 @@ export class CopilotCompanion {
     return companion;
   }
 
-  get busy() { return this.active !== undefined || this.changingAccount || this.analysisJobs > 0; }
+  get busy() { return this.active !== undefined || this.changingAccount || this.analysisJobs > 0 || this.editing.size > 0; }
 
   private async loadHistory() {
     const source = await readFile(join(this.root, "threads.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -138,6 +145,7 @@ export class CopilotCompanion {
     await this.clientOpening?.catch(() => undefined);
     await active?.session?.abort().catch(() => {});
     await this.analysisTail;
+    await Promise.allSettled(this.readingModels.values());
     await this.closeRuntime();
     await active?.task;
     await this.writes;
@@ -159,6 +167,41 @@ export class CopilotCompanion {
       permissions: { onRequest: () => ({ kind: "denied-interactively-by-user" as const }) },
       workingDirectory: this.workspace, enableConfigDiscovery: false,
     };
+  }
+
+  private async listModels(token: string, refresh = false) {
+    if (!refresh && this.modelCatalog?.token === token && this.modelCatalog.until > Date.now()) return this.modelCatalog.models;
+    const existing = this.readingModels.get(token);
+    if (existing) return existing;
+    const reading = this.loadModels(token).then(models => {
+      this.modelCatalog = { token, until: Date.now() + 5 * 60_000, models };
+      return models;
+    }).finally(() => { this.readingModels.delete(token); });
+    this.readingModels.set(token, reading);
+    return reading;
+  }
+
+  private async loadModels(token: string) {
+    const client = await this.runtime(token);
+    const catalog = await client.rpc.models.list({ gitHubToken: token });
+    const models = new Map<string, ChatModel>([["auto", defaultChatModel]]);
+    for (const { id, name, policy } of catalog.models) {
+      if (validModelId.test(id) && id !== "auto" && policy?.state !== "disabled") models.set(id, { id, name, model: id });
+    }
+    for (const tier of catalog.auto?.tiers ?? []) {
+      if (tier.type !== "auto" || !tier.status.enabled || tier.status.pickerVisible === false || !validModelId.test(tier.id)) continue;
+      const id = "auto:" + tier.id;
+      models.set(id, { id, name: "自动 · " + (tier.id === "balance" ? "均衡" : tier.displayName), model: "auto", autoTier: tier.id });
+    }
+    return [...models.values()];
+  }
+
+  private async selectModel(token: string, value: unknown): Promise<ChatModel> {
+    if (value === undefined || value === "auto") return defaultChatModel;
+    const option = typeof value === "string" && validModelId.test(value)
+      ? (await this.listModels(token)).find(model => model.id === value) : undefined;
+    if (!option) throw new Error("这个模型当前不可用，请刷新模型列表后重选。");
+    return option;
   }
 
   private async analyze(prompt: string, schema: object, signal: AbortSignal) {
@@ -226,8 +269,45 @@ export class CopilotCompanion {
   }
 
   private snapshot(thread: Conversation) {
-    const { id, title, project, updatedAt, turns } = thread;
-    return { id, title, project, updatedAt, turns: turns.slice(-keepTurns) };
+    const { id, title, project, updatedAt, turns, model } = thread;
+    return { id, title, project, updatedAt, model: model ?? "auto", turns: turns.slice(-keepTurns) };
+  }
+
+  private async changeThread(action: string, body: Record<string, unknown>, login: string, token: string) {
+    const thread = this.thread(body.threadId, login);
+    if (this.changingAccount || this.active?.thread === thread || this.editing.has(thread.id)) {
+      throw new Error("请等当前对话操作结束后再试。");
+    }
+    this.editing.add(thread.id);
+    const previous = { model: thread.model, title: thread.title };
+    try {
+      if (action === "delete") {
+        if (body.confirm !== true) throw new Error("请确认删除这段对话。");
+        if (thread.opened) {
+          const client = await this.runtime(token);
+          await client.deleteSession(thread.id);
+          thread.opened = false;
+        }
+        this.history.delete(thread.id);
+        try { await this.save(); }
+        catch (error) { this.history.set(thread.id, thread); throw error; }
+        return { id: thread.id, deleted: true };
+      }
+      if (action === "model") {
+        thread.model = (await this.selectModel(token, body.model)).id;
+      } else {
+        const title = typeof body.title === "string" ? body.title.trim().replace(/\s+/g, " ") : "";
+        if (!title || [...title].length > 120) throw new Error("请输入 1 至 120 个字符的对话标题。");
+        thread.title = title;
+      }
+      await this.save();
+      return this.snapshot(thread);
+    } catch (error) {
+      Object.assign(thread, previous);
+      throw error;
+    } finally {
+      this.editing.delete(thread.id);
+    }
   }
 
   private async send(body: Record<string, unknown>) {
@@ -239,21 +319,25 @@ export class CopilotCompanion {
       throw new Error("请输入 1 至 20,000 个字符的消息。");
     }
     let thread = body.threadId ? this.thread(body.threadId, account.login) : undefined;
-    const duplicate = thread ? thread.turns.find(turn => turn.id === body.id)
-      : this.history.get(body.id)?.turns.find(turn => turn.id === body.id);
-    if (duplicate) {
-      const matched = thread ?? this.thread(body.id, account.login);
-      if (duplicate.text !== text) throw new Error("这条消息编号已被使用。");
-      if (this.active?.turn === duplicate) await this.active.accepting;
-      return this.snapshot(matched);
-    }
+    const duplicate = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login);
+    if (duplicate) return duplicate;
     if (this.active) throw new Error("Copilot 正在回复，请等待当前回复完成。");
+    if (thread && this.editing.has(thread.id)) throw new Error("对话设置正在更新，请稍后发送。");
+    const storedModel = thread?.model;
+    const model = await this.selectModel(account.token, thread ? storedModel : body.model);
+    const retry = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login);
+    if (retry) return retry;
+    if (this.changingAccount || this.active ||
+        (thread && (this.editing.has(thread.id) || this.history.get(thread.id) !== thread || thread.model !== storedModel))) {
+      throw new Error("Copilot 正在处理另一项操作，请稍后发送。");
+    }
+    if (!thread && this.history.has(body.id)) throw new Error("这条消息编号已被使用，请重试。");
 
     const created = !thread;
     const now = Date.now();
     const project = typeof body.project === "string" ? body.project.trim().slice(0, 160) : undefined;
     thread ??= { id: body.id, login: account.login, title: text.replace(/\s+/g, " ").slice(0, 72),
-      project, updatedAt: now, opened: false, turns: [] };
+      project, updatedAt: now, opened: false, model: model.id, turns: [] };
     const turn: Turn = { id: body.id, text, response: "", state: "running", createdAt: now };
     const previousUpdatedAt = thread.updatedAt;
     thread.updatedAt = now;
@@ -269,20 +353,30 @@ export class CopilotCompanion {
       this.active = undefined;
       throw new Error("电脑未能保存消息，请重试。");
     }
-    active.task = this.reply(active, account.token);
+    active.task = this.reply(active, account.token, model);
     return this.snapshot(thread);
   }
 
-  private async reply(active: NonNullable<CopilotCompanion["active"]>, token: string) {
+  private retryTurn(thread: Conversation | undefined, id: string, text: string, login: string) {
+    const turn = thread?.turns.find(item => item.id === id);
+    if (!thread || !turn) return;
+    if (thread.login !== login || turn.text !== text) throw new Error("这条消息编号已被使用。");
+    const accepting = this.active?.turn === turn ? this.active.accepting : undefined;
+    return Promise.resolve(accepting).then(() => this.snapshot(thread));
+  }
+
+  private async reply(active: NonNullable<CopilotCompanion["active"]>, token: string, model: ChatModel) {
     const { thread, turn } = active;
     try {
       if (active.cancelled) return;
       const client = await this.runtime(token);
       if (active.cancelled) return;
-      const options = this.sessionOptions(token, true);
+      const base = this.sessionOptions(token, true);
+      const options = { ...base, model: model.model, github: { ...base.github, capi: { ...base.github.capi, autoTier: model.autoTier } } };
       const session = thread.opened ? await client.resumeSession(thread.id, options)
         : await client.createSession({ ...options, sessionId: thread.id });
       active.session = session;
+      if (thread.opened && !active.cancelled) await session.setModel(model.model, model.model === "auto" ? { autoTier: model.autoTier ?? null } : undefined);
       if (!thread.opened) {
         thread.opened = true;
         try { await this.save(); } catch { /* Retry the history write at completion. */ }
@@ -339,9 +433,11 @@ export class CopilotCompanion {
         this.changingAccount = true;
         try {
           await this.readingQuota?.catch(() => {});
+          await Promise.allSettled(this.readingModels.values());
           await this.auth.disconnect();
           await this.closeRuntime();
           this.quota = undefined;
+          this.modelCatalog = undefined;
         } finally {
           this.changingAccount = false;
         }
@@ -350,8 +446,19 @@ export class CopilotCompanion {
       }
 
       const account = await this.requireAccount();
+      if (request.method === "POST" && action === "models") {
+        if (this.changingAccount) throw new Error("Copilot 正在切换登录状态。");
+        const { refresh } = await readJsonBody(request, 1024);
+        const models = await this.listModels(account.token, refresh === true);
+        json(response, 200, { models: models.map(({ id, name }) => ({ id, name })) });
+        return;
+      }
       if (request.method === "GET" && action === "threads") {
         json(response, 200, { threads: this.threads(account.login) });
+        return;
+      }
+      if (request.method === "POST" && ["model", "rename", "delete"].includes(action ?? "")) {
+        json(response, 200, await this.changeThread(action!, await readJsonBody(request, 4096), account.login, account.token));
         return;
       }
       if (request.method === "POST" && ["thread", "progress", "send", "stop"].includes(action ?? "")) {

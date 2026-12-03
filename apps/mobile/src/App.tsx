@@ -654,6 +654,7 @@ export function App() {
         ) : visiblePage === 'copilot' ? (
           <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
             initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
             projects={[...new Set([...remote.desktopProjects.map(project => project.path),
               ...remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd)]

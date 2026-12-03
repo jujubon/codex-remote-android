@@ -454,7 +454,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
     return <SwipeActions id={id} open={swipe === id} onChange={setSwipe} actions={[
       { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => { hiddenThreads.setHidden(thread.id, true); setHiddenAction({ kind: 'thread', id: thread.id }); } },
       ...(onArchive && thread.assistant !== 'antigravity' ? [{ label: '归档', tone: 'archive' as const, icon: <ArchiveIcon />, onSelect: () => onArchive(thread) }] : []),
-      ...(onDelete && thread.assistant === 'antigravity' ? [{ label: '删除', tone: 'delete' as const, icon: <TrashIcon />, onSelect: () => onDelete(thread) }] : []),
+      ...(onDelete && (assistant === 'copilot' || thread.assistant === 'antigravity') ? [{ label: '删除', tone: 'delete' as const, icon: <TrashIcon />, onSelect: () => onDelete(thread) }] : []),
     ]}>{card}</SwipeActions>;
   };
 
