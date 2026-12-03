@@ -19,8 +19,8 @@ export class AntigravityAcp {
   private closed = false;
   private readonly child;
 
-  constructor(executable: string, cwd: string, onUpdate: (params: ObjectMap) => void, onPermission: Permission) {
-    this.child = spawn(executable, ["acp"], { cwd, env: antigravityCliEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  constructor(executable: string, cwd: string, onUpdate: (params: ObjectMap) => void, onPermission: Permission, flags: string[] = []) {
+    this.child = spawn(executable, ["acp", ...flags], { cwd, env: antigravityCliEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const lines = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     this.child.stderr.resume();
     this.child.stdin.on("error", () => this.fail());

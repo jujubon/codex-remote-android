@@ -157,7 +157,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           </button>}
           {onNotes && <button type="button" className="dock-list-row" onClick={onNotes}>
             <span className="dock-row-icon"><EditIcon /></span>
-            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记、身材记录和密码箱</small></span>
+            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记和密码箱</small></span>
             <ChevronRightIcon />
           </button>}
         </div>

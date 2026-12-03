@@ -152,9 +152,21 @@ export class CopilotCompanion {
   }
 
   generateText(prompt: string, schema: object, signal: AbortSignal): Promise<unknown> {
+    return this.generateAnalysis(prompt, schema, signal);
+  }
+
+  async canAnalyzeImages() {
+    return !this.changingAccount && (await this.auth.status()).state === "connected";
+  }
+
+  generateImageReview(prompt: string, schema: object, photos: readonly string[], signal: AbortSignal) {
+    return this.generateAnalysis(prompt, schema, signal, photos);
+  }
+
+  private generateAnalysis(prompt: string, schema: object, signal: AbortSignal, photos?: readonly string[]): Promise<unknown> {
     const attempt = AbortSignal.any([signal, this.stopAnalysis.signal]);
     this.analysisJobs++;
-    const job = this.analysisTail.then(() => this.analyze(prompt, schema, attempt))
+    const job = this.analysisTail.then(() => this.analyze(prompt, schema, attempt, photos))
       .finally(() => { this.analysisJobs--; });
     this.analysisTail = job.then(() => undefined, () => undefined);
     return job;
@@ -204,7 +216,7 @@ export class CopilotCompanion {
     return option;
   }
 
-  private async analyze(prompt: string, schema: object, signal: AbortSignal) {
+  private async analyze(prompt: string, schema: object, signal: AbortSignal, photos?: readonly string[]) {
     signal.throwIfAborted();
     if (this.changingAccount) throw new Error("Copilot 正在切换登录状态。");
     const { token } = await this.requireAccount();
@@ -222,7 +234,9 @@ export class CopilotCompanion {
         signal.addEventListener("abort", rejectAborted, { once: true });
       });
       const reply = await Promise.race([
-        session.sendAndWait({ prompt, responseSchema: { ...schema, additionalProperties: false } }, 55_000),
+        session.sendAndWait({ prompt, responseSchema: { ...schema, additionalProperties: false },
+          attachments: photos?.map((data, index) => ({ type: "blob" as const, mimeType: "image/jpeg", data, displayName: `Photo ${index + 1}.jpg` })),
+        }, photos ? 95_000 : 55_000),
         canceled,
       ]);
       return parseModelJson(reply?.data.content ?? "");

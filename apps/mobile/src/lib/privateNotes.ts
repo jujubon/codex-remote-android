@@ -18,6 +18,8 @@ export type Note = {
   photos: NotePhoto[];
 };
 export type BodyReview = { observations: string; limits: string; next: string };
+export type BodyReviewProvider = 'local' | 'antigravity' | 'copilot';
+export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; providers?: Record<BodyReviewProvider, boolean> };
 
 export const privateJournal = registerPlugin<{
   list(): Promise<{ notes: Note[] }>;
@@ -81,7 +83,7 @@ export async function loadBodyContext(first: string, second: string) {
 }
 
 export async function requestBodyReview(config: RemoteConfig, input: {
-  dates: [string, string]; images: [string, string]; angle: PhotoAngle;
+  dates: string[]; images: string[]; angle: PhotoAngle; provider: BodyReviewProvider; cloudConsent?: boolean;
   training?: Awaited<ReturnType<typeof loadBodyContext>>;
 }) {
   const result = await deviceRequest<BodyReview>(config, 'body-review', input);
@@ -89,4 +91,4 @@ export async function requestBodyReview(config: RemoteConfig, input: {
   return result;
 }
 
-export const checkBodyReview = (config: RemoteConfig) => deviceRequest<{ available: boolean }>(config, 'body-review');
+export const checkBodyReview = (config: RemoteConfig) => deviceRequest<BodyReviewAvailability>(config, 'body-review');

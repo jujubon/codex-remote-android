@@ -431,7 +431,7 @@ export function App() {
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
   const localNotes = supportsPrivateNotes();
   const showBodyRecords = localNotes ? () => openNotes('training') : undefined;
-  const notesScreen = <NotesScreen initialBody={notesOrigin.current === 'training'} onBack={closeNotes}
+  const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
     backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
     reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://') ? config : undefined} />;
 

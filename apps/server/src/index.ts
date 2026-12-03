@@ -31,6 +31,7 @@ import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
 import { bodyReviewHandler } from "./body-review.js";
+import { antigravityImageReview } from "./antigravity-vision.js";
 import { GatewayRequestError } from "./gateway-values.js";
 import { CopilotCompanion } from "./copilot.js";
 
@@ -88,7 +89,17 @@ bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const routeAntigravity = createAntigravityMailRouter();
 const askCopilot = copilot?.generateText.bind(copilot);
 const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity, undefined, askCopilot);
-const reviewBody = bodyReviewHandler(process.env.CMR_BODY_MODEL);
+const reviewBody = bodyReviewHandler(process.env.CMR_BODY_MODEL, fetch, {
+  antigravity: antigravityCli ? {
+    available: async () => true,
+    generate: (prompt, schema, images, signal) =>
+      antigravityImageReview(antigravityCli, dirname(config.promptQueueFile), prompt, schema, images, signal, routeAntigravity),
+  } : undefined,
+  copilot: copilot ? {
+    available: () => copilot.canAnalyzeImages(),
+    generate: (prompt, schema, images, signal) => copilot.generateImageReview(prompt, schema, images, signal),
+  } : undefined,
+});
 const campusMail = process.platform === "win32" && process.env.LOCALAPPDATA
   ? new Mailboxes(join(process.env.LOCALAPPDATA, "CodexMobileRemote"), () => gateway.publishMail(), routeAntigravity, askCopilot) : undefined;
 if (campusMail) {
@@ -281,6 +292,11 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if ((request.method === "GET" || request.method === "POST") && request.url === "/api/device/body-review") {
+    if (actor.kind !== "owner") {
+      request.resume();
+      json(response, 403, { error: "请使用主配对设备分析身材照片。" });
+      return;
+    }
     await reviewBody(request, response);
     return;
   }
