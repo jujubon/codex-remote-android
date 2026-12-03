@@ -599,7 +599,7 @@ export class MobileGateway {
       version: HOST_VERSION,
       serverId: this.config.serverId,
       codexReady: this.bridge.ready,
-      codexAccountSwitching: hasPermission(actor, "chat") && this.accountSwitching,
+      codexAccountSwitching: actor.kind === "owner" ? this.accountSwitching : undefined,
       codexCompatibility: this.codexCompatibilityStatus(),
       completionReplay: Boolean(this.completions),
       syncVersion: this.syncJournal.version,

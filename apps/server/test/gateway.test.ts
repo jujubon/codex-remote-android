@@ -224,6 +224,30 @@ it("limits read-only WebSockets, filters sensitive notifications and closes a re
   expect(await closed).toBe(4403);
 });
 
+it("keeps secondary devices out of the owner-only account switch state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cmr-gateway-switch-device-"));
+  const file = join(root, "devices.json");
+  closers.push(async () => { await rm(file, { force: true }); await rmdir(root); });
+  const devices = await PairedDevices.open(file);
+  const invite = devices.createInvitation();
+  const pairedToken = "cmrd1." + invite.id + "." + "f".repeat(64);
+  devices.claim(invite.code, "Tablet", createHash("sha256").update(pairedToken).digest("hex"));
+  await devices.decide(invite.id, true, ["chat"]);
+  const { port, gateway } = await start(undefined, undefined, undefined, undefined, undefined, undefined, devices);
+  expect(gateway.pauseForAccountSwitch()).toBe(true);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`,
+    ["codex-mobile-v1", `token.${Buffer.from(pairedToken).toString("base64url")}`], { origin: "capacitor://localhost" });
+  const messages: Array<Record<string, unknown>> = [];
+  ws.on("message", data => messages.push(JSON.parse(data.toString())));
+  closers.push(async () => { ws.terminate(); });
+  await waitFor(() => messages.some(message => message.type === "welcome"));
+  expect(messages.find(message => message.type === "welcome")).not.toHaveProperty("codexAccountSwitching");
+  gateway.resumeAfterAccountSwitch(undefined, true);
+  ws.send(JSON.stringify({ type: "ping", id: "switch-ended" }));
+  await waitFor(() => messages.some(message => message.type === "pong"));
+  expect(messages.some(message => message.method === "codex/accountSwitch")).toBe(false);
+});
+
 it("reports an unknown Desktop wire version and replays observed task completion without a connected phone", async () => {
   const root = await mkdtemp(join(tmpdir(), "cmr-gateway-completions-"));
   const path = join(root, "completions.json");
