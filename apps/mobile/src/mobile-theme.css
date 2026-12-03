@@ -1674,6 +1674,16 @@
   padding: 6px calc(var(--app-safe-right) + 14px) 16px calc(var(--app-safe-left) + 14px);
 }
 .computer-connection .connection-status { max-width: 100%; min-height: 44px; padding-inline: 9px; font-size: .8125rem; }
+button.connection-status[data-explicit-reconnect] {
+  min-height: 44px;
+  padding-inline: 10px;
+  border-radius: var(--control-radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: .8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .connection-route { font-size: .8125rem; }
 .connection-route > span > strong { overflow-wrap: anywhere; }
 .connection-check-button {

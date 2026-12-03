@@ -54,11 +54,17 @@ The documented cross-network setup uses **Cloudflare Tunnel and a fixed HTTPS ho
 2. **Configure Cloudflare.** Add your domain to Cloudflare, create a tunnel, and follow the Windows instructions to start `cloudflared`. Add a published subdomain and set the service URL to `http://127.0.0.1:8787`. [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/)
 3. **Use the fixed hostname on your phone.** Change the server address to your HTTPS hostname, for example `https://remote.example.com`, and keep your Codex Remote pairing token. Switch to mobile data and run a connection check from the Computer tab.
 
+When disconnected, select **Reconnect** in Workbench or Computer to try the configured routes immediately. Connection details show the last successful connection. A Cloudflare tunnel managed by the Codex Remote startup watcher can switch between HTTP/2 and QUIC when the local companion responds but the tunnel remains unready. [Cloudflare transport options](https://developers.cloudflare.com/tunnel/reference/run-parameters/#protocol)
+
 ### Switch back to your local network automatically
 
 Set your trusted Wi-Fi or hotspot to **Private** in Windows. Run `Enable-Trusted-LAN.cmd` as administrator, then restart the companion. Keep the fixed HTTPS address in the app. Once the app finds and verifies your PC on the local network, it connects directly. When you leave, it uses the fixed hostname again.
 
 To try the local route manually, enter `http://<PC-LAN-IPv4>:18788` in the manual LAN address field. The Computer tab shows which route is in use. Hotspot connectivity depends on both devices' network settings. [Hotspots and mirroring (Chinese)](docs/phone-reader.md#手机开热点给电脑)
+
+### Set up an independent remote backup
+
+Optionally join the PC and phone to the same Tailscale network. With the Windows companion running in tunnel mode, run `tailscale serve --bg --https=8443 http://127.0.0.1:18790` in an administrator terminal. Add the HTTPS address it prints under **Connection settings → Backup connections → Remote backup address**. Keep your main address and pairing token. The app verifies that the backup reaches the paired PC before authenticating on it. [Tailscale Serve setup](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
 ## Everyday use
 

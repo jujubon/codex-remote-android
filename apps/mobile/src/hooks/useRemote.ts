@@ -98,6 +98,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [phase, setPhase] = useState<ConnectionPhase>('idle');
   const [phaseDetail, setPhaseDetail] = useState('');
   const [connectionUrl, setConnectionUrl] = useState('');
+  const [lastConnectedAt, setLastConnectedAt] = useState<number>();
   const [codexReady, setCodexReady] = useState(false);
   const [desktopOnly, setDesktopOnly] = useState(false);
   const mobileManagedSupportedRef = useRef(false);
@@ -1500,7 +1501,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       socket = new RemoteSocket({
         serverUrl: config.serverUrl,
         localUrl: config.localUrl,
-        onRoute: setConnectionUrl,
+        backupUrl: config.backupUrl,
+        onRoute: url => {
+          setConnectionUrl(url);
+          const connectedAt = Date.now();
+          setLastConnectedAt(connectedAt);
+          try { localStorage.setItem('codex.remote.last-connected', JSON.stringify({ url: config.serverUrl, connectedAt })); }
+          catch { /* Last connection is also available for this session. */ }
+        },
         token: config.pairingToken,
         onMessage: (message) => handleMessageRef.current(message),
         onResume: () => {
@@ -2107,7 +2115,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     socketRef.current?.reconnectNow();
   }, [flushLocalCacheWrites, markCacheHydrated, resetRemoteCacheState]);
 
-  const reconnect = useCallback(() => socketRef.current?.reconnectNow(), []);
+  useEffect(() => {
+    let last: number | undefined;
+    try {
+      const previous = JSON.parse(localStorage.getItem('codex.remote.last-connected') ?? 'null');
+      if (previous?.url === config?.serverUrl && Number.isFinite(previous?.connectedAt)) last = previous.connectedAt;
+    } catch { /* Connection history is optional. */ }
+    setLastConnectedAt(last);
+  }, [config?.serverUrl]);
+
+  const reconnect = useCallback(() => socketRef.current?.retry(), []);
   const dismissError = useCallback(() => setLastError(''), []);
   const dismissCompaction = useCallback((threadId: string) => {
     setCompactionsByThread((current) => {
@@ -2154,7 +2171,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     phase,
     phaseDetail,
     mailRevision,
-    connectionUrl: phase === 'connected' ? connectionUrl : '',
+    connectionUrl: phase === 'connected' ? connectionUrl : '', lastConnectedAt,
     hostVersion: phase === 'connected' ? hostVersion : '',
     checkConversationSync,
     threadAttention,

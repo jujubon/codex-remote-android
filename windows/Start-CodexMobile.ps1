@@ -65,6 +65,7 @@ $entry = Join-Path $PSScriptRoot 'apps\server\dist\index.js'
 if (!(Test-Path -LiteralPath $entry)) { throw 'Extract the entire Windows ZIP before starting.' }
 $lock = New-Object Threading.Mutex($false, 'Local\CodexMobileRemoteHost')
 $ownsLock = $false
+$recovery = $null
 try {
     try { $ownsLock = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsLock = $true }
     if (!(Test-Path -LiteralPath $tokenPath)) {
@@ -114,6 +115,20 @@ try {
     } catch {
         Write-Warning 'Local device pairing is unavailable.'
     }
+    if ($Background -and $Tunnel -and $env:CMR_LIFECYCLE_UPDATES -eq '1') {
+        $recoveryPath = Join-Path $PSScriptRoot 'Tunnel-Recovery.ps1'
+        $lifecycleDir = Join-Path $stateDir 'DesktopLifecycle'
+        if (Test-Path -LiteralPath $recoveryPath -PathType Leaf) {
+            $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe")
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$recoveryPath`" -LifecycleDir `"$lifecycleDir`" -CompanionScript `"$PSCommandPath`" -ParentProcessId $PID"
+            $start.EnvironmentVariables.Remove('CMR_TOKEN')
+            $start.EnvironmentVariables.Remove('CMR_DEVICE_ADMIN_KEY')
+            try { $recovery = [Diagnostics.Process]::Start($start) }
+            catch { Write-Warning 'Automatic tunnel recovery could not start.' }
+        }
+    }
     $shown = ''
     do {
         $lanIP = Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.NetAdapter.HardwareInterface -and $_.IPv4DefaultGateway } |
@@ -141,6 +156,11 @@ try {
         Start-Sleep -Seconds 5
     } while ($Background)
 } finally {
+    if ($recovery) {
+        try { if (!$recovery.HasExited) { $recovery.Kill() } }
+        catch [InvalidOperationException] { }
+        finally { $recovery.Dispose() }
+    }
     if ($ownsLock) { $lock.ReleaseMutex() }
     $lock.Dispose()
     Remove-Item Env:\CMR_TOKEN -ErrorAction SilentlyContinue

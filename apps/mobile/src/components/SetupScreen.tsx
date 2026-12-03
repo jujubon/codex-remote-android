@@ -20,6 +20,7 @@ interface SetupScreenProps {
 export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
+  const [backupUrl, setBackupUrl] = useState(initialConfig?.backupUrl ?? '');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
   const [showToken, setShowToken] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -27,7 +28,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [confirmation, setConfirmation] = useState<'refresh' | 'forget' | 'clear'>();
   const [showPairing, setShowPairing] = useState(false);
   const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
-  const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl));
+  const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl || initialConfig?.backupUrl));
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const lanId = useId();
   const maintenanceId = useId();
@@ -44,12 +45,13 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
       const saved = await saveRemoteConfig({
         serverUrl: normalizeServerUrl(serverUrl),
         localUrl,
+        backupUrl,
         pairingToken,
       });
       onSaved(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '配置保存失败');
-      if (localUrl.trim()) setLanExpanded(true);
+      if (localUrl.trim() || backupUrl.trim()) setLanExpanded(true);
     } finally {
       setSaving(false);
     }
@@ -118,15 +120,21 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
                 if (lanExpanded && lanPanel.current?.contains(document.activeElement)) event.currentTarget.focus();
                 setLanExpanded(open => !open);
               }}>
-                <span>局域网备用地址</span><small>{localUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
+                <span>备用连接</span><small>{localUrl.trim() || backupUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
               </button>
               <div className="setup-lan-panel disclosure-motion" ref={lanPanel} id={lanId} inert={!lanExpanded}>
                 <div className="setup-lan-content">
                   <label>
                     <span>手动局域网地址（可选）</span>
                     <input value={localUrl} onChange={event => setLocalUrl(event.target.value)}
-                      placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
+                      placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="next" autoCapitalize="none" autoCorrect="off" />
                     <small>使用固定 HTTPS 主地址时，可填写内网备用地址。</small>
+                  </label>
+                  <label>
+                    <span>备用远程地址（可选）</span>
+                    <input value={backupUrl} onChange={event => setBackupUrl(event.target.value)}
+                      placeholder="https://computer.example.ts.net:8443" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
+                    <small>填写同一台电脑的独立 HTTPS 入口，例如 Tailscale Serve。</small>
                   </label>
                 </div>
               </div>
@@ -192,6 +200,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         confirmLabel="清除远程数据" pendingLabel="正在清除…" onConfirm={async () => {
           setServerUrl(DEFAULT_SERVER_URL);
           setLocalUrl('');
+          setBackupUrl('');
           setPairingToken('');
           setLanExpanded(false);
           await onClearRemoteData();

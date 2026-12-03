@@ -54,11 +54,17 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 2. **配置 Cloudflare。** 先将你的域名添加到 Cloudflare，再在控制台创建 Tunnel，按 Windows 安装指引启动 `cloudflared`。为隧道添加一个公开子域名，服务地址设为 `http://127.0.0.1:8787`。[Cloudflare Tunnel 官方设置指南](https://developers.cloudflare.com/tunnel/get-started/)
 3. **在手机使用固定地址。** 在「连接设置」把服务器地址改成你的 HTTPS 域名，例如 `https://remote.example.com`，配对继续使用 Codex Remote 生成的令牌。可切到移动数据，在「电脑 → 连接状态」做一次连接自检。
 
+断线时，可以点工作台或电脑页的「重新连接」来立即尝试所有已配置的路线。「连接详情」会显示上次连通时间。由 Codex Remote 自启任务托管的 Cloudflare 隧道，在配套服务正常且隧道持续不可用时会自动切换 HTTP/2 和 QUIC。[Cloudflare 传输协议](https://developers.cloudflare.com/tunnel/reference/run-parameters/#protocol)
+
 ### 回到 Wi-Fi 时自动直连
 
 把电脑上的可信 Wi-Fi 或手机热点设为 Windows「专用网络」，再以管理员身份运行一次 `Enable-Trusted-LAN.cmd`，然后重启 Windows 配套服务。手机保留固定 HTTPS 域名，找到并验证同一网络上的电脑后会自动直连，切回移动数据时再使用固定域名。
 
 想手动验证局域网，可在手机的「手动局域网地址」填写 `http://<电脑的局域网 IPv4>:18788`。连接成功后，「电脑」页会显示「局域网直连」。热点的发现和可达性取决于 Android 与 Windows 的网络设置。[手机热点和阅读窗说明](docs/phone-reader.md#手机开热点给电脑)
+
+### 配置独立的外网备用连接
+
+可选把电脑和手机加入同一个 Tailscale 私网。让 Windows 配套服务以隧道模式运行，在管理员终端执行 `tailscale serve --bg --https=8443 http://127.0.0.1:18790`，将终端显示的 HTTPS 地址填入「连接设置 → 备用连接 → 备用远程地址」。保留原来的主地址和配对令牌。App 在通过备用入口鉴权前会验证该入口指向同一台电脑。设置完成后，可在移动数据下验证备用路线。[Tailscale Serve 设置](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
 ## 常用操作
 

@@ -433,7 +433,8 @@ export function App() {
   const showBodyRecords = localNotes ? () => openNotes('training') : undefined;
   const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
     backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
-    reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://') ? config : undefined} />;
+    reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://')
+      ? (deviceConfig?.serverUrl.startsWith('https://') ? deviceConfig : config) : undefined} />;
 
   if (!config && homePage === 'notes' && !showSettings) {
     return <div className="home-shell training-offline-shell">{notesScreen}</div>;
@@ -644,6 +645,7 @@ export function App() {
               goToPage(lastAssistantPage.current);
             }}
             connectionUrl={remote.connectionUrl}
+            lastConnectedAt={remote.lastConnectedAt}
             phase={remote.phase}
             detail={phaseDetail}
             onReconnect={remote.reconnect}

@@ -107,7 +107,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
             <span className="status-dot" />已连接<ChevronRightIcon />
           </button>
-          : <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />}
+          : <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />}
         <button className="primary-button dock-new" type="button" onClick={onNew} disabled={!canCreate}><PlusIcon />新对话</button>
       </div>
 

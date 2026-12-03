@@ -18,11 +18,12 @@ const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件',
 export type ComputerSection = 'transfer' | 'reader' | 'connection';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情' };
 
-export function ComputerScreen({ config, connectionUrl, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
+export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
   section, onSection, backLabel, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup,
   onReconnect, onSettings, hostVersion, updatesExpanded, onToggleUpdates, requestedUpdate, onUpdateStarted }: {
   config: RemoteConfig;
   connectionUrl?: string;
+  lastConnectedAt?: number;
   phase: ConnectionPhase;
   detail: string;
   codexCompatibility?: CodexCompatibility;
@@ -50,10 +51,11 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
   const deviceConfig = useMemo(() => active === config.serverUrl ? config : { ...config, serverUrl: active }, [config, active]);
   const connected = phase === 'connected';
   const routeLabel = useMemo(() => {
+    if (active === config.backupUrl) return '备用远程连接';
     const address = active.replace(/^ws(s?):/i, 'http$1:');
     try { if (normalizeLocalUrl(address)) return '局域网直连'; } catch { /* Non-LAN address. */ }
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
-  }, [active]);
+  }, [active, config.backupUrl]);
   const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
   const updatesId = useId();
   useEffect(() => {
@@ -81,9 +83,9 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
       {!section && <>
         <div className="computer-utility computer-summary">
           <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
-            <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />
+            <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
           </ComputerCardHeading>
-          <p className="utility-muted">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
+          <p className="utility-muted" role="status">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
         </div>
         {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
         <div className="dock-list">
@@ -111,9 +113,10 @@ export function ComputerScreen({ config, connectionUrl, phase, detail, codexComp
       </>}
       {section === 'connection' && <section className="computer-utility computer-connection" aria-label="连接状态">
         <ComputerCardHeading title="连接状态" icon={<GaugeIcon />}>
-          <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact />
+          <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
         </ComputerCardHeading>
         {detail && !connected && <p className="computer-feedback" role="status">{detail}</p>}
+        {!connected && lastConnectedAt && <p className="utility-muted">上次连接 {new Date(lastConnectedAt).toLocaleString()}</p>}
         {deviceAccess && <p className="computer-feedback">
           {deviceAccess.label} · {deviceAccess.permissions.map(permission => permissionLabels[permission]).join(' · ') || '只读'}
         </p>}

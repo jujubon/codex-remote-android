@@ -15,12 +15,24 @@ export const DEFAULT_SERVER_URL = '';
 
 const SERVER_URL_KEY = 'codex.remote.server-url';
 const LOCAL_URL_KEY = 'codex.remote.local-url';
+const BACKUP_URL_KEY = 'codex.remote.backup-url';
 const PAIRING_TOKEN_KEY = 'codex.remote.pairing-token';
 
 export interface RemoteConfig {
   serverUrl: string;
   localUrl?: string;
+  backupUrl?: string;
   pairingToken: string;
+}
+
+export function normalizeBackupUrl(input: string): string | undefined {
+  if (!input.trim()) return undefined;
+  try {
+    const url = new URL(input.trim());
+    if (url.protocol === 'https:' && url.hostname && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash)
+      return url.origin;
+  } catch { /* Report the same validation error for malformed URLs. */ }
+  throw new Error('备用远程地址需要是完整的 HTTPS 地址，例如 https://computer.example.ts.net:8443。');
 }
 
 export function normalizeLocalUrl(input: string): string | undefined {
@@ -80,19 +92,25 @@ async function getSecureToken(): Promise<string> {
 }
 
 export async function loadRemoteConfig(): Promise<RemoteConfig | null> {
-  const [{ value: serverUrl }, { value: localUrl }, pairingToken] = await Promise.all([
+  const [{ value: serverUrl }, { value: localUrl }, { value: backupUrl }, pairingToken] = await Promise.all([
     Preferences.get({ key: SERVER_URL_KEY }),
     Preferences.get({ key: LOCAL_URL_KEY }),
+    Preferences.get({ key: BACKUP_URL_KEY }),
     getSecureToken(),
   ]);
   if (!serverUrl || !pairingToken) return null;
-  return { serverUrl, localUrl: localUrl ?? undefined, pairingToken };
+  let backup: string | undefined;
+  try { backup = normalizeBackupUrl(backupUrl ?? ''); } catch { /* An invalid optional route must not block the main entry. */ }
+  return { serverUrl, localUrl: localUrl ?? undefined, backupUrl: backup, pairingToken };
 }
 
 export async function saveRemoteConfig(config: RemoteConfig): Promise<RemoteConfig> {
   const serverUrl = normalizeServerUrl(config.serverUrl);
   toWebSocketUrl(serverUrl);
   const localUrl = normalizeLocalUrl(config.localUrl ?? '');
+  const backupUrl = normalizeBackupUrl(config.backupUrl ?? '');
+  if (backupUrl && toWebSocketUrl(backupUrl) === toWebSocketUrl(serverUrl))
+    throw new Error('备用远程地址需要使用不同的入口。');
   if (localUrl && !['https:', 'wss:'].includes(new URL(serverUrl).protocol)) {
     throw new Error('使用自动切换时，请把固定 HTTPS 域名填在服务器地址。');
   }
@@ -102,17 +120,20 @@ export async function saveRemoteConfig(config: RemoteConfig): Promise<RemoteConf
   await Preferences.set({ key: SERVER_URL_KEY, value: serverUrl });
   if (localUrl) await Preferences.set({ key: LOCAL_URL_KEY, value: localUrl });
   else await Preferences.remove({ key: LOCAL_URL_KEY });
+  if (backupUrl) await Preferences.set({ key: BACKUP_URL_KEY, value: backupUrl });
+  else await Preferences.remove({ key: BACKUP_URL_KEY });
   if (Capacitor.isNativePlatform()) {
     await SecureTokenPlugin.set({ key: PAIRING_TOKEN_KEY, value: pairingToken });
   } else {
     window.localStorage.setItem(PAIRING_TOKEN_KEY, pairingToken);
   }
-  return { serverUrl, localUrl, pairingToken };
+  return { serverUrl, localUrl, backupUrl, pairingToken };
 }
 
 export async function clearRemoteConfig(): Promise<void> {
   await Preferences.remove({ key: SERVER_URL_KEY });
   await Preferences.remove({ key: LOCAL_URL_KEY });
+  await Preferences.remove({ key: BACKUP_URL_KEY });
   if (Capacitor.isNativePlatform()) {
     try {
       await SecureTokenPlugin.remove({ key: PAIRING_TOKEN_KEY });

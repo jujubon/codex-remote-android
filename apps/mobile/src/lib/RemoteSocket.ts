@@ -6,6 +6,7 @@ import { discoverLanUrl, supportsLanDiscovery, verifyLocalRoute } from './localR
 interface RemoteSocketOptions {
   serverUrl: string;
   localUrl?: string;
+  backupUrl?: string;
   onRoute?: (url: string) => void;
   onResume?: () => void;
   token: string;
@@ -16,6 +17,9 @@ interface RemoteSocketOptions {
 const MAX_RECONNECT_DELAY = 20_000;
 const HEARTBEAT_INTERVAL = 20_000;
 const PROBE_TIMEOUT = 5_000;
+export const REVOKED_CONNECTION = '这台设备的授权已撤销，请重新扫码配对。';
+type Route = { kind: 'local' | 'primary' | 'backup'; url: string };
+const routeLabels = { local: '局域网', primary: '远程入口', backup: '备用远程入口' } as const;
 
 function base64UrlUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -37,6 +41,9 @@ export class RemoteSocket {
   private failedLocalRoute?: { url: string; retryAfter: number };
   private checkingRoute = false;
   private activeServerUrl = '';
+  private activeRoute?: Route['kind'];
+  private revoked = false;
+  private manualRecovery = false;
   private handshakeTimer: number | null = null;
   private probe: { id: string; timer: number; resuming: boolean } | null = null;
   private probeSequence = 0;
@@ -71,6 +78,7 @@ export class RemoteSocket {
   }
 
   reconnectNow(reconnecting = false): void {
+    if (this.revoked) return;
     this.routeGeneration++;
     this.clearTimers();
     const socket = this.socket;
@@ -80,6 +88,13 @@ export class RemoteSocket {
     this.reconnectAttempts = 0;
     this.manuallyClosed = false;
     void this.open(reconnecting);
+  }
+
+  retry(): void {
+    if (this.revoked || this.manualRecovery) return;
+    this.manualRecovery = navigator.onLine !== false;
+    this.failedLocalRoute = undefined;
+    this.reconnectNow(true);
   }
 
   suspend(): void {
@@ -103,42 +118,71 @@ export class RemoteSocket {
     return true;
   }
 
-  private async open(reconnecting: boolean, route?: string): Promise<void> {
+  private async open(reconnecting: boolean, localRoute?: string | null): Promise<void> {
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
     if (navigator.onLine === false) {
+      this.manualRecovery = false;
       this.options.onPhase('offline', '手机当前没有网络连接；访问局域网主机时请连接同一 Wi-Fi');
       return;
     }
 
     const generation = ++this.routeGeneration;
-    this.options.onPhase(reconnecting ? 'reconnecting' : 'connecting');
-    const serverUrl = route ?? (this.canCheckLocalRoute() ? await this.findLocalRoute() : undefined) ?? this.options.serverUrl;
+    const phase = reconnecting ? 'reconnecting' : 'connecting';
+    const canCheckLan = localRoute === undefined && this.canCheckLocalRoute();
+    if (canCheckLan) this.options.onPhase(phase, '正在查找局域网主机');
+    const local = localRoute ?? (canCheckLan ? await this.findLocalRoute() : undefined);
     if (this.manuallyClosed || generation !== this.routeGeneration) return;
-    let wsUrl: string;
-    try {
-      wsUrl = toWebSocketUrl(serverUrl);
-    } catch (error) {
-      this.options.onPhase('error', error instanceof Error ? error.message : '服务器地址无效');
+    const routes: Route[] = [];
+    if (local && local !== this.options.serverUrl) routes.push({ kind: 'local', url: local });
+    routes.push({ kind: 'primary', url: this.options.serverUrl });
+    if (this.options.backupUrl) routes.push({ kind: 'backup', url: this.options.backupUrl });
+    const failures = canCheckLan && !local ? ['未发现可用的局域网'] : [];
+    void this.tryRoute(routes, 0, generation, phase, failures);
+  }
+
+  private async tryRoute(routes: Route[], index: number, generation: number,
+    phase: 'connecting' | 'reconnecting', failures: string[]): Promise<void> {
+    if (this.manuallyClosed || generation !== this.routeGeneration) return;
+    const route = routes[index];
+    if (!route) {
+      this.manualRecovery = false;
+      this.scheduleReconnect(failures.join(' · '));
       return;
     }
-
+    const { kind, url: serverUrl } = route;
+    const label = routeLabels[kind];
+    this.options.onPhase(phase, kind === 'backup' ? '正在验证备用远程入口' : `正在连接${label}`);
+    const next = (reason: string) => void this.tryRoute(routes, index + 1, generation, phase, [...failures, reason]);
+    if (kind === 'backup') {
+      if (!await verifyLocalRoute(serverUrl, this.options.token, 3_000)) {
+        next('备用入口未响应或未通过配对验证');
+        return;
+      }
+      if (this.manuallyClosed || generation !== this.routeGeneration) return;
+      this.options.onPhase(phase, '正在连接备用远程入口');
+    }
+    let socket: WebSocket;
+    try {
+      const wsUrl = toWebSocketUrl(serverUrl);
+      socket = new WebSocket(wsUrl, [WIRE_PROTOCOL, `token.${base64UrlUtf8(this.options.token)}`]);
+    } catch {
+      next(`${label}地址无效`);
+      return;
+    }
     this.activeServerUrl = serverUrl;
-    const tokenProtocol = `token.${base64UrlUtf8(this.options.token)}`;
-    const socket = new WebSocket(wsUrl, [WIRE_PROTOCOL, tokenProtocol]);
+    this.activeRoute = kind;
     this.socket = socket;
-    const isLocal = serverUrl !== this.options.serverUrl;
+    const markLocalFailure = () => {
+      if (kind === 'local') this.failedLocalRoute = { url: serverUrl, retryAfter: Date.now() + 30_000 };
+    };
     this.handshakeTimer = window.setTimeout(() => {
       if (socket !== this.socket || this.welcomed) return;
       this.clearTimers();
       this.socket = null;
       socket.close();
-      if (isLocal) {
-        this.failedLocalRoute = { url: serverUrl, retryAfter: Date.now() + 30_000 };
-        void this.open(true, this.options.serverUrl);
-      } else {
-        this.scheduleReconnect('等待电脑连接超时');
-      }
-    }, isLocal ? 2600 : 12_000);
+      markLocalFailure();
+      next(`${label}连接超时`);
+    }, kind === 'local' ? 2600 : kind === 'primary' && this.options.backupUrl ? 6_000 : 12_000);
 
     socket.onopen = () => {
       if (socket !== this.socket) return;
@@ -156,6 +200,7 @@ export class RemoteSocket {
             if (this.handshakeTimer !== null) window.clearTimeout(this.handshakeTimer);
             this.handshakeTimer = null;
             this.welcomed = true;
+            this.manualRecovery = false;
             this.options.onRoute?.(serverUrl);
             this.reconnectAttempts = 0;
             this.options.onPhase('connected', message.codexReady ? undefined : 'Bridge 已连接，但 Codex app-server 尚未就绪');
@@ -176,29 +221,24 @@ export class RemoteSocket {
       }
     };
 
-    socket.onerror = () => {
-      if (socket === this.socket && !this.welcomed) {
-        this.options.onPhase('error', '连接失败，请检查地址和配对令牌');
-      }
-    };
-
     socket.onclose = (event) => {
       if (socket !== this.socket) return;
-      if (!this.welcomed && isLocal) this.failedLocalRoute = { url: serverUrl, retryAfter: Date.now() + 30_000 };
+      const wasConnected = this.welcomed;
       this.socket = null;
       this.welcomed = false;
       this.clearTimers();
       if (event.code === 4403) {
+        this.revoked = true;
         this.manuallyClosed = true;
-        this.options.onPhase('error', '这台设备的授权已撤销，请重新扫码配对。');
+        this.manualRecovery = false;
+        this.options.onPhase('error', REVOKED_CONNECTION);
         return;
       }
-      if (!this.manuallyClosed) {
-        const detail = event.reason
-          || (event.code === 1006
-            ? '无法连接主机，请检查手机 Wi-Fi、服务器地址和配对令牌'
-            : `连接已关闭（代码 ${event.code}）`);
-        this.scheduleReconnect(detail);
+      if (this.manuallyClosed) return;
+      if (wasConnected) this.scheduleReconnect(`${label}连接已断开`);
+      else {
+        markLocalFailure();
+        next(`${label}未响应`);
       }
     };
   }
@@ -208,6 +248,7 @@ export class RemoteSocket {
     if (this.manuallyClosed) return;
     this.routeGeneration++;
     this.clearTimers();
+    this.manualRecovery = false;
     const socket = this.socket;
     this.socket = null;
     this.welcomed = false;
@@ -243,14 +284,15 @@ export class RemoteSocket {
     const generation = this.routeGeneration;
     this.checkingRoute = true;
     try {
-      const next = await this.findLocalRoute() ?? this.options.serverUrl;
+      const next = await this.findLocalRoute();
+      if (!next && this.activeRoute !== 'local') return;
       if (generation !== this.routeGeneration || !this.welcomed || this.suspended || next === this.activeServerUrl) return;
       this.clearTimers();
       const old = this.socket;
       this.socket = null;
       this.welcomed = false;
       old?.close(1000, 'network route changed');
-      void this.open(true, next);
+      void this.open(true, next ?? null);
     } finally { this.checkingRoute = false; }
   }
 
@@ -259,7 +301,7 @@ export class RemoteSocket {
   }
 
   private async findLocalRoute(): Promise<string | undefined> {
-    const active = this.activeServerUrl !== this.options.serverUrl ? this.activeServerUrl : undefined;
+    const active = this.activeRoute === 'local' ? this.activeServerUrl : undefined;
     const manual = this.options.localUrl;
     for (const url of new Set([active, manual])) {
       if (url && await this.verifyLocalCandidate(url)) return url;

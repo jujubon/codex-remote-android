@@ -196,7 +196,7 @@ public class LanDiscoveryPlugin extends Plugin {
         return hex(mac.doFinal(value.getBytes(StandardCharsets.US_ASCII)));
     }
 
-    private static String hex(byte[] input) {
+    static String hex(byte[] input) {
         char[] result = new char[input.length * 2];
         for (int i = 0; i < input.length; i++) {
             result[i * 2] = HEX[(input[i] & 0xff) >>> 4];

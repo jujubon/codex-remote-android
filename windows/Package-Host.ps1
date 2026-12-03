@@ -10,7 +10,7 @@ $modules = Join-Path $stage 'node_modules'
 $protocol = Join-Path $modules '@codex-mobile\protocol'
 foreach ($dir in @($stage, $target, $modules, $protocol)) { New-Item -Force -ItemType Directory $dir | Out-Null }
 foreach ($name in @('Start.cmd','Start-VPN.cmd','Start-Tunnel.cmd','Start-CodexMobile.ps1','Enable-Autostart.cmd','Disable-Autostart.cmd',
-    'Set-DesktopLifecycle.ps1','Watch-CodexDesktop.ps1','Update-Companion.ps1','Set-CampusMail.cmd','Set-CampusMail.ps1',
+    'Set-DesktopLifecycle.ps1','Watch-CodexDesktop.ps1','Update-Companion.ps1','Tunnel-Recovery.ps1','Set-CampusMail.cmd','Set-CampusMail.ps1',
     'Phone-Reading-Window.cmd','Phone-Reading-Window.ps1','PhoneReader.Core.ps1','PhoneReader.xaml','Enable-Trusted-LAN.cmd',
     'Device-Pairing.cmd','Device-Pairing.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage -Force

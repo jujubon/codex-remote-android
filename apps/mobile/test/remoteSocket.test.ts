@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RemoteSocket } from '../src/lib/RemoteSocket';
+import { RemoteSocket, REVOKED_CONNECTION } from '../src/lib/RemoteSocket';
 import { discoverLanUrl, supportsLanDiscovery, verifyLocalRoute } from '../src/lib/localRoute';
 import type { ClientMessage, ServerMessage } from '../src/types/protocol';
 
@@ -17,6 +17,7 @@ class TestWebSocket {
   readyState = TestWebSocket.CONNECTING;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number }) => void;
   sent: ClientMessage[] = [];
   close = vi.fn(() => { this.readyState = 3; });
 
@@ -94,7 +95,7 @@ describe('RemoteSocket foreground recovery', () => {
     expect(TestWebSocket.instances).toHaveLength(2);
     expect(socket.close).toHaveBeenCalledOnce();
     expect(onResume).not.toHaveBeenCalled();
-    expect(onPhase).toHaveBeenLastCalledWith('reconnecting');
+    expect(onPhase).toHaveBeenLastCalledWith('reconnecting', '正在连接远程入口');
 
     client.resume();
     expect(TestWebSocket.instances).toHaveLength(2);
@@ -156,5 +157,43 @@ describe('RemoteSocket foreground recovery', () => {
     reachable = undefined;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(TestWebSocket.instances[2].url).toBe('wss://remote.example/ws');
+  });
+
+  it('uses a verified independent route after the main tunnel times out and stays on it', async () => {
+    vi.mocked(supportsLanDiscovery).mockReturnValue(true);
+    const backup = 'https://computer.example.ts.net:8443';
+    vi.mocked(verifyLocalRoute).mockResolvedValue(true);
+    const client = new RemoteSocket({
+      serverUrl: 'https://remote.example', backupUrl: backup, token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn(),
+    });
+    client.connect();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(verifyLocalRoute).toHaveBeenCalledWith(backup, 'test-token', 3_000);
+    expect(TestWebSocket.instances.map(socket => socket.url)).toEqual(['wss://remote.example/ws', 'wss://computer.example.ts.net:8443/ws']);
+    TestWebSocket.instances[1].welcome();
+    expect(client.serverUrl).toBe(backup);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(TestWebSocket.instances).toHaveLength(2);
+  });
+
+  it('rejects an unproved backup, retries immediately on demand and stops after explicit revocation', async () => {
+    const onPhase = vi.fn();
+    const client = new RemoteSocket({
+      serverUrl: 'https://remote.example', backupUrl: 'https://other.example', token: 'test-token', onPhase, onMessage: vi.fn(),
+    });
+    vi.mocked(verifyLocalRoute).mockResolvedValue(false);
+    client.connect();
+    TestWebSocket.instances[0].onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(TestWebSocket.instances).toHaveLength(1);
+    expect(onPhase.mock.lastCall?.[1]).toContain('未通过配对验证');
+    client.retry();
+    client.retry();
+    expect(TestWebSocket.instances).toHaveLength(2);
+    TestWebSocket.instances[1].onclose?.({ code: 4403 });
+    client.retry();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(TestWebSocket.instances).toHaveLength(2);
+    expect(onPhase).toHaveBeenLastCalledWith('error', REVOKED_CONNECTION);
   });
 });

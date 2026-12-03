@@ -17,7 +17,7 @@ export async function discoverLanUrl(token: string): Promise<string | undefined>
   }
 }
 
-export async function verifyLocalRoute(localUrl: string, token: string): Promise<boolean> {
+export async function verifyLocalRoute(localUrl: string, token: string, timeout = 1_000): Promise<boolean> {
   try {
     const encoder = new TextEncoder();
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
@@ -26,8 +26,9 @@ export async function verifyLocalRoute(localUrl: string, token: string): Promise
     const scoped = isPairedDeviceToken(token);
     if (scoped) url.searchParams.set('device', token.split('.')[1]!);
     const response = Capacitor.isNativePlatform()
-      ? await CapacitorHttp.request({ url: url.href, method: 'GET', connectTimeout: 1000, readTimeout: 1000, disableRedirects: true })
-      : await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(1200) }).then(async result => ({ status: result.status, data: await result.json() }));
+      ? await CapacitorHttp.request({ url: url.href, method: 'GET', connectTimeout: timeout, readTimeout: timeout, disableRedirects: true })
+      : await fetch(url, { redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(timeout + 200) })
+        .then(async result => ({ status: result.status, data: await result.json() }));
     const proof = response.data?.proof;
     if (response.status !== 200 || typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;
     const encoded = encoder.encode(token);

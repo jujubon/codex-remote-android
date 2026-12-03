@@ -133,6 +133,9 @@ const deviceAdmin = pairedDevices && adminKey
     if (revoked || !pairedDevices.canControl(id)) reader.disconnectDevice(id);
   }) : undefined;
 const server = createServer((request, response) => void handleHttp(request, response));
+const backupServer = process.platform === "win32" && config.host === "127.0.0.1"
+  ? createServer((request, response) => void handleHttp(request, response, true))
+  : undefined;
 let localBinding: {
   listener: ReturnType<typeof createServer>;
   address: string;
@@ -151,13 +154,14 @@ function closeLocalListener(): void {
   for (const socket of binding.sockets) socket.destroy();
 }
 
-async function handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handleHttp(request: IncomingMessage, response: ServerResponse, backup = false): Promise<void> {
   if (request.url?.startsWith("/api/pairing/")) {
     await handlePairingRequest(request, response, pairedDevices, config.allowedOrigins);
     return;
   }
   const proofRequest = /^\/api\/local-proof\?nonce=([a-f0-9]{32})(?:&device=([a-f0-9]{32}))?$/.exec(request.url ?? "");
-  if (request.method === "GET" && proofRequest && request.socket.localPort === LAN_PORT && request.socket.localAddress === localBinding?.address) {
+  const trustedLan = request.socket.localPort === LAN_PORT && request.socket.localAddress === localBinding?.address;
+  if (request.method === "GET" && proofRequest && (backup || trustedLan)) {
     const origin = request.headers.origin;
     if (origin && !config.allowedOrigins.has(origin)) {
       json(response, 403, { error: "origin_not_allowed" });
@@ -558,6 +562,8 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
 }
 
 server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
+backupServer?.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
+backupServer?.on("error", error => console.warn("[server] Loopback backup listener unavailable:", error.message));
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`[server] received ${signal}; shutting down`);
@@ -575,6 +581,7 @@ async function shutdown(signal: string): Promise<void> {
   await bridge.stop();
   await completions?.flush();
   closeLocalListener();
+  backupServer?.close();
   deviceAdmin?.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5_000).unref();
@@ -600,6 +607,7 @@ server.listen(config.port, config.host, () => {
   if (config.packagedNodeReplRuntime)
     console.log(`[server] packaged Node REPL runtime ${config.packagedNodeReplRuntime.nodeRepl}`);
 });
+backupServer?.listen(18790, "127.0.0.1");
 if (config.host === "127.0.0.1") {
   const stateDirectory = dirname(config.promptQueueFile);
   const adapterFile = join(stateDirectory, "lan-interface.txt");

@@ -21,8 +21,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.net.URI;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -30,6 +32,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -48,8 +55,11 @@ final class CodexBackgroundSocket {
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .pingInterval(20, TimeUnit.SECONDS)
             .build();
+    private final OkHttpClient proofClient = client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build();
     private final Map<String, String> threadTitles = new ConcurrentHashMap<>();
     private final Map<String, String> desiredAttention = new ConcurrentHashMap<>();
     private final Map<String, String> notifiedAttention = new ConcurrentHashMap<>();
@@ -72,6 +82,10 @@ final class CodexBackgroundSocket {
     private volatile boolean stopped = true;
     private volatile int reconnectAttempts;
     private volatile String serverUrl = "";
+    private String backupUrl = "";
+    private Call backupProof;
+    private Runnable welcomeTimeout;
+    private boolean welcomed;
     private volatile String credentialFingerprint = "";
     private String revokedFingerprint = "";
     private long socketEpoch;
@@ -98,6 +112,9 @@ final class CodexBackgroundSocket {
 
     synchronized void start(String nextServerUrl) {
         String normalized = nextServerUrl == null ? "" : nextServerUrl.trim();
+        String nextBackup = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
+                .getString("codex.remote.backup-url", "");
+        if (nextBackup == null) nextBackup = "";
         String nextFingerprint = credentialFingerprint(normalized);
         if (!nextFingerprint.isEmpty() && nextFingerprint.equals(revokedFingerprint)) return;
         boolean restoredSession = serverUrl.isEmpty()
@@ -105,20 +122,23 @@ final class CodexBackgroundSocket {
                 && nextFingerprint.equals(credentialFingerprint);
         boolean changed = !restoredSession
                 && (!normalized.equals(serverUrl) || !nextFingerprint.equals(credentialFingerprint));
-        if (changed) {
+        if (changed || !nextBackup.equals(backupUrl)) {
             handler.removeCallbacks(reconnectRunnable);
+            clearWelcomeTimeout();
             reconnectAttempts = 0;
             socketEpoch += 1;
-            clearSessionState();
+            cancelBackupProof();
+            if (changed) clearSessionState();
             WebSocket active = socket;
             socket = null;
             if (active != null) active.cancel();
         }
         serverUrl = normalized;
+        backupUrl = nextBackup;
         credentialFingerprint = nextFingerprint;
         notificationLedger.setFingerprint(nextFingerprint);
         stopped = false;
-        if (socket == null) {
+        if (socket == null && backupProof == null) {
             handler.removeCallbacks(reconnectRunnable);
             connect();
         }
@@ -128,6 +148,8 @@ final class CodexBackgroundSocket {
         stopped = true;
         socketEpoch += 1;
         handler.removeCallbacksAndMessages(null);
+        welcomeTimeout = null;
+        cancelBackupProof();
         clearSessionState();
         WebSocket active = socket;
         socket = null;
@@ -135,6 +157,7 @@ final class CodexBackgroundSocket {
         client.dispatcher().cancelAll();
         reconnectAttempts = 0;
         serverUrl = "";
+        backupUrl = "";
         credentialFingerprint = "";
     }
 
@@ -186,26 +209,99 @@ final class CodexBackgroundSocket {
     }
 
     private synchronized void connect() {
-        if (stopped || serverUrl.isEmpty() || socket != null) return;
+        if (stopped || serverUrl.isEmpty() || socket != null || backupProof != null) return;
         try {
             String token = SecureTokenPlugin.readStoredValue(context, TOKEN_KEY);
             if (token == null || token.isEmpty()) {
                 scheduleReconnect();
                 return;
             }
-            String wsUrl = websocketUrl(serverUrl);
-            String encodedToken = Base64.encodeToString(
-                    token.getBytes(StandardCharsets.UTF_8),
-                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-            Request request = new Request.Builder()
-                    .url(wsUrl)
-                    .header("Sec-WebSocket-Protocol", WIRE_PROTOCOL + ", token." + encodedToken)
-                    .build();
-            long epoch = ++socketEpoch;
-            socket = client.newWebSocket(request, new Listener(epoch));
+            openSocket(serverUrl, token, false);
         } catch (Exception ignored) {
             scheduleReconnect();
         }
+    }
+
+    private void openSocket(String address, String token, boolean backup) throws Exception {
+        String encoded = Base64.encodeToString(token.getBytes(StandardCharsets.UTF_8),
+                Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        Request request = new Request.Builder().url(websocketUrl(address))
+                .header("Sec-WebSocket-Protocol", WIRE_PROTOCOL + ", token." + encoded).build();
+        long epoch = ++socketEpoch;
+        welcomed = false;
+        WebSocket active = client.newWebSocket(request, new Listener(epoch, backup));
+        socket = active;
+        welcomeTimeout = () -> {
+            synchronized (CodexBackgroundSocket.this) {
+                if (!isCurrent(active, epoch) || welcomed) return;
+                disconnected(active, epoch, backup);
+                active.cancel();
+            }
+        };
+        handler.postDelayed(welcomeTimeout, backupUrl.isEmpty() ? 20_000 : backup ? 12_000 : 6_000);
+    }
+
+    private void clearWelcomeTimeout() {
+        if (welcomeTimeout != null) handler.removeCallbacks(welcomeTimeout);
+        welcomeTimeout = null;
+    }
+
+    private void cancelBackupProof() {
+        if (backupProof != null) backupProof.cancel();
+        backupProof = null;
+    }
+
+    private boolean tryBackup() {
+        try {
+            HttpUrl address = HttpUrl.parse(backupUrl);
+            if (address == null || !address.isHttps() || !address.encodedPath().equals("/")
+                    || address.query() != null || address.fragment() != null
+                    || !address.username().isEmpty() || !address.password().isEmpty()) return false;
+            String token = SecureTokenPlugin.readStoredValue(context, TOKEN_KEY);
+            if (token == null || token.isEmpty()) return false;
+            byte[] random = new byte[16];
+            new SecureRandom().nextBytes(random);
+            String nonce = LanDiscoveryPlugin.hex(random);
+            boolean scoped = token.matches("cmrd1\\.[0-9a-f]{32}\\.[0-9a-f]{64}");
+            String key = scoped ? LanDiscoveryPlugin.hex(MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.UTF_8))) : token;
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String expected = LanDiscoveryPlugin.hex(mac.doFinal(("codex-remote-local-v1:" + nonce)
+                    .getBytes(StandardCharsets.UTF_8)));
+            HttpUrl.Builder url = address.newBuilder().encodedPath("/api/local-proof").addQueryParameter("nonce", nonce);
+            if (scoped) url.addQueryParameter("device", token.substring(6, 38));
+            backupProof = proofClient.newCall(new Request.Builder().url(url.build()).build());
+            backupProof.enqueue(new Callback() {
+                @Override public void onFailure(@NonNull Call request, @NonNull IOException error) {
+                    finishBackupProof(request, address.toString(), token, false);
+                }
+                @Override public void onResponse(@NonNull Call request, @NonNull Response response) {
+                    boolean verified = false;
+                    try (Response result = response) {
+                        if (result.isSuccessful() && result.body() != null) {
+                            String proof = new JSONObject(result.peekBody(1024).string()).optString("proof");
+                            verified = MessageDigest.isEqual(proof.getBytes(StandardCharsets.US_ASCII),
+                                    expected.getBytes(StandardCharsets.US_ASCII));
+                        }
+                    } catch (IOException | JSONException ignored) { }
+                    finishBackupProof(request, address.toString(), token, verified);
+                }
+            });
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private synchronized void finishBackupProof(Call request, String address, String token, boolean verified) {
+        if (request != backupProof || stopped) return;
+        backupProof = null;
+        if (verified) {
+            try {
+                openSocket(address, token, true);
+                return;
+            } catch (Exception ignored) { }
+        }
+        scheduleReconnect();
     }
 
     private static String websocketUrl(String raw) throws Exception {
@@ -234,27 +330,21 @@ final class CodexBackgroundSocket {
         return !stopped && socketEpoch == epoch && socket == webSocket;
     }
 
-    private synchronized void disconnected(WebSocket webSocket, long epoch) {
+    private synchronized void disconnected(WebSocket webSocket, long epoch, boolean backup) {
         if (!isCurrent(webSocket, epoch)) return;
         socket = null;
+        clearWelcomeTimeout();
+        if (!backup && !welcomed && tryBackup()) return;
         scheduleReconnect();
     }
 
     private final class Listener extends WebSocketListener {
         private final long epoch;
+        private final boolean backup;
 
-        Listener(long epoch) {
+        Listener(long epoch, boolean backup) {
             this.epoch = epoch;
-        }
-
-        @Override
-        public void onOpen(@NonNull WebSocket webSocket, @NonNull Response response) {
-            if (!isCurrent(webSocket, epoch)) return;
-            synchronized (CodexBackgroundSocket.this) {
-                if (!isCurrent(webSocket, epoch)) return;
-                reconnectAttempts = 0;
-                handler.removeCallbacks(reconnectRunnable);
-            }
+            this.backup = backup;
         }
 
         @Override
@@ -288,12 +378,12 @@ final class CodexBackgroundSocket {
 
         @Override
         public void onClosed(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
-            disconnected(webSocket, epoch);
+            disconnected(webSocket, epoch, backup);
         }
 
         @Override
         public void onFailure(@NonNull WebSocket webSocket, @NonNull Throwable error, Response response) {
-            disconnected(webSocket, epoch);
+            disconnected(webSocket, epoch, backup);
         }
     }
 
@@ -302,6 +392,10 @@ final class CodexBackgroundSocket {
         String type = message.optString("type", "");
         switch (type) {
             case "welcome":
+                welcomed = true;
+                clearWelcomeTimeout();
+                reconnectAttempts = 0;
+                handler.removeCallbacks(reconnectRunnable);
                 WebSocket active = socket;
                 supportsCompletionReplay = message.optBoolean("completionReplay");
                 completionReplayBlocked = false;
