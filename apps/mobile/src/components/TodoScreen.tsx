@@ -2,8 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
-import { dailyCompletedTimes, loadPersonalTodos, localTodoDay, maxDailyReminderTimes, orderedDailyTimes, personalTodoDone,
-  savePersonalTodo, setDailyTodoCompleted, supportsTodoReminders, type PersonalTodo } from '../lib/personalTodos';
+import { allowExactTodoReminders, dailyCompletedTimes, loadPersonalTodos, localTodoDay, maxDailyReminderTimes, orderedDailyTimes, personalTodoDone,
+  savePersonalTodo, setDailyTodoCompleted, supportsTodoReminders, todoReminderStatus, type PersonalTodo, type TodoReminderStatus } from '../lib/personalTodos';
+import { CodexBackground } from '../lib/background';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, ClipboardIcon, MailIcon, PlusIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -45,6 +46,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const [mode, setMode] = useState<ReminderMode>('none');
   const [daily, setDaily] = useState<string[]>(['']);
   const [formError, setFormError] = useState('');
+  const [reminderStatus, setReminderStatus] = useState<TodoReminderStatus>();
   const editor = useRef<HTMLDialogElement>(null);
   const editorTitle = useId();
   const request = useRef(0);
@@ -72,6 +74,36 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       .catch(() => { if (current) setLocalError('暂时无法读取本机待办。'); });
     return () => { current = false; };
   }, []);
+
+  useEffect(() => {
+    if (!supportsTodoReminders()) return;
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void todoReminderStatus()
+        .then(status => { if (active) setReminderStatus(status); }).catch(() => undefined);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => { active = false; document.removeEventListener('visibilitychange', refresh); };
+  }, []);
+
+  async function openReminderSettings() {
+    try {
+      if (reminderStatus?.display && !reminderStatus.exact) {
+        setReminderStatus(await allowExactTodoReminders());
+      } else {
+        await CodexBackground.openNotificationSettings({ kind: 'todo' });
+      }
+    } catch {
+      if (editor.current?.open) setFormError('无法打开系统设置。');
+      else setNotice('无法打开系统设置。');
+    }
+  }
+
+  const needsPermission = reminderStatus && (!reminderStatus.display || !reminderStatus.exact || !reminderStatus.banner);
+  const reminderSettings = <button type="button" className="dock-link" onClick={() => void openReminderSettings()}>
+    {!reminderStatus?.display ? '开启通知权限' : !reminderStatus.exact ? '允许精确定时' : '待办横幅设置'}<ChevronRightIcon aria-hidden="true" />
+  </button>;
 
   const loadMail = useCallback(async () => {
     if (!canLoadMail || !mailConfig) return;
@@ -126,6 +158,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       const result = await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done });
       setLocal(result.todos);
       setNotice(result.notice || '已保存待办。');
+      if (supportsTodoReminders()) void todoReminderStatus().then(setReminderStatus).catch(() => undefined);
       const saved = result.todos.find(todo => todo.id === editing?.id);
       onFilter(saved && personalTodoDone(saved, localTodoDay()) ? 'done' : 'pending');
       editor.current?.close();
@@ -222,6 +255,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       </div>
       {filter === 'review' && <p className="todo-filter-note">邮件 AI 提取的建议，加入后会出现在待处理。</p>}
       {notice && <p role="status" className="computer-feedback">{notice}</p>}
+      {needsPermission && local?.some(todo => !todo.done && (todo.dailyTimes?.length || (todo.remindAt ?? 0) > Date.now()))
+        ? reminderSettings : null}
       {localError && <p role="alert" className="computer-feedback" data-tone="error">{localError}</p>}
       {personalRows.length > 0 && <section className="dock-group" aria-label="个人待办">
         <h2>个人待办</h2>
@@ -308,6 +343,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
             {daily.length < maxDailyReminderTimes && <button className="dock-link" type="button" onClick={() => setDaily([...daily, ''])}>
               <PlusIcon aria-hidden="true" />添加时间</button>}
           </>}
+          {mode !== 'none' && reminderSettings}
         </div>}
         {formError && <p className="computer-feedback" data-tone="error" role="alert">{formError}</p>}
         <div className="todo-editor-actions">

@@ -22,7 +22,13 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setWebChromeClient(new MultiFileChromeClient(getBridge()));
         Context app = getApplicationContext();
-        TodoDailyAlarmReceiver.rearmAll(app);
+        TodoDailyAlarmReceiver.restoreMissingOnLaunch(app);
         new Thread(() -> CompanionUpdatePlugin.clearInstalledArchives(app), "companion-update-cleanup").start();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        TodoDailyAlarmReceiver.syncPermissions(getApplicationContext());
     }
 }

@@ -12,6 +12,8 @@ import android.net.Uri;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import com.capacitorjs.plugins.localnotifications.NotificationStorage;
+import com.capacitorjs.plugins.localnotifications.TimedNotificationPublisher;
 import java.util.Calendar;
 import java.util.Locale;
 import org.json.JSONArray;
@@ -20,9 +22,12 @@ import org.json.JSONObject;
 
 public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     private static final String ALARM = "dev.codexmobile.remote.DAILY_TODO_ALARM";
-    private static final String CHANNEL = "personal_todos";
+    static final String CHANNEL = "personal_todos";
     private static final String ID = "todoId";
     private static final String TIME = "time";
+    static final String ONCE = "once";
+    private static final String AT = "scheduledAt";
+    private static final String STATE = "todo_alarm_permissions";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -33,10 +38,19 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         int id = intent.getIntExtra(ID, 0);
         String time = intent.getStringExtra(TIME);
         JSONObject todo = findTodo(context, id);
-        if (!validTime(time) || !hasTime(todo, time)) return;
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
-        arm(context, id, time);
-        if (!completedToday(todo, Calendar.getInstance(), time)) showNotification(context, id, time, todo.optString("title"));
+        if (!validId(id) || todo == null || todo.optBoolean("done")) return;
+        long at = intent.getLongExtra(AT, 0);
+        Calendar now = Calendar.getInstance();
+        if (ONCE.equals(time)) {
+            if (at <= 0 || at != onceAt(todo) || at > now.getTimeInMillis()) return;
+        } else {
+            if (!validTime(time) || !hasTime(todo, time)) return;
+            schedule(context, id, time, nextAt(now, time));
+            if ((at > 0 && !localDay(now).equals(localDay(at))) || completedToday(todo, now, time)) return;
+        }
+        if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            showNotification(context, id, time, todo.optString("title"));
+        }
     }
 
     static JSONArray todos(Context context) {
@@ -74,9 +88,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     static boolean completedToday(JSONObject todo, Calendar now, String time) {
         JSONObject completion = todo.optJSONObject("dailyCompletion");
         if (completion == null) return false;
-        String day = String.format(Locale.ROOT, "%04d-%02d-%02d", now.get(Calendar.YEAR),
-                now.get(Calendar.MONTH) + 1, now.get(Calendar.DATE));
-        if (!day.equals(completion.optString("day"))) return false;
+        if (!localDay(now).equals(completion.optString("day"))) return false;
         JSONArray times = completion.optJSONArray("times");
         if (times == null) return false;
         for (int index = 0; index < times.length(); index++) {
@@ -85,20 +97,74 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         return false;
     }
 
-    static void rearmAll(Context context) {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
+    private static String localDay(long at) {
+        Calendar date = Calendar.getInstance();
+        date.setTimeInMillis(at);
+        return localDay(date);
+    }
+
+    private static String localDay(Calendar date) {
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", date.get(Calendar.YEAR),
+                date.get(Calendar.MONTH) + 1, date.get(Calendar.DATE));
+    }
+
+    private static long onceAt(JSONObject todo) {
+        JSONArray times = todo.optJSONArray("dailyTimes");
+        return times == null || times.length() == 0 ? todo.optLong("remindAt") : 0;
+    }
+
+    static boolean syncPermissions(Context context) {
+        var state = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
+        boolean exact = exactAllowed(context);
+        boolean display = NotificationManagerCompat.from(context).areNotificationsEnabled();
+        if (state.contains("exact") && exact == state.getBoolean("exact", false)
+                && display == state.getBoolean("display", false)) return false;
+        rearmAll(context);
+        return true;
+    }
+
+    static void restoreMissingOnLaunch(Context context) {
+        if (syncPermissions(context)) return;
         JSONArray todos = todos(context);
-        for (int index = 0; index < todos.length(); index++) armTodo(context, todos.optJSONObject(index));
+        for (int index = 0; index < todos.length(); index++) armTodo(context, todos.optJSONObject(index), true);
+    }
+
+    static void rearmAll(Context context) {
+        JSONArray todos = todos(context);
+        for (int index = 0; index < todos.length(); index++) {
+            JSONObject todo = todos.optJSONObject(index);
+            if (todo != null && todo.optLong("remindAt") > 0 && validId(todo.optInt("id"))) {
+                cancelLegacyOnce(context, todo.optInt("id"));
+            }
+            armTodo(context, todo);
+        }
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit()
+                .putBoolean("exact", exactAllowed(context))
+                .putBoolean("display", NotificationManagerCompat.from(context).areNotificationsEnabled()).apply();
     }
 
     static void armTodo(Context context, JSONObject todo) {
+        armTodo(context, todo, false);
+    }
+
+    private static void armTodo(Context context, JSONObject todo, boolean onlyMissing) {
         if (todo == null || todo.optBoolean("done")) return;
         int id = todo.optInt("id");
         JSONArray times = todo.optJSONArray("dailyTimes");
-        if (!validId(id) || times == null) return;
+        if (!validId(id)) return;
+        Calendar now = Calendar.getInstance();
+        if (times == null || times.length() == 0) {
+            long at = onceAt(todo);
+            if (at > now.getTimeInMillis() && (!onlyMissing || existingAlarm(context, id, ONCE) == null)) {
+                schedule(context, id, ONCE, at);
+            }
+            return;
+        }
         for (int index = 0; index < times.length(); index++) {
             String time = times.optString(index);
-            if (validTime(time)) arm(context, id, time);
+            if (validTime(time) && (!onlyMissing || existingAlarm(context, id, time) == null)) {
+                schedule(context, id, time, nextAt(now, time));
+            }
         }
     }
 
@@ -122,21 +188,35 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
                 .putExtra(ID, id).putExtra(TIME, time);
     }
 
-    private static void arm(Context context, int id, String time) {
+    static boolean exactAllowed(Context context) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || context.getSystemService(AlarmManager.class).canScheduleExactAlarms();
+    }
+
+    private static void schedule(Context context, int id, String time, long at) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
-        PendingIntent intent = PendingIntent.getBroadcast(context, id, alarmIntent(context, id, time),
+        PendingIntent intent = PendingIntent.getBroadcast(context, id, alarmIntent(context, id, time).putExtra(AT, at),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        long at = nextAt(Calendar.getInstance(), time);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
+        if (exactAllowed(context)) {
             try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent); return; }
             catch (SecurityException permissionChanged) { /* Use an inexact alarm if access was revoked. */ }
         }
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent);
     }
 
+    static void cancelLegacyOnce(Context context, int id) {
+        int flags = PendingIntent.FLAG_NO_CREATE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+        PendingIntent previous = PendingIntent.getBroadcast(context, id, new Intent(context, TimedNotificationPublisher.class), flags);
+        if (previous != null) {
+            context.getSystemService(AlarmManager.class).cancel(previous);
+            previous.cancel();
+        }
+        new NotificationStorage(context).deleteNotification(Integer.toString(id));
+    }
+
     static void cancel(Context context, int id, String time) {
-        PendingIntent intent = PendingIntent.getBroadcast(context, id, alarmIntent(context, id, time),
-                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent intent = existingAlarm(context, id, time);
         if (intent != null) {
             context.getSystemService(AlarmManager.class).cancel(intent);
             intent.cancel();
@@ -144,23 +224,38 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         dismiss(context, id, time);
     }
 
+    private static PendingIntent existingAlarm(Context context, int id, String time) {
+        return PendingIntent.getBroadcast(context, id, alarmIntent(context, id, time),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     static void dismiss(Context context, int id, String time) {
         context.getSystemService(NotificationManager.class).cancel(time, id);
     }
 
-    private static void showNotification(Context context, int id, String time, String title) {
+    static void ensureChannel(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, "待办提醒", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("单次和每天重复的待办提醒");
             channel.enableVibration(false);
             manager.createNotificationChannel(channel);
         }
+    }
+
+    private static void showNotification(Context context, int id, String time, String title) {
+        ensureChannel(context);
         Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
         PendingIntent content = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification redacted = new NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_codex_notification).setContentTitle("待办提醒").build();
         Notification notification = new NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("待办提醒").setContentText(title)
+                .setSmallIcon(R.drawable.ic_codex_notification).setContentTitle("待办提醒").setContentText(title)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER).setPublicVersion(redacted)
                 .setContentIntent(content).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH).build();
-        manager.notify(time, id, notification);
+        try {
+            context.getSystemService(NotificationManager.class).notify(time, id, notification);
+        } catch (SecurityException ignored) { /* Permission can change after the initial check. */ }
     }
 }

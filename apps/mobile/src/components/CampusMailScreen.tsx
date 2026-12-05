@@ -2,9 +2,11 @@ import { AssistantSelect } from './AssistantSelect';
 import { MailBodyText } from './MailBodyText';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { Preferences } from '@capacitor/preferences';
+import { Capacitor } from '@capacitor/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
+import { CodexBackground } from '../lib/background';
 import { cacheScope } from '../lib/remoteCache';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardIcon, MailIcon, MonitorIcon, PowerIcon, SettingsIcon, UpdateIcon } from './Icons';
@@ -373,7 +375,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
               onClick={() => void mailAction('add')}>加入待办</button>}
             <label className="mail-importance-control"><span>调整分类</span>
               <AssistantSelect aria-label="调整分类" disabled={!canChange} value={detail.importanceOverride ?? 'automatic'}
-                onChange={event => void mailAction(event.target.value)}>
+                onValueChange={value => void mailAction(value)}>
                 <option value="automatic">AI 自动判断</option><option value="important">重要</option>
                 <option value="normal">普通</option><option value="promotion">静默处理</option>
               </AssistantSelect>
@@ -388,12 +390,18 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         <section className="mail-settings-panel">
           <label className="mail-importance-control"><span>手机邮件提醒</span>
             <AssistantSelect aria-label="手机邮件提醒" value={notificationMode} disabled={notificationSaving}
-              onChange={event => void saveNotificationMode(event.target.value as NotificationMode)}>
+              onValueChange={value => void saveNotificationMode(value as NotificationMode)}>
               <option value="all">全部 · 普通邮件静音</option>
               <option value="important">仅重要邮件与待办提醒</option>
               <option value="off">关闭提醒</option>
             </AssistantSelect>
           </label>
+          {Capacitor.getPlatform() === 'android' && notificationMode !== 'off' &&
+            <button type="button" className="dock-link" onClick={() => {
+              setNotificationError('');
+              void CodexBackground.openNotificationSettings({ kind: 'mail' })
+                .catch(() => setNotificationError('无法打开系统通知设置。'));
+            }}>重要邮件横幅设置<ChevronRightIcon aria-hidden="true" /></button>}
           {notificationError && <p className="computer-feedback" role="alert" data-tone="error">{notificationError}</p>}
         </section>
         {inbox?.smartMail && inbox.configured ? <>

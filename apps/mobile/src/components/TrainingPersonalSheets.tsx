@@ -45,14 +45,14 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
     </div>}>
     <form className="training-personal-form" id={formId} onSubmit={event => void save(event)}>
       <div className="training-personal-fields">
-        <label>性别<AssistantSelect value={sex} onChange={event => setSex(event.target.value as typeof sex)}>
+        <label>性别<AssistantSelect aria-label="性别" value={sex} onValueChange={value => setSex(value as typeof sex)}>
           <option value="">未填写</option><option value="male">男</option><option value="female">女</option>
         </AssistantSelect></label>
         <label>身高（cm）<input type="number" inputMode="decimal" min="50" max="280" step="0.1" value={height}
           placeholder="选填" enterKeyHint="next" onChange={event => setHeight(event.target.value)} /></label>
         <label>训练起始月份<input type="month" value={startedMonth} min="1920-01" max={today.slice(0, 7)}
           onChange={event => setStartedMonth(event.target.value)} /></label>
-        <label>训练目标<AssistantSelect value={goal} onChange={event => setGoal(event.target.value as TrainingGoal | '')}>
+        <label>训练目标<AssistantSelect aria-label="训练目标" value={goal} onValueChange={value => setGoal(value as TrainingGoal | '')}>
           <option value="">先不设置</option>
           {Object.entries(trainingGoals).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </AssistantSelect></label>

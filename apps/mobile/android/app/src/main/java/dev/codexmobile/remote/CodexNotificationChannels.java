@@ -25,7 +25,9 @@ final class CodexNotificationChannels {
     // alert tones use fresh channel ids rather than silently mutating an existing channel.
     static final String APPROVALS = "codex_approvals_v4";
     static final String INPUTS = "codex_inputs_v1";
-    static final String COMPLETIONS = "codex_completions_v4";
+    static final String TASK_PROBLEMS = "codex_completions_v4";
+    static final String TASK_RESULTS = "codex_task_results";
+    static final String TRAINING_REST = "workout_rest_v1";
 
     private static final Object ALERT_LOCK = new Object();
     private static final Handler ALERT_HANDLER = new Handler(Looper.getMainLooper());
@@ -84,20 +86,48 @@ final class CodexNotificationChannels {
         inputs.setLockscreenVisibility(android.app.Notification.VISIBILITY_PRIVATE);
         manager.createNotificationChannel(inputs);
 
-        NotificationChannel completions = new NotificationChannel(
-                COMPLETIONS,
+        NotificationChannel previous = manager.getNotificationChannel(TASK_PROBLEMS);
+        NotificationChannel problems = new NotificationChannel(
+                TASK_PROBLEMS,
                 context.getString(R.string.notification_channel_completions),
                 NotificationManager.IMPORTANCE_HIGH);
-        completions.setDescription(context.getString(R.string.notification_channel_completions_description));
-        completions.setShowBadge(true);
-        completions.enableVibration(true);
-        completions.setVibrationPattern(new long[] {0, 120, 70, 120});
-        completions.setSound(rawSoundUri(context, R.raw.codex_completion), alertAudio);
-        completions.setLockscreenVisibility(android.app.Notification.VISIBILITY_PRIVATE);
-        manager.createNotificationChannel(completions);
+        problems.setDescription(context.getString(R.string.notification_channel_completions_description));
+        problems.setShowBadge(true);
+        problems.enableVibration(true);
+        problems.setVibrationPattern(new long[] {0, 120, 70, 120});
+        problems.setSound(rawSoundUri(context, R.raw.codex_completion), alertAudio);
+        problems.setLockscreenVisibility(android.app.Notification.VISIBILITY_PRIVATE);
+        manager.createNotificationChannel(problems);
+
+        // Carry an existing opt-out forward when splitting normal results into a new channel.
+        int resultImportance = previous != null && previous.getImportance() == NotificationManager.IMPORTANCE_NONE
+                ? NotificationManager.IMPORTANCE_NONE : NotificationManager.IMPORTANCE_LOW;
+        NotificationChannel results = new NotificationChannel(TASK_RESULTS, "任务完成与中断", resultImportance);
+        results.setDescription("正常结束或主动停止的任务");
+        results.enableVibration(false);
+        results.setLockscreenVisibility(android.app.Notification.VISIBILITY_PRIVATE);
+        manager.createNotificationChannel(results);
     }
 
-    static void playVendorAlertFallback(Context context, String alertKind) {
+    static boolean alertsByDefault(String channel) { return !TASK_RESULTS.equals(channel); }
+
+    static String taskChannel(boolean needsAttention) { return needsAttention ? TASK_PROBLEMS : TASK_RESULTS; }
+
+    static void ensureTrainingRestChannel(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationChannel channel = new NotificationChannel(TRAINING_REST, "训练组歇", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("训练组歇倒计时结束提醒");
+        channel.enableVibration(true);
+        context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
+    static void playVendorAlertFallback(Context context, String channelId) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(channelId);
+        if (channel == null || channel.getImportance() < NotificationManager.IMPORTANCE_DEFAULT
+                || channel.getSound() == null || !alertsByDefault(channelId)) return;
+        String alertKind = APPROVALS.equals(channelId) ? "approval" : INPUTS.equals(channelId) ? "input" : "completion";
         long now = SystemClock.elapsedRealtime();
         synchronized (ALERT_LOCK) {
             Long previous = LAST_ALERT_AT.get(alertKind);
@@ -111,10 +141,6 @@ final class CodexNotificationChannels {
         String brand = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
         Log.i(TAG, "fallback requested kind=" + alertKind + " sdk=" + Build.VERSION.SDK_INT
                 + " manufacturer=" + manufacturer + " brand=" + brand);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Log.i(TAG, "fallback skipped: Android version below 14");
-            return;
-        }
         if (!manufacturer.contains("xiaomi") && !brand.contains("redmi") && !brand.contains("poco")) {
             Log.i(TAG, "fallback skipped: non-Xiaomi family device");
             return;
@@ -132,8 +158,7 @@ final class CodexNotificationChannels {
             Log.w(TAG, "fallback skipped: ringer/notification-volume gate");
             return;
         }
-        if (filter == NotificationManager.INTERRUPTION_FILTER_NONE
-                || filter == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+        if (filter != NotificationManager.INTERRUPTION_FILTER_ALL) {
             Log.w(TAG, "fallback skipped: interruption filter gate");
             return;
         }

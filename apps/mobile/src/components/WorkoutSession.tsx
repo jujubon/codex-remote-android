@@ -65,7 +65,7 @@ function WorkoutSetRow({ item, set, number, previous, sharedLoad, next, change, 
       <label className="training-checkbox"><input type="checkbox" checked={set.warmup}
         onChange={event => change({ warmup: event.target.checked })} />热身组</label>
       {item.bodyweight && <AssistantSelect aria-label={`第 ${number} 组负重方式`} value={set.load}
-        onChange={event => change({ load: event.target.value as TrainingLoad, weight: null })}>
+        onValueChange={value => change({ load: value as TrainingLoad, weight: null })}>
         {bodyweightModes.map(load => <option key={load} value={load}>{loadLabels[load]}</option>)}
       </AssistantSelect>}
       {item.sets.length > 1 && <button className="nav-icon-button" type="button" aria-label={`移除${item.name}第 ${number} 组`} onClick={remove}><TrashIcon /></button>}

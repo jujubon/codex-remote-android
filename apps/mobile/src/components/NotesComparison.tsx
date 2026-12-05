@@ -156,7 +156,7 @@ export function NotesComparison({ notes, config, onClose }: { notes: Note[]; con
             {modes.map(item => <button key={item.id} type="button" aria-pressed={item.id === mode}
               disabled={running} onClick={() => setMode(item.id)}>{item.label}</button>)}
           </div>
-          {mode !== 'all' && <label>对比角度<AssistantSelect disabled={running} value={angle} onChange={event => changeAngle(event.target.value as PhotoAngle)}>
+          {mode !== 'all' && <label>对比角度<AssistantSelect aria-label="对比角度" disabled={running} value={angle} onValueChange={value => changeAngle(value as PhotoAngle)}>
             {angleOptions.map(group => <option key={group.angle} value={group.angle}>{photoAngles[group.angle]}</option>)}
           </AssistantSelect></label>}
           <div className="notes-section-heading"><strong>{mode === 'manual' ? '选择拍摄记录' : '照片分布'}</strong><small role="status">已选 {count} 张</small></div>
@@ -175,7 +175,7 @@ export function NotesComparison({ notes, config, onClose }: { notes: Note[]; con
           {count < 2 && <p className="notes-help">请至少选择两张照片。</p>}
         </section>
         {count >= 2 && <section className="notes-ai" aria-label="AI 照片分析">
-          {provider && <label>分析服务<AssistantSelect disabled={running} value={provider} onChange={event => setPreferredProvider(event.target.value as BodyReviewProvider)}>
+          {provider && <label>分析服务<AssistantSelect aria-label="分析服务" disabled={running} value={provider} onValueChange={value => setPreferredProvider(value as BodyReviewProvider)}>
             {providers.map(value => <option key={value} value={value}>{providerLabels[value]}</option>)}
           </AssistantSelect></label>}
           {!running && <button type="button" className="secondary-button" disabled={!config || !provider || legacyLimit}

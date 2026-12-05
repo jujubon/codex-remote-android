@@ -6,9 +6,10 @@ export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?
   dailyCompletion?: { day: string; times: string[] } };
 
 const storageKey = 'codex.remote.personal-todos';
-const channelId = 'personal_todos';
+export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean };
 const dailyReminders = registerPlugin<{
-  update(options: { id: number; previousTimes: string[] }): Promise<void>;
+  getStatus(): Promise<TodoReminderStatus>;
+  update(options: { id: number; previousTimes: string[]; previousOnce: boolean }): Promise<void>;
   dismiss(options: { id: number; time: string }): Promise<void>;
 }>('TodoDailyReminders');
 export const maxDailyReminderTimes = 6;
@@ -26,6 +27,13 @@ export async function loadPersonalTodos() {
 
 export function supportsTodoReminders() {
   return Capacitor.getPlatform() === 'android';
+}
+
+export function todoReminderStatus() { return dailyReminders.getStatus(); }
+
+export async function allowExactTodoReminders() {
+  await LocalNotifications.changeExactNotificationSetting();
+  return todoReminderStatus();
 }
 
 export function orderedDailyTimes(values: string[]) {
@@ -48,32 +56,19 @@ export function personalTodoDone(todo: PersonalTodo, day: string) {
 
 async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
   if (!supportsTodoReminders()) return '';
-  if (previous?.remindAt) {
-    await LocalNotifications.cancel({ notifications: [{ id: todo.id }] });
-    const { notifications } = await LocalNotifications.getDeliveredNotifications();
-    const matching = notifications.filter(item => item.id === todo.id);
-    if (matching.length) await LocalNotifications.removeDeliveredNotifications({ notifications: matching });
-  }
   const daily = !todo.done && Boolean(todo.dailyTimes?.length);
   const once = !todo.done && !!todo.remindAt && todo.remindAt > Date.now() && !daily;
-  const updateDaily = () => dailyReminders.update({ id: todo.id, previousTimes: previous?.dailyTimes ?? [] });
-  if (!daily && previous?.dailyTimes?.length) await updateDaily();
+  if (daily || once || previous?.dailyTimes?.length || previous?.remindAt) {
+    await dailyReminders.update({ id: todo.id, previousTimes: previous?.dailyTimes ?? [], previousOnce: !!previous?.remindAt });
+  }
   if (!daily && !once) return '';
   let permission = await LocalNotifications.checkPermissions();
   if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions();
-  if (permission.display !== 'granted') return '已保存待办。开启系统通知权限后，重新保存可启用提醒。';
-  if (daily) {
-    await updateDaily();
-  } else if (todo.remindAt) {
-    if (todo.remindAt <= Date.now()) return '所选时间已过，请重新设置提醒。';
-    await LocalNotifications.createChannel({ id: channelId, name: '待办提醒', importance: 4, vibration: false });
-    await LocalNotifications.schedule({ notifications: [{
-      id: todo.id, channelId, title: '待办提醒', body: todo.title,
-      schedule: { at: new Date(todo.remindAt), allowWhileIdle: true }, extra: { personalTodoId: todo.id },
-    }] });
-  }
-  const exact = await LocalNotifications.checkExactNotificationSetting();
-  return exact.exact_alarm === 'granted' ? '' : '提醒已安排。系统未允许精确定时，通知可能延迟。';
+  if (permission.display !== 'granted') return '已保存待办。请开启系统通知权限，才能收到提醒。';
+  const status = await todoReminderStatus();
+  if (!status.exact) return '提醒已安排。请允许精确定时，避免系统延迟提醒。';
+  if (!status.banner) return '提醒已安排。可在系统通知设置中打开待办横幅。';
+  return '';
 }
 
 export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: number }, remove = false) {

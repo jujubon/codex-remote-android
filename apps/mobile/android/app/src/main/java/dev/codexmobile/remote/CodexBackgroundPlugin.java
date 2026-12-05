@@ -2,12 +2,15 @@ package dev.codexmobile.remote;
 
 import android.Manifest;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.net.Uri;
+import android.provider.Settings;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -70,6 +73,70 @@ public class CodexBackgroundPlugin extends Plugin {
         result.put("notificationsGranted", notificationsGranted());
         result.put("sdkInt", Build.VERSION.SDK_INT);
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void notificationSettings(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("allowed", notificationsGranted());
+        JSObject modes = new JSObject();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Context context = getContext();
+            CodexNotificationChannels.ensureCreated(context);
+            TodoDailyAlarmReceiver.ensureChannel(context);
+            CampusMailNotifications.ensureOrdinaryChannel(context);
+            CrossNetworkReaderService.ensureChannel(context);
+            CodexNotificationChannels.ensureTrainingRestChannel(context);
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            for (String kind : new String[] {"approval", "input", "taskProblem", "taskResult", "todo", "mail",
+                    "ordinaryMail", "training", "background", "casting"}) {
+                NotificationChannel channel = manager.getNotificationChannel(notificationChannel(kind));
+                if (channel == null) continue;
+                int importance = channel.getImportance();
+                modes.put(kind, importance == NotificationManager.IMPORTANCE_NONE ? "off"
+                        : importance >= NotificationManager.IMPORTANCE_HIGH ? "banner"
+                        : importance == NotificationManager.IMPORTANCE_DEFAULT ? "sound" : "silent");
+            }
+        }
+        result.put("modes", modes);
+        call.resolve(result);
+    }
+
+    private String notificationChannel(String kind) {
+        return switch (kind) {
+            case "approval" -> CodexNotificationChannels.APPROVALS;
+            case "input" -> CodexNotificationChannels.INPUTS;
+            case "taskProblem" -> CodexNotificationChannels.TASK_PROBLEMS;
+            case "taskResult" -> CodexNotificationChannels.TASK_RESULTS;
+            case "todo" -> TodoDailyAlarmReceiver.CHANNEL;
+            case "mail" -> CampusMailNotifications.priorityChannel(getContext());
+            case "ordinaryMail" -> CampusMailNotifications.ORDINARY_CHANNEL;
+            case "training" -> CodexNotificationChannels.TRAINING_REST;
+            case "background" -> CodexNotificationChannels.BACKGROUND;
+            case "casting" -> CrossNetworkReaderService.CHANNEL;
+            default -> null;
+        };
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        String kind = call.getString("kind", "");
+        String pkg = getContext().getPackageName();
+        Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationsGranted()) {
+            if ("todo".equals(kind)) TodoDailyAlarmReceiver.ensureChannel(getContext());
+            String channel = notificationChannel(kind);
+            if (channel != null) intent.setAction(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, channel);
+        }
+        try {
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (RuntimeException error) {
+            call.reject("Unable to open notification settings", error);
+        }
     }
 
     @PluginMethod
@@ -140,7 +207,8 @@ public class CodexBackgroundPlugin extends Plugin {
             if (manager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
                     String channel = active.getNotification().getChannelId();
-                    if (CodexNotificationChannels.COMPLETIONS.equals(channel)
+                    if (CodexNotificationChannels.TASK_PROBLEMS.equals(channel)
+                            || CodexNotificationChannels.TASK_RESULTS.equals(channel)
                             || CodexNotificationChannels.APPROVALS.equals(channel)
                             || CodexNotificationChannels.INPUTS.equals(channel)
                             || CodexNotificationChannels.BACKGROUND.equals(channel)
@@ -222,8 +290,10 @@ public class CodexBackgroundPlugin extends Plugin {
             return;
         }
         try {
-            showNotification(CodexNotificationChannels.COMPLETIONS, "completion", threadId, action,
-                    title, text, id, NotificationCompat.PRIORITY_HIGH, NotificationCompat.CATEGORY_EVENT, true);
+            boolean needsAttention = Boolean.TRUE.equals(call.getBoolean("needsAttention"));
+            showNotification(CodexNotificationChannels.taskChannel(needsAttention), "completion", threadId, action,
+                    title, text, id, needsAttention ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_LOW,
+                    NotificationCompat.CATEGORY_EVENT, needsAttention);
         } catch (RuntimeException error) {
             ledger.releaseCompletion(id);
             call.reject("Unable to show completion notification", error);
@@ -323,13 +393,7 @@ public class CodexBackgroundPlugin extends Plugin {
             throw new SecurityException("Notification permission was revoked");
         }
         NotificationManagerCompat.from(getContext()).notify(notificationId, builder.build());
-        if (alert) CodexNotificationChannels.playVendorAlertFallback(getContext(), alertKindForChannel(channel));
-    }
-
-    private String alertKindForChannel(String channel) {
-        if (CodexNotificationChannels.APPROVALS.equals(channel)) return "approval";
-        if (CodexNotificationChannels.INPUTS.equals(channel)) return "input";
-        return "completion";
+        if (alert) CodexNotificationChannels.playVendorAlertFallback(getContext(), channel);
     }
 
     private void captureNotificationIntent(Intent intent, boolean notify) {

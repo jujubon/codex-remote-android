@@ -381,7 +381,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       }}>
         {conversationId === 'new' && <section className="copilot-card">
           <label htmlFor="copilot-project">归属项目</label>
-          <AssistantSelect id="copilot-project" value={project} onChange={event => setProject(event.target.value)}>
+          <AssistantSelect id="copilot-project" aria-label="归属项目" value={project} onValueChange={setProject}>
             <option value="">无项目</option>
             {projects.map(name => <option value={name} key={name}>{name}</option>)}
           </AssistantSelect>
@@ -416,8 +416,8 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
         <section className="assistant-model-fields" aria-label="Copilot 模型">
           <div className="agy-model-controls">
             <label className="assistant-model-field"><span>Copilot 模型</span>
-              <AssistantSelect value={model} disabled={!canChat || !manageConversations || !models || running || modelSaving ||
-                (conversationId !== 'new' && !selected)} onChange={event => void changeModel(event.target.value)}>
+              <AssistantSelect aria-label="Copilot 模型" value={model} disabled={!canChat || !manageConversations || !models || running || modelSaving ||
+                (conversationId !== 'new' && !selected)} onValueChange={value => void changeModel(value)}>
                 {model !== 'auto' && !models?.some(option => option.id === model) && <option value={model} disabled>{modelLabel}</option>}
                 {(models ?? [autoModel]).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
               </AssistantSelect>

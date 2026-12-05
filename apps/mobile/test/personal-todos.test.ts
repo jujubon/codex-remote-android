@@ -5,16 +5,11 @@ import { loadPersonalTodos, localTodoDay, orderedDailyTimes, personalTodoDone, s
 const storage = vi.hoisted(() => new Map<string, string>());
 const updateDaily = vi.hoisted(() => vi.fn());
 const dismissDaily = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily, dismiss: dismissDaily }) }));
+const getStatus = vi.hoisted(() => vi.fn(async () => ({ display: true, exact: true, banner: true })));
+vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily, dismiss: dismissDaily, getStatus }) }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: {
-  schedule: vi.fn(),
-  cancel: vi.fn(),
-  createChannel: vi.fn(),
   checkPermissions: vi.fn(async () => ({ display: 'granted' })),
   requestPermissions: vi.fn(),
-  checkExactNotificationSetting: vi.fn(async () => ({ exact_alarm: 'granted' })),
-  getDeliveredNotifications: vi.fn(async () => ({ notifications: [] })),
-  removeDeliveredNotifications: vi.fn(),
 } }));
 vi.mock('@capacitor/preferences', () => ({ Preferences: {
   get: async ({ key }: { key: string }) => ({ value: storage.get(key) ?? null }),
@@ -32,17 +27,14 @@ test('edits a reminder in place, cancels it on completion and deletes the comple
   const saved = await savePersonalTodo({ title: '吃药', done: false, remindAt });
   const todo = saved.todos[0]!;
   expect(await loadPersonalTodos()).toEqual([todo]);
-  expect(LocalNotifications.schedule).toHaveBeenCalledWith({ notifications: [expect.objectContaining({
-    id: todo.id, extra: { personalTodoId: todo.id }, schedule: { at: new Date(remindAt), allowWhileIdle: true },
-  })] });
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: [], previousOnce: false });
+  expect(saved.notice).toBe('');
 
   await savePersonalTodo({ ...todo, title: '准备今天的材料' });
-  expect(LocalNotifications.cancel).toHaveBeenLastCalledWith({ notifications: [{ id: todo.id }] });
-  expect(LocalNotifications.schedule).toHaveBeenCalledTimes(2);
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: [], previousOnce: true });
 
   await savePersonalTodo({ ...todo, done: true });
-  expect(LocalNotifications.cancel).toHaveBeenCalledTimes(2);
-  expect(LocalNotifications.schedule).toHaveBeenCalledTimes(2);
+  expect(updateDaily).toHaveBeenCalledTimes(3);
   expect((await loadPersonalTodos())[0]?.done).toBe(true);
   await savePersonalTodo(todo, true);
   expect(await loadPersonalTodos()).toEqual([]);
@@ -54,7 +46,14 @@ test('keeps the todo when Android notification permission is denied', async () =
   const result = await savePersonalTodo({ title: '回电', done: false, remindAt: Date.now() + 60_000 });
   expect(result.notice).toContain('开启系统通知权限');
   expect(await loadPersonalTodos()).toEqual(result.todos);
-  expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+  expect(updateDaily).toHaveBeenCalledTimes(1);
+});
+
+test('reports missing exact-alarm access after handing the reminder to Android', async () => {
+  getStatus.mockResolvedValueOnce({ display: true, exact: false, banner: true });
+  const result = await savePersonalTodo({ title: '定时提醒', done: false, dailyTimes: ['12:05'] });
+  expect(updateDaily).toHaveBeenCalledTimes(1);
+  expect(result.notice).toContain('请允许精确定时');
 });
 
 test('keeps one daily todo with several times and cancels all former times on deletion', async () => {
@@ -62,14 +61,13 @@ test('keeps one daily todo with several times and cancels all former times on de
   expect(dailyTimes).toEqual(['12:30', '19:30']);
   const saved = await savePersonalTodo({ title: '每日提醒', done: false, dailyTimes });
   const todo = saved.todos[0]!;
-  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: [] });
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: [], previousOnce: false });
   expect(await loadPersonalTodos()).toEqual([todo]);
   await savePersonalTodo({ ...todo, dailyTimes: ['12:45', '18:45'] });
-  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:30', '19:30'] });
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:30', '19:30'], previousOnce: false });
   await savePersonalTodo(todo, true);
-  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:45', '18:45'] });
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['12:45', '18:45'], previousOnce: false });
   expect(await loadPersonalTodos()).toEqual([]);
-  expect(LocalNotifications.schedule).not.toHaveBeenCalled();
 });
 
 test('completes and restores individual reminders, and starts a new day with both times incomplete', async () => {

@@ -220,8 +220,8 @@ function NoteEditor({ note, onSave, onClose }: {
                 : <span className="notes-photo-placeholder">正在读取照片…</span>}
               <div className="notes-photo-controls">
                 {isBody && <AssistantSelect aria-label={`照片 ${index + 1} 的拍摄角度`} value={photo.angle}
-                  onChange={event => {
-                    const angle = event.target.value as PhotoAngle;
+                  onValueChange={value => {
+                    const angle = value as PhotoAngle;
                     setDraft(current => ({ ...current, photos: current.photos.map(value => value.id === photo.id ? { ...value, angle } : value) }));
                   }}>
                   {angles.map(angle => <option key={angle} value={angle}

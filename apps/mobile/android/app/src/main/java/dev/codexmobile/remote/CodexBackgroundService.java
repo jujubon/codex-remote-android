@@ -8,11 +8,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
@@ -28,6 +33,7 @@ public class CodexBackgroundService extends Service {
 
     private static final String PREFS = "codex_mobile_background_service";
     private static final String KEY_RUNNING = "running";
+    private static final String KEY_ENABLED = "enabled";
     private static final String KEY_TITLE = "title";
     private static final String KEY_TEXT = "text";
     private static final String KEY_THREAD_ID = "threadId";
@@ -35,18 +41,41 @@ public class CodexBackgroundService extends Service {
     private static final String KEY_SERVER_URL = "serverUrl";
     private static final int NOTIFICATION_ID = 41001;
     private CodexBackgroundSocket backgroundSocket;
+    private ConnectivityManager connectivity;
+    private Network network;
+    private boolean watchingNetwork;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+        @Override
+        public void onAvailable(Network available) {
+            main.post(() -> {
+                if (!watchingNetwork || available.equals(network) || !available.equals(connectivity.getActiveNetwork())) return;
+                network = available;
+                backgroundSocket.networkChanged();
+            });
+        }
+    };
 
     @Override
     public void onCreate() {
         super.onCreate();
         CodexNotificationChannels.ensureCreated(this);
         backgroundSocket = new CodexBackgroundSocket(this);
+        connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity != null) {
+            network = connectivity.getActiveNetwork();
+            try {
+                connectivity.registerDefaultNetworkCallback(networkCallback);
+                watchingNetwork = true;
+            } catch (RuntimeException ignored) { /* The socket still retries if network observation is unavailable. */ }
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, false).apply();
             markRunning(false);
             if (backgroundSocket != null) backgroundSocket.stop();
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -63,12 +92,12 @@ public class CodexBackgroundService extends Service {
         String openAction = valueOrFallback(intent, EXTRA_OPEN_ACTION, previous.openAction, "openBackground");
         String serverUrl = valueOrFallback(intent, EXTRA_SERVER_URL, previous.serverUrl, "");
 
-        persistState(title, text, threadId, openAction, serverUrl, true);
         Notification notification = buildNotification(title, text, threadId, openAction);
         int foregroundType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 : 0;
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundType);
+        persistState(title, text, threadId, openAction, serverUrl, true);
         backgroundSocket.start(serverUrl);
         return START_STICKY;
     }
@@ -81,6 +110,10 @@ public class CodexBackgroundService extends Service {
 
     @Override
     public void onDestroy() {
+        if (watchingNetwork) {
+            watchingNetwork = false;
+            connectivity.unregisterNetworkCallback(networkCallback);
+        }
         markRunning(false);
         if (backgroundSocket != null) backgroundSocket.stop();
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -132,6 +165,19 @@ public class CodexBackgroundService extends Service {
         if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()) {
             throw new IllegalStateException("Unable to clear foreground service settings");
         }
+    }
+
+    static void restoreAfterBootOrUpdate(Context context) {
+        SharedPreferences settings = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String address = settings.getString(KEY_SERVER_URL, "");
+        String configuredAddress = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
+                .getString("codex.remote.server-url", "");
+        if (address == null || address.isEmpty() || !address.equals(configuredAddress)
+                || !settings.getBoolean(KEY_ENABLED, true) || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
+        try {
+            String token = SecureTokenPlugin.readStoredValue(context, "codex.remote.pairing-token");
+            if (token != null && !token.isEmpty()) start(context, null, null, null, null, address);
+        } catch (Exception ignored) { /* The system may defer the restart until the user opens the app. */ }
     }
 
     static boolean isMarkedRunning(Context context) {
@@ -192,6 +238,7 @@ public class CodexBackgroundService extends Service {
                 .putString(KEY_THREAD_ID, threadId)
                 .putString(KEY_OPEN_ACTION, openAction)
                 .putString(KEY_SERVER_URL, serverUrl)
+                .putBoolean(KEY_ENABLED, running)
                 .apply();
     }
 

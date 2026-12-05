@@ -159,14 +159,14 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
     {group && <section className="computer-utility clash-control-card" aria-label="策略组与节点">
       <ComputerCardHeading title="策略组与节点" icon={<GaugeIcon />} />
       <label className="assistant-model-field"><span>策略组</span>
-          <AssistantSelect value={group.name} disabled={disabled} onChange={event => {
-          setGroupName(event.currentTarget.value);
+        <AssistantSelect aria-label="策略组" value={group.name} disabled={disabled} onValueChange={value => {
+          setGroupName(value);
           setNodeName('');
         }}>{status?.groups.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</AssistantSelect>
       </label>
       <p className="utility-muted">当前节点 <strong>{group.selected}</strong></p>
       {group.selectable && <label className="assistant-model-field"><span>选择节点</span>
-        <AssistantSelect value={node} disabled={disabled} onChange={event => setNodeName(event.currentTarget.value)}>
+        <AssistantSelect aria-label="选择节点" value={node ?? ''} disabled={disabled} onValueChange={setNodeName}>
           {group.nodes.map(name => <option key={name} value={name}>{name}</option>)}
         </AssistantSelect>
       </label>}

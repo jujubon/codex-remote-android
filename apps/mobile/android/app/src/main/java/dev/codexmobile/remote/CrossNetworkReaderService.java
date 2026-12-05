@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Resources;
@@ -47,7 +48,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 public class CrossNetworkReaderService extends Service {
-    private static final String CHANNEL = "codex_reader_capture";
+    static final String CHANNEL = "codex_reader_capture";
     private static final int NOTIFICATION_ID = 9274;
     private static final String STOP = "dev.codexmobile.remote.STOP_READER";
     private static final int MAX_FRAME_BYTES = 160 * 1024;
@@ -122,11 +123,15 @@ public class CrossNetworkReaderService extends Service {
         return START_NOT_STICKY;
     }
 
-    private Notification notification() {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+    static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "跨网投屏", NotificationManager.IMPORTANCE_LOW));
+            context.getSystemService(NotificationManager.class).createNotificationChannel(
+                    new NotificationChannel(CHANNEL, "跨网投屏", NotificationManager.IMPORTANCE_LOW));
         }
+    }
+
+    private Notification notification() {
+        ensureChannel(this);
         PendingIntent stop = PendingIntent.getService(this, NOTIFICATION_ID,
                 new Intent(this, CrossNetworkReaderService.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -135,6 +140,7 @@ public class CrossNetworkReaderService extends Service {
                 .setContentTitle("正在共享屏幕到电脑")
                 .setContentText(target == null ? "可在这里结束跨网投屏。" : "电脑可在所选阅读 App 内滑动翻页。")
                 .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .addAction(0, "停止投屏", stop)
                 .build();
     }

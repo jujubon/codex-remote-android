@@ -85,4 +85,32 @@ public class TodoDailyAlarmReceiverTest {
         now.add(Calendar.DATE, 1);
         assertEquals(false, TodoDailyAlarmReceiver.completedToday(TodoDailyAlarmReceiver.findTodo(context, id), now, "12:30"));
     }
+
+    @Test
+    public void restoresOneTimeReminderAndPostsWithoutOpeningAnActivity() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        var prefs = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE);
+        int id = -1000000003;
+        long at = System.currentTimeMillis() + 60_000;
+        prefs.edit().putString("codex.remote.personal-todos", "[{\"id\":" + id
+                + ",\"title\":\"示例待办\",\"remindAt\":" + at + "}]").apply();
+        var alarms = context.getSystemService(AlarmManager.class);
+        var notices = context.getSystemService(NotificationManager.class);
+        new TodoDailyAlarmReceiver().onReceive(context, new Intent(Intent.ACTION_BOOT_COMPLETED));
+        var scheduled = Shadows.shadowOf(alarms).getNextScheduledAlarm();
+        assertEquals(AlarmManager.RTC_WAKEUP, scheduled.type);
+        assertEquals(at, scheduled.triggerAtTime);
+        long due = System.currentTimeMillis() - 1000;
+        prefs.edit().putString("codex.remote.personal-todos", "[{\"id\":" + id
+                + ",\"title\":\"示例待办\",\"remindAt\":" + due + "}]").apply();
+        new TodoDailyAlarmReceiver().onReceive(context, Shadows.shadowOf(scheduled.operation).getSavedIntent());
+        assertEquals(0, notices.getActiveNotifications().length);
+        Intent valid = new Intent("dev.codexmobile.remote.DAILY_TODO_ALARM").putExtra("todoId", id)
+                .putExtra("time", "once").putExtra("scheduledAt", due);
+        new TodoDailyAlarmReceiver().onReceive(context, valid);
+        var notice = notices.getActiveNotifications()[0].getNotification();
+        assertEquals("personal_todos", notice.getChannelId());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, notices.getNotificationChannel(notice.getChannelId()).getImportance());
+        assertEquals("rovedock-todo://open/" + id, Shadows.shadowOf(notice.contentIntent).getSavedIntent().getDataString());
+    }
 }

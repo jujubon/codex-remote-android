@@ -161,6 +161,19 @@ final class CodexBackgroundSocket {
         credentialFingerprint = "";
     }
 
+    synchronized void networkChanged() {
+        if (stopped) return;
+        handler.removeCallbacks(reconnectRunnable);
+        clearWelcomeTimeout();
+        cancelBackupProof();
+        reconnectAttempts = 0;
+        socketEpoch++;
+        WebSocket previous = socket;
+        socket = null;
+        if (previous != null) previous.cancel();
+        connect();
+    }
+
     private void clearSessionState() {
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
         for (Map.Entry<String, String> entry : notifiedAttention.entrySet()) {
@@ -675,7 +688,7 @@ final class CodexBackgroundSocket {
         String eventId = turn == null ? "latest" : firstString(turn, "id", "turnId", "completedAt", "startedAt");
         if (eventId.isEmpty()) eventId = "latest";
         String threadTitle = threadTitles.getOrDefault(threadId, "Codex 任务");
-        postCompletion(threadId, eventId, title, threadTitle);
+        postCompletion(threadId, eventId, title, threadTitle, quota || status.contains("fail"));
     }
 
     private synchronized void requestCompletionReplay() {
@@ -712,7 +725,8 @@ final class CodexBackgroundSocket {
                 case "completed": title = "Codex 已完成"; break;
                 default: continue;
             }
-            if (!postCompletion(threadId, turnId, title, threadTitles.getOrDefault(threadId, "打开对话查看结果"))
+            if (!postCompletion(threadId, turnId, title, threadTitles.getOrDefault(threadId, "打开对话查看结果"),
+                    "failed".equals(status) || "quota_limited".equals(status))
                     || !completionCursor.acknowledge(credentialFingerprint, generation, sequence)) {
                 completionReplayBlocked = true;
                 handler.postDelayed(retryCompletions, 30_000L);
@@ -722,17 +736,13 @@ final class CodexBackgroundSocket {
         }
     }
 
-    private boolean postCompletion(String threadId, String eventId, String title, String text) {
+    private boolean postCompletion(String threadId, String eventId, String title, String text, boolean needsAttention) {
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
         if (!manager.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            CodexNotificationChannels.ensureCreated(context);
-            android.app.NotificationChannel channel = manager.getNotificationChannel(CodexNotificationChannels.COMPLETIONS);
-            if (channel != null && channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) return false;
-        }
+        String channel = CodexNotificationChannels.taskChannel(needsAttention);
         int id = notificationId("turn:" + threadId + ":" + eventId);
         if (!notificationLedger.claimCompletion(id)) return true;
-        if (post(id, CodexNotificationChannels.COMPLETIONS, "completion", threadId, "openThread", title, text)) return true;
+        if (post(id, channel, "completion", threadId, "openThread", title, text)) return true;
         notificationLedger.releaseCompletion(id);
         return false;
     }
@@ -891,6 +901,7 @@ final class CodexBackgroundSocket {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
         CodexNotificationChannels.ensureCreated(context);
+        boolean alert = CodexNotificationChannels.alertsByDefault(channel);
         Intent activityIntent = new Intent(context, MainActivity.class)
                 .setAction(Intent.ACTION_MAIN)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -907,28 +918,22 @@ final class CodexBackgroundSocket {
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(contentIntent)
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(alert ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(false)
                 .setGroup("codex-thread-" + threadId);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (alert && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
         }
         try {
             NotificationManagerCompat.from(context).notify(id, builder.build());
-            CodexNotificationChannels.playVendorAlertFallback(context, alertKindForChannel(channel));
+            CodexNotificationChannels.playVendorAlertFallback(context, channel);
             if ("approval".equals(kind)) notificationLedger.putNotification(id, threadId);
             return true;
         } catch (RuntimeException ignored) {
             return false;
         }
-    }
-
-    private static String alertKindForChannel(String channel) {
-        if (CodexNotificationChannels.APPROVALS.equals(channel)) return "approval";
-        if (CodexNotificationChannels.INPUTS.equals(channel)) return "input";
-        return "completion";
     }
 
     private static String stateFromStatus(Object raw) {

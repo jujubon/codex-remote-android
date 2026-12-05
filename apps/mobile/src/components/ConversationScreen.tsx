@@ -887,7 +887,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             <section className="assistant-model-fields" aria-label="任务设置">
               <label className="assistant-model-field">
                 <span>Codex 模型</span>
-                <AssistantSelect value={selectedModel} onChange={event => onSelectModel(event.target.value)} disabled={readOnly || phase !== 'connected' || modelPending}>
+                <AssistantSelect aria-label="Codex 模型" value={selectedModel} onValueChange={onSelectModel} disabled={readOnly || phase !== 'connected' || modelPending}>
                   <option value="" disabled>模型未读取</option>
                   {selectedModel && !activeModel && <option value={selectedModel}>{selectedModel}</option>}
                   {models.filter((model) => !model.hidden).map((model) => <option key={model.id} value={model.model}>{model.displayName || model.model}</option>)}
@@ -895,7 +895,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </label>
               <label className="assistant-model-field">
                 <span>思考强度</span>
-                <AssistantSelect value={selectedEffort} onChange={event => onSelectEffort(event.target.value)} disabled={readOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
+                <AssistantSelect aria-label="思考强度" value={selectedEffort} onValueChange={onSelectEffort} disabled={readOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
                   <option value="" disabled>桌面默认</option>
                   {selectedEffort && !effortOptions.some(e => e.reasoningEffort === selectedEffort) && <option value={selectedEffort}>{selectedEffort}</option>}
                   {effortOptions.map((effort) => <option key={effort.reasoningEffort} value={effort.reasoningEffort}>{effort.reasoningEffort}</option>)}
@@ -903,8 +903,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </label>
               {canChangePermissionMode && <label className="assistant-model-field">
                 <span>权限 / 审阅</span>
-                <AssistantSelect value={selectedPermissionMode} onChange={event => {
-                  const mode = event.target.value as PermissionMode;
+                <AssistantSelect aria-label="权限 / 审阅" value={selectedPermissionMode} onValueChange={value => {
+                  const mode = value as PermissionMode;
                   if (mode === 'full-access' && mode !== selectedPermissionMode) setConfirmFullAccess(true);
                   else void onSelectPermissionMode(mode);
                 }} disabled={phase !== 'connected'}>

@@ -15,7 +15,7 @@ export function AntigravityModelPicker({ catalog, value, onChange, disabled, new
     <div className="agy-model-controls">
       <label className="assistant-model-field">
         <span>Antigravity 模型</span>
-        <AssistantSelect value={value} onChange={event => onChange(event.target.value)}
+        <AssistantSelect aria-label="Antigravity 模型" value={value} onValueChange={onChange}
           disabled={disabled || pending || running || !catalog.options.length}>
           <option value="">{newThread ? 'CLI 默认模型' : '跟随 CLI 会话'}</option>
           {value && !catalog.options.some(model => model.model === value) && <option value={value} disabled>{value}</option>}

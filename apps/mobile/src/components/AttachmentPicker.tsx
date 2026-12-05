@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useId, useRef } from 'react';
 import { CameraIcon, FolderIcon, PlusIcon } from './Icons';
 
 export function AttachmentPicker({ disabled = false, composer = false, onFiles }: {
   disabled?: boolean; composer?: boolean; onFiles: (files: File[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const photos = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -15,18 +16,16 @@ export function AttachmentPicker({ disabled = false, composer = false, onFiles }
   }
 
   return <>
-    <button className={composer ? 'attach-button' : 'secondary-button'} type="button" disabled={disabled}
-      aria-label="添加附件" aria-expanded={open} onClick={event => {
-        const menu = popup.current;
-        if (!menu) return;
-        const anchor = event.currentTarget.getBoundingClientRect();
+    <button ref={trigger} className={composer ? 'attach-button' : 'secondary-button'} type="button" disabled={disabled}
+      aria-label="添加附件" popoverTarget={menuId}>{composer ? <PlusIcon /> : '添加附件'}</button>
+    <div id={menuId} className="attachment-source-menu" ref={popup} popover="auto" role="group" aria-label="选择附件来源"
+      onBeforeToggle={event => {
+        const anchor = trigger.current?.getBoundingClientRect();
+        if (event.newState !== 'open' || !anchor) return;
         const viewportBottom = (window.visualViewport?.height ?? window.innerHeight) + (window.visualViewport?.offsetTop ?? 0);
-        menu.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - 192))}px`;
-        menu.style.bottom = `${window.innerHeight - Math.min(anchor.top, viewportBottom) + 7}px`;
-        menu.togglePopover();
-      }}>{composer ? <PlusIcon /> : '添加附件'}</button>
-    <div className="attachment-source-menu" ref={popup} popover="auto" role="group" aria-label="选择附件来源"
-      onToggle={event => setOpen(event.newState === 'open')}>
+        event.currentTarget.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - 192))}px`;
+        event.currentTarget.style.bottom = `${window.innerHeight - Math.min(anchor.top, viewportBottom) + 7}px`;
+      }}>
       <button type="button" disabled={disabled} onClick={() => choose('photo')}><CameraIcon />拍照</button>
       <button type="button" disabled={disabled} onClick={() => choose('file')}><FolderIcon />选择文件</button>
     </div>

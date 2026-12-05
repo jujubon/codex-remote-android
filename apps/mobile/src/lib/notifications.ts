@@ -5,6 +5,7 @@ import type { PromptQueueItem, WireApprovalRequest } from '../types/protocol';
 import { approvalAttention, attentionAction } from './attention';
 
 const COMPLETION_CHANNEL = 'codex_completions_v4';
+const TASK_RESULT_CHANNEL = 'codex_task_results';
 const APPROVAL_CHANNEL = 'codex_approvals_v4';
 const INPUT_CHANNEL = 'codex_inputs_v1';
 const COMPLETION_SOUND = 'codex_completion.wav';
@@ -31,12 +32,20 @@ export async function initializeNotifications(): Promise<boolean> {
       if (permissions.display !== 'granted') return false;
       await LocalNotifications.createChannel({
         id: COMPLETION_CHANNEL,
-        name: 'Codex 任务事件',
-        description: '任务完成、失败和中断通知',
+        name: '任务异常',
+        description: '执行失败、额度耗尽或上下文压缩失败',
         importance: 5,
         visibility: 1,
         vibration: true,
         sound: COMPLETION_SOUND,
+      });
+      await LocalNotifications.createChannel({
+        id: TASK_RESULT_CHANNEL,
+        name: '任务完成与中断',
+        description: '正常结束或主动停止的任务',
+        importance: 2,
+        visibility: 1,
+        vibration: false,
       });
       await LocalNotifications.createChannel({
         id: APPROVAL_CHANNEL,
@@ -79,6 +88,7 @@ export async function notifyTurnFinished(options: {
 }): Promise<boolean> {
   if (!(await initializeNotifications())) return false;
   const status = options.status.toLowerCase();
+  const needsAttention = status === 'quota_limited' || status === 'failed';
   const title = status === 'quota_limited' ? 'Codex 额度达到上限'
     : status === 'failed' ? 'Codex 执行失败' : status === 'interrupted' ? 'Codex 已中断' : 'Codex 已完成';
   const duration = options.durationMs != null ? ` · ${formatDuration(options.durationMs)}` : '';
@@ -91,6 +101,7 @@ export async function notifyTurnFinished(options: {
         text: `${options.threadTitle}${duration}`,
         action: 'openThread',
         notificationId: id,
+        needsAttention,
       });
       return true;
     } catch {
@@ -103,8 +114,8 @@ export async function notifyTurnFinished(options: {
         id,
         title,
         body: `${options.threadTitle}${duration}`,
-        channelId: COMPLETION_CHANNEL,
-        sound: COMPLETION_SOUND,
+        channelId: needsAttention ? COMPLETION_CHANNEL : TASK_RESULT_CHANNEL,
+        ...(needsAttention ? { sound: COMPLETION_SOUND } : {}),
         extra: { type: 'turn', threadId: options.threadId },
       }],
     });
@@ -129,6 +140,7 @@ export async function notifyCompactionFailed(options: {
         title,
         text: body,
         action: 'openThread',
+        needsAttention: true,
       });
       return true;
     } catch {

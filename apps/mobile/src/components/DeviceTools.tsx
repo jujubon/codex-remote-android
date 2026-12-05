@@ -150,7 +150,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
           </div>
         </div> : <div className="device-actions">
           <label className="device-duration computer-setting-row">保持唤醒
-            <AssistantSelect value={minutes} onChange={event => setMinutes(event.target.value === 'task' ? 'task' : Number(event.target.value) as HoldDuration)}>
+            <AssistantSelect aria-label="保持唤醒时长" value={minutes} onValueChange={value => setMinutes(value === 'task' ? 'task' : Number(value) as HoldDuration)}>
               <option value={30}>30 分钟</option>
               <option value={60}>1 小时</option>
               <option value={120}>2 小时</option>

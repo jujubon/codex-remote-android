@@ -3,6 +3,7 @@ package dev.codexmobile.remote;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Looper;
 
@@ -40,6 +41,22 @@ public class CodexBackgroundSocketBehaviorTest {
     @After
     public void tearDown() {
         ledger.clear();
+    }
+
+    @Test
+    public void successfulAndInterruptedTasksAreQuietWhileProblemsCanShowABanner() throws Exception {
+        CodexBackgroundSocket socket = new CodexBackgroundSocket(context);
+        var method = new Class<?>[] { String.class, JSONObject.class };
+        invoke(socket, "handleTurnCompleted", method, "thread-done", new JSONObject().put("status", "completed"));
+        invoke(socket, "handleTurnCompleted", method, "thread-stopped", new JSONObject().put("status", "interrupted"));
+        invoke(socket, "handleTurnCompleted", method, "thread-failed", new JSONObject().put("status", "failed"));
+        invoke(socket, "handleTurnCompleted", method, "thread-quota", new JSONObject().put("quotaLimited", true));
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(CodexNotificationChannels.TASK_RESULTS).getImportance());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(CodexNotificationChannels.TASK_PROBLEMS).getImportance());
+        var counts = java.util.Arrays.stream(manager.getActiveNotifications()).collect(java.util.stream.Collectors.groupingBy(
+                item -> item.getNotification().getChannelId(), java.util.stream.Collectors.counting()));
+        assertEquals(Map.of(CodexNotificationChannels.TASK_RESULTS, 2L, CodexNotificationChannels.TASK_PROBLEMS, 2L), counts);
     }
 
     @Test

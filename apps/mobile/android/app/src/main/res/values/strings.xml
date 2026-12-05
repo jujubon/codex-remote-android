@@ -12,8 +12,8 @@
     <string name="notification_channel_approvals_description">Urgent requests that require a decision for a Codex task.</string>
     <string name="notification_channel_inputs">Waiting for input</string>
     <string name="notification_channel_inputs_description">Requests waiting for user input in a Codex task.</string>
-    <string name="notification_channel_completions">Task completion</string>
-    <string name="notification_channel_completions_description">Notifications when a Codex task finishes.</string>
+    <string name="notification_channel_completions">任务异常</string>
+    <string name="notification_channel_completions_description">执行失败、额度耗尽或上下文压缩失败</string>
     <string name="background_notification_title">RoveDock is connected</string>
     <string name="background_notification_text">Monitoring tasks and approval requests.</string>
     <string name="approval_notification_title">Codex needs approval</string>

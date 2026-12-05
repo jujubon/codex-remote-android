@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 describe('Android notification initialization', () => {
-  it('shares an in-flight permission request and creates three differentiated audible channels', async () => {
+  it('shares an in-flight permission request and keeps normal results on a quiet channel', async () => {
     let resolvePermission: (value: { display: string }) => void = () => undefined;
     mocks.checkPermissions.mockReturnValue(new Promise((resolve) => { resolvePermission = resolve; }));
 
@@ -76,7 +76,10 @@ describe('Android notification initialization', () => {
 
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(mocks.checkPermissions).toHaveBeenCalledTimes(1);
-    expect(mocks.createChannel).toHaveBeenCalledTimes(3);
+    expect(mocks.createChannel).toHaveBeenCalledTimes(4);
+    expect(mocks.createChannel).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'codex_task_results', importance: 2, vibration: false,
+    }));
     expect(mocks.createChannel).toHaveBeenCalledWith(expect.objectContaining({
       id: 'codex_completions_v4', importance: 5, sound: 'codex_completion.wav', vibration: true,
     }));
@@ -98,12 +101,12 @@ describe('Android notification initialization', () => {
 });
 
 describe('Android task and attention alerts', () => {
-  it('posts task completion through the audible native completion channel path', async () => {
+  it('posts successful completion quietly through the native bridge', async () => {
     await expect(notifyTurnFinished({
       threadId: 'thread-1', threadTitle: 'Build Android', status: 'completed', durationMs: 61_000,
     })).resolves.toBe(true);
     expect(mocks.notifyCompletion).toHaveBeenCalledWith(expect.objectContaining({
-      threadId: 'thread-1', title: 'Codex 已完成', text: 'Build Android · 1 分 1 秒',
+      threadId: 'thread-1', title: 'Codex 已完成', text: 'Build Android · 1 分 1 秒', needsAttention: false,
     }));
     expect(mocks.schedule).not.toHaveBeenCalled();
   });
@@ -116,6 +119,16 @@ describe('Android task and attention alerts', () => {
     expect(mocks.schedule).toHaveBeenCalledWith({ notifications: [expect.objectContaining({
       channelId: 'codex_completions_v4', sound: 'codex_completion.wav', title: 'Codex 执行失败',
     })] });
+  });
+
+  it('keeps interrupted tasks quiet in the LocalNotifications fallback', async () => {
+    mocks.notifyCompletion.mockRejectedValueOnce(new Error('native unavailable'));
+    await expect(notifyTurnFinished({
+      threadId: 'stopped-task', threadTitle: 'Review', status: 'interrupted',
+    })).resolves.toBe(true);
+    const notification = mocks.schedule.mock.calls[0]?.[0]?.notifications[0];
+    expect(notification).toMatchObject({ channelId: 'codex_task_results', title: 'Codex 已中断' });
+    expect(notification).not.toHaveProperty('sound');
   });
 
   it('does not invoke the Capacitor fallback when native cancellation succeeds', async () => {
@@ -177,7 +190,7 @@ describe('packaged Android notification channels', () => {
     expect(source).toContain('codex_approvals_v4');
     expect(source).toContain('codex_inputs_v1');
     expect(source).toContain('codex_completions_v4');
-    expect(source.match(/NotificationManager\.IMPORTANCE_HIGH/g)).toHaveLength(3);
+    expect(source.match(/NotificationManager\.IMPORTANCE_HIGH/g)).toHaveLength(4);
     expect(source).toContain('R.raw.codex_approval');
     expect(source).toContain('R.raw.codex_input');
     expect(source).toContain('R.raw.codex_completion');
@@ -186,7 +199,7 @@ describe('packaged Android notification channels', () => {
     expect(source).toContain('Build.VERSION_CODES.UPSIDE_DOWN_CAKE');
     expect(source).toContain('new MediaPlayer()');
     expect(source).toContain('AudioManager.RINGER_MODE_NORMAL');
-    expect(source).toContain('NotificationManager.INTERRUPTION_FILTER_NONE');
+    expect(source).toContain('filter != NotificationManager.INTERRUPTION_FILTER_ALL');
     expect(source).toContain('openRawResourceFd(soundResource)');
   });
 
@@ -291,8 +304,8 @@ describe('native foreground-service event listener', () => {
     expect(socketSource).toContain('notificationId("turn:" + threadId + ":" + eventId)');
     expect(socketSource).toContain('notificationId("attention:" + state + ":" + threadId)');
     expect(socketSource).toContain('.setOnlyAlertOnce(false)');
-    expect(socketSource).toContain('CodexNotificationChannels.playVendorAlertFallback(context, alertKindForChannel(channel))');
-    expect(pluginSource).toContain('CodexNotificationChannels.playVendorAlertFallback(getContext(), alertKindForChannel(channel))');
+    expect(socketSource).toContain('CodexNotificationChannels.playVendorAlertFallback(context, channel)');
+    expect(pluginSource).toContain('CodexNotificationChannels.playVendorAlertFallback(getContext(), channel)');
     expect(socketSource).toContain('observeThreadState(threadId, state)');
     expect(socketSource).toContain('scheduleCompletionFallback(threadId, state)');
     expect(socketSource).toContain('COMPLETION_FALLBACK_DELAY_MS = 900L');

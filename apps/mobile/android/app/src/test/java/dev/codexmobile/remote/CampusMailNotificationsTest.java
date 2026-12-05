@@ -32,9 +32,18 @@ public class CampusMailNotificationsTest {
         CampusMailNotifications.publish(context, important, ordinary);
         posted = manager.getActiveNotifications();
         assertEquals(1, posted.length);
-        assertEquals("campus_mail_priority", posted[0].getNotification().getChannelId());
+        assertEquals("campus_mail_priority_v2", posted[0].getNotification().getChannelId());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,
+                manager.getNotificationChannel("campus_mail_priority_v2").getImportance());
         assertEquals("codexremote://mail/" + id,
                 org.robolectric.Shadows.shadowOf(posted[0].getNotification().contentIntent).getSavedIntent().getDataString());
+    }
+
+    @Test
+    public void keepsAUserBlockedLegacyChannelBlocked() throws Exception {
+        manager.createNotificationChannel(new android.app.NotificationChannel("campus_mail_priority", "旧邮件渠道",
+                NotificationManager.IMPORTANCE_NONE));
+        assertEquals("campus_mail_priority", CampusMailNotifications.priorityChannel(context));
     }
 
     @Test

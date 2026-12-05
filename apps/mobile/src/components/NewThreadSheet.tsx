@@ -89,8 +89,8 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
           <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
-          <label><span>助手</span><AssistantSelect aria-label="助手" value={assistant} disabled={sending} onChange={event => {
-            const next = event.target.value as Assistant;
+          <label><span>助手</span><AssistantSelect aria-label="助手" value={assistant} disabled={sending} onValueChange={value => {
+            const next = value as Assistant;
             setCwd('');
             setMode(next === 'antigravity' || codexProjectMenus ? 'projectless' : 'existing');
             setModel(next === 'codex' ? defaultModel : '');
@@ -120,8 +120,8 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             </div>}
           </div>}
           {usingAntigravity && <AntigravityModelPicker catalog={antigravityModels} value={model} onChange={setModel} disabled={sending} newThread />}
-          {hasProjectModes && <label><span>项目（可选）</span><AssistantSelect aria-label="项目（可选）" value={mode} disabled={sending} onChange={event => {
-            setMode(event.target.value as typeof mode); setError('');
+          {hasProjectModes && <label><span>项目（可选）</span><AssistantSelect aria-label="项目（可选）" value={mode} disabled={sending} onValueChange={value => {
+            setMode(value as typeof mode); setError('');
           }}>
             <option value="projectless">直接新聊天（无项目）</option>
             <option value="existing">在已有项目中聊天</option>
@@ -130,7 +130,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
           {desktopOnly && !hasProjectModes && <small>更新 Windows 配套程序后，即可直接聊天或新建项目。</small>}
           {mode === 'existing' && <label>
             <span>电脑工作目录</span>
-            {(directories.length > 0 || projectMenus) && <AssistantSelect aria-label="选择已有项目" value={selectedDirectory ?? ''} onChange={(event) => setCwd(event.target.value)}>
+            {(directories.length > 0 || projectMenus) && <AssistantSelect aria-label="选择已有项目" value={selectedDirectory ?? ''} onValueChange={setCwd}>
               <option value="">{projectMenus ? '选择电脑上的项目' : '选择已有项目或输入路径'}</option>
               {directories.map((path) => <option key={path} value={path}>{path}</option>)}
             </AssistantSelect>}
@@ -150,7 +150,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <div className="advanced-fields">
               <label>
                 <span>模型（可选）</span>
-                <AssistantSelect value={model} onChange={(event) => setModel(event.target.value)}>
+                <AssistantSelect aria-label="模型（可选）" value={model} onValueChange={setModel}>
                   <option value="">使用主机默认值</option>
                   {models.filter((option) => !option.hidden).map((option) => <option key={option.id} value={option.model}>{option.displayName || option.model}</option>)}
                 </AssistantSelect>

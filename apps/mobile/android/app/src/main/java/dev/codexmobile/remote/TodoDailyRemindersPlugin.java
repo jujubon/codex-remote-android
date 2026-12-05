@@ -1,6 +1,9 @@
 package dev.codexmobile.remote;
 
+import android.app.NotificationManager;
+import android.os.Build;
 import androidx.core.app.NotificationManagerCompat;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -9,6 +12,20 @@ import org.json.JSONArray;
 
 @CapacitorPlugin(name = "TodoDailyReminders")
 public final class TodoDailyRemindersPlugin extends Plugin {
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        TodoDailyAlarmReceiver.ensureChannel(getContext());
+        TodoDailyAlarmReceiver.syncPermissions(getContext());
+        JSObject result = new JSObject();
+        result.put("display", NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        result.put("exact", TodoDailyAlarmReceiver.exactAllowed(getContext()));
+        boolean banner = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || getContext().getSystemService(NotificationManager.class)
+                .getNotificationChannel(TodoDailyAlarmReceiver.CHANNEL).getImportance() >= NotificationManager.IMPORTANCE_HIGH;
+        result.put("banner", banner);
+        call.resolve(result);
+    }
+
     @PluginMethod
     public void dismiss(PluginCall call) {
         Integer id = call.getInt("id");
@@ -35,9 +52,12 @@ public final class TodoDailyRemindersPlugin extends Plugin {
                 if (TodoDailyAlarmReceiver.validTime(time)) TodoDailyAlarmReceiver.cancel(getContext(), id, time);
             }
         }
-        if (NotificationManagerCompat.from(getContext()).areNotificationsEnabled()) {
-            TodoDailyAlarmReceiver.armTodo(getContext(), TodoDailyAlarmReceiver.findTodo(getContext(), id));
+        if (Boolean.TRUE.equals(call.getBoolean("previousOnce"))) {
+            TodoDailyAlarmReceiver.cancelLegacyOnce(getContext(), id);
+            TodoDailyAlarmReceiver.cancel(getContext(), id, TodoDailyAlarmReceiver.ONCE);
         }
+        TodoDailyAlarmReceiver.ensureChannel(getContext());
+        TodoDailyAlarmReceiver.armTodo(getContext(), TodoDailyAlarmReceiver.findTodo(getContext(), id));
         call.resolve();
     }
 }

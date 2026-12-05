@@ -133,7 +133,7 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
         </button>}
         <label className="computer-reader-target">
           阅读 App
-          <AssistantSelect value={target} disabled={pending} onChange={event => setTarget(event.target.value)}>
+          <AssistantSelect aria-label="阅读 App" value={target} disabled={pending} onValueChange={setTarget}>
             <option value="">选择阅读 App</option>
             {apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
           </AssistantSelect>

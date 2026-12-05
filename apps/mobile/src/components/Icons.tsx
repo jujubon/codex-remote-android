@@ -42,6 +42,10 @@ export function MailIcon(props: IconProps) {
   return <IconBase {...props}><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></IconBase>;
 }
 
+export function BellIcon(props: IconProps) {
+  return <IconBase {...props}><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" /></IconBase>;
+}
+
 export function SettingsIcon(props: IconProps) {
   return (
     <IconBase {...props}>

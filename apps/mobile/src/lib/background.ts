@@ -11,16 +11,22 @@ export interface BackgroundAction {
 interface CodexBackgroundPluginApi {
   requestNotificationPermission(): Promise<{ granted: boolean }>;
   getStatus(): Promise<{ running: boolean; notificationsGranted: boolean; sdkInt: number }>;
+  notificationSettings(): Promise<{ allowed: boolean; modes: Partial<Record<NotificationKind, NotificationMode>> }>;
+  openNotificationSettings(options: { kind?: NotificationKind }): Promise<void>;
   start(options: { title?: string; text?: string; threadId?: string; action?: string; serverUrl?: string }): Promise<{ running: boolean }>;
   update(options: { title?: string; text?: string; threadId?: string; action?: string }): Promise<{ running: boolean }>;
   stop(): Promise<{ running: boolean }>;
   clearRemoteData(): Promise<void>;
   notifyApproval(options: { threadId: string; title?: string; text?: string; action?: string; alertKind?: 'approval' | 'input'; notificationId?: number }): Promise<void>;
-  notifyCompletion(options: { threadId: string; title?: string; text?: string; action?: string; notificationId?: number }): Promise<void>;
+  notifyCompletion(options: { threadId: string; title?: string; text?: string; action?: string; notificationId?: number; needsAttention: boolean }): Promise<void>;
   cancelNotification(options: { notificationId?: number; kind?: string; threadId?: string }): Promise<void>;
   consumePendingAction(): Promise<{ action: BackgroundAction | null }>;
   addListener(eventName: 'notificationAction', listener: (event: BackgroundAction) => void): Promise<PluginListenerHandle>;
 }
+
+export type NotificationKind = 'approval' | 'input' | 'taskProblem' | 'taskResult' | 'todo' | 'mail'
+  | 'ordinaryMail' | 'training' | 'background' | 'casting';
+export type NotificationMode = 'banner' | 'sound' | 'silent' | 'off';
 
 export const CodexBackground = registerPlugin<CodexBackgroundPluginApi>('CodexBackground');
 

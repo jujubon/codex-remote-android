@@ -1,9 +1,11 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { DevicePairingDialog } from './DevicePairingDialog';
 import { DisclosurePanel } from './DisclosurePanel';
+import { NotificationSettingsSheet } from './NotificationSettingsSheet';
+import { Capacitor } from '@capacitor/core';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
 interface SetupScreenProps {
   initialConfig?: RemoteConfig | null;
@@ -27,6 +29,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<'refresh' | 'forget' | 'clear'>();
   const [showPairing, setShowPairing] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const android = Capacitor.getPlatform() === 'android';
   const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
   const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl || initialConfig?.backupUrl));
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
@@ -145,8 +149,13 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             </button>
           </form>
         </DisclosurePanel>
-        {(initialConfig || onOpenTraining || onOpenNotes || hasMaintenance) && <div className="setup-card setup-options">
+        {(initialConfig || onOpenTraining || onOpenNotes || hasMaintenance || android) && <div className="setup-card setup-options">
           {initialConfig && pairingAction}
+          {android && <button className="setup-option" type="button" aria-haspopup="dialog" onClick={() => setShowNotifications(true)}>
+            <span className="setup-option-icon"><BellIcon /></span>
+            <span className="setup-row-copy"><strong>通知设置</strong><small>横幅、声音与静默提醒</small></span>
+            <ChevronRightIcon />
+          </button>}
           {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
             <span className="setup-option-icon"><DumbbellIcon /></span>
             <span className="setup-row-copy"><strong>先使用健身记录</strong><small>可离线记录训练</small></span>
@@ -184,6 +193,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           </div>}
         </div>}
       </div>
+      {showNotifications && <NotificationSettingsSheet onClose={() => setShowNotifications(false)} />}
       {showPairing && <DevicePairingDialog onClose={() => setShowPairing(false)} onPaired={config => {
         setShowPairing(false);
         onSaved(config);

@@ -20,13 +20,33 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class CampusMailNotifications {
-    private static final String SILENT_CHANNEL = "campus_mail_silent";
-    private static final String PRIORITY_CHANNEL = "campus_mail_priority";
+    static final String ORDINARY_CHANNEL = "campus_mail_silent";
+    private static final String LEGACY_PRIORITY_CHANNEL = "campus_mail_priority";
+    private static final String PRIORITY_CHANNEL = "campus_mail_priority_v2";
     private static final String TITLE = "收到新邮件";
     private static final int NOTIFICATION_ID = 815;
     private static final long MAX_AGE = 24 * 60 * 60 * 1000L;
 
     private CampusMailNotifications() {}
+
+    static void ensureOrdinaryChannel(Context context) {
+        context.getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(ORDINARY_CHANNEL, "普通邮件", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    static String priorityChannel(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel legacy = manager.getNotificationChannel(LEGACY_PRIORITY_CHANNEL);
+        if (legacy != null && (legacy.getImportance() == NotificationManager.IMPORTANCE_NONE
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && legacy.hasUserSetImportance())
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && legacy.hasUserSetSound()))) {
+            return LEGACY_PRIORITY_CHANNEL;
+        }
+        NotificationChannel channel = new NotificationChannel(PRIORITY_CHANNEL, "重要邮件与待办", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("重点邮件和邮件待办到期提醒");
+        manager.createNotificationChannel(channel);
+        return PRIORITY_CHANNEL;
+    }
 
     static synchronized void publish(Context context, JSONArray important, JSONArray ordinary) {
         String mode = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
@@ -41,9 +61,10 @@ final class CampusMailNotifications {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return;
+        String priorityChannel = PRIORITY_CHANNEL;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(new NotificationChannel(SILENT_CHANNEL, "邮箱", NotificationManager.IMPORTANCE_LOW));
-            manager.createNotificationChannel(new NotificationChannel(PRIORITY_CHANNEL, "邮箱 · 重点邮件", NotificationManager.IMPORTANCE_DEFAULT));
+            ensureOrdinaryChannel(context);
+            priorityChannel = priorityChannel(context);
         }
 
         Set<String> active = new HashSet<>();
@@ -72,7 +93,7 @@ final class CampusMailNotifications {
             if (posted && !alertAgain && (preview.isEmpty() || !active.contains(tag) || seen.getLong(id, 0) < 0 ||
                     !priority && !seen.contains(silentKey))) continue;
             boolean sound = priority && (!posted || alertAgain);
-            String channel = priority ? PRIORITY_CHANNEL : SILENT_CHANNEL;
+            String channel = priority ? priorityChannel : ORDINARY_CHANNEL;
             Intent open = new Intent(context, MainActivity.class).setAction(Intent.ACTION_MAIN)
                     .setData(Uri.parse("codexremote://mail/" + mailId))
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -86,7 +107,7 @@ final class CampusMailNotifications {
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(preview.isEmpty() ? "点击查看邮件" : preview))
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(redacted)
                     .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true).setWhen(at)
-                    .setSilent(!sound).setPriority(priority ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW);
+                    .setSilent(posted && !alertAgain).setPriority(priority ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_LOW);
             if (sound && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) notification.setDefaults(Notification.DEFAULT_SOUND);
             try {
                 if (alertAgain) manager.cancel(tag, NOTIFICATION_ID);
