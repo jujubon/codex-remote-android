@@ -10,11 +10,17 @@ import { GaugeIcon, MonitorIcon, PowerIcon, ShieldIcon, UpdateIcon } from './Ico
 
 type Group = { name: string; selected: string; nodes: string[]; selectable: boolean };
 type Snapshot = {
-  installed: boolean; ready: boolean; tun?: boolean; system?: boolean; systemReason?: string; groups: Group[];
+  installed: boolean; ready: boolean; mode?: 'rule' | 'global' | 'direct'; tun?: boolean; system?: boolean; systemReason?: string; groups: Group[];
   pending?: { until: number; phase: 'applying' | 'verifying' | 'restoring' }; notice?: string;
 };
 type Change = { type: 'tun' | 'system'; enabled: boolean } | { type: 'node'; group: string; node: string };
 type Result = 'confirmed' | 'waiting' | 'expired' | 'unavailable';
+
+const modeText = {
+  rule: '规则模式 · 流量按规则分配',
+  global: '全局模式 · 使用 GLOBAL 策略组',
+  direct: '直连模式 · 流量直接连接',
+};
 
 function verify(config: RemoteConfig, id: string, signal: AbortSignal): Promise<Result> {
   if (signal.aborted) return Promise.resolve('unavailable');
@@ -120,14 +126,18 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '电脑未确认代理操作。');
     } finally {
       if (!controller.signal.aborted) {
-        try { setStatus(await deviceRequest<Snapshot>(route.current, 'clash/status')); } catch { /* The host can roll back while the phone is offline. */ }
+        try {
+          setStatus(await deviceRequest<Snapshot>(route.current, 'clash/status'));
+          if (values.type === 'node') setNodeName('');
+        } catch { /* The host can roll back while the phone is offline. */ }
         setBusy(undefined);
       }
     }
   }
 
   const disabled = !connected || Boolean(busy || status?.pending);
-  const group = status?.groups.find(item => item.name === groupName) ?? status?.groups[0];
+  const defaultGroup = status?.groups.find(item => status.mode === 'rule' ? item.name !== 'GLOBAL' : item.name === 'GLOBAL');
+  const group = status?.groups.find(item => item.name === groupName) ?? defaultGroup ?? status?.groups[0];
   const node = group?.nodes.includes(nodeName) ? nodeName : group?.selected;
   const ms = group && latency?.group === group.name && latency?.node === node ? latency.ms : undefined;
   const pendingText = status?.pending?.phase === 'restoring' ? '电脑正在恢复原设置…' : status?.pending ? '电脑正在处理上一次更改…' : '';
@@ -158,14 +168,15 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
     </section>
     {group && <section className="computer-utility clash-control-card" aria-label="策略组与节点">
       <ComputerCardHeading title="策略组与节点" icon={<GaugeIcon />} />
+      {connected && status?.mode && <p className="utility-muted">{modeText[status.mode]}</p>}
       <label className="assistant-model-field"><span>策略组</span>
         <AssistantSelect aria-label="策略组" value={group.name} disabled={disabled} onValueChange={value => {
           setGroupName(value);
           setNodeName('');
         }}>{status?.groups.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</AssistantSelect>
       </label>
-      <p className="utility-muted">当前节点 <strong>{group.selected}</strong></p>
-      {group.selectable && <label className="assistant-model-field"><span>选择节点</span>
+      <p className="utility-muted">{connected ? '组内当前节点' : '组内上次读取的节点'} <strong>{group.selected}</strong></p>
+      {group.selectable && <label className="assistant-model-field"><span>待切换节点</span>
         <AssistantSelect aria-label="选择节点" value={node ?? ''} disabled={disabled} onValueChange={setNodeName}>
           {group.nodes.map(name => <option key={name} value={name}>{name}</option>)}
         </AssistantSelect>

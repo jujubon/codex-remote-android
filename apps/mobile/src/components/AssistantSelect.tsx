@@ -27,26 +27,37 @@ export function AssistantSelect({ id, 'aria-label': label, value, disabled, onVa
   function placeMenu() {
     const panel = menu.current;
     const anchor = trigger.current?.getBoundingClientRect();
-    if (!panel || !anchor) return;
+    if (!panel || !anchor) return false;
+
+    const root = getComputedStyle(document.documentElement);
+    const safeInset = (side: string) => parseFloat(root.getPropertyValue('--app-safe-' + side)) || 0;
     const viewport = window.visualViewport;
-    const left = viewport?.offsetLeft ?? 0;
-    const top = viewport?.offsetTop ?? 0;
-    const right = left + (viewport?.width ?? window.innerWidth);
-    const bottom = top + (viewport?.height ?? window.innerHeight);
-    if (anchor.bottom <= top || anchor.top >= bottom) {
-      if (panel.matches(':popover-open')) panel.hidePopover();
-      return;
-    }
-    const width = Math.min(Math.max(anchor.width, 192), right - left - 16);
-    const spaceBelow = bottom - anchor.bottom - 12;
-    const spaceAbove = anchor.top - top - 12;
-    const above = spaceBelow < Math.min(288, panel.childElementCount * 44 + 10) && spaceAbove > spaceBelow;
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    // The visual viewport accounts for zoom and the keyboard. System bars can
+    // still overlay the layout viewport in an edge-to-edge Android WebView.
+    const left = Math.max(viewportLeft, safeInset('left')) + 8;
+    const top = Math.max(viewportTop, safeInset('top')) + 8;
+    const right = Math.min(viewportLeft + (viewport?.width ?? window.innerWidth), window.innerWidth - safeInset('right')) - 8;
+    const bottom = Math.min(viewportTop + (viewport?.height ?? window.innerHeight), window.innerHeight - safeInset('bottom')) - 8;
+    if (anchor.bottom <= top || anchor.top >= bottom || anchor.right <= left || anchor.left >= right || right <= left) return false;
+
+    const width = Math.min(Math.max(anchor.width, 192), right - left);
+    const maxHeight = 288;
+    const gap = 4;
+    const spaceBelow = bottom - anchor.bottom - gap;
+    const spaceAbove = anchor.top - gap - top;
+    const above = spaceBelow < Math.min(maxHeight, panel.childElementCount * 44 + 10) && spaceAbove > spaceBelow;
+    const height = Math.min(maxHeight, above ? spaceAbove : spaceBelow);
+    if (height < 54) return false;
+
     panel.style.width = width + 'px';
-    panel.style.left = Math.max(left + 8, Math.min(anchor.left, right - width - 8)) + 'px';
-    panel.style.maxHeight = Math.min(288, Math.max(0, above ? spaceAbove : spaceBelow)) + 'px';
-    panel.style.top = above ? 'auto' : anchor.bottom + 4 + 'px';
-    panel.style.bottom = above ? window.innerHeight - anchor.top + 4 + 'px' : 'auto';
+    panel.style.left = Math.max(left, Math.min(anchor.left, right - width)) + 'px';
+    panel.style.maxHeight = height + 'px';
+    panel.style.top = above ? 'auto' : anchor.bottom + gap + 'px';
+    panel.style.bottom = above ? window.innerHeight - anchor.top + gap + 'px' : 'auto';
     panel.dataset.placement = above ? 'above' : 'below';
+    return true;
   }
 
   useEffect(() => {
@@ -57,7 +68,7 @@ export function AssistantSelect({ id, 'aria-label': label, value, disabled, onVa
       return;
     }
     function reposition(event: Event) {
-      if (event.target !== panel && panel?.matches(':popover-open')) placeMenu();
+      if (event.target !== panel && panel?.matches(':popover-open') && !placeMenu()) panel.hidePopover();
     }
     const viewport = window.visualViewport;
     document.addEventListener('scroll', reposition, true);
@@ -151,7 +162,7 @@ export function AssistantSelect({ id, 'aria-label': label, value, disabled, onVa
     <span ref={menu} id={menuId} className="assistant-select-menu" role="listbox" aria-label={label} popover="auto"
       onClick={event => event.preventDefault()}
       onBeforeToggle={event => {
-        if (event.newState === 'open') placeMenu();
+        if (event.newState === 'open' && !placeMenu()) event.preventDefault();
       }}
       onToggle={event => {
         const expanded = event.newState === 'open';

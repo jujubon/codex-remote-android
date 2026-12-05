@@ -7,14 +7,15 @@ import type { DeviceTools, WindowsProxy } from "./device-tools.js";
 import { FileTransferError } from "./file-transfer.js";
 import type { Actor } from "./paired-devices.js";
 
-type Core = { tun: { enable: boolean }; "mixed-port": number };
+type Mode = "rule" | "global" | "direct";
+type Core = { tun: { enable: boolean }; "mixed-port": number; mode?: unknown };
 type Group = { name: string; selected: string; nodes: string[]; selectable: boolean };
 type Change = { type: "tun"; enabled: boolean } | { type: "system"; enabled: boolean } | { type: "node"; group: string; node: string };
 type Previous = { type: "tun"; enabled: boolean } | { type: "system"; enabled: boolean; server: string } |
   { type: "node"; group: string; node: string };
 type Entry = { id: string; actor: string; before: Previous; change: Change; until: number };
 type Phase = "applying" | "verifying" | "restoring";
-type Snapshot = { installed: boolean; ready: boolean; tun?: boolean; system?: boolean; systemReason?: string;
+type Snapshot = { installed: boolean; ready: boolean; mode?: Mode; tun?: boolean; system?: boolean; systemReason?: string;
   groups: Group[]; pending?: { until: number; phase: Phase }; notice?: string };
 
 const expiry = 40_000;
@@ -120,7 +121,9 @@ export class WindowsClash {
     const [proxy, groups] = await Promise.all([this.device.clashProxy(),
       callCore(core.pipe, "/proxies").then(groupList).catch(() => [])]);
     const system = await this.systemTarget(core.config["mixed-port"], proxy);
-    return { installed, ready: true, tun: core.config.tun.enable, system: system.endpoint ? proxy.enabled : undefined,
+    const { mode } = core.config;
+    return { installed, ready: true, mode: mode === "rule" || mode === "global" || mode === "direct" ? mode : undefined,
+      tun: core.config.tun.enable, system: system.endpoint ? proxy.enabled : undefined,
       systemReason: system.reason, groups };
   }
 
