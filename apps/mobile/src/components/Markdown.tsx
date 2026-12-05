@@ -1,12 +1,28 @@
 import { Fragment, memo, useState, type ReactNode } from 'react';
+import { writePhoneClipboard } from '../lib/deviceTools';
 
 interface InlineOptions {
   keyPrefix: string;
 }
 
 const createdThreadDirective = /^::created-thread\{(?:threadId|clientThreadId)="[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}"\}\s*$/i;
+const codeFence = /^```([^\s]*)\s*$/;
+const codeFenceEnd = /^```\s*$/;
 const localFileTarget = /^(?:\/?[a-z]:[/\\]|\/(?!\/)|file:\/\/\/)/i;
 const imageSyntax = /^!\[([^\]]*)\]\((?:<([^<>\n]+)>|([^\s)]+))\)\s*$/;
+
+export function stripDesktopDirectives(content: string): string {
+  if (!/::created-thread\{/i.test(content)) return content;
+  let inCode = false;
+  return content.split(/\r\n?|\n/).filter(line => {
+    if (inCode) {
+      if (codeFenceEnd.test(line)) inCode = false;
+      return true;
+    }
+    inCode = codeFence.test(line);
+    return !createdThreadDirective.test(line);
+  }).join('\n');
+}
 
 function localImagePath(target: string): string | undefined {
   if (!localFileTarget.test(target)) return;
@@ -65,7 +81,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   const [feedback, setFeedback] = useState('');
   async function copy() {
     try {
-      await navigator.clipboard.writeText(code);
+      await writePhoneClipboard(code);
       setFeedback('已复制');
     } catch {
       setFeedback('请长按代码复制');
@@ -103,12 +119,12 @@ export const Markdown = memo(function Markdown({ content, hideDesktopDirectives 
       continue;
     }
 
-    const fence = line.match(/^```([^\s]*)\s*$/);
+    const fence = line.match(codeFence);
     if (fence) {
       const language = fence[1] || 'text';
       const code: string[] = [];
       cursor += 1;
-      while (cursor < lines.length && !/^```\s*$/.test(lines[cursor] ?? '')) {
+      while (cursor < lines.length && !codeFenceEnd.test(lines[cursor] ?? '')) {
         code.push(lines[cursor] ?? '');
         cursor += 1;
       }

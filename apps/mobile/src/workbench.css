@@ -73,7 +73,8 @@
 .dock-row-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .dock-row-copy strong { font-size: .875rem; }
 .dock-row-copy small, .dock-quota-card small, .dock-empty { color: var(--muted); font-size: .75rem; }
-.dock-task-status { color: var(--accent); text-align: end; font-size: .75rem; }
+.dock-task-row .dock-row-copy > :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-task-status { color: var(--accent); text-align: end; font-size: .75rem; white-space: nowrap; }
 .dock-task-status[data-attention=true] { color: #805218; }
 .dock-empty { margin: 0; padding: 10px 0; }
 .dock-link {
@@ -107,6 +108,16 @@
 .dock-preview-detail { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .dock-preview-detail p { margin: 0; color: var(--muted); font-size: .8125rem; }
 .computer-summary .utility-muted { margin: 0; }
+.clash-control-card .computer-control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.clash-control-card .computer-control-grid > button { min-height: 44px; min-width: 0; }
+.clash-control-card .computer-control-grid > button svg { width: 16px; height: 16px; flex: none; }
+.clash-control-card .utility-muted { margin: 0; overflow-wrap: anywhere; }
+.clash-status-actions { display: flex; align-items: center; gap: 4px; }
+.clash-launch { display: flex; align-items: center; justify-content: center; gap: 7px; }
+.clash-launch > svg { width: 16px; height: 16px; }
+@media (max-width: 350px) {
+  .clash-control-card .clash-toggle-grid { grid-template-columns: 1fr; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .dock-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
   .dock-meter > span { transition: transform var(--spring-snappy-time) var(--spring-snappy); }

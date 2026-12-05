@@ -10,6 +10,7 @@ const nativeClipboard = registerPlugin<{
 
 export interface DeviceStatus {
   supported: boolean;
+  clashControl?: boolean;
   computerControls?: boolean;
   displayControl?: boolean;
   shutdownPending?: boolean;
@@ -102,7 +103,7 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
   const url = new URL(toWebSocketUrl(config.serverUrl));
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
   url.pathname = '/api/device/' + action;
-  const method = ['status', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks'].includes(action)
+  const method = ['status', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks', 'clash/status'].includes(action)
     || ['copilot/status', 'copilot/threads', 'copilot/usage'].includes(action)
     || ((action === 'cockpit/accounts' || action === 'body-review') && body === undefined)
     || /^mail\/[a-f0-9]{64}$/.test(action)
@@ -112,7 +113,7 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
   const timeoutMs = action === 'body-review' ? 120_000 : action === 'training/review' ? 118_000
     : ['inbox/clear', 'thread/rename'].includes(action) ? 60_000 : action === 'reader/open-remote' ? 25_000 : ['antigravity/usage', 'antigravity/models'].includes(action) ? 22_000
     : ['cockpit/accounts', 'cockpit/switch', 'cockpit/quota'].includes(action) ? 30_000 : action.startsWith('usage/reset/') ? 25_000
-    : action.startsWith('copilot/') ? 24_000 : action === 'reader/open-local' ? 18_000 : action === 'usage' ? 18_000 : 12_000;
+    : action.startsWith('copilot/') || action.startsWith('clash/') ? 24_000 : action === 'reader/open-local' ? 18_000 : action === 'usage' ? 18_000 : 12_000;
   const headers: Record<string, string> = { Authorization: 'Bearer ' + config.pairingToken, 'ngrok-skip-browser-warning': '1' };
   if (body) headers['Content-Type'] = 'application/json';
   if (Capacitor.isNativePlatform()) {

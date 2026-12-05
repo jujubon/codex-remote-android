@@ -193,7 +193,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     try {
       setRelease(await checkLatestRelease());
     } catch {
-      setError('检查更新失败，请重试。');
+      setError('暂时无法连接 GitHub。可以重试，或从发布页手动下载安装包。');
     } finally {
       setBusy(false);
     }
@@ -303,7 +303,9 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
         {showActions && computerUpdate && (connected && hostUpdateSupported && release?.windows
           ? <button className="primary-button" type="button" onClick={() => setConfirmation(release)}>更新电脑</button>
           : release?.windows && <a className="primary-button" href={release.windows} target="_blank" rel="noreferrer">下载 Windows ZIP</a>)}
-        <a className="update-release-link" href={release?.url ?? releasePage} target="_blank" rel="noreferrer">发布说明</a>
+        {tone === 'error' && release?.android &&
+          <a className="update-release-link" href={release.android} target="_blank" rel="noreferrer">手动下载 APK</a>}
+        <a className="update-release-link" href={release?.url ?? releasePage} target="_blank" rel="noreferrer">GitHub 发布页</a>
       </>}
     </UpdateToast>}
     {confirmation && <ConfirmationDialog title="更新电脑配套服务？" icon={<UpdateIcon />}

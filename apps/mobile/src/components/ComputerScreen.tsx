@@ -12,11 +12,12 @@ import { ConnectionDiagnostics, UpdatePanel } from './ComputerUtilities';
 import { DisclosurePanel } from './DisclosurePanel';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
+import { ClashControlsPanel } from './ClashControlsPanel';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
-export type ComputerSection = 'transfer' | 'reader' | 'connection';
-const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情' };
+export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
+const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
 
 export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
   section, onSection, backLabel, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup,
@@ -96,6 +97,11 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
             <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
           </button>}
+          {canControl && status?.clashControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
+            <span className="dock-row-icon"><GaugeIcon /></span>
+            <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
+            <ChevronRightIcon />
+          </button>}
           <button type="button" className="dock-list-row" onClick={() => onSection('connection')}>
             <span className="dock-row-icon"><GaugeIcon /></span><span className="dock-row-copy"><strong>连接详情</strong><small>通道检查与设备权限</small></span><ChevronRightIcon />
           </button>
@@ -144,6 +150,7 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
         <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
       </section>}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
+      {section === 'clash' && canControl && <ClashControlsPanel config={deviceConfig} connected={connected} />}
       {section === 'transfer' && (canControl || canTransfer) && <DeviceTools config={deviceConfig} status={status}
         updateStatus={updateStatus} connected={connected} section="transfer" canClipboard={canControl} canShare={canTransfer} />}
       {section === 'transfer' && canTransfer && <InboxPanel key={active} config={deviceConfig} onUse={onUseInbox}

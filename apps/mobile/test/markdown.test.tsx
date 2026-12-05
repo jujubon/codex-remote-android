@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { Markdown } from '../src/components/Markdown';
+import { Markdown, stripDesktopDirectives } from '../src/components/Markdown';
 
 const directive = '::created-thread{threadId="12345678-1234-4678-9234-123456789abc"}';
 
@@ -19,4 +19,11 @@ it('hides Desktop markers in assistant prose and preserves literal examples in c
   expect(html).toContain('接着聊');
   expect(html.match(/::created-thread/g)).toHaveLength(1);
   expect(renderToStaticMarkup(<Markdown content={directive} />)).toContain('::created-thread');
+});
+
+it('copies assistant Markdown with link targets and code, excluding hidden Desktop markers', () => {
+  const link = '[文档](https://example.com/docs)';
+  const code = `\`\`\`text\n${directive}\n\`\`\``;
+  expect(stripDesktopDirectives(`${directive}\r\n${link}\r\n\r\n${code}\r\n${directive}`)).toBe(`${link}\n\n${code}`);
+  expect(stripDesktopDirectives(directive)).toBe('');
 });

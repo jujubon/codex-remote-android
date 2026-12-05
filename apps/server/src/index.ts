@@ -8,7 +8,7 @@ import { LocalReaderError, localReaderLauncher } from "./local-reader.js";
 import { DeviceTools, readChatAttachmentFolder } from "./device-tools.js";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { AppServerBridge } from "./app-server-bridge.js";
-import { authenticateHttp } from "./auth.js";
+import { authenticateHttp, authenticateUpgrade, selectedProtocol } from "./auth.js";
 import { canAccessHttp } from "./device-permissions.js";
 import { handlePairingRequest, startDeviceAdmin } from "./device-pairing-http.js";
 import { json, readJsonBody } from "./http-api.js";
@@ -35,6 +35,9 @@ import { bodyReviewHandler } from "./body-review.js";
 import { antigravityImageReview } from "./antigravity-vision.js";
 import { GatewayRequestError } from "./gateway-values.js";
 import { CopilotCompanion } from "./copilot.js";
+import { ClashControls, WindowsClash } from "./clash-controls.js";
+import { WebSocketServer } from "ws";
+import type { Duplex } from "node:stream";
 
 const config = loadConfig();
 const adminKey = process.env.CMR_DEVICE_ADMIN_KEY;
@@ -117,6 +120,36 @@ const device = new DeviceTools(
   (threadId, turnId) => gateway.turnFinishedForPowerHold(threadId, turnId),
   path => inbox.recordShare(path),
 );
+const clash = device.supported
+  ? new ClashControls(new WindowsClash(device), join(dirname(config.promptQueueFile), "clash-control-pending.json"))
+  : undefined;
+await clash?.recover();
+const clashVerification = new WebSocketServer({ noServer: true, clientTracking: false, maxPayload: 200, handleProtocols: selectedProtocol });
+
+function handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
+  if (request.url !== "/api/device/clash/verify") {
+    gateway.handleUpgrade(request, socket, head);
+    return;
+  }
+  const auth = authenticateUpgrade(request, config, pairedDevices);
+  if (!clash || !auth.ok || !hasPermission(auth.actor, "control")) {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  const state = clash.verificationState(auth.actor);
+  clashVerification.handleUpgrade(request, socket, head, ws => {
+    const timeout = setTimeout(() => ws.terminate(), 6500);
+    ws.on("error", () => ws.terminate());
+    ws.once("close", () => clearTimeout(timeout));
+    ws.once("message", data => {
+      const alive = () => ws.readyState === ws.OPEN && (auth.actor.kind === "owner" || Boolean(pairedDevices?.canControl(auth.actor.id)));
+      const result = state === "ready" ? clash.confirm(data.toString(), auth.actor, alive) : Promise.resolve(state);
+      void result.then(result => {
+        if (ws.readyState === ws.OPEN) { ws.send(result); ws.close(); }
+      }).catch(() => ws.close(1011));
+    });
+  });
+}
 const readCodexLogin = () => codexLoginIdentity(config.codexHome);
 const loginWatch = new CodexLoginWatch(readCodexLogin, () => gateway.pauseForAccountSwitch(), () => bridge.restart(),
   applied => gateway.resumeAfterAccountSwitch(undefined, applied));
@@ -301,6 +334,29 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (request.url?.startsWith("/api/device/clash/")) {
+    if (!clash) { json(response, 404, { error: "当前电脑未提供代理控制。" }); return; }
+    if (request.method === "GET" && request.url === "/api/device/clash/status") {
+      json(response, 200, await clash.status());
+      return;
+    }
+    if (request.method === "POST" && request.url === "/api/device/clash/open") {
+      request.resume();
+      json(response, 200, await clash.open());
+      return;
+    }
+    if (request.method === "POST" && request.url === "/api/device/clash/change") {
+      json(response, 202, await clash.begin(await readJsonBody(request, 2048), actor));
+      return;
+    }
+    if (request.method === "POST" && request.url === "/api/device/clash/measure") {
+      const { group, node } = await readJsonBody(request, 2048);
+      json(response, 200, await clash.measure(group, node));
+      return;
+    }
+    json(response, 404, { error: "未找到代理控制操作。" });
+    return;
+  }
   if (request.url?.startsWith("/api/device/copilot/")) {
     if (!copilot) json(response, 404, { error: "当前电脑未提供 Copilot。" });
     else if (actor.kind !== "owner") json(response, 403, { error: "请使用主设备连接 GitHub Copilot。" });
@@ -396,6 +452,7 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     const control = hasPermission(actor, "control");
     json(response, 200, { ...status, version: HOST_VERSION, computerControls: control && status.computerControls,
       displayControl: control && status.displayControl, desktopCloseSupported: control && status.desktopCloseSupported,
+      clashControl: control && Boolean(clash),
       reader: control ? reader.status() : undefined, hostUpdateSupported: actor.kind === "owner" && updates.supported });
     return;
   }
@@ -573,8 +630,8 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
   json(response, 200, { ok: true });
 }
 
-server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
-backupServer?.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
+server.on("upgrade", handleUpgrade);
+backupServer?.on("upgrade", handleUpgrade);
 backupServer?.on("error", error => console.warn("[server] Loopback backup listener unavailable:", error.message));
 
 async function shutdown(signal: string): Promise<void> {
@@ -586,6 +643,7 @@ async function shutdown(signal: string): Promise<void> {
   loginWatch.stop();
   closeDiscovery?.();
   device.stopHold();
+  await clash?.restoreOnShutdown();
   campusMail?.stop();
   reader.close();
   gateway.close();
@@ -654,7 +712,7 @@ if (config.host === "127.0.0.1") {
         sockets.add(socket);
         socket.on("close", () => sockets.delete(socket));
       });
-      listener.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
+      listener.on("upgrade", handleUpgrade);
       listener.on("error", error => {
         if (localBinding?.listener === listener) closeLocalListener();
         console.warn("[server] LAN listener unavailable:", error.message);

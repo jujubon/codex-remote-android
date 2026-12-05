@@ -53,6 +53,8 @@ const deviceFiles = new Set([
 ]);
 
 const deviceControl = new Set([
+  "GET /api/device/clash/status", "POST /api/device/clash/open",
+  "POST /api/device/clash/change", "POST /api/device/clash/measure",
   "GET /api/device/audio/mute", "GET /api/device/display/power",
   "POST /api/device/audio/mute", "POST /api/device/display/power",
   "POST /api/device/reader/open-local", "POST /api/device/reader/open-remote",

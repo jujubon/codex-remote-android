@@ -30,6 +30,10 @@ function base64UrlUtf8(value: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+export function remoteSocketProtocols(token: string): string[] {
+  return [WIRE_PROTOCOL, 'token.' + base64UrlUtf8(token)];
+}
+
 export class RemoteSocket {
   private socket: WebSocket | null = null;
   private reconnectTimer: number | null = null;
@@ -182,7 +186,7 @@ export class RemoteSocket {
     let socket: WebSocket;
     try {
       const wsUrl = toWebSocketUrl(serverUrl);
-      socket = new WebSocket(wsUrl, [WIRE_PROTOCOL, `token.${base64UrlUtf8(this.options.token)}`]);
+      socket = new WebSocket(wsUrl, remoteSocketProtocols(this.options.token));
     } catch {
       next(`${label}地址无效`);
       return;

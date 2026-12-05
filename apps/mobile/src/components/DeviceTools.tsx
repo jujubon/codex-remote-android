@@ -230,7 +230,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   </div>;
 }
 
-function ComputerControlSwitch({ label, icon, checked, disabled, pending, error, onToggle }: {
+export function ComputerControlSwitch({ label, icon, checked, disabled, pending, error, onToggle }: {
   label: string;
   icon: ReactNode;
   checked?: boolean;

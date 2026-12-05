@@ -7,6 +7,7 @@ import { Composer } from './Composer';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { ConnectionStatus } from './ConnectionStatus';
 import { Markdown } from './Markdown';
+import { MessageCopyButton } from './MessageCopyButton';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { RenameThreadDialog } from './RenameThreadDialog';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
@@ -389,8 +390,14 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
         </section>}
         {conversationId !== 'new' && !selected && <p role="status">{online ? '正在读取对话…' : '电脑离线，连接恢复后读取对话。'}</p>}
         {selected?.turns.map(turn => <div className="copilot-turn" key={turn.id}>
-          <article className="message-row role-user"><div className="message-column"><div className="message-bubble copilot-user-message">{turn.text}</div></div></article>
-          {turn.response && <article className="message-row role-assistant"><div className="message-column"><div className="message-bubble"><Markdown content={turn.response} /></div></div></article>}
+          <article className="message-row role-user"><div className="message-column">
+            <div className="message-bubble copilot-user-message">{turn.text}</div>
+            <MessageCopyButton text={turn.text} />
+          </div></article>
+          {turn.response && <article className="message-row role-assistant"><div className="message-column">
+            <div className="message-bubble"><Markdown content={turn.response} /></div>
+            <MessageCopyButton text={turn.response} />
+          </div></article>}
           {turn.state === 'running' && <small role="status">Copilot 正在回复…</small>}
           {turn.state === 'stopped' && <small>{turn.error || '已停止回复'}</small>}
           {turn.state === 'failed' && <small role="alert">{turn.error}</small>}

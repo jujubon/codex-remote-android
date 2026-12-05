@@ -293,7 +293,26 @@ def send(result=None, error=None):
 def handle(request):
     require_desktop_session()
     action = request["action"]
-    if action == "clipboard-read":
+    if action in ("clash-installation", "clash-open", "clash-system-proxy"):
+        # The standalone Python distribution omits the script directory from sys.path.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import clash_control
+
+        if action == "clash-installation":
+            target = clash_control.executable()
+            send({"available": target is not None})
+        elif action == "clash-open":
+            target = clash_control.executable()
+            if not target:
+                raise RuntimeError("Clash Verge is not installed.")
+            os.startfile(target, cwd=os.path.dirname(target))
+            send()
+        elif "enabled" not in request:
+            send({"proxy": clash_control.proxy_status()})
+        else:
+            send({"proxy": clash_control.set_proxy(request["enabled"], request["server"],
+                                                   request["expectedEnabled"], request["expectedServer"])})
+    elif action == "clipboard-read":
         send(clipboard())
     elif action == "clipboard-write":
         send(clipboard(request["text"]))

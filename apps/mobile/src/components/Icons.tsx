@@ -18,6 +18,10 @@ export function ExternalLinkIcon(props: IconProps) {
   return <IconBase {...props}><path d="M13 5h6v6m0-6-9 9m7-1v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" /></IconBase>;
 }
 
+export function CopyIcon(props: IconProps) {
+  return <IconBase {...props}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" /></IconBase>;
+}
+
 export function PlusIcon(props: IconProps) {
   return <IconBase {...props}><path d="M12 5v14M5 12h14" /></IconBase>;
 }

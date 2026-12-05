@@ -76,6 +76,12 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 - **发截图和文件。** 点聊天输入框的「＋」可现场拍照或选择多个文件。也可从 Android 分享菜单选「发送到电脑」。[文件传输说明](docs/file-transfer.md)
 - **用电脑看手机。** 在「电脑 → 手机投屏」选择本地 Wi-Fi 或跨网方式。本地投屏需配对 scrcpy，跨网共享由 Android 确认。电脑端翻页的权限和步骤见阅读窗说明。[手机阅读窗说明](docs/phone-reader.md)
 
+### 远程控制 Clash Verge
+
+手机和 Windows 配套服务都更新到 **1.24.0** 后，有电脑控制权限的设备可在「电脑 → 代理控制」启动 Clash Verge Rev、开关系统代理和 TUN，或测速并切换手动选择组里的节点。Windows 需要保持登录，手机先通过现有连接连到配套服务。
+
+配套服务通过 Mihomo 的 Windows 本机管道访问内核。开关与节点变更需要手机建立一条新连接确认，验证超时后电脑尝试恢复原设置。系统代理和 TUN 调整的是当前运行状态。Clash Verge 重启或重载配置时可能重新应用桌面保存的设置。启用代理守卫、使用 PAC 或由系统策略管理的系统代理需要在电脑上调整。
+
 ## Cockpit Tools 切换 Codex 账号
 
 1. 在同一个 Windows 用户下打开 **Cockpit Tools 1.5.3 或更新版本**，启用它的本地 WebSocket 服务，并在 Cockpit 中添加 Codex 账号。[Cockpit Tools 下载](https://github.com/jlcodes99/cockpit-tools/releases/latest)

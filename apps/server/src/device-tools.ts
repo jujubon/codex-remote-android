@@ -11,7 +11,8 @@ import { FileTransferError, sanitizeFileName, type FileTransferManager, type Sto
 
 type Settings = { folder: string; autoOpen: boolean };
 type Receipt = { fileName: string; opened: boolean };
-type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean; available?: boolean };
+export type WindowsProxy = { enabled: boolean; server: string; pac: boolean; perUser: boolean };
+type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean; available?: boolean; proxy?: WindowsProxy };
 type CodexDesktopState = "unavailable" | "closed" | "starting" | "open";
 type PowerHold = { child: ChildProcessWithoutNullStreams; until: number; tick: NodeJS.Timeout };
 type SettingsDocument = { receiveFolder?: unknown; autoOpen?: unknown; chatAttachmentFolder?: unknown };
@@ -445,6 +446,20 @@ export class DeviceTools {
     const env = { ...process.env };
     delete env.CMR_TOKEN;
     return spawn(process.env.CMR_PYTHON || "python", ["-B", "-X", "utf8", windowsDeviceScript], { env, windowsHide: true });
+  }
+
+  async clashInstalled(): Promise<boolean> {
+    return Boolean((await this.native({ action: "clash-installation" })).available);
+  }
+
+  async openClash(): Promise<void> {
+    await this.native({ action: "clash-open" });
+  }
+
+  async clashProxy(change?: { enabled: boolean; server: string | null; expectedEnabled: boolean; expectedServer: string }): Promise<WindowsProxy> {
+    const { proxy } = await this.native({ action: "clash-system-proxy", ...change });
+    if (!proxy) throw new Error("未能读取 Windows 系统代理状态。");
+    return proxy;
   }
 
   private native(payload: object): Promise<NativeReply> {

@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
-import { Markdown } from './Markdown';
+import { Markdown, stripDesktopDirectives } from './Markdown';
+import { MessageCopyButton } from './MessageCopyButton';
 import { ChevronRightIcon } from './Icons';
 import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
 import { HostAttachmentUnavailableError } from '../hooks/useRemote';
@@ -278,6 +279,8 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
               {body()}
               {message.status === 'streaming' && <span className="typing-caret" />}
             </div>
+            {(isUser || message.role === 'assistant') &&
+              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(message.content)} />}
             {!sending && onDiscardLocalMessage && canDiscardLocalMessage(message) &&
               <button type="button" className="secondary-button message-delete-local"
                 onClick={() => onDiscardLocalMessage(message.threadId, message.id)}>删除本地消息</button>}

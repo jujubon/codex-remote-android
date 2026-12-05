@@ -5,9 +5,11 @@ import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
@@ -56,6 +58,7 @@ public final class VaultActivity extends AppCompatActivity {
     static final String CLIP_LABEL = "RoveDock 私密密码";
     private static final int EXPORT = 401, IMPORT = 402;
     private static final int INK = 0xff241f32, ACCENT = 0xff513ab2, MUTED = 0xff665f74, BG = 0xfff7f6fa;
+    private static final int TINT = 0xffede8fc, LINE = 0xffe4e0eb;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VaultStorage storage;
     private SecretKey sessionKey;
@@ -112,10 +115,10 @@ public final class VaultActivity extends AppCompatActivity {
         LinearLayout card = column();
         card.setBackground(surface(Color.WHITE));
         card.setPadding(dp(18), dp(22), dp(18), dp(18));
-        card.addView(text("已锁定", 22, INK));
+        card.addView(heading("已锁定", 22));
         card.addView(text(message.isEmpty() ? "使用指纹或手机锁屏凭据解锁。" : message, 15, MUTED));
         card.addView(button(pendingImport != null ? "解锁并导入" : "解锁密码箱", true, this::authenticate));
-        root.addView(card);
+        addWithTopGap(root, card, 18);
     }
 
     private void authenticate() {
@@ -175,23 +178,24 @@ public final class VaultActivity extends AppCompatActivity {
         setContentView(scroll);
         LinearLayout header = row();
         header.addView(button("返回", false, this::finish));
-        TextView title = text("密码箱", 23, INK);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView title = heading("密码箱", 23);
+        title.setPadding(dp(12), 0, dp(8), 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         if (open) header.addView(button("锁定", false, () -> locked("")));
         root.addView(header);
-        root.addView(text("仅保存在这台手机上", 14, MUTED));
+        addWithTopGap(root, text("本机加密存储", 14, MUTED), 4);
         ViewCompat.requestApplyInsets(scroll);
     }
 
     private void unlocked() {
         page(true);
         LinearLayout actions = row();
-        actions.addView(button("添加密码", true, () -> edit(-1)));
-        actions.addView(button("备份与恢复", false, this::backupMenu));
-        root.addView(actions);
+        addAction(actions, button("添加密码", true, () -> edit(-1)));
+        addAction(actions, button("备份与恢复", false, this::backupMenu));
+        addWithTopGap(root, actions, 12);
         EditText search = input("搜索名称或账号", 160, false);
-        root.addView(search);
+        search.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_SEARCH);
+        addWithTopGap(root, search, 12);
         rows = column();
         root.addView(rows);
         showEntries("");
@@ -215,25 +219,33 @@ public final class VaultActivity extends AppCompatActivity {
             LinearLayout card = column();
             card.setBackground(surface(Color.WHITE));
             card.setPadding(dp(14), dp(10), dp(14), dp(8));
-            card.addView(text(title, 17, INK));
+            card.addView(heading(title, 17));
             if (!account.isEmpty()) card.addView(text(account, 14, MUTED));
             LinearLayout actions = row();
-            actions.addView(button("查看", false, () -> showPassword(entry)));
-            actions.addView(button("复制", false, () -> copyPassword(entry.optString("password"))));
-            actions.addView(button("编辑", false, () -> edit(selected)));
-            card.addView(actions);
-            LinearLayout.LayoutParams margin = new LinearLayout.LayoutParams(-1, -2);
-            margin.topMargin = dp(10);
-            rows.addView(card, margin);
+            addAction(actions, button("查看", false, () -> showPassword(entry)));
+            addAction(actions, button("复制", false, () -> copyPassword(entry.optString("password"))));
+            addAction(actions, button("编辑", false, () -> edit(selected)));
+            addWithTopGap(card, actions, 6);
+            addWithTopGap(rows, card, 10);
         }
-        if (rows.getChildCount() == 0) rows.addView(text(filter.isEmpty() ? "还没有密码记录。" : "没有匹配的记录。", 15, MUTED));
+        if (rows.getChildCount() == 0) {
+            TextView empty = text(filter.isEmpty() ? "还没有密码记录" : "没有匹配的记录", 15, MUTED);
+            empty.setBackground(surface(Color.WHITE));
+            empty.setGravity(android.view.Gravity.CENTER);
+            empty.setPadding(dp(16), dp(22), dp(16), dp(22));
+            addWithTopGap(rows, empty, 10);
+        }
     }
 
     private void showPassword(JSONObject entry) {
         if (sessionKey == null) return;
         TextView value = text(entry.optString("password"), 18, INK);
-        value.setPadding(dp(22), dp(12), dp(22), dp(12));
-        AlertDialog detail = new AlertDialog.Builder(this).setTitle(entry.optString("title")).setView(value)
+        value.setTypeface(Typeface.MONOSPACE);
+        value.setBackground(surface(TINT));
+        value.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout details = form();
+        details.addView(value);
+        AlertDialog detail = new AlertDialog.Builder(this).setTitle(entry.optString("title")).setView(details)
                 .setNegativeButton("关闭", null)
                 .setPositiveButton("复制", (dialog, which) -> copyPassword(entry.optString("password"))).create();
         display(detail);
@@ -267,7 +279,9 @@ public final class VaultActivity extends AppCompatActivity {
             account.setText(existing.optString("account"));
             password.setText(existing.optString("password"));
         }
-        fields.addView(title); fields.addView(account); fields.addView(password);
+        addField(fields, "名称", title);
+        addField(fields, "账号（可选）", account);
+        addField(fields, "密码", password);
         AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(existing == null ? "添加密码" : "编辑密码")
                 .setView(fields).setNegativeButton("取消", null).setPositiveButton("保存", null);
         if (existing != null) builder.setNeutralButton("删除", (ignored, which) -> confirmDelete(index));
@@ -455,6 +469,32 @@ public final class VaultActivity extends AppCompatActivity {
         return fields;
     }
 
+    private void addWithTopGap(LinearLayout parent, View child, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(gap);
+        parent.addView(child, params);
+    }
+
+    private void addAction(LinearLayout parent, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        if (parent.getChildCount() > 0) params.setMarginStart(dp(8));
+        parent.addView(button, params);
+    }
+
+    private void addField(LinearLayout parent, String caption, EditText field) {
+        field.setId(View.generateViewId());
+        TextView label = text(caption, 13, MUTED);
+        label.setLabelFor(field.getId());
+        addWithTopGap(parent, label, 6);
+        parent.addView(field, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private TextView heading(String value, int size) {
+        TextView view = text(value, size, INK);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this);
         view.setText(value);
@@ -475,6 +515,8 @@ public final class VaultActivity extends AppCompatActivity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | (password ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_DONE);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setBackground(surface(BG));
+        field.setPadding(dp(12), dp(8), dp(12), dp(8));
         field.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(length) });
         return field;
     }
@@ -484,7 +526,10 @@ public final class VaultActivity extends AppCompatActivity {
         button.setText(title);
         button.setTextSize(14);
         button.setTextColor(primary ? Color.WHITE : ACCENT);
-        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary ? ACCENT : 0xffede8fc));
+        button.setAllCaps(false);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x33ffffff : 0x24513ab2),
+                surface(primary ? ACCENT : TINT), null));
+        button.setPadding(dp(10), dp(8), dp(10), dp(8));
         button.setMinHeight(dp(48));
         button.setOnClickListener(view -> action.run());
         return button;
@@ -494,6 +539,7 @@ public final class VaultActivity extends AppCompatActivity {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(18));
+        if (color == Color.WHITE || color == BG) shape.setStroke(dp(1), LINE);
         return shape;
     }
 }

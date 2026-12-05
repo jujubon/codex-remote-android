@@ -76,6 +76,12 @@ Optionally join the PC and phone to the same Tailscale network. With the Windows
 - **Send photos and files.** Tap **+** in a chat to take a photo or attach multiple files. The Android share sheet can also send files directly to your PC. [File transfers (Chinese)](docs/file-transfer.md)
 - **See your phone on your PC.** Open phone mirroring from the Computer tab. Local mirroring uses scrcpy and wireless debugging. Android asks for permission when you start cross-network screen sharing. [Phone mirroring setup (Chinese)](docs/phone-reader.md)
 
+### Control Clash Verge remotely
+
+With **1.24.0** on Android and Windows, paired devices with computer-control permission can launch Clash Verge Rev, toggle the Windows system proxy or TUN, and test or switch nodes in manual selector groups under **Computer → Proxy control**. Keep Windows signed in and the companion reachable.
+
+The companion uses Mihomo's local Windows named pipe. A fresh authenticated connection from the phone confirms a network change. If verification times out, Windows attempts to restore the prior setting. System proxy and TUN changes apply to the running session. Restarting Clash Verge or reloading its profile can reapply desktop settings. Proxy Guard, PAC, and policy-managed system proxy configurations require changes on the PC.
+
 ## Switch Codex accounts with Cockpit Tools
 
 1. Open **Cockpit Tools 1.5.3 or later** under the same Windows user as the companion. Enable its local WebSocket service and add your Codex accounts in Cockpit. [Get Cockpit Tools](https://github.com/jlcodes99/cockpit-tools/releases/latest)
