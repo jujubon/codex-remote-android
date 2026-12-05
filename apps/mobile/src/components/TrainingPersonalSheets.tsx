@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { TrainingGoal } from '@codex-mobile/protocol';
-import { trainingGoals, type BodyMeasurement, type TrainingProfile } from '../lib/trainingPersonalData';
+import { bodyMetrics, trainingGoals, type BodyMeasurement, type TrainingProfile } from '../lib/trainingPersonalData';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { AssistantSelect } from './AssistantSelect';
 
@@ -15,6 +15,7 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
   const [startedMonth, setStartedMonth] = useState(profile.startedMonth ?? '');
   const [goal, setGoal] = useState<TrainingGoal | ''>(profile.goal ?? '');
   const [shareWithAnalysis, setShareWithAnalysis] = useState(profile.shareWithAnalysis);
+  const [shareAllMeasurements, setShareAllMeasurements] = useState(Boolean(profile.shareAllMeasurements));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
@@ -32,7 +33,7 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
     setError('');
     try {
       await onSave({ sex: sex || undefined, heightCm, startedMonth: startedMonth || undefined,
-        goal: goal || undefined, shareWithAnalysis });
+        goal: goal || undefined, shareWithAnalysis, shareAllMeasurements: shareWithAnalysis && shareAllMeasurements });
       dialog.current?.close();
     } catch { setError('档案暂时无法保存，请重试。'); }
     finally { setSaving(false); }
@@ -62,53 +63,69 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
           aria-checked={shareWithAnalysis} disabled={saving} onClick={() => setShareWithAnalysis(value => !value)}>
           <span>用于 AI 分析</span><span className="computer-control-track" aria-hidden="true" />
         </button>
-        <p>资料保存在手机。开启并保存后，Antigravity 可使用训练目标、训练经验及周月体重和腰围摘要。</p>
+        <p>开启后，综合分析可使用训练目标、训练经验以及周月体重和腰围摘要。</p>
+        {shareWithAnalysis && <>
+          <button className="training-ai-switch computer-control-switch" type="button" role="switch"
+            aria-checked={shareAllMeasurements} disabled={saving} onClick={() => setShareAllMeasurements(value => !value)}>
+            <span>纳入全部身体数据</span><span className="computer-control-track" aria-hidden="true" />
+          </button>
+          <p>开启后，Antigravity 或已启用的 Copilot 后备服务也会收到臂围、胸围，以及所选日期的测量摘要。</p>
+        </>}
       </div>
       {error && <p className="training-review-error" role="alert">{error}</p>}
     </form>
   </AssistantSettingsSheet>;
 }
 
-export function TrainingMeasurementSheet({ today, measurements, onSave, onClose }: {
-  today: string; measurements: BodyMeasurement[]; onSave: (entry: BodyMeasurement) => Promise<void>; onClose: () => void;
+export function TrainingMeasurementSheet({ today, initialDate = today, measurements, onSave, onClose }: {
+  today: string; initialDate?: string; measurements: BodyMeasurement[]; onSave: (entry: BodyMeasurement) => Promise<void>; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const formId = useId();
-  const [date, setDate] = useState(today);
-  const todayRecord = measurements.find(item => item.date === today);
-  const [weight, setWeight] = useState(todayRecord?.weightKg?.toString() ?? '');
-  const [waist, setWaist] = useState(todayRecord?.waistCm?.toString() ?? '');
+  const [date, setDate] = useState(initialDate);
+  function valuesFor(day: string) {
+    const record = measurements.find(item => item.date === day);
+    return Object.fromEntries(bodyMetrics.map(({ key }) => [key, record?.[key]?.toString() ?? '']));
+  }
+  const [values, setValues] = useState(() => valuesFor(initialDate));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
 
   function selectDate(value: string) {
-    const record = measurements.find(item => item.date === value);
     setDate(value);
-    setWeight(record?.weightKg?.toString() ?? '');
-    setWaist(record?.waistCm?.toString() ?? '');
+    setValues(valuesFor(value));
+    setError('');
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
     if (saving) return;
-    const weightKg = weight === '' ? undefined : Number(weight);
-    const waistCm = waist === '' ? undefined : Number(waist);
-    if (!date || date > today || (weightKg === undefined && waistCm === undefined)) {
-      setError('请选择日期，并至少填写体重或腰围中的一项。');
+    const entry: BodyMeasurement = { date };
+    for (const { key, min, max, label } of bodyMetrics) {
+      if (!values[key]?.trim()) continue;
+      const number = Number(values[key]);
+      if (!Number.isFinite(number) || number < min || number > max) {
+        setError(`请检查${label}。`);
+        return;
+      }
+      entry[key] = number;
+    }
+    if (!date || date > today || !bodyMetrics.some(({ key }) => entry[key] !== undefined)) {
+      setError('请选择日期，并至少填写一项身体数据。');
       return;
     }
     setSaving(true);
     setError('');
     try {
-      await onSave({ date, weightKg, waistCm });
+      await onSave(entry);
       dialog.current?.close();
     } catch { setError('记录暂时无法保存，请重试。'); }
     finally { setSaving(false); }
   }
 
-  return <AssistantSettingsSheet dialogRef={dialog} titleId={headingId} title="记体重／腰围" closeLabel="关闭身体记录"
+  return <AssistantSettingsSheet dialogRef={dialog} titleId={headingId} title="记录身体数据" closeLabel="关闭身体数据"
     className="training-template-sheet" onClosed={onClose} locked={saving}
     footer={<div className="training-template-actions training-personal-actions">
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存记录'}</button>
@@ -117,10 +134,11 @@ export function TrainingMeasurementSheet({ today, measurements, onSave, onClose 
       <div className="training-personal-fields">
         <label className="training-measurement-date">记录日期<input type="date" value={date} required max={today}
           onChange={event => selectDate(event.target.value)} /></label>
-        <label>体重（kg）<input type="number" inputMode="decimal" min="10" max="500" step="0.1" value={weight} placeholder="选填"
-          enterKeyHint="next" onChange={event => setWeight(event.target.value)} /></label>
-        <label>腰围（cm）<input type="number" inputMode="decimal" min="20" max="350" step="0.1" value={waist} placeholder="选填"
-          enterKeyHint="done" onChange={event => setWaist(event.target.value)} /></label>
+        {bodyMetrics.map(({ key, label, unit, min, max }, index) => <label key={key}>{label}（{unit}）
+          <input type="number" inputMode="decimal" min={min} max={max} step="0.1" value={values[key] ?? ''} placeholder="选填"
+            enterKeyHint={index === bodyMetrics.length - 1 ? 'done' : 'next'}
+            onChange={event => setValues(current => ({ ...current, [key]: event.target.value }))} />
+        </label>)}
       </div>
       {error && <p className="training-review-error" role="alert">{error}</p>}
     </form>

@@ -1,8 +1,9 @@
 export type {
-  TrainingBodySample, TrainingBodyTrend, TrainingGoal, TrainingReviewContext, TrainingReviewInput, TrainingReviewMovement,
+  TrainingBodySample, TrainingBodyTrend, TrainingBodyContext, TrainingGoal, TrainingPhotoEvidence, TrainingProgress, TrainingVerdict,
+  TrainingReviewContext, TrainingReviewInput, TrainingReviewMovement,
   TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals, TrainingReviewWorkSet,
 } from "./training-review.js";
-export { readTrainingReviewText, trainingAnalysisSnapshot } from "./training-review.js";
+export { readTrainingReviewText, trainingAnalysisSnapshot, trainingVerdict } from "./training-review.js";
 
 export type MailTodo = {
   id: string;

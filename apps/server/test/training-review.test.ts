@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { trainingAnalysisSnapshot, type TrainingReviewInput } from "@codex-mobile/protocol";
+import { readTrainingReviewText, trainingAnalysisSnapshot, trainingVerdict, type TrainingReviewInput } from "@codex-mobile/protocol";
 import { generateTrainingReview, parseTrainingReview, trainingReviewHandler } from "../src/training-review.js";
 
 const input = {
@@ -63,6 +63,36 @@ test("forwards only limited profile context, scoped measurements, and matching w
   const weekly = parseTrainingReview({ ...input, period: "week", context });
   expect(weekly?.context).toEqual({ goal: "recomposition", experienceMonths: 2,
     body: { weightKg: { current: { average: 68, samples: 2 } } } });
+});
+
+test("comprehensive review grounds the outcome in matched lifts and includes only validated body and photo evidence", async () => {
+  const strength = (name: string, load: string, latest: [number, number], previous: [number, number]) => ({
+    name, load, latest: { date: "2026-12-02", weight: latest[0], reps: latest[1] },
+    previous: { date: "2026-11-28", weight: previous[0], reps: previous[1] },
+  });
+  const photos = { start: "2026-11-08", end: "2026-12-02", count: 4, observations: "照片中站姿不同。",
+    limits: "光线不一致。", images: ["private fixture"] };
+  const sample = (average: number) => ({ current: { average, samples: 1 } });
+  const parsed = parseTrainingReview({ ...input, format: 2, context: {
+    goal: "recomposition", body: { armCm: sample(32.4), chestCm: sample(96.5), waistCm: sample(999) }, photos,
+  }, movements: [
+    strength("引体向上", "assistance", [20, 8], [25, 8]),
+    strength("卧推", "weight", [50, 7], [50, 8]),
+    strength("深蹲", "weight", [80, 6], [70, 10]),
+    strength("划船", "weight", [45, 10], [45, 10]),
+  ] })!;
+  expect(trainingVerdict(parsed.movements)).toEqual({ status: "mixed", improved: 1, declined: 1, steady: 1, unclear: 1 });
+  expect(parsed.context?.body).toMatchObject({ armCm: sample(32.4), chestCm: sample(96.5), waistCm: undefined });
+  expect(parsed.context?.photos).not.toHaveProperty("images");
+  const text = { summary: "完成胸部训练。", progress: "同重量卧推少做 1 次。", next: "下次用相同重量复测。",
+    body: "臂围录入 32.4 cm。", photos: "光线不同。", limitations: "围度只有一条记录。" };
+  const generate = vi.fn(async (_prompt: string, _schema: object) => text);
+  const report = await generateTrainingReview(parsed, generate);
+  expect(readTrainingReviewText(JSON.parse(JSON.stringify(report)))).toEqual(report);
+  expect(report.verdict?.status).toBe("mixed");
+  expect(generate.mock.calls[0]![0]).toContain("每期至少两条");
+  expect(generate.mock.calls[0]![0]).not.toContain("private fixture");
+  expect(parseTrainingReview({ ...input, format: 2, context: { photos: { ...photos, end: "2026-12-06" } } })).toBeUndefined();
 });
 
 test("reuses reports after reconnecting and restarting, and regenerates for edited training data", async () => {

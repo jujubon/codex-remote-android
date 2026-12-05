@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { encodeNotePhoto, photoAngles, photoUrl, privateJournal, supportsPrivateNotes, type Note, type PhotoAngle } from '../lib/privateNotes';
 import { trainingDateKey } from '../lib/training';
@@ -8,6 +9,7 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { ArrowLeftIcon, CameraIcon, ChevronRightIcon, ClipboardIcon, FolderIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
 import { NotesComparison } from './NotesComparison';
 import { NotesCamera } from './NotesCamera';
+import { BodyMeasurements } from './BodyMeasurements';
 import { SearchField } from './SearchField';
 import './private-notes.css';
 
@@ -15,8 +17,9 @@ const angles = Object.keys(photoAngles) as PhotoAngle[];
 const byDate = (a: Note, b: Note) => b.date.localeCompare(a.date) || b.editedAt - a.editedAt;
 const failureMessage = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
 
-export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
+export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTraining }: {
   body: boolean; onBack: () => void; backLabel: string; reviewConfig?: RemoteConfig;
+  onUseForTraining?: (evidence: TrainingPhotoEvidence) => void;
 }) {
   const [notes, setNotes] = useState<Note[]>();
   const [search, setSearch] = useState('');
@@ -64,11 +67,12 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
     <header className="top-bar computer-top-bar">
       <button type="button" className="nav-icon-button" aria-label={backLabel} onClick={onBack}><ArrowLeftIcon /></button>
       <h1>{body ? '身材记录' : '备忘录'}</h1>
-      {supported && <button type="button" className="secondary-button notes-add" aria-label={body ? '新建身材记录' : '新建备忘'}
+      {!body && supported && <button type="button" className="secondary-button notes-add" aria-label="新建备忘"
         disabled={!notes} onClick={add}><PlusIcon aria-hidden="true" />新建</button>}
     </header>
     <div className="computer-scroll private-notes-scroll">
-      {!supported ? <p className="computer-feedback" role="status">请在 Android App 中打开{body ? '身材记录' : '本机备忘录和密码箱'}。</p> : <>
+      {body && <BodyMeasurements />}
+      {!supported ? <p className="computer-feedback" role="status">请在 Android App 中{body ? '添加或对比身材照片' : '打开本机备忘录和密码箱'}。</p> : <>
         {error && <div className="computer-feedback" data-tone="error" role="alert">{error}
           {!notes && <button type="button" className="secondary-button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
         </div>}
@@ -79,9 +83,13 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
           </button>
           <SearchField label="搜索备忘录" placeholder="搜索标题或正文" value={search} onChange={setSearch} />
         </> : <div className="notes-body-heading">
-          <div><h2>照片时间线</h2><p>{canCompare ? '按角度和日期回顾照片。' : '添加至少两张照片后可对比。'}</p></div>
-          <button type="button" className="secondary-button" disabled={!canCompare}
-            onClick={() => setCompare(true)}>对比照片</button>
+          <h2>照片记录</h2>
+          <div className="notes-photo-heading-actions">
+            {canCompare && <button type="button" className="secondary-button" onClick={() => setCompare(true)}>对比照片</button>}
+            <button type="button" className="secondary-button notes-add" disabled={!notes} onClick={add}>
+              <PlusIcon aria-hidden="true" />添加照片
+            </button>
+          </div>
         </div>}
         {notes ? visible.length ? <div className="dock-list notes-list">
           {visible.map(note => <div className="notes-record" key={note.id}>
@@ -103,12 +111,12 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig }: {
         </div> : <section className="notes-empty">
           <span className="dock-row-icon">{body ? <CameraIcon /> : <ClipboardIcon />}</span>
           <h2>{query && !body ? '没有匹配的备忘' : body ? '记录第一次对比照' : '还没有备忘录'}</h2>
-          <p>{query && !body ? '试试标题或正文里的其他关键词。' : body ? '点「新建」添加正面、侧面或背面照。' : '点「新建」写备忘或拍照。'}</p>
+          <p>{query && !body ? '试试标题或正文里的其他关键词。' : body ? '可以分别记录正面、侧面或背面。' : '点「新建」写备忘或拍照。'}</p>
         </section> : !error && <p className="utility-muted" role="status">正在读取{body ? '身材记录' : '本机备忘录'}…</p>}
       </>}
     </div>
     {editing && <NoteEditor key={editing.id} note={editing} onSave={save} onClose={() => setEditing(undefined)} />}
-    {compare && <NotesComparison notes={comparable} config={reviewConfig} onClose={() => setCompare(false)} />}
+    {compare && <NotesComparison notes={comparable} config={reviewConfig} onClose={() => setCompare(false)} onUseForTraining={onUseForTraining} />}
     {deleting && <ConfirmationDialog title={body ? '删除这条身材记录？' : '删除这条备忘？'} icon={<TrashIcon />} confirmLabel="删除"
       onConfirm={async () => {
         await privateJournal.remove({ id: deleting.id });

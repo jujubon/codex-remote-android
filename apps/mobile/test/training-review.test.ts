@@ -71,15 +71,26 @@ test('body measurements are optional, comparable by period, and shared only afte
   const history = [session('2026-12-02', 10)];
   const { input, referenceRange } = summarizeTraining(history, '2026-12-02', 'week', 0);
   const body = bodyTrends([
-    { date: '2026-11-24', weightKg: 74, waistCm: 83 }, { date: '2026-11-26', waistCm: 60 },
-    { date: '2026-12-01', weightKg: 73.6 }, { date: '2026-12-02', weightKg: 73.8 },
+    { date: '2026-11-24', weightKg: 74, waistCm: 83, armCm: 31 }, { date: '2026-11-26', waistCm: 60 },
+    { date: '2026-12-01', weightKg: 73.6, armCm: 32 }, { date: '2026-12-02', weightKg: 73.8, armCm: 32.5, chestCm: 96.2 },
     { date: '2026-12-03', weightKg: 60 },
   ], input, referenceRange);
-  expect(body).toEqual({ weightKg: { current: { average: 73.7, samples: 2 },
-    previous: { average: 74, samples: 1 } }, waistCm: undefined });
+  expect(body).toEqual({
+    weightKg: { current: { average: 73.7, samples: 2 }, previous: { average: 74, samples: 1 } },
+    waistCm: undefined,
+    armCm: { current: { average: 32.3, samples: 2 }, previous: { average: 31, samples: 1 } },
+    chestCm: { current: { average: 96.2, samples: 1 } },
+  });
   const profile: TrainingProfile = { heightCm: 176, sex: 'male', startedMonth: '2026-10', goal: 'recomposition', shareWithAnalysis: false };
   expect(trainingReviewContext(profile, input, body)).toBeUndefined();
   profile.shareWithAnalysis = true;
-  expect(trainingReviewContext(profile, input, body)).toEqual({ goal: 'recomposition', experienceMonths: 2, body });
+  expect(trainingReviewContext(profile, input, body)).toEqual({
+    goal: 'recomposition', experienceMonths: 2, body: { weightKg: body.weightKg },
+  });
   expect(trainingReviewContext(profile, { ...input, period: 'day' }, body)).toEqual({ goal: 'recomposition', experienceMonths: 2 });
+  const photos = { start: '2026-11-10', end: '2026-12-02', count: 3, observations: '光线不同。', limits: '细节不清。' };
+  const comprehensive = { ...input, format: 2 as const };
+  expect(trainingReviewContext(profile, comprehensive, body)?.body?.armCm).toBeUndefined();
+  expect(trainingReviewContext({ ...profile, shareWithAnalysis: false }, comprehensive, body, photos)).toEqual({ photos });
+  expect(trainingReviewContext({ ...profile, shareAllMeasurements: true }, comprehensive, body)?.body).toEqual(body);
 });

@@ -71,9 +71,10 @@
 .notes-empty .dock-row-icon { width: 40px; height: 40px; margin-bottom: 3px; }
 .notes-empty h2, .notes-body-heading h2 { margin: 0; font-size: 1rem; }
 .notes-empty p, .notes-body-heading p, .notes-help { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
-.notes-body-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.notes-body-heading h2 { margin-bottom: 4px; }
+.notes-body-heading, .notes-photo-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.notes-body-heading { justify-content: space-between; }
 .notes-body-heading button { flex: none; }
+.notes-add-to-training { width: 100%; margin-top: 10px; }
 
 .session-dialog.assistant-sheet.notes-sheet { --assistant-sheet-height: min(88dvh, 710px); }
 .notes-sheet.notes-camera-underlay[open] { visibility: hidden; }

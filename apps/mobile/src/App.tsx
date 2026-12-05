@@ -15,6 +15,7 @@ import { CloseIcon } from './components/Icons';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import { NotesScreen } from './components/NotesScreen';
+import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
@@ -72,6 +73,7 @@ export function App() {
   const [homePage, setHomePage] = useState<HomePage>('workbench');
   const notesOrigin = useRef<'workbench' | 'training'>('workbench');
   const [startTrainingInAnalysis, setStartTrainingInAnalysis] = useState(false);
+  const [trainingPhotoEvidence, setTrainingPhotoEvidence] = useState<{ scope: string; evidence: TrainingPhotoEvidence }>();
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
   const [computerSection, setComputerSection] = useState<ComputerSection>();
   const visiblePage = computerSection ? 'computer' : homePage;
@@ -366,6 +368,7 @@ export function App() {
   }, [goToPage, openRootThread, remote.selectThread]);
 
   function resetConnectionView() {
+    setTrainingPhotoEvidence(undefined);
     codexPosition.current = emptyListPosition();
     antigravityPosition.current = emptyListPosition();
     setShowSettings(false);
@@ -430,9 +433,15 @@ export function App() {
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
   const localNotes = supportsPrivateNotes();
-  const showBodyRecords = localNotes ? () => openNotes('training') : undefined;
+  const showBodyRecords = () => openNotes('training');
+  const trainingScope = config ? cacheScope(config.serverUrl, config.pairingToken) : undefined;
+  const photoEvidence = trainingPhotoEvidence?.scope === trainingScope ? trainingPhotoEvidence?.evidence : undefined;
   const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
     backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
+    onUseForTraining={trainingScope && notesOrigin.current === 'training' ? evidence => {
+      setTrainingPhotoEvidence({ scope: trainingScope, evidence });
+      closeNotes();
+    } : undefined}
     reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://')
       ? (deviceConfig?.serverUrl.startsWith('https://') ? deviceConfig : config) : undefined} />;
 
@@ -461,6 +470,7 @@ export function App() {
         initialConfig={config}
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
+            setTrainingPhotoEvidence(undefined);
             void stopCrossNetworkReader();
             setCopilotOverview(undefined);
             setInboxSelection(undefined);
@@ -606,8 +616,9 @@ export function App() {
             onConnection={() => changeComputerSection('connection')} />
         ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
           <TrainingScreen onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis}
+            photoEvidence={photoEvidence} onRemovePhotoEvidence={() => setTrainingPhotoEvidence(undefined)}
             copilotAvailable={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.20.0') ?? -1) >= 0}
-            reviewConfig={deviceConfig ?? undefined} reviewScope={cacheScope(config.serverUrl, config.pairingToken)} reviewUnavailable={
+            reviewConfig={deviceConfig ?? undefined} reviewScope={trainingScope} reviewUnavailable={
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能生成训练分析。' : undefined
           } />
         ) : visiblePage === 'todos' ? (

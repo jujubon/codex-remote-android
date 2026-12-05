@@ -1,14 +1,14 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { TrainingBodyTrend, TrainingReviewMovement, TrainingReviewPeriod } from '@codex-mobile/protocol';
+import type { TrainingBodyTrend, TrainingPhotoEvidence, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewWorkSet } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { trainingPartLabel, type SavedWorkout } from '../lib/training';
 import { compareTrainingSets, formatReviewSet, summarizeTraining } from '../lib/trainingReview';
-import { bodyTrends, trainingExperience, trainingGoals, trainingReviewContext, type TrainingPersonalData } from '../lib/trainingPersonalData';
-import { loadTrainingPersonalData, saveBodyMeasurement, saveTrainingProfile } from '../lib/trainingStore';
+import { bodyMetrics, bodyTrends, trainingExperience, trainingGoals, trainingReviewContext, type TrainingPersonalData } from '../lib/trainingPersonalData';
+import { loadTrainingPersonalData, saveTrainingProfile } from '../lib/trainingStore';
 import { DisclosurePanel } from './DisclosurePanel';
-import { ChevronDownIcon, ChevronRightIcon, EditIcon, PlusIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, EditIcon } from './Icons';
 import { TrainingAnalysisPanel } from './TrainingAnalysisPanel';
-import { TrainingMeasurementSheet, TrainingProfileSheet } from './TrainingPersonalSheets';
+import { TrainingProfileSheet } from './TrainingPersonalSheets';
 
 const periods = [
   { id: 'day', label: '日', current: '今日', historical: '单日训练', previous: '前一天', next: '后一天' },
@@ -34,14 +34,23 @@ function durationParts(minutes: number) {
   return hours ? [[hours, '小时'], ...(remaining ? [[remaining, '分']] : [])] : [[minutes, '分钟']];
 }
 
-export function TrainingReview({ history, today, config, scope, unavailable, copilotAvailable }: {
+function monthDistance(a: string, b: string) {
+  const month = (key: string) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7));
+  return month(a) - month(b);
+}
+
+export function TrainingReview({ history, today, config, scope, unavailable, copilotAvailable, onBodyRecords,
+  photoEvidence, onRemovePhotoEvidence }: {
   history: SavedWorkout[]; today: string; config?: RemoteConfig; scope?: string; unavailable?: string; copilotAvailable?: boolean;
+  onBodyRecords?: () => void;
+  photoEvidence?: TrainingPhotoEvidence; onRemovePhotoEvidence?: () => void;
 }) {
-  const [period, setPeriod] = useState<TrainingReviewPeriod>('day');
-  const [offset, setOffset] = useState(0);
+  const photoMonth = photoEvidence ? Math.min(0, monthDistance(photoEvidence.end, today)) : 0;
+  const [period, setPeriod] = useState<TrainingReviewPeriod>(photoEvidence ? 'month' : 'day');
+  const [offset, setOffset] = useState(photoMonth);
   const [personal, setPersonal] = useState<TrainingPersonalData>();
   const [personalError, setPersonalError] = useState(false);
-  const [sheet, setSheet] = useState<'profile' | 'measurement'>();
+  const [profileOpen, setProfileOpen] = useState(false);
   useEffect(() => {
     let current = true;
     void loadTrainingPersonalData().then(data => { if (current) setPersonal(data); })
@@ -49,12 +58,15 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
     return () => { current = false; };
   }, []);
   const { input: statistics, featured, referenceRange } = useMemo(() => summarizeTraining(history, today, period, offset), [history, today, period, offset]);
-  const body = useMemo(() => personal && period !== 'day' ? bodyTrends(personal.measurements, statistics, referenceRange) : undefined,
-    [personal, period, statistics, referenceRange]);
+  const body = useMemo(() => personal ? bodyTrends(personal.measurements, statistics, referenceRange) : undefined,
+    [personal, statistics, referenceRange]);
+  const photos = photoEvidence && photoEvidence.end >= statistics.start && photoEvidence.end <= statistics.end
+    ? photoEvidence : undefined;
   const input = useMemo(() => {
-    const context = personal && trainingReviewContext(personal.profile, statistics, body);
-    return context ? { ...statistics, context } : statistics;
-  }, [personal, statistics, body]);
+    const review = { ...statistics, format: 2 as const };
+    const context = trainingReviewContext(personal?.profile ?? { shareWithAnalysis: false }, review, body, photos);
+    return { ...review, context };
+  }, [personal, statistics, body, photos]);
   const profile = personal?.profile;
   const months = trainingExperience(profile?.startedMonth, today);
   const profileLabel = [profile?.goal && trainingGoals[profile.goal],
@@ -65,16 +77,14 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
   const canGoBack = history.some(item => item.date < input.start) || !!personal?.measurements.some(item => item.date < input.start);
   const reportKey = period + ':' + input.start;
   const dailyMeasurement = period === 'day' && personal?.measurements.find(item => item.date === input.start);
-  const measurements = [
-    dailyMeasurement && dailyMeasurement.weightKg !== undefined ? `${dailyMeasurement.weightKg} kg` : '',
-    dailyMeasurement && dailyMeasurement.waistCm !== undefined ? `腰围 ${dailyMeasurement.waistCm} cm` : '',
-  ].filter(Boolean);
+  const displayedMetrics = bodyMetrics.filter(({ key }) =>
+    (dailyMeasurement && dailyMeasurement[key] !== undefined) || (period !== 'day' && body?.[key] !== undefined));
   const trained = current.parts.filter(part => part.sessions > 0);
 
   return <div className="training-history training-review">
     {personal && <div className="training-profile-heading">
       <span>{profileLabel || '设置训练目标'}</span>
-      <button className="training-text-button" type="button" aria-haspopup="dialog" onClick={() => setSheet('profile')}>
+      <button className="training-text-button" type="button" aria-haspopup="dialog" onClick={() => setProfileOpen(true)}>
         <EditIcon aria-hidden="true" />训练档案
       </button>
     </div>}
@@ -114,30 +124,26 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
         </p>}
       </>}
     </section>
-    {personal && <section className="training-card training-body-card" aria-label="身体记录">
-      <div className="training-section-heading"><h2>身体记录</h2>
-        <button className="training-text-button" type="button" aria-haspopup="dialog" onClick={() => setSheet('measurement')}>
-          <PlusIcon aria-hidden="true" />记体重／腰围
-        </button>
-      </div>
-      {!!measurements.length && <p className="training-body-measurement">{measurements.join(' · ')}</p>}
-      {body && (body.weightKg || body.waistCm) && <dl className="training-body-trends">
-        {body.weightKg && <BodyTrend label="平均体重" unit="kg" trend={body.weightKg} />}
-        {body.waistCm && <BodyTrend label="平均腰围" unit="cm" trend={body.waistCm} />}
+    {onBodyRecords && <section className="training-card training-body-card" aria-label="身材记录">
+      <button className="training-body-link" type="button" onClick={onBodyRecords}>
+        <span><strong>身材记录</strong><small>体重、围度与照片</small></span><ChevronRightIcon />
+      </button>
+      {displayedMetrics.length > 0 && <dl className="training-body-trends">
+        {displayedMetrics.map(({ key, label, unit }) => {
+          const trend = period === 'day' ? undefined : body?.[key];
+          return trend ? <BodyTrend key={key} label={`平均${label}`} unit={unit} trend={trend} />
+            : <div key={key}><dt>{label}</dt><dd><strong>{dailyMeasurement && dailyMeasurement[key]} {unit}</strong></dd></div>;
+        })}
       </dl>}
     </section>}
     {(personal || personalError) && (scope || current.sessions > 0) && <TrainingAnalysisPanel key={scope ?? 'offline'}
-      reportKey={reportKey + (input.context ? ':personal' : ':standard')}
-      input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable} />}
+      reportKey={reportKey + (photos ? ':photos' : input.context ? ':personal' : ':standard')}
+      input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable}
+      photoEvidence={photoEvidence} onRemovePhotos={onRemovePhotoEvidence}
+      onOpenRecords={onBodyRecords} onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
     {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
-    {personal && sheet === 'profile' && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setSheet(undefined)}
+    {personal && profileOpen && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setProfileOpen(false)}
       onSave={async profile => { await saveTrainingProfile(profile); setPersonal(current => current && { ...current, profile }); }} />}
-    {personal && sheet === 'measurement' && <TrainingMeasurementSheet today={today} measurements={personal.measurements}
-      onClose={() => setSheet(undefined)}
-      onSave={async measurement => {
-        const measurements = await saveBodyMeasurement(measurement);
-        setPersonal(current => current && { ...current, measurements });
-      }} />}
   </div>;
 }
 
@@ -155,22 +161,36 @@ function MovementReview({ movements, daily }: { movements: { id: string; movemen
   const remainderId = useId();
   const [first, rest] = [movements.slice(0, 3), movements.slice(3)];
   function movement({ id, movement: item }: typeof movements[number]) {
-    return <li key={id}>
-      <div><strong>{item.name}</strong><small>{compareTrainingSets(item.load, item.latest, item.previous)}</small></div>
-      <div><b>{formatReviewSet(item.load, item.latest)}</b>
-        {item.previous && <small>{dateText(item.previous.date)} · {formatReviewSet(item.load, item.previous)}</small>}
-      </div>
-      {daily && item.latestSets && (item.latestSets.length > 1 || (item.previousSets?.length ?? 0) > 1) && <div className="training-movement-sets">
-        <small>本次 {item.latestSets.map(set => formatReviewSet(item.load, set)).join(' / ')}</small>
-        {item.previousSets && <small>上次 {item.previousSets.map(set => formatReviewSet(item.load, set)).join(' / ')}</small>}
-      </div>}
-      {item.recentBest && item.recentBest.length > 2 && <div className="training-movement-sets">
-        <small>近 {item.recentBest.length} 次 · {item.recentBest.map(set => formatReviewSet(item.load, set)).join(' / ')}</small>
-      </div>}
+    const latestSets = item.latestSets ?? [];
+    const previousSets = item.previousSets ?? [];
+    const groups = Array.from({ length: Math.max(latestSets.length, previousSets.length) }, (_, index) => index);
+    const row = (label: string, sets: TrainingReviewWorkSet[]) => <tr><th scope="row">{label}</th>
+      {groups.map(index => {
+        const set = sets[index];
+        if (!set) return <td key={index}>—</td>;
+        const [weight, reps] = formatReviewSet(item.load, set).split(' × ');
+        return <td key={index}><span>{weight}</span><span>× {reps}</span></td>;
+      })}
+    </tr>;
+    return <li className="training-movement" key={id}>
+      <header><h3>{item.name}</h3><small>{compareTrainingSets(item.load, item.latest, item.previous)}</small></header>
+      <dl className="training-movement-summary" aria-label="代表组">
+        <div><dt>本次代表组</dt><dd>{formatReviewSet(item.load, item.latest)}</dd></div>
+        <div><dt>上次代表组</dt><dd>{item.previous ? formatReviewSet(item.load, item.previous) : '—'}</dd>
+          {item.previous && <small>{dateText(item.previous.date)}</small>}</div>
+      </dl>
+      {daily && groups.length > 1 && <table className="training-movement-sets" aria-label={`${item.name}的工作组对照`}>
+        <thead><tr><th scope="col">工作组</th>{groups.map(index => <th key={index} scope="col">第 {index + 1} 组</th>)}</tr></thead>
+        <tbody>{row('本次', latestSets)}{previousSets.length > 0 && row('上次', previousSets)}</tbody>
+      </table>}
+      {item.recentBest && item.recentBest.length > 2 && <p className="training-movement-recent">
+        <small>近 {item.recentBest.length} 次代表组</small>
+        <span>{item.recentBest.map(set => <span key={set.date}>{formatReviewSet(item.load, set)}</span>)}</span>
+      </p>}
     </li>;
   }
   return <section className="training-card training-review-movements" aria-label="动作对照">
-    <div className="training-section-heading"><h2>动作对照</h2><span>{daily ? '同动作对照，最多显示前 4 个工作组' : '优先追踪各部位连续记录的动作'}</span></div>
+    <div className="training-section-heading"><h2>动作对照</h2><span>{daily ? '最多 4 个工作组' : '近期代表组'}</span></div>
     <ul>{first.map(movement)}</ul>
     {rest.length > 0 && <>
       <DisclosurePanel id={remainderId} open={expanded}><ul className="training-more-movements">{rest.map(movement)}</ul></DisclosurePanel>

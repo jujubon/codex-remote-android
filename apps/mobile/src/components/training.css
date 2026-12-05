@@ -448,18 +448,47 @@
 }
 .training-profile-heading button, .training-body-card button { flex-shrink: 0; min-height: 44px; }
 .training-body-card { display: grid; gap: 8px; }
-.training-body-measurement, .training-body-trends { margin: 0; }
-.training-body-measurement, .training-body-trends dd { font-variant-numeric: tabular-nums; }
+.training-body-link {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: start;
+}
+.training-body-link > span, .body-measurement-record > span { display: grid; gap: 3px; min-width: 0; }
+.training-body-link small, .body-measurement-record small { color: var(--muted); font-size: .75rem; }
+.training-body-link > svg, .body-measurement-record > svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
+.training-body-link:active, .body-measurement-record:active { background: var(--surface-pressed); }
+.training-body-trends { margin: 0; }
+.training-body-trends dd, .body-measurement-list dd { font-variant-numeric: tabular-nums; }
 .training-body-trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr)); gap: 8px; }
 .training-body-trends > div { display: grid; gap: 5px; padding: 9px 10px; border-radius: 12px; background: var(--surface-subtle); }
 .training-body-trends dt, .training-body-trends dd small { color: var(--muted); font-size: .75rem; }
 .training-body-trends dt small { color: var(--accent); }
 .training-body-trends dd { display: grid; gap: 3px; margin: 0; }
+.body-measurements { display: grid; gap: 5px; min-width: 0; }
+.body-measurements h2 { margin: 0; font-size: 1rem; }
+.body-measurements > p { margin: 0; }
+.body-measurements > button { justify-self: start; }
+.body-measurement-list { margin: 0; padding: 0; list-style: none; }
+.body-measurement-list > li { padding-block: 3px 11px; border-top: 1px solid var(--line); }
+.body-measurement-list > li:last-child { padding-bottom: 0; }
+.body-measurement-record {
+  display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 0; border: 0; border-radius: 8px; background: transparent; text-align: start; color: var(--ink);
+}
+.body-measurement-list dl {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 57px), 1fr)); gap: 4px 8px;
+  margin: 0; padding: 9px 10px; border-radius: 10px; background: var(--surface-subtle);
+}
+.body-measurement-list dt, .body-measurement-list dd small { color: var(--muted); font-size: .75rem; font-weight: 500; }
+.body-measurement-list dd { margin: 2px 0 0; font-size: .875rem; font-weight: 650; }
 .training-personal-form { display: grid; gap: 12px; min-width: 0; }
 .training-personal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .training-personal-fields label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: .8125rem; }
 .training-measurement-date { grid-column: 1 / -1; }
 .training-personal-fields :is(input, select) { width: 100%; min-width: 0; min-height: 44px; font-size: 1rem; }
+.training-personal-fields input {
+  padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px;
+  color: var(--ink); background: var(--surface);
+}
 .training-personal-fields .assistant-select { min-width: 0; }
 .training-personal-privacy { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
 .training-personal-privacy p { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
@@ -551,10 +580,31 @@
 :is(.training-ai-heading, .training-personal-privacy) .training-ai-switch[aria-checked=true] { color: var(--accent); background: transparent; }
 .training-personal-privacy .training-ai-switch { width: 100%; justify-content: space-between; font-size: .875rem; }
 .training-ai-note { line-height: 1.5; }
+.training-analysis-sources { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.training-analysis-sources:empty { display: none; }
+.training-analysis-sources li { padding: 4px 7px; border-radius: 7px; background: var(--surface-subtle); color: var(--muted); font-size: .75rem; }
+.training-analysis-attachment {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; padding: 5px 8px;
+  border: 1px solid var(--line); border-radius: 10px;
+}
+.training-analysis-attachment > div { display: grid; flex: 1 1 115px; gap: 2px; min-width: 0; }
+.training-analysis-attachment strong { font-size: .8125rem; }
+.training-analysis-attachment small { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.training-analysis-verdict { display: grid; gap: 4px; padding: 12px; border-radius: 12px; background: var(--surface-subtle); }
+.training-analysis-verdict small, .training-analysis-verdict span { color: var(--muted); font-size: .8125rem; }
+.training-analysis-verdict strong { color: var(--ink); font-size: 1.125rem; }
+.training-analysis-verdict[data-verdict=improved] { background: #edf7f1; }
+.training-analysis-verdict[data-verdict=improved] strong { color: #226149; }
+.training-analysis-verdict[data-verdict=declined] { background: #fdf3e4; }
+.training-analysis-verdict[data-verdict=declined] strong { color: #7a4914; }
+.training-analysis-verdict[data-verdict=mixed] { background: var(--accent-soft); }
+.training-analysis-add { justify-self: start; }
+.training-analysis-generate { width: 100%; }
 .training-ai-text { display: grid; gap: 9px; margin: 0; }
 .training-ai-text > div { padding-block-start: 8px; border-top: 1px solid var(--line); }
 .training-ai-text dt { color: var(--accent); font-weight: 650; font-size: .8125rem; }
 .training-ai-text dd { margin: 4px 0 0; font-size: .875rem; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.training-ai-text > .training-analysis-next { padding: 11px 12px; border: 0; border-radius: 12px; background: var(--accent-soft); }
 .training-review-error { color: var(--danger-text, #9a3046); font-size: .8125rem; }
 .training-ai-retry { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .training-ai-retry button { flex-shrink: 0; }
@@ -562,22 +612,34 @@
 .training-review-movements .training-more-movements { margin: 0; }
 .training-review-movements .training-section-heading { flex-wrap: wrap; gap: 4px 8px; }
 .training-review-movements .training-section-heading span { color: var(--muted); font-size: .75rem; }
-.training-review-movements li {
+.training-movement {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
-  padding-block: 8px;
+  min-width: 0;
+  padding-block: 11px;
   border-top: 1px solid var(--line);
   font-size: .875rem;
   overflow-wrap: anywhere;
 }
-.training-review-movements li > div { display: grid; align-content: start; gap: 3px; }
-.training-review-movements li > div:last-child { text-align: end; font-variant-numeric: tabular-nums; }
-.training-review-movements li > .training-movement-sets {
-  grid-column: 1 / -1;
-  text-align: start;
-  overflow-wrap: anywhere;
+.training-movement > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
+.training-movement h3 { margin: 0; font-size: .9375rem; }
+.training-movement-summary {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 8px 10px;
+  border-radius: 10px; background: var(--surface-subtle); font-variant-numeric: tabular-nums;
 }
+.training-movement-summary dt { color: var(--muted); font-size: .75rem; }
+.training-movement-summary dd { margin: 3px 0 0; font-weight: 650; }
+.training-movement-summary > div + div { padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.training-movement-sets { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .75rem; }
+.training-movement-sets :is(th, td) { padding: 4px 2px; text-align: center; line-height: 1.35; }
+.training-movement-sets td > span { display: block; }
+.training-movement-sets td > span:last-child { color: var(--muted); }
+.training-movement-sets tr > :first-child { width: 42px; padding-inline-start: 0; text-align: start; }
+.training-movement-sets th { color: var(--muted); font-weight: 500; }
+.training-movement-sets thead { border-bottom: 1px solid var(--line); }
+.training-movement-sets tbody tr + tr { border-top: 1px solid var(--line); }
+.training-movement-recent { display: grid; gap: 4px; margin: 0; }
+.training-movement-recent > span { display: flex; flex-wrap: wrap; gap: 5px 10px; font-variant-numeric: tabular-nums; }
 .training-review-movements small { color: var(--muted); font-size: .75rem; }
 .training-review-movements button[aria-expanded=true] svg { transform: rotate(180deg); }
 .training-template-fields label { display: grid; gap: 4px; min-width: 0; }

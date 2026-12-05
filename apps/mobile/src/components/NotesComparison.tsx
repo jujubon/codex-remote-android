@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { createPhotoTimeline, type PhotoAngleGroup, type TimelineProgress, type TimelineReport } from '../lib/bodyTimeline';
 import type { RemoteConfig } from '../lib/configStore';
 import {
@@ -32,7 +33,9 @@ function ReviewDetails({ report }: { report: BodyReview }) {
     <dt>下次记录建议</dt><dd>{report.next}</dd></dl>;
 }
 
-export function NotesComparison({ notes, config, onClose }: { notes: Note[]; config?: RemoteConfig; onClose: () => void }) {
+export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
+  notes: Note[]; config?: RemoteConfig; onClose: () => void; onUseForTraining?: (evidence: TrainingPhotoEvidence) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const angleOptions = useMemo(() => angles.map(angle => ({ angle, rows: photosAt(notes, angle) })).filter(group => group.rows.length), [notes]);
   const firstComparable = angleOptions.find(group => group.rows.length >= 2);
@@ -205,9 +208,15 @@ export function NotesComparison({ notes, config, onClose }: { notes: Note[]; con
         </section>}
         {reportForSelection && <div className="notes-timeline-report" aria-live="polite">
           <section className="notes-report">
-            <div className="notes-section-heading"><strong>{count > aiLimit || groups.length > 1 ? '综合分析' : 'AI 对比'}</strong>
+            <div className="notes-section-heading"><strong>照片观察</strong>
               <small>{providerLabels[reportForSelection.provider]} · {count} 张</small></div>
             <ReviewDetails report={reportForSelection.result.summary} />
+            {onUseForTraining && groups.some(group => new Set(group.photos.map(photo => photo.date)).size > 1) &&
+              <button type="button" className="secondary-button notes-add-to-training" onClick={() => {
+                const dates = groups.flatMap(group => group.photos.map(photo => photo.date)).sort();
+                const { observations, limits } = reportForSelection.result.summary;
+                onUseForTraining({ start: dates[0]!, end: dates.at(-1)!, count, observations, limits });
+              }}>带入训练综合分析</button>}
           </section>
           {reportForSelection.result.angles?.map(part => <details className="notes-report notes-angle-report" key={part.angle}>
             <summary>{photoAngles[part.angle]}<small>{part.start}{part.end !== part.start && ' 至 ' + part.end}</small></summary>
