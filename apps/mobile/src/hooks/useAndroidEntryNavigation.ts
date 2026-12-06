@@ -1,9 +1,9 @@
-import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { useEffect, useRef } from 'react';
 import { parseAttentionAction, type AttentionTarget } from '../lib/attention';
 import { CodexBackground } from '../lib/background';
+import { todayWidget } from '../lib/todayWidget';
 
 export type AndroidEntry = { kind: 'training' }
   | { kind: 'todos'; id?: number }
@@ -24,23 +24,32 @@ export function parseAndroidEntryUrl(url: string | undefined): AndroidEntry | un
 
 export function useAndroidEntryNavigation(canReadRemote: boolean, open: (entry: AndroidEntry) => void) {
   const current = useRef(open);
-  const launchRead = useRef(false);
   const lastNonce = useRef<string | undefined>(undefined);
   useEffect(() => { current.current = open; }, [open]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let disposed = false;
-    const launch = (url?: string) => {
-      const entry = parseAndroidEntryUrl(url);
-      if (!disposed && entry) current.current(entry);
-    };
-    const urls = CapacitorApp.addListener('appUrlOpen', ({ url }) => launch(url));
-    if (!launchRead.current) void CapacitorApp.getLaunchUrl().then(result => {
+    let reading = false;
+    let changed = false;
+    const launch = async () => {
       if (disposed) return;
-      launchRead.current = true;
-      launch(result?.url);
-    }).catch(() => undefined);
+      changed = true;
+      if (reading) return;
+      reading = true;
+      try {
+        let latest: AndroidEntry | undefined;
+        do {
+          changed = false;
+          const { url } = await todayWidget.consumeEntry();
+          latest = parseAndroidEntryUrl(url) ?? latest;
+        } while (!disposed && changed);
+        if (!disposed && latest) current.current(latest);
+      } catch { /* The next native entry signal can retry. */ }
+      finally { reading = false; }
+    };
+    const entries = todayWidget.addListener('entryAvailable', () => { void launch(); });
+    void entries.then(() => launch()).catch(() => undefined);
     const local = LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
       if (disposed) return;
       const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown; personalTodoId?: unknown } | undefined;
@@ -52,7 +61,7 @@ export function useAndroidEntryNavigation(canReadRemote: boolean, open: (entry: 
     });
     return () => {
       disposed = true;
-      void Promise.allSettled([urls.then(handle => handle.remove()), local.then(handle => handle.remove())]);
+      void Promise.allSettled([entries.then(handle => handle.remove()), local.then(handle => handle.remove())]);
     };
   }, []);
 

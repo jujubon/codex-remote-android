@@ -251,7 +251,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
 
     private static void showNotification(Context context, int id, String time, String title) {
         ensureChannel(context);
-        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
+        Intent open = new Intent(TodayWidget.ACTION_OPEN, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
         PendingIntent content = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification redacted = new NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_codex_notification).setContentTitle("待办提醒").build();

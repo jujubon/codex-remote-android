@@ -1,19 +1,55 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:padding="11dp" android:background="@drawable/today_widget_background">
+    android:orientation="vertical" android:padding="8dp" android:background="@drawable/today_widget_background">
     <LinearLayout android:id="@+id/widget_todo" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="5dp">
-        <TextView android:id="@+id/widget_todo_time" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:singleLine="true" android:ellipsize="end" android:textColor="#503D9D" android:textSize="12sp" />
-        <TextView android:id="@+id/widget_todo_label" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:singleLine="true" android:ellipsize="end" android:textColor="#231C30" android:textSize="16sp" android:textStyle="bold" />
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="9dp" android:paddingEnd="8dp" android:background="@drawable/today_widget_todo_card">
+        <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/today_widget_todo"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="8dp" android:orientation="vertical">
+            <TextView android:id="@+id/widget_todo_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="待办" android:textStyle="bold" android:singleLine="true" android:ellipsize="end"
+                android:includeFontPadding="false" android:textColor="#241D32" android:textSize="15sp" />
+            <TextView android:id="@+id/widget_todo_time" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="查看今天的提醒" android:singleLine="true" android:ellipsize="end" android:layout_marginTop="3dp"
+                android:includeFontPadding="false" android:textColor="#574D65" android:textSize="11sp" />
+        </LinearLayout>
+        <ImageView android:layout_width="14dp" android:layout_height="14dp" android:layout_marginStart="4dp"
+            android:src="@drawable/today_widget_chevron" android:importantForAccessibility="no" />
     </LinearLayout>
-    <FrameLayout android:layout_width="match_parent" android:layout_height="1dp" android:background="#E7E1F0" />
+    <LinearLayout android:id="@+id/widget_todo_second" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="9dp" android:paddingEnd="8dp" android:background="@drawable/today_widget_todo_card" android:layout_marginTop="6dp" android:visibility="gone">
+        <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/today_widget_todo"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="8dp" android:orientation="vertical">
+            <TextView android:id="@+id/widget_todo_second_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="下一项待办" android:textStyle="bold" android:singleLine="true" android:ellipsize="end"
+                android:includeFontPadding="false" android:textColor="#241D32" android:textSize="15sp" />
+            <TextView android:id="@+id/widget_todo_second_time" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="查看提醒时间" android:singleLine="true" android:ellipsize="end" android:layout_marginTop="3dp"
+                android:includeFontPadding="false" android:textColor="#574D65" android:textSize="11sp" />
+        </LinearLayout>
+        <ImageView android:layout_width="14dp" android:layout_height="14dp" android:layout_marginStart="4dp"
+            android:src="@drawable/today_widget_chevron" android:importantForAccessibility="no" />
+    </LinearLayout>
     <LinearLayout android:id="@+id/widget_training" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="5dp">
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="@string/today_widget_training" android:textColor="#503D9D" android:textSize="12sp" />
-        <TextView android:id="@+id/widget_training_label" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:singleLine="true" android:ellipsize="end" android:textColor="#231C30" android:textSize="16sp" android:textStyle="bold" />
+        android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="9dp" android:paddingEnd="8dp" android:background="@drawable/today_widget_training_card" android:layout_marginTop="6dp">
+        <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/today_widget_training"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="8dp" android:orientation="vertical">
+            <TextView android:id="@+id/widget_training_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="今天练什么" android:textStyle="bold" android:singleLine="true" android:ellipsize="end"
+                android:includeFontPadding="false" android:textColor="#241D32" android:textSize="15sp" />
+            <TextView android:id="@+id/widget_training_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="查看训练安排" android:singleLine="true" android:ellipsize="end" android:layout_marginTop="3dp"
+                android:includeFontPadding="false" android:textColor="#574D65" android:textSize="11sp" />
+        </LinearLayout>
+        <ImageView android:layout_width="14dp" android:layout_height="14dp" android:layout_marginStart="4dp"
+            android:src="@drawable/today_widget_chevron" android:importantForAccessibility="no" />
     </LinearLayout>
 </LinearLayout>

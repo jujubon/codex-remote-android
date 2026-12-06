@@ -52,8 +52,8 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
 
   const receive = useCallback((next: TrainingData) => { current.current = next; setData(next); }, []);
   useEffect(() => {
-    if (data) publishWidgetTraining(data.history, !!data.active);
-  }, [data?.history, !!data?.active]);
+    if (data) publishWidgetTraining(data.history, data.active);
+  }, [data?.history, data?.active]);
   const notify = useCallback((rest: TrainingRest | null) => {
     void updateTrainingRestNotification(rest).then(() => setNotificationError(false), () => setNotificationError(true));
   }, []);

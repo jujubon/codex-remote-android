@@ -325,7 +325,7 @@ export function App() {
     if (Capacitor.getPlatform() !== 'android') return;
     let active = true;
     void loadTraining().then(data => {
-      if (active) publishWidgetTraining(data.history, !!data.active);
+      if (active) publishWidgetTraining(data.history, data.active);
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
