@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { loadPersonalTodos, localTodoDay, orderedDailyTimes, personalTodoDone, savePersonalTodo, setDailyTodoCompleted } from '../src/lib/personalTodos';
+import { duePersonalTodo, loadPersonalTodos, localTodoDay, orderedDailyTimes, personalTodoDone, savePersonalTodo, setDailyTodoCompleted } from '../src/lib/personalTodos';
 
 const storage = vi.hoisted(() => new Map<string, string>());
 const updateDaily = vi.hoisted(() => vi.fn());
@@ -92,4 +92,14 @@ test('completes and restores individual reminders, and starts a new day with bot
   await expect(setDailyTodoCompleted(id, '12:30', true, day)).rejects.toThrow('日期已变更');
   const { todos: [next] } = await setDailyTodoCompleted(id, '12:30', true);
   expect(next?.dailyCompletion).toEqual({ day: localTodoDay(), times: ['12:30'] });
+});
+
+test('workbench shows only elapsed times that are incomplete on the current day', () => {
+  const todo = { id: -1_000_000_002, title: '重复待办', done: false, dailyTimes: ['12:00', '18:00'],
+    dailyCompletion: { day: '2026-12-06', times: ['12:00'] } };
+  expect(duePersonalTodo(todo, new Date(2026, 11, 6, 13))).toBeUndefined();
+  expect(duePersonalTodo(todo, new Date(2026, 11, 6, 18))).toBe('18:00');
+  expect(duePersonalTodo(todo, new Date(2026, 11, 7, 13))).toBe('12:00');
+  expect(duePersonalTodo({ ...todo, dailyTimes: undefined, remindAt: new Date(2026, 11, 7, 12).getTime() },
+    new Date(2026, 11, 7, 13))).toBe('提醒已到点');
 });

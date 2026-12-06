@@ -33,18 +33,20 @@ import { useRemote } from './hooks/useRemote';
 import { clearRemoteConfig, loadRemoteConfig, type RemoteConfig } from './lib/configStore';
 import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
-import { deviceRequest, loadInboxImage, type InboxFile } from './lib/deviceTools';
+import { loadInboxImage, type InboxFile } from './lib/deviceTools';
 import { AssistantDesktopAction } from './components/AssistantDesktopAction';
 import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
 import { useAntigravityModels } from './hooks/useAntigravityModels';
 import { useStartupUpdate } from './hooks/useStartupUpdate';
+import { useWorkbenchActivity } from './hooks/useWorkbenchActivity';
 import { parseAttentionAction, type AttentionTarget } from './lib/attention';
 import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updateBackgroundThread } from './lib/background';
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { homeQuotaPercent } from './lib/usageDisplay';
 import { supportsPrivateNotes } from './lib/privateNotes';
+import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
@@ -70,21 +72,18 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const clearingRemoteData = useRef(false);
   const [deleteAttachmentsAfterTurn, setDeleteAttachmentsAfterTurn] = useState<boolean>();
-  const [homePage, setHomePage] = useState<HomePage>('workbench');
+  const [homeRoute, setHomeRoute] = useState<WorkbenchRoute>({ page: 'workbench' });
+  const { page: homePage, computerSection, mail: mailRoute, todoId: todoTarget } = homeRoute;
+  const workbenchScroll = useRef(0);
   const notesOrigin = useRef<'workbench' | 'training'>('workbench');
   const [startTrainingInAnalysis, setStartTrainingInAnalysis] = useState(false);
   const [trainingPhotoEvidence, setTrainingPhotoEvidence] = useState<{ scope: string; evidence: TrainingPhotoEvidence }>();
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
-  const [computerSection, setComputerSection] = useState<ComputerSection>();
   const visiblePage = computerSection ? 'computer' : homePage;
   const [returningToComputer, setReturningToComputer] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [mailSummary, setMailSummary] = useState<{ configured: boolean; recent: number; pending: number }>();
   const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
-  const [mailTarget, setMailTarget] = useState<string>();
-  const mailReturnPage = useRef<'workbench' | 'todos'>('workbench');
-  const [todoTarget, setTodoTarget] = useState<number>();
   const todoLaunchRead = useRef(false);
   const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
@@ -92,6 +91,7 @@ export function App() {
   const lastAssistantPage = useRef<AssistantPage>(savedAssistantPage());
   const [copilotConversation, setCopilotConversation] = useState<string>();
   const [copilotOverview, setCopilotOverview] = useState<CopilotOverview>();
+  const copilotFromWorkbench = useRef(false);
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameThreadTarget>();
@@ -114,15 +114,10 @@ export function App() {
   const canControl = !pairedDevice || grants?.includes('control') === true;
   const deviceConfig = useMemo(() => config && remote.connectionUrl && config.serverUrl !== remote.connectionUrl
     ? { ...config, serverUrl: remote.connectionUrl } : config, [config, remote.connectionUrl]);
-  useEffect(() => {
-    if (!deviceConfig || pairedDevice || remote.phase !== 'connected' || homePage !== 'workbench') return;
-    let current = true;
-    void deviceRequest<NonNullable<typeof mailSummary>>(deviceConfig, 'mail/overview')
-      .then(summary => { if (current) setMailSummary(summary); })
-      .catch(() => { if (current) setMailSummary(undefined); });
-    return () => { current = false; };
-  }, [deviceConfig, pairedDevice, remote.phase, remote.mailRevision, homePage]);
-  useEffect(() => { setMailSummary(undefined); }, [config]);
+  const activityConfig = !pairedDevice && remote.phase === 'connected' && visiblePage === 'workbench' && !remote.selectedThreadId ? deviceConfig : undefined;
+  const workbenchActivity = useWorkbenchActivity(activityConfig, config ? cacheScope(config.serverUrl, config.pairingToken) : '',
+    remote.mailRevision, (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0);
+
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
   const antigravityModels = useAntigravityModels(config, remote.connectionUrl, remote.phase === 'connected');
@@ -153,13 +148,13 @@ export function App() {
   const goToPage = useCallback((page: HomePage) => {
     setReturningToList(false);
     setReturningToComputer(false);
-    setHomePage(page);
-    setComputerSection(undefined);
+    setHomeRoute(route => selectHomePage(route, page));
     setUpdatesExpanded(false);
     setStartTrainingInAnalysis(false);
-    if (page !== 'mail') setMailTarget(undefined);
-    if (page !== 'todos') setTodoTarget(undefined);
-    if (page !== 'copilot') setCopilotConversation(undefined);
+    if (page !== 'copilot') {
+      setCopilotConversation(undefined);
+      copilotFromWorkbench.current = false;
+    }
     if (page === 'codex' || page === 'antigravity' || page === 'copilot') {
       lastAssistantPage.current = page;
       try { localStorage.setItem(assistantPageKey, page); } catch { /* Keep the preference in memory. */ }
@@ -177,15 +172,26 @@ export function App() {
   }, [goToPage]);
 
   const openMail = useCallback((id?: string, from: 'workbench' | 'todos' = 'workbench') => {
-    mailReturnPage.current = from;
-    setMailTarget(id);
     goToPage('mail');
+    setHomeRoute(route => openWorkbenchMail(route, { id, from }));
   }, [goToPage]);
 
-  const closeMail = useCallback(() => goToPage(mailReturnPage.current), [goToPage]);
+  const mailBackPage = workbenchMailBackPage({ mail: mailRoute });
+  const closeMail = useCallback(() => goToPage(mailBackPage), [goToPage, mailBackPage]);
+
+  const openPersonalTodo = useCallback((id?: number) => {
+    setTodoFilter('pending');
+    goToPage('todos');
+    setHomeRoute(route => ({ ...route, todoId: id }));
+  }, [goToPage]);
+
+  const closeCopilot = useCallback(() => {
+    if (copilotFromWorkbench.current) goToPage('workbench');
+    else setCopilotConversation(undefined);
+  }, [goToPage]);
 
   const changeComputerSection = useCallback((section?: ComputerSection) => {
-    setComputerSection(section);
+    setHomeRoute(route => ({ ...route, computerSection: section }));
     setReturningToComputer(homePage === 'computer' && section === undefined);
   }, [homePage]);
 
@@ -309,7 +315,7 @@ export function App() {
       else if (preview) setPreview(false);
       else if (computerSection) changeComputerSection();
       else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
-      else if (homePage === 'copilot' && copilotConversation !== undefined) setCopilotConversation(undefined);
+      else if (homePage === 'copilot' && copilotConversation !== undefined) closeCopilot();
       else if (homePage === 'notes') closeNotes();
       else if (homePage === 'mail') closeMail();
       else if (homePage !== 'workbench') goToPage('workbench');
@@ -322,7 +328,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
+  }, [changeComputerSection, closeCopilot, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
   useEffect(() => {
@@ -334,9 +340,7 @@ export function App() {
       setShowNewThread(false);
       setShowSettings(false);
       setPreview(false);
-      setTodoTarget(id);
-      setTodoFilter('pending');
-      goToPage('todos');
+      openPersonalTodo(id);
     }
     function openTodoUrl(url: string | undefined) {
       const id = /^rovedock-todo:\/\/open\/(-\d{10})$/.exec(url ?? '')?.[1];
@@ -365,7 +369,7 @@ export function App() {
       disposed = true;
       void Promise.allSettled([urlListener.then(handle => handle.remove()), localListener.then(handle => handle.remove())]);
     };
-  }, [goToPage, openRootThread, remote.selectThread]);
+  }, [goToPage, openPersonalTodo, openRootThread, remote.selectThread]);
 
   function resetConnectionView() {
     setTrainingPhotoEvidence(undefined);
@@ -376,7 +380,7 @@ export function App() {
     setCopilotOverview(undefined);
     setInboxSelection(undefined);
     setAttention(undefined);
-    setMailTarget(undefined);
+    workbenchScroll.current = 0;
     goToPage('workbench');
   }
 
@@ -601,7 +605,11 @@ export function App() {
               antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
                 panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
             }}
-            canCreate={canCreate} mail={connected ? mailSummary : undefined} onSettings={() => setShowSettings(true)}
+            canCreate={canCreate} mail={connected ? workbenchActivity.mail?.summary : undefined}
+            mailTasks={connected && !pairedDevice ? workbenchActivity.mail?.tasks : undefined}
+            copilotThreads={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
+            scrollPosition={workbenchScroll}
+            onSettings={() => setShowSettings(true)}
             onNew={() => {
               if (lastAssistantPage.current === 'copilot') {
                 goToPage('copilot');
@@ -609,9 +617,14 @@ export function App() {
               } else openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant);
             }}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
+            onCopilot={id => {
+              goToPage('copilot');
+              copilotFromWorkbench.current = true;
+              setCopilotConversation(id);
+            }}
             onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
-            onMail={pairedDevice ? undefined : () => openMail()}
-            onTodos={() => { setTodoFilter('pending'); goToPage('todos'); }}
+            onMail={pairedDevice ? undefined : id => openMail(id)}
+            onTodos={openPersonalTodo}
             onNotes={localNotes ? () => openNotes('workbench') : undefined}
             onConnection={() => changeComputerSection('connection')} />
         ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
@@ -630,9 +643,8 @@ export function App() {
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
             <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
             <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
-              revision={remote.mailRevision} target={mailTarget} onTargetClosed={() => {
-                if (mailTarget && mailReturnPage.current === 'todos') closeMail();
-                else setMailTarget(undefined);
+              revision={remote.mailRevision} target={mailRoute?.id} onTargetClosed={() => {
+                if (mailRoute?.id) closeMail();
               }} onBack={closeMail} />
           </Suspense>
         ) : visiblePage === 'computer' ? (
@@ -672,7 +684,7 @@ export function App() {
             projects={[...new Set([...remote.desktopProjects.map(project => project.path),
               ...remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd)]
               .filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))]}
-            conversationId={copilotConversation} onConversation={setCopilotConversation} />
+            conversationId={copilotConversation} onConversation={id => id === undefined ? closeCopilot() : setCopilotConversation(id)} />
         ) : (
           <ThreadList
             assistant={visiblePage}

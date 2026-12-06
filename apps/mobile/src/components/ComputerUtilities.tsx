@@ -7,27 +7,50 @@ import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
 import { CompanionUpdate, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
 import { AlertIcon, CheckIcon, CloseIcon, GaugeIcon, UpdateIcon } from './Icons';
+import type { ConnectionPhase } from '../types/protocol';
+import { defaultNetwork, type DefaultNetwork } from '../lib/defaultNetwork';
 
-type CheckResult = { ms: number; error?: string };
-const checks = ['电脑回执', 'Codex 额度请求', '对话列表同步'] as const;
+type CheckResult = { ms: number; error?: string; skipped?: boolean };
+const checks = ['Windows 配套服务', '对话通道'] as const;
 
-export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel }: {
+export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phase, onReconnect }: {
   config: RemoteConfig; sync: () => Promise<void>; endpoint: string; routeLabel: string;
+  phase: ConnectionPhase; onReconnect: () => void;
 }) {
   const [results, setResults] = useState<Partial<Record<(typeof checks)[number], CheckResult>>>();
+  const [network, setNetwork] = useState<DefaultNetwork>();
   const running = Boolean(results && Object.keys(results).length < checks.length);
+
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'android') return;
+    let active = true;
+    let changed = false;
+    const listener = defaultNetwork.addListener('changed', value => {
+      changed = true;
+      if (active) setNetwork(value);
+    });
+    void defaultNetwork.getCurrent().then(value => {
+      if (active && !changed) setNetwork(value);
+    }).catch(() => undefined);
+    return () => { active = false; void listener.then(handle => handle.remove()).catch(() => undefined); };
+  }, []);
 
   function run() {
     setResults({});
-    const operations = [
-      () => deviceRequest<DeviceStatus>(config, 'status'),
-      () => deviceRequest(config, 'usage'),
-      sync,
+    const operations: [() => Promise<void>, () => Promise<{ skipped: boolean; error: string } | void>] = [
+      async () => { await deviceRequest<DeviceStatus>(config, 'status'); },
+      async () => {
+        if (phase !== 'connected') return { skipped: true, error: '手机尚未和电脑建立对话连接。' };
+        await sync();
+      },
     ];
     checks.forEach((check, index) => {
       const started = performance.now();
       void Promise.resolve().then(operations[index]!).then(
-        () => setResults(current => ({ ...current, [check]: { ms: performance.now() - started } })),
+        result => setResults(current => ({ ...current, [check]: {
+          ms: performance.now() - started,
+          ...(result && 'skipped' in result ? result : {}),
+        } })),
         error => setResults(current => ({ ...current, [check]: {
           ms: performance.now() - started,
           error: error instanceof Error && error.name !== 'AbortError' ? error.message : '请求超时。',
@@ -38,20 +61,30 @@ export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel }: {
 
   return <div className="connection-diagnostics" aria-busy={running}>
     <div className="computer-setting-row connection-route">
-      <span><small>{routeLabel}</small><strong title={endpoint}>{endpoint || '等待连接'}</strong></span>
+      <span><small>{phase === 'connected' ? routeLabel : '当前检测地址'}</small><strong title={endpoint}>{endpoint || '等待连接'}</strong></span>
       <button className="connection-check-button" type="button" disabled={running} onClick={run}>
         <GaugeIcon aria-hidden="true" /><span>{running ? '正在自检…' : results ? '重新自检' : '连接自检'}</span>
       </button>
     </div>
+    {network && <p className="utility-muted" role="status">手机网络 · {
+      !network.id ? '无可用网络' : network.cellular ? '移动数据' : 'Wi-Fi 或其他网络'
+    }</p>}
     {results && <dl className="computer-check-results computer-reveal" aria-live="polite">{checks.map(check => {
       const result = results[check];
       return <div key={check}>
         <dt>{check}</dt>
-        <dd className="computer-status-pill" data-tone={!result ? undefined : result.error ? 'error' : 'success'}>
-          {result ? `${result.error ? '失败' : '通过'} · ${Math.round(result.ms)} ms` : '检测中…'}</dd>
+        <dd className="computer-status-pill" data-tone={!result || result.skipped ? undefined : result.error ? 'error' : 'success'}>
+          {result?.skipped ? '等待连接' : result ? `${result.error ? '失败' : '通过'} · ${Math.round(result.ms)} ms` : '检测中…'}</dd>
         {result?.error && <small>{result.error}</small>}
       </div>;
     })}</dl>}
+    {results && !running && results['Windows 配套服务']?.error && <p className="utility-muted" role="status">
+      当前地址未返回有效回执。确认手机有网络、Windows 配套服务正在运行，再尝试其他已配置路线。
+    </p>}
+    {phase !== 'connected' && results && !running && !results['Windows 配套服务']?.error && <p className="utility-muted" role="status">
+      电脑已返回回执，对话连接尚未建立。可以重新连接，等连接成功后再检查 Codex。
+    </p>}
+    {phase !== 'connected' && <button className="secondary-button" type="button" onClick={onReconnect}>尝试已配置的连接路线</button>}
   </div>;
 }
 

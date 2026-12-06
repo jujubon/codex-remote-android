@@ -1,20 +1,22 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { loadTraining } from '../lib/trainingStore';
-import { loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
+import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DisclosurePanel } from './DisclosurePanel';
 import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import type { CopilotOverview } from './CopilotScreen';
 
 type Quota = { percent?: number; panel: ReactNode; refresh: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
 const assistants = { codex: 'Codex', antigravity: 'Antigravity' };
 
-function taskTitle(thread: RemoteThread): string {
+function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
   const title = thread.title.trim() || thread.preview.trim();
   // Unnamed conversations can use the entire first prompt as their title.
   const excerpt = title.match(/^.{1,64}/u)?.[0];
@@ -22,8 +24,8 @@ function taskTitle(thread: RemoteThread): string {
   return excerpt.length === title.length ? excerpt : `${excerpt.trimEnd()}…`;
 }
 
-export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, onSettings, onReconnect,
-  onNew, onThread, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection }: {
+export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
+  onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection }: {
   phase: ConnectionPhase;
   detail: string;
   threads: RemoteThread[];
@@ -31,14 +33,18 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   quotas: Record<Assistant, Quota>;
   canCreate: boolean;
   mail?: MailSummary;
+  mailTasks?: MailTodo[];
+  copilotThreads?: CopilotOverview['threads'];
+  scrollPosition: RefObject<number>;
   onSettings: () => void;
   onReconnect: () => void;
   onNew: () => void;
   onThread: (id: string, target?: AttentionTarget) => void;
+  onCopilot: (id: string) => void;
   onAssistant: () => void;
   onTraining: () => void;
-  onMail?: () => void;
-  onTodos: () => void;
+  onMail?: (id?: string) => void;
+  onTodos: (id?: number) => void;
   onNotes?: () => void;
   onConnection?: () => void;
 }) {
@@ -49,20 +55,24 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [showPending, setShowPending] = useState(false);
   const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>>>();
-  const [day, setDay] = useState(localTodoDay);
+  const [now, setNow] = useState(() => new Date());
+  const day = localTodoDay(now);
   const [personalTodos, setPersonalTodos] = useState<PersonalTodo[]>([]);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = scrollPosition.current;
+  }, [scrollPosition]);
   useEffect(() => {
     let mounted = true;
     let timer = 0;
-    function syncDay() {
+    function syncClock() {
       const now = new Date();
-      setDay(localTodoDay(now));
+      setNow(now);
       window.clearTimeout(timer);
-      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-      timer = window.setTimeout(syncDay, midnight.getTime() - now.getTime());
+      timer = window.setTimeout(syncClock, 60_000 - now.getTime() % 60_000);
     }
-    syncDay();
-    document.addEventListener('visibilitychange', syncDay);
+    syncClock();
+    document.addEventListener('visibilitychange', syncClock);
     void loadTraining().then(data => { if (mounted) setTraining(data); }).catch(() => undefined);
     function refreshTodos() {
       if (document.hidden) return;
@@ -73,7 +83,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     return () => {
       mounted = false;
       window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', syncDay);
+      document.removeEventListener('visibilitychange', syncClock);
       document.removeEventListener('visibilitychange', refreshTodos);
     };
   }, []);
@@ -87,6 +97,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       .sort((left, right) => Number(right.state === 'running') - Number(left.state === 'running')).slice(0, 3);
     return { pending, recent };
   }, [threads, attention]);
+  const dueTodos = personalTodos.flatMap(todo => {
+    const due = duePersonalTodo(todo, now);
+    return due ? [{ todo, due }] : [];
+  });
+  const actionableMail = mailTasks?.filter(item => item.state === 'pending' || item.state === 'review') ?? [];
   const trainingPlan = training ? nextTrainingPart(training.history, day) : undefined;
   const finished = training?.history.at(-1);
   const trainingTitle = training?.active ? '继续训练'
@@ -96,7 +111,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     ? mail.recent ? `近 24 小时 ${mail.recent} 封新邮件` : '近 24 小时无新邮件'
     : '收件箱';
   const personalPending = personalTodos.filter(todo => !personalTodoDone(todo, day)).length;
-  const mailPending = mail?.pending ?? 0;
+  const mailPending = mailTasks ? mailTasks.filter(item => item.state === 'pending').length : mail?.pending ?? 0;
   const todoSummary = [
     personalPending ? `个人 ${personalPending} 项待处理` : '',
     mailPending ? `邮件 ${mailPending} 项待处理` : '',
@@ -116,37 +131,67 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     </button>;
   }
 
+  const pendingRows = [
+    ...pending.map(taskRow),
+    ...dueTodos.map(({ todo, due }) => <button key={'todo:' + todo.id} className="dock-list-row dock-task-row" type="button" onClick={() => onTodos(todo.id)}>
+      <span className="dock-row-icon"><ClipboardIcon /></span>
+      <span className="dock-row-copy"><strong>{todo.title}</strong><small>个人待办 · {due}</small></span>
+      <span className="dock-task-status" data-attention="true">已到点</span>
+    </button>),
+    ...actionableMail.map(item => <button key={'mail:' + item.id} className="dock-list-row dock-task-row" type="button" onClick={() => onMail?.(item.id)}>
+      <span className="dock-row-icon"><MailIcon /></span>
+      <span className="dock-row-copy"><strong>{item.title}</strong><small>{item.mailbox === 'qq' ? 'QQ 邮箱' : '学校邮箱'}{item.deadline ? ' · ' + item.deadline : ''}</small></span>
+      <span className="dock-task-status" data-attention="true">{item.state === 'review' ? '待审核' : '需处理'}</span>
+    </button>),
+  ];
+  const recentRows = [
+    ...recent.map(thread => ({
+      running: thread.state === 'running', at: thread.updatedAt < 1e12 ? thread.updatedAt * 1000 : thread.updatedAt, row: taskRow(thread),
+    })),
+    ...(copilotThreads ?? []).map(thread => ({
+      running: thread.state === 'running', at: thread.updatedAt,
+      row: <button key={'copilot:' + thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
+        <span className="dock-row-icon"><ChatIcon /></span>
+        <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot</small></span>
+        {thread.state === 'running' ? <span className="dock-task-status">进行中</span> : <ChevronRightIcon />}
+      </button>,
+    })),
+  ].sort((left, right) => Number(right.running) - Number(left.running) || right.at - left.at).slice(0, 3);
+
   return <main className="app-screen dock-screen">
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
     </header>
-    <div className="dock-scroll">
+    <div className="dock-scroll" ref={scroll} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; }}>
       <div className="dock-overview">
         {phase === 'connected' && onConnection
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
             <span className="status-dot" />已连接<ChevronRightIcon />
           </button>
-          : <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />}
+          : <div className="dock-connection-actions">
+            <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
+            {onConnection && <button className="dock-link" type="button" onClick={onConnection}>连接自检 <ChevronRightIcon /></button>}
+          </div>}
         <button className="primary-button dock-new" type="button" onClick={onNew} disabled={!canCreate}><PlusIcon />新对话</button>
       </div>
 
-      {pending.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
-        <h2 id="dock-attention">待你处理 <small>{pending.length}</small></h2>
+      {pendingRows.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
+        <h2 id="dock-attention">待你处理 <small>{pendingRows.length}</small></h2>
         <div className="dock-list">
-          {pending.slice(0, 4).map(taskRow)}
-          {pending.length > 4 && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
-            {pending.slice(4).map(taskRow)}
+          {pendingRows.slice(0, 4)}
+          {pendingRows.length > 4 && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
+            {pendingRows.slice(4)}
           </DisclosurePanel>}
         </div>
-        {pending.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
+        {pendingRows.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
           onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
       <section className="dock-group" aria-labelledby="dock-continue">
         <div className="dock-section-heading"><h2 id="dock-continue">继续任务</h2>
-          {recent.length > 0 && <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>}
+          {recentRows.length > 0 && <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>}
         </div>
-        {recent.length ? <div className="dock-list">{recent.map(taskRow)}</div>
+        {recentRows.length ? <div className="dock-list">{recentRows.map(item => item.row)}</div>
           : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>}
       </section>
       <section className="dock-group" aria-labelledby="dock-usage">
@@ -164,7 +209,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <section className="dock-group dock-shortcuts" aria-labelledby="dock-shortcuts">
         <h2 id="dock-shortcuts">常用工具</h2>
         <div className="dock-list">
-          <button type="button" className="dock-list-row" onClick={onTodos}>
+          <button type="button" className="dock-list-row" onClick={() => onTodos()}>
             <span className="dock-row-icon"><ClipboardIcon /></span>
             <span className="dock-row-copy"><strong>待办</strong><small>{todoSummary}</small></span>
             <ChevronRightIcon />
@@ -172,7 +217,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           <button type="button" className="dock-list-row" onClick={onTraining}>
             <span className="dock-row-icon"><DumbbellIcon /></span><span className="dock-row-copy"><strong>{trainingTitle}</strong><small>健身记录</small></span><ChevronRightIcon />
           </button>
-          {onMail && <button type="button" className="dock-list-row" onClick={onMail}>
+          {onMail && <button type="button" className="dock-list-row" onClick={() => onMail()}>
             <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
           </button>}
           {onNotes && <button type="button" className="dock-list-row" onClick={onNotes}>

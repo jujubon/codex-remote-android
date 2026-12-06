@@ -3,6 +3,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { CodexBackground, type NotificationKind, type NotificationMode } from '../lib/background';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ChevronRightIcon } from './Icons';
+import { NotificationDiagnostics } from './NotificationDiagnostics';
 
 const groups: { title: string; rows: [NotificationKind, string, string][] }[] = [
   { title: '助手', rows: [
@@ -60,6 +61,7 @@ export function NotificationSettingsSheet({ onClose }: { onClose: () => void }) 
     <p className="utility-muted">点选一项，在系统里调整横幅、声音或静默。</p>
     {settings && !settings.allowed && <button type="button" className="secondary-button" onClick={() => openSettings()}>开启系统通知</button>}
     {error && <p className="computer-feedback" role="alert" data-tone="error">{error}</p>}
+    <NotificationDiagnostics paired={false} />
     {groups.map(group => <section className="notification-settings-group" key={group.title}>
       <h3>{group.title}</h3>
       <div className="setup-card setup-options">

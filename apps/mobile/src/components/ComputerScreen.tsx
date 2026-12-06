@@ -13,6 +13,7 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { ClashControlsPanel } from './ClashControlsPanel';
+import { NotificationDiagnostics } from './NotificationDiagnostics';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
@@ -87,6 +88,7 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
             <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
           </ComputerCardHeading>
           <p className="utility-muted" role="status">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
+          {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
         </div>
         {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
         <div className="dock-list">
@@ -146,9 +148,11 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
             {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
           </div>
         </dl>}
-        <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint} routeLabel={routeLabel} />
+        <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint}
+          routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
         <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
       </section>}
+      {section === 'connection' && <div className="computer-utility notification-diagnostics-card"><NotificationDiagnostics paired /></div>}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
       {section === 'clash' && canControl && <ClashControlsPanel config={deviceConfig} connected={connected} />}
       {section === 'transfer' && (canControl || canTransfer) && <DeviceTools config={deviceConfig} status={status}

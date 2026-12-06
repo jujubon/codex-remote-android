@@ -54,6 +54,18 @@ export function personalTodoDone(todo: PersonalTodo, day: string) {
   return todo.dailyTimes.every(time => completed.includes(time));
 }
 
+export function duePersonalTodo(todo: PersonalTodo, now: Date): string | undefined {
+  if (personalTodoDone(todo, localTodoDay(now))) return;
+  if (!todo.dailyTimes?.length) {
+    if (todo.remindAt !== undefined && todo.remindAt <= now.getTime()) return '提醒已到点';
+    return;
+  }
+  const completed = dailyCompletedTimes(todo, localTodoDay(now));
+  const clock = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const due = orderedDailyTimes(todo.dailyTimes).filter(time => time <= clock && !completed.includes(time));
+  if (due.length) return due.join('、');
+}
+
 async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
   if (!supportsTodoReminders()) return '';
   const daily = !todo.done && Boolean(todo.dailyTimes?.length);

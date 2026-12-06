@@ -25,6 +25,11 @@
 }
 .dock-overview .connection-status { min-height: 32px; }
 .dock-overview button.connection-status { min-height: 44px; }
+.dock-connection-actions { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
+.dock-connection-actions .dock-link { min-height: 44px; }
+.notification-diagnostics { display: grid; gap: 10px; min-width: 0; }
+.notification-diagnostics h3, .notification-diagnostics p { margin: 0; }
+.notification-diagnostics-card:empty { display: none; }
 .dock-overview .connection-status svg { width: 14px; height: 14px; color: var(--muted); }
 .dock-new { display: inline-flex; align-items: center; gap: 5px; padding-inline: 12px; font-size: .8125rem; }
 .dock-new svg { width: 17px; height: 17px; }

@@ -42,6 +42,15 @@ export function useHiddenProjects(host: string) {
 
 const threadKey = (id: string) => id;
 
+export function readThreadVisibility(scope: string) {
+  const hiddenThreads = new Set(readExcluded('codex-mobile.hidden-threads.v1')[scope]);
+  const excludedProjects = new Set([
+    ...(readExcluded('codex-mobile.hidden-projects.v1')[scope] ?? []),
+    ...(readExcluded('codex-mobile.removed-projects.v1')[scope] ?? []),
+  ].map(projectPathKey));
+  return (id: string, project?: string) => !hiddenThreads.has(id) && (!project || !excludedProjects.has(projectPathKey(project)));
+}
+
 export function useHiddenThreads(host: string) {
   return useExcluded(host, 'codex-mobile.hidden-threads.v1', threadKey);
 }

@@ -20,7 +20,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TodoDailyRemindersPlugin.class);
         registerPlugin(PrivateJournalPlugin.class);
         super.onCreate(savedInstanceState);
-        getBridge().getWebView().setWebChromeClient(new MultiFileChromeClient(getBridge()));
+        var webView = getBridge().getWebView();
+        // Keep app chrome in the viewport. Android's accessibility magnification is independent.
+        webView.getSettings().setSupportZoom(false);
+        webView.setWebChromeClient(new MultiFileChromeClient(getBridge()));
         Context app = getApplicationContext();
         TodoDailyAlarmReceiver.restoreMissingOnLaunch(app);
         new Thread(() -> CompanionUpdatePlugin.clearInstalledArchives(app), "companion-update-cleanup").start();
