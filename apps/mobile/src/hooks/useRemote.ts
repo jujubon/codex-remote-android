@@ -1,12 +1,12 @@
-import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import type { CodexCompatibility, DeviceAccess } from '../types/protocol';
 import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
-import { RemoteSocket, REVOKED_CONNECTION } from '../lib/RemoteSocket';
-import { defaultNetwork } from '../lib/defaultNetwork';
+import { REVOKED_CONNECTION } from '../lib/RemoteSocket';
+import { useRemoteConnection } from './useRemoteConnection';
+import { RemoteReceipts } from '../lib/remoteReceipts';
 import { describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
 import { deviceRequest, registerInboxUpload } from '../lib/deviceTools';
 import { attentionForThread, queueNeedsAttention } from '../lib/attention';
@@ -22,7 +22,6 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   CompactionStatus,
-  ConnectionPhase,
   ModelOption,
   RemoteMessage,
   RemoteThread,
@@ -65,7 +64,8 @@ export function consumeThreadActivationIntent(
 }
 
 export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTurn = false) {
-  const socketRef = useRef<RemoteSocket | null>(null);
+  const { socketRef, phase, setPhase, phaseDetail, setPhaseDetail,
+    connectionUrl, lastConnectedAt, openSession, reconnect } = useRemoteConnection(config?.serverUrl);
   const [archiveSupported, setArchiveSupported] = useState(false);
   const archiveRequests = useRef(new Map<string, { resolve: (value: ArchiveResult) => void; reject: (err: Error) => void }>());
   const archiveRequest = useCallback((request: ArchiveRequest): Promise<ArchiveResult> => {
@@ -96,10 +96,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const attentionNotificationTimersRef = useRef<Record<string, number>>({});
   const notificationGuardRef = useRef(new NotificationGenerationGuard());
   const notificationQueueRef = useRef(new NotificationOperationQueue());
-  const [phase, setPhase] = useState<ConnectionPhase>('idle');
-  const [phaseDetail, setPhaseDetail] = useState('');
-  const [connectionUrl, setConnectionUrl] = useState('');
-  const [lastConnectedAt, setLastConnectedAt] = useState<number>();
+
   const [codexReady, setCodexReady] = useState(false);
   const [desktopOnly, setDesktopOnly] = useState(false);
   const mobileManagedSupportedRef = useRef(false);
@@ -213,20 +210,15 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const compactionTurnIdsRef = useRef<Record<string, Set<string>>>({});
   const pendingCompactionRequestsRef = useRef<Map<string, string>>(new Map());
   const pendingThreadStartRequestsRef = useRef<Set<string>>(new Set());
-  const sendReceipts = useRef<Map<string, (accepted: boolean) => void>>(new Map());
-  const syncChecks = useRef(new Map<string, (success: boolean) => void>());
-  const checkConversationSync = useCallback(() => new Promise<void>((resolve, reject) => {
+  const [sendReceipts] = useState(() => new RemoteReceipts());
+  const [syncChecks] = useState(() => new RemoteReceipts());
+  const checkConversationSync = useCallback(async () => {
     const requestId = createRequestId('diagnostic-sync');
-    const finish = (success: boolean) => {
-      window.clearTimeout(timer);
-      syncChecks.current.delete(requestId);
-      if (success) resolve();
-      else reject(new Error('未收到对话同步回执。'));
-    };
-    const timer = window.setTimeout(() => finish(false), 8000);
-    syncChecks.current.set(requestId, finish);
-    if (!socketRef.current?.send({ type: 'threads.sync', requestId, knownVersion: threadIndexVersionRef.current })) finish(false);
-  }), []);
+    const receipt = syncChecks.wait(requestId, 8000);
+    if (!socketRef.current?.send({ type: 'threads.sync', requestId, knownVersion: threadIndexVersionRef.current }))
+      syncChecks.settle(requestId, false);
+    if (!await receipt) throw new Error('未收到对话同步回执。');
+  }, [socketRef, syncChecks]);
   const notifiedCompactionFailuresRef = useRef<Set<string>>(new Set());
   const seenCompactionItemsRef = useRef<Record<string, Map<string, boolean | undefined>>>({});
   const [historyByThread, setHistoryByThread] = useState<Record<string, CachedHistoryState>>({});
@@ -1037,13 +1029,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'threads.snapshot': {
-          if (message.requestId) syncChecks.current.get(message.requestId)?.(true);
+          syncChecks.settle(message.requestId, true);
           threadIndexVersionRef.current = message.version;
           replaceThreadsAndSyncAttention(mergeThreadSummaries(threadsRef.current, message.threads, true, turnIdsRef.current));
           break;
         }
         case 'threads.delta':
-          if (message.requestId) syncChecks.current.get(message.requestId)?.(true);
+          syncChecks.settle(message.requestId, true);
           if (message.baseVersion !== threadIndexVersionRef.current) {
             socketRef.current?.send({ type: 'threads.sync', requestId: createRequestId('threads-resync') });
             break;
@@ -1095,12 +1087,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'prompt.desktopQueued':
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
+          sendReceipts.settle(message.requestId, true);
           setQueueReceipt('已加入桌面队列 · ' + message.queueId.slice(-8));
           if (message.threadId === selectedThreadRef.current) setLastError('');
           break;
         case 'prompt.queued':
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
+          sendReceipts.settle(message.requestId, true);
           setPromptQueueByThread((current) => ({
             ...current,
             [message.threadId]: dedupeQueueItems([...(current[message.threadId] ?? []), message.item]),
@@ -1123,7 +1115,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           updateCompactionStatus(message.threadId, { phase: 'requested', message: '上下文压缩请求已受理' });
           break;
         case 'thread.settings.updated': {
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
+          sendReceipts.settle(message.requestId, true);
           const change = modelRequest.current;
           if (change && message.requestId === change.id && change.threadId === message.threadId) {
             modelRequest.current = null;
@@ -1161,7 +1153,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           flushPendingMessageDeltas();
           const normalized = normalizeThreadPayload(message.thread);
           if (!normalized.thread) break;
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
+          sendReceipts.settle(message.requestId, true);
           observeCompactionSnapshot(message.thread, normalized.thread.id);
           const latestTodo = latestPlanMessage(normalized.messages);
           if (latestTodo) setTodoByThread((current) => ({ ...current, [normalized.thread!.id]: latestTodo }));
@@ -1211,7 +1203,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'turn.started': {
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(true);
+          sendReceipts.settle(message.requestId, true);
           if (message.requestId?.startsWith('turn_') && message.threadId === selectedThreadRef.current) setLastError('');
           const turn = record(message.turn);
           const turnId = stringValue(turn?.id, turn?.turnId);
@@ -1349,11 +1341,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             }
             break;
           }
-          if (message.requestId && syncChecks.current.has(message.requestId)) {
-            syncChecks.current.get(message.requestId)?.(false);
-            break;
-          }
-          if (message.requestId) sendReceipts.current.get(message.requestId)?.(false);
+          if (syncChecks.settle(message.requestId, false)) break;
+          sendReceipts.settle(message.requestId, false);
           const sendRefused = message.code === 'usage_limit_reached' || message.code === 'desktop_turn_active' || message.code === 'desktop_state_unconfirmed';
           if (sendRefused && message.requestId?.startsWith('turn_')) {
             const localId = `local_${message.requestId}`;
@@ -1421,7 +1410,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       if (typeof message.syncCursor === 'number') syncCursorRef.current = Math.max(syncCursorRef.current, message.syncCursor);
     },
-    [applyPermissionModeSnapshot, applyThreadSnapshot, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
   handleMessageRef.current = handleMessage;
 
@@ -1432,9 +1421,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     }
 
     let cancelled = false;
-    let socket: RemoteSocket | null = null;
-    let appListener: { remove: () => Promise<void> } | null = null;
-    let networkListener: { remove: () => Promise<void> } | null = null;
+    let closeSession: (() => void) | undefined;
     const scope = cacheScope(config.serverUrl, config.pairingToken);
     const cacheEpoch = beginCache(scope);
 
@@ -1511,45 +1498,33 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       setHistoryLoadingByThread({});
       markCacheHydrated();
 
-      socket = new RemoteSocket({
-        serverUrl: config.serverUrl,
-        localUrl: config.localUrl,
-        backupUrl: config.backupUrl,
-        onRoute: url => {
-          setConnectionUrl(url);
-          const connectedAt = Date.now();
-          setLastConnectedAt(connectedAt);
-          try { localStorage.setItem('codex.remote.last-connected', JSON.stringify({ url: config.serverUrl, connectedAt })); }
-          catch { /* Last connection is also available for this session. */ }
-        },
-        token: config.pairingToken,
+      closeSession = openSession(config, {
         onMessage: (message) => handleMessageRef.current(message),
         onRemoteUnavailable: () => {
           if (!/^(https|wss):\/\//i.test(config.serverUrl) || Date.now() - lastUsageFallback.current < 45_000) return;
           lastUsageFallback.current = Date.now();
           refreshUsage();
         },
-        onResume: () => {
+        onResume: socket => {
           refreshUsage();
           const threadId = selectedThreadRef.current;
           const syncVersion = syncVersionRef.current;
           if (syncVersion) {
-            socket?.send({
+            socket.send({
               type: 'sync.resume', requestId: createRequestId('resume'), syncVersion,
               cursor: syncCursorRef.current, threadIds: threadId ? [threadId] : [],
             });
           } else if (threadId) {
-            socket?.send({
+            socket.send({
               type: 'thread.open', requestId: createRequestId('open'), threadId,
               historyLimit: 20, knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
             });
           }
         },
         onPhase: (nextPhase, detail) => {
-          setPhase(nextPhase);
-          setPhaseDetail(detail ?? '');
           if (nextPhase !== 'connected') {
-            for (const finish of sendReceipts.current.values()) finish(false);
+            sendReceipts.disconnect();
+            syncChecks.disconnect();
             setArchiveSupported(false);
             for (const request of archiveRequests.current.values()) request.reject(new Error('连接已断开，请重连后查看已归档列表核对。'));
             setCodexReady(false);
@@ -1564,49 +1539,24 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setUsageStatus(current => current === '电脑未连接' ? '' : current);
           }
         },
-      });
-      socketRef.current = socket;
-      if (Capacitor.isPluginAvailable('DefaultNetwork')) {
-        try {
-          let receivedUpdate = false;
-          networkListener = await defaultNetwork.addListener('changed', network => {
-            receivedUpdate = true;
-            socket?.networkChanged(network);
-          });
-          if (cancelled) { void networkListener.remove(); return; }
-          const network = await defaultNetwork.getCurrent();
-          if (!receivedUpdate) socket.networkChanged(network);
-        } catch { /* Browser connectivity events remain available. */ }
-      }
-      if (cancelled) return;
-      socket.connect();
-
-      appListener = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-        if (!isActive) {
-          socket?.suspend();
-          return;
-        }
-        socket?.resume();
-        for (const thread of threadsRef.current) {
-          if (thread.state === 'waiting_approval' || thread.state === 'waiting_input') {
-            updateAttentionNotification(thread.id, thread.state);
+        onAppActive: () => {
+          for (const thread of threadsRef.current) {
+            if (thread.state === 'waiting_approval' || thread.state === 'waiting_input')
+              updateAttentionNotification(thread.id, thread.state);
           }
-        }
+        },
       });
-      if (cancelled) void appListener.remove();
     })();
 
     return () => {
       cancelled = true;
       cancelUsageRequest();
-      for (const finish of sendReceipts.current.values()) finish(false);
+      sendReceipts.disconnect();
+      syncChecks.disconnect();
       for (const request of archiveRequests.current.values()) request.reject(new Error('连接已关闭。'));
-      socket?.disconnect();
-      if (socketRef.current === socket) socketRef.current = null;
-      void appListener?.remove();
-      void networkListener?.remove();
+      closeSession?.();
     };
-  }, [config, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
+  }, [config, openSession, sendReceipts, setPhase, syncChecks, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
 
   useEffect(() => {
     if (!config) return;
@@ -1687,16 +1637,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       uploadId: upload.uploadId, fileName: upload.fileName, mimeType: upload.mimeType, localPath: upload.path,
     }));
   }, [config, deleteAttachmentsAfterTurn]);
-
-  const waitForSendReceipt = useCallback((requestId: string, onTimeout: () => void) => new Promise<boolean>(resolve => {
-    const finish = (accepted: boolean) => {
-      window.clearTimeout(timer);
-      sendReceipts.current.delete(requestId);
-      resolve(accepted);
-    };
-    const timer = window.setTimeout(() => { finish(false); onTimeout(); }, 30_000);
-    sendReceipts.current.set(requestId, finish);
-  }), []);
 
   const sendMessage = useCallback(async (content: string, files: File[] = [], deliveryMode: PromptDeliveryMode = 'auto', waitForReceipt = false, inboxId?: string): Promise<boolean> => {
     const threadId = selectedThreadRef.current;
@@ -1910,14 +1850,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (showInChat) updateThreadState(threadId, 'running');
       return true;
     }
-    const accepted = await waitForSendReceipt(requestId, () => {
+    const accepted = await sendReceipts.wait(requestId, 30_000, () => {
       if (selectedThreadRef.current === threadId) setLastError('未收到电脑发送回执，草稿已保留。请先查看对话再重发。');
     });
     updateLocalMessage(item => item.deliveryState === 'sending'
       ? { ...item, deliveryState: accepted ? undefined : 'unconfirmed' }
       : item);
     return accepted;
-  }, [antigravityAttachments, changeModelSettings, desktopOnly, config, models, reportCompactionFailure, selectedEffort, selectedModel, selectedPermissionMode, skills, threads, updateCompactionStatus, updateThreadState, uploadAttachments, waitForSendReceipt]);
+  }, [antigravityAttachments, changeModelSettings, desktopOnly, config, models, reportCompactionFailure, selectedEffort, selectedModel, selectedPermissionMode, skills, threads, updateCompactionStatus, updateThreadState, uploadAttachments, sendReceipts]);
 
   const refreshGitDiff = useCallback(() => {
     const threadId = selectedThreadRef.current;
@@ -1996,13 +1936,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     });
     if (!sent) pendingThreadStartRequestsRef.current.delete(requestId);
     if (sent && assistant === 'antigravity') {
-      return waitForSendReceipt(requestId, () => {
+      return sendReceipts.wait(requestId, 30_000, () => {
         pendingThreadStartRequestsRef.current.delete(requestId);
         setLastError('未收到新聊天回执，请先检查项目列表。');
       });
     }
     return Boolean(sent);
-  }, [uploadAttachments, waitForSendReceipt]);
+  }, [uploadAttachments, sendReceipts]);
 
   const selectModel = useCallback((modelId: string) => {
     if (selectedThreadRef.current?.startsWith('antigravity:')) {
@@ -2036,7 +1976,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       delete permissionModeOverridesRef.current[threadId];
       if (selectedThreadRef.current === threadId) setSelectedPermissionMode(previous);
     };
-    const receipt = permissionMode === 'full-access' ? waitForSendReceipt(requestId, () => {
+    const receipt = permissionMode === 'full-access' ? sendReceipts.wait(requestId, 30_000, () => {
       rollBackUnconfirmedMode();
       showPermissionModeStatus('电脑未确认权限变更，请核对当前设置。');
     }) : undefined;
@@ -2047,14 +1987,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       permissionMode,
     });
     if (!sent) {
-      sendReceipts.current.get(requestId)?.(false);
+      sendReceipts.settle(requestId, false);
       rollBackUnconfirmedMode();
       showPermissionModeStatus('权限设置失败：当前未连接');
     }
     const accepted = receipt ? await receipt : Boolean(sent);
     if (!accepted) rollBackUnconfirmedMode();
     return accepted;
-  }, [setSelectedPermissionMode, showPermissionModeStatus, waitForSendReceipt]);
+  }, [setSelectedPermissionMode, showPermissionModeStatus, sendReceipts]);
 
   const loadHostAttachment = useCallback(async (path: string, signal?: AbortSignal) => {
     if (!config) throw new Error('尚未配置 Host 连接。');
@@ -2148,16 +2088,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     socketRef.current?.reconnectNow();
   }, [flushLocalCacheWrites, markCacheHydrated, resetRemoteCacheState]);
 
-  useEffect(() => {
-    let last: number | undefined;
-    try {
-      const previous = JSON.parse(localStorage.getItem('codex.remote.last-connected') ?? 'null');
-      if (previous?.url === config?.serverUrl && Number.isFinite(previous?.connectedAt)) last = previous.connectedAt;
-    } catch { /* Connection history is optional. */ }
-    setLastConnectedAt(last);
-  }, [config?.serverUrl]);
-
-  const reconnect = useCallback(() => socketRef.current?.retry(), []);
   const dismissError = useCallback(() => setLastError(''), []);
   const dismissCompaction = useCallback((threadId: string) => {
     setCompactionsByThread((current) => {
@@ -2204,7 +2134,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     phase,
     phaseDetail,
     mailRevision,
-    connectionUrl: phase === 'connected' ? connectionUrl : '', lastConnectedAt,
+    connectionUrl, lastConnectedAt,
     hostVersion: phase === 'connected' ? hostVersion : '',
     checkConversationSync,
     threadAttention,

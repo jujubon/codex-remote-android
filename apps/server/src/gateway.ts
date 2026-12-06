@@ -8,6 +8,8 @@ import { basename, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 import { GatewayTransport } from "./gateway-transport.js";
+import { GatewayAppServerTurns } from "./gateway-app-server-turns.js";
+import { GatewayTurnSubmissions } from "./gateway-turn-submissions.js";
 import type { MailAlert } from "./campus-mail.js";
 import {
   type AccountUsage,
@@ -71,14 +73,6 @@ interface ModelListResult {
   data?: Array<Record<string, unknown>>;
 }
 
-interface TurnSubmissionEntry {
-  fingerprint: string;
-  createdAt: number;
-  promise: Promise<unknown>;
-}
-
-const TURN_SUBMISSION_TTL_MS = 10 * 60_000;
-const MAX_TURN_SUBMISSIONS = 1_000;
 const EMPTY_THREAD_INDEX_TTL_MS = 5_000;
 const THREAD_INDEX_TTL_MS = 60_000;
 const RECENT_TURNS_TO_REPLAY = 3;
@@ -180,11 +174,8 @@ export class MobileGateway {
   private readonly turnDiffs = new Map<string, string>();
   private readonly desktopThreads = new Map<string, Record<string, unknown>>();
   private readonly threadCwds = new Map<string, string>();
-  private readonly turnSubmissions = new Map<string, TurnSubmissionEntry>();
-  private readonly appServerThreadStatuses = new Map<string, unknown>();
-  private readonly appServerCurrentTurnIds = new Map<string, string>();
-  private readonly appServerCompletedTurnIds = new Map<string, string>();
-  private readonly quotaFailedTurns = new Map<string, string>();
+  private readonly turnSubmissions = new GatewayTurnSubmissions();
+  private readonly appServerTurns = new GatewayAppServerTurns();
   private readonly recentMobileStarts = new Map<string, MobileThreadStart>();
   private readonly queueDrains = new Map<string, Promise<void>>();
   private hostUpdating = false;
@@ -250,9 +241,7 @@ export class MobileGateway {
         });
       }
       this.turnDiffs.clear();
-      this.appServerThreadStatuses.clear();
-      this.appServerCurrentTurnIds.clear();
-      this.appServerCompletedTurnIds.clear();
+      this.appServerTurns.resetRuntime();
       this.subscribedMobileThreads.clear();
       this.broadcast({
         type: "status",
@@ -272,10 +261,10 @@ export class MobileGateway {
           message.method === "thread/status/changed" &&
           typeof params?.threadId === "string"
         ) {
-          this.rememberAppServerThreadStatus(params.threadId, params.status);
+          this.appServerTurns.observeStatus(params.threadId, params.status);
         }
         if (message.method === "turn/started" && typeof params?.threadId === "string") {
-          this.rememberAppServerStartedTurn(params.threadId, params.turn);
+          this.appServerTurns.started(params.threadId, params.turn);
         }
         if (
           message.method === "turn/diff/updated" &&
@@ -308,16 +297,16 @@ export class MobileGateway {
           typeof params?.threadId === "string"
         ) {
           const turn = asRecord(params.turn);
-          if (turn && typeof turn.id === "string" && isUsageLimitError(turn.error) && this.rememberQuotaFailure(params.threadId, turn.id)) {
+          if (turn && typeof turn.id === "string" && isUsageLimitError(turn.error) && this.appServerTurns.markQuotaFailure(params.threadId, turn.id)) {
             turn.quotaLimited = true;
           }
-          if (turn?.id && this.quotaFailedTurns.get(params.threadId) === turn.id) turn.quotaLimited = true;
+          if (turn?.id && this.appServerTurns.quotaFailureId(params.threadId) === turn.id) turn.quotaLimited = true;
           this.clearAppServerApprovals(params.threadId);
           if (typeof turn?.id === "string") this.turnDiffs.delete(turnKey(params.threadId, turn.id));
-          this.rememberAppServerCompletedTurn(params.threadId, turn);
+          this.appServerTurns.completed(params.threadId, turn);
           const completedStatus = String(turn?.status ?? params.status ?? "").toLowerCase();
           void this.recordCompletion(params.threadId, turn);
-          if (this.quotaFailedTurns.has(params.threadId)) {
+          if (this.appServerTurns.hasQuotaFailure(params.threadId)) {
             void this.pausePromptQueue(params.threadId, USAGE_LIMIT_MESSAGE);
           } else if (completedStatus.includes("interrupt")) {
             void this.pausePromptQueue(params.threadId, "队列已暂停，可手动恢复。");
@@ -328,10 +317,10 @@ export class MobileGateway {
           void this.refreshThreadDiff(params.threadId, true);
         }
         if (message.method === "error" && params?.willRetry === false && typeof params.threadId === "string" &&
-            typeof params.turnId === "string" && isUsageLimitError(params.error) && this.rememberQuotaFailure(params.threadId, params.turnId)) {
+            typeof params.turnId === "string" && isUsageLimitError(params.error) && this.appServerTurns.markQuotaFailure(params.threadId, params.turnId)) {
           params.quotaLimited = true;
           void this.recordCompletion(params.threadId, { id: params.turnId, quotaLimited: true });
-          this.rememberAppServerCompletedTurn(params.threadId, { id: params.turnId });
+          this.appServerTurns.completed(params.threadId, { id: params.turnId });
           this.upsertThreadStatus(params.threadId, { type: "quotaLimited" });
           this.clearAppServerApprovals(params.threadId, { turnId: params.turnId });
           void this.pausePromptQueue(params.threadId, USAGE_LIMIT_MESSAGE);
@@ -1037,7 +1026,7 @@ export class MobileGateway {
           const item = await this.promptQueue.claim(itemId);
           if (!item) throw new GatewayRequestError("queue_item_not_found", "排队提示词不存在或已经投递。");
           this.broadcastQueue(item.threadId);
-          this.turnSubmissions.delete(`${item.threadId}:${item.clientUserMessageId}`);
+          this.turnSubmissions.forget(item.threadId, item.clientUserMessageId);
           const result = await this.deliverClaimedQueueItem(item, "promote");
           const turnResult = asRecord(result);
           this.send(socket, { type: "turn.started", requestId: message.requestId, threadId: item.threadId, turn: turnResult?.turn ?? result });
@@ -1196,7 +1185,7 @@ export class MobileGateway {
             break;
           }
           if (await this.isMobileThread(threadId)) {
-            if (this.appServerCurrentTurnIds.get(threadId) !== turnId)
+            if (this.appServerTurns.currentId(threadId) !== turnId)
               throw new GatewayRequestError("no_active_turn", "手机服务当前没有运行这一轮。");
             await this.bridge.request("turn/interrupt", { threadId, turnId });
             break;
@@ -1252,7 +1241,7 @@ export class MobileGateway {
 
   pauseForHostUpdate(): boolean {
     if (this.hostUpdating || this.taskRequests || this.queueDrains.size || this.mobileOperations.size || this.renamingThreads.size ||
-        this.appServerCurrentTurnIds.size || this.antigravity?.hasActiveTurns) return false;
+        this.appServerTurns.hasCurrentTurns || this.antigravity?.hasActiveTurns) return false;
     this.hostUpdating = true;
     return true;
   }
@@ -1402,7 +1391,7 @@ export class MobileGateway {
     void Promise.resolve().then(async () => {
       await this.queueDrains.get(threadId);
       await this.withMobileThread(threadId, async () => {
-        if (this.appServerThreadIsActive(threadId) || !this.subscribedMobileThreads.has(threadId)) return;
+        if (this.appServerTurns.isActive(threadId) || !this.subscribedMobileThreads.has(threadId)) return;
         await this.bridge.request("thread/unsubscribe", { threadId });
         this.subscribedMobileThreads.delete(threadId);
       });
@@ -1520,7 +1509,7 @@ export class MobileGateway {
         clientUserMessageId,
         input: [{ type: "text", text: prompt, text_elements: [] }],
       })));
-      this.rememberAppServerStartedTurn(id, result);
+      this.appServerTurns.started(id, result);
       const turn = asRecord(result?.turn) ?? result ?? {};
       const turnId = requiredString(turn.id ?? turn.turnId, "首轮任务编号");
       const items = Array.isArray(turn.items) ? turn.items : [];
@@ -1553,7 +1542,7 @@ export class MobileGateway {
       this.recentMobileStarts.delete(threadId);
       return false;
     }
-    const activeTurn = this.appServerCurrentTurnIds.get(threadId);
+    const activeTurn = this.appServerTurns.currentId(threadId);
     const status = this.mergedThreadStatus(threadId, { type: "idle" });
     const initialStatus = String(start.turn.status);
     const statusWhenInactive = ["completed", "failed", "interrupted"].includes(initialStatus) ? initialStatus : undefined;
@@ -1619,7 +1608,7 @@ export class MobileGateway {
   }
 
   private async submitNativeDesktopPrompt(threadId: string, text: string, messageId: string, uploadIds: string[], queued: boolean) {
-    const receipt = await this.submitTurnIdempotently(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds]), async () => {
+    const receipt = await this.turnSubmissions.submit(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds]), async () => {
       if (!queued && this.nativeDesktopTurns.has(threadId))
         throw new GatewayRequestError("desktop_turn_pending", "上次发送还在确认，请稍候。");
       if (!queued) this.nativeDesktopTurns.set(threadId, null);
@@ -1777,11 +1766,11 @@ export class MobileGateway {
   ): Promise<unknown> {
     const clientUserMessageId = typeof turnParams.clientUserMessageId === "string" ? turnParams.clientUserMessageId : undefined;
     if (this.mobileThreads.has(threadId)) {
-      return this.submitTurnIdempotently(threadId, clientUserMessageId, JSON.stringify([deliveryMode, turnParams]), () =>
+      return this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify([deliveryMode, turnParams]), () =>
         this.withMobileThread(threadId, async () => {
           if (this.archivedIds.has(threadId)) throw new GatewayRequestError("thread_archived", "请恢复这段已归档对话后再发送。");
           if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
-          if (this.appServerThreadIsActive(threadId)) throw new GatewayRequestError("turn_active", "当前任务正在执行，请选择引导或排队。");
+          if (this.appServerTurns.isActive(threadId)) throw new GatewayRequestError("turn_active", "当前任务正在执行，请选择引导或排队。");
           await this.loadMobileThread(threadId);
           const selected = this.mobileModelOverrides.get(threadId);
           try {
@@ -1789,7 +1778,7 @@ export class MobileGateway {
               ...turnParams, ...(selected ? { model: selected.model, effort: selected.effort ?? undefined } : {}),
             });
             this.mobileModelOverrides.delete(threadId);
-            this.rememberAppServerStartedTurn(threadId, result);
+            this.appServerTurns.started(threadId, result);
             return result;
           } catch (error) {
             this.scheduleMobileThreadRelease(threadId);
@@ -1798,7 +1787,7 @@ export class MobileGateway {
         }));
     }
     const desktopOwned = this.desktopIpc?.hasOwner(threadId) === true;
-    const result = await this.submitTurnIdempotently(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
+    const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
       if (this.config.desktopOnly && !this.desktopIpc?.hasOwner(threadId)) throw new Error("桌面对话已断开，请重新打开。");
       if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
       if (!desktopOwned) return this.bridge.request("turn/start", turnParams);
@@ -1815,7 +1804,7 @@ export class MobileGateway {
         throw error;
       }
     });
-    if (deliveryMode !== "steer" && !desktopOwned) this.rememberAppServerStartedTurn(threadId, result);
+    if (deliveryMode !== "steer" && !desktopOwned) this.appServerTurns.started(threadId, result);
     return result;
   }
 
@@ -1833,7 +1822,7 @@ export class MobileGateway {
         throw error;
       }
     }
-    const expectedTurnId = this.appServerCurrentTurnIds.get(threadId);
+    const expectedTurnId = this.appServerTurns.currentId(threadId);
     if (!expectedTurnId) throw new GatewayRequestError("no_active_turn", "尚未确认当前 turnId，无法安全引导。");
     if (turnParams.expectedTurnId && turnParams.expectedTurnId !== expectedTurnId)
       throw new GatewayRequestError("no_active_turn", "当前轮已切换，请核对后再引导。");
@@ -1845,70 +1834,23 @@ export class MobileGateway {
     });
   }
 
-  private rememberAppServerStartedTurn(threadId: string, value: unknown): void {
-    const outer = asRecord(value);
-    const turn = asRecord(outer?.turn) ?? outer;
-    const turnId = typeof turn?.id === "string" ? turn.id : typeof turn?.turnId === "string" ? turn.turnId : null;
-    if (turnId && this.appServerCompletedTurnIds.get(threadId) === turnId) return;
-    this.quotaFailedTurns.delete(threadId);
-    if (turnId) this.appServerCurrentTurnIds.set(threadId, turnId);
-    const previous = asRecord(this.appServerThreadStatuses.get(threadId));
-    this.appServerThreadStatuses.set(threadId, {
-      type: "active",
-      activeFlags: activeFlags(previous),
-    });
-  }
-
-  private rememberAppServerCompletedTurn(threadId: string, turn: Record<string, unknown> | null): void {
-    const completedTurnId = typeof turn?.id === "string"
-      ? turn.id
-      : typeof turn?.turnId === "string"
-        ? turn.turnId
-        : null;
-    const currentTurnId = this.appServerCurrentTurnIds.get(threadId);
-    if (currentTurnId && completedTurnId && currentTurnId !== completedTurnId) return;
-    this.appServerCurrentTurnIds.delete(threadId);
-    if (completedTurnId) this.appServerCompletedTurnIds.set(threadId, completedTurnId);
-    this.appServerThreadStatuses.set(threadId, { type: "idle" });
-  }
-
-  private rememberAppServerThreadStatus(threadId: string, status: unknown): void {
-    const normalized = asRecord(status);
-    if (!normalized || typeof normalized.type !== "string") return;
-    this.appServerThreadStatuses.set(threadId, normalized);
-  }
-
   currentTurnForPowerHold(threadId: string): string | undefined {
     if (isAntigravityThread(threadId)) return this.antigravity?.currentTurn(threadId);
     const desktopTurn = this.desktopIpc?.hasOwner(threadId)
       ? activeConversationTurnId(this.desktopIpc.getConversation(threadId))
       : null;
-    return desktopTurn ?? this.appServerCurrentTurnIds.get(threadId);
+    return desktopTurn ?? this.appServerTurns.currentId(threadId);
   }
 
   turnFinishedForPowerHold(threadId: string, turnId: string): boolean {
     if (isAntigravityThread(threadId)) return this.antigravity?.currentTurn(threadId) !== turnId;
-    if (this.appServerCompletedTurnIds.get(threadId) === turnId) return true;
+    if (this.appServerTurns.completedId(threadId) === turnId) return true;
     const conversation = this.desktopIpc?.getConversation(threadId);
     return Array.isArray(conversation?.turns) && conversation.turns.some(value => {
       const turn = asRecord(value);
       const status = String(turn?.status ?? "").toLowerCase();
       return (turn?.id ?? turn?.turnId) === turnId && ["completed", "failed", "interrupted", "cancelled", "canceled"].includes(status);
     });
-  }
-
-  private appServerThreadIsActive(threadId: string): boolean {
-    if (this.appServerCurrentTurnIds.has(threadId)) return true;
-    return statusType(this.appServerThreadStatuses.get(threadId)) === "active";
-  }
-
-  private rememberQuotaFailure(threadId: string, turnId: string): boolean {
-    const current = this.appServerCurrentTurnIds.get(threadId);
-    if (current && current !== turnId) return false;
-    this.quotaFailedTurns.set(threadId, turnId);
-    if (this.quotaFailedTurns.size > 1000)
-      this.quotaFailedTurns.delete(this.quotaFailedTurns.keys().next().value!);
-    return true;
   }
 
   private upsertThreadStatus(threadId: string, status: unknown): void {
@@ -1918,17 +1860,17 @@ export class MobileGateway {
   }
 
   private isThreadActive(threadId: string): boolean {
-    if (this.appServerThreadIsActive(threadId)) return true;
+    if (this.appServerTurns.isActive(threadId)) return true;
     return this.desktopIpc?.hasOwner(threadId) === true && conversationIsActive(this.desktopIpc.getConversation(threadId));
   }
 
   private mergedThreadStatus(threadId: string, fallback: unknown): unknown {
-    const appServerStatus = this.appServerThreadStatuses.get(threadId);
+    const appServerStatus = this.appServerTurns.status(threadId);
     const desktopThread = this.desktopThreads.get(threadId);
     const desktopStatus = desktopThread?.threadRuntimeStatus ?? desktopThread?.status;
-    const appServerActive = this.appServerThreadIsActive(threadId);
+    const appServerActive = this.appServerTurns.isActive(threadId);
     const desktopActive = conversationIsActive(desktopThread);
-    if (statusType(fallback) === "quotalimited" || (!appServerActive && this.quotaFailedTurns.has(threadId))) return { type: "quotaLimited" };
+    if (statusType(fallback) === "quotalimited" || (!appServerActive && this.appServerTurns.hasQuotaFailure(threadId))) return { type: "quotaLimited" };
     if (appServerActive || desktopActive) {
       return {
         type: "active",
@@ -2009,7 +1951,7 @@ export class MobileGateway {
     if (this.isThreadActive(threadId)) throw new GatewayRequestError("queue_turn_active", "检测到新的活动 turn，队列继续等待，未创建竞争 turn。");
     const clientUserMessageId = typeof turnParams.clientUserMessageId === "string" ? turnParams.clientUserMessageId : undefined;
     const desktopOwned = this.desktopIpc?.hasOwner(threadId) === true;
-    const result = await this.submitTurnIdempotently(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
+    const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
       try {
         return desktopOwned
           ? await this.desktopIpc!.startTurn(threadId, turnParams)
@@ -2021,7 +1963,7 @@ export class MobileGateway {
         throw error;
       }
     });
-    if (!desktopOwned) this.rememberAppServerStartedTurn(threadId, result);
+    if (!desktopOwned) this.appServerTurns.started(threadId, result);
     return result;
   }
 
@@ -2048,47 +1990,6 @@ export class MobileGateway {
 
   private broadcastQueue(threadId: string): void {
     if (this.promptQueue) this.broadcast({ type: "prompt.queue.updated", threadId, items: this.promptQueue.list(threadId) });
-  }
-
-  private submitTurnIdempotently(
-    threadId: string,
-    clientUserMessageId: string | undefined,
-    fingerprint: string,
-    submit: () => Promise<unknown>,
-  ): Promise<unknown> {
-    if (!clientUserMessageId) return submit();
-    this.pruneTurnSubmissions();
-    const key = `${threadId}:${clientUserMessageId}`;
-    const existing = this.turnSubmissions.get(key);
-    if (existing) {
-      if (existing.fingerprint !== fingerprint) {
-        throw new GatewayRequestError(
-          "idempotency_conflict",
-          "同一个 clientUserMessageId 被用于不同内容，已拒绝以避免重复或错配。",
-        );
-      }
-      return existing.promise;
-    }
-    const promise = Promise.resolve().then(submit);
-    this.turnSubmissions.set(key, {
-      fingerprint,
-      createdAt: Date.now(),
-      promise,
-    });
-    return promise;
-  }
-
-  private pruneTurnSubmissions(now = Date.now()): void {
-    for (const [key, entry] of this.turnSubmissions) {
-      if (now - entry.createdAt > TURN_SUBMISSION_TTL_MS)
-        this.turnSubmissions.delete(key);
-    }
-    while (this.turnSubmissions.size >= MAX_TURN_SUBMISSIONS) {
-      const oldest = this.turnSubmissions.keys().next().value as
-        string | undefined;
-      if (!oldest) break;
-      this.turnSubmissions.delete(oldest);
-    }
   }
 
   private markArchived(threadId: string): void {
@@ -2369,7 +2270,7 @@ export class MobileGateway {
         ...(nativeSettings ? { mobileSendOnly: true } : {}) };
     }
     if (mobile) {
-      const activeTurn = this.appServerCurrentTurnIds.get(threadId);
+      const activeTurn = this.appServerTurns.currentId(threadId);
       metadata.mobileManaged = true;
       metadata.mobileRuntimeActive = Boolean(activeTurn);
       metadata.mobileActiveTurnId = activeTurn;
@@ -2419,7 +2320,7 @@ export class MobileGateway {
 
   async isInboxAttachmentInUse(path: string): Promise<boolean> {
     if (this.antigravity?.attachmentInUse(path)) return true;
-    const active = new Set([...this.appServerThreadStatuses.keys(), ...this.desktopThreads.keys(), ...this.nativeDesktopTurns.keys()]);
+    const active = new Set([...this.appServerTurns.trackedThreads(), ...this.desktopThreads.keys(), ...this.nativeDesktopTurns.keys()]);
     const matches = await Promise.all([...active].filter(id => this.isThreadActive(id) || this.nativeDesktopTurns.has(id) ||
       conversationIsActive(this.desktopThreads.get(id))).map(async id => {
       const history = await this.readTurnsPage(id, null, 1).catch(() => null);
