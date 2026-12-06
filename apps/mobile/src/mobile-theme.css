@@ -1579,6 +1579,10 @@
 .mail-summary-facts dd { margin: 0; }
 .mail-summary blockquote { margin: 2px 0 3px; padding-inline-start: 10px; border-inline-start: 2px solid var(--line-strong); color: var(--muted); }
 .mail-detail-actions > small { padding-inline: 2px; }
+.mail-reply-draft { display: grid; gap: 8px; min-width: 0; }
+.mail-reply-draft textarea { min-width: 0; width: 100%; font-size: 1rem; resize: vertical; }
+.mail-reply-source { max-height: 28vh; overflow: auto; }
+.mail-reply-source p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mail-task-primary {
   min-height: 44px; padding: 7px 10px; border: 1px solid transparent; border-radius: 12px;
   background: var(--accent-soft); color: var(--accent); font-weight: 700;

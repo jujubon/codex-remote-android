@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MailTodo } from "@codex-mobile/protocol";
-import { analyzeMail, createAntigravityMailRouter, isVoluntaryPetition, MailQuotaError, MailResultError,
+import { analyzeMail, createAntigravityMailRouter, draftMailReply, isVoluntaryPetition, MailQuotaError, MailResultError,
   openTextGenerator, translateMailPart, translationChunks, type AnalysisProvider, type CopilotTextGenerator,
   type Importance, type MailSummary } from "./mail-analysis.js";
 
@@ -92,6 +92,7 @@ export class CampusMail {
   private analyzingId?: string;
   private analysisAbort?: AbortController;
   private nextAnalysisAt = 0;
+  private replyPending = false;
   private modelReady: boolean | null = null;
   private nextAttemptAt = 0;
   private backoff = 30_000;
@@ -178,7 +179,28 @@ export class CampusMail {
     if (!row) return undefined;
     const { subject, sender, address, receivedAt, body, truncated, summary, summaryFailed, priority, translation } = row;
     return { id, subject, sender, address, receivedAt, body, truncated, summary, summaryFailed, priority, translation,
-      importance: importanceOf(row), importanceOverride: row.override, task: row.task?.state !== "ignored" ? row.task : undefined };
+      importance: importanceOf(row), importanceOverride: row.override, provider: this.provider,
+      task: row.task?.state !== "ignored" ? row.task : undefined };
+  }
+
+  async draftReply(id: string, provider: unknown, signal: AbortSignal) {
+    const mail = this.read(id);
+    const config = this.settings;
+    const selectedProvider = this.provider;
+    if (!mail || !config) throw new Error("这封邮件已离开近期收件箱。");
+    if (selectedProvider === "off" || provider !== selectedProvider) throw new Error("邮件分析方式已变化，请刷新后重新确认。");
+    if (this.replyPending) throw new Error("已有一封邮件正在生成草稿。");
+    this.replyPending = true;
+    try {
+      return await this.scheduleAnalysis(async () => {
+        signal.throwIfAborted();
+        const runner = await openTextGenerator(selectedProvider, config.model, config.dataDir, signal, this.routeAntigravity, "direct", this.askCopilot);
+        if (!runner) throw new Error("unavailable");
+        return draftMailReply(runner, mail.subject.slice(0, 300), mail.body.slice(0, 6000));
+      });
+    } catch {
+      throw new Error("当前邮件分析服务暂未生成草稿，请稍后重试。");
+    } finally { this.replyPending = false; }
   }
 
   async configure(input: { provider?: unknown; cloudConsent?: unknown; prioritySenders?: unknown }) {

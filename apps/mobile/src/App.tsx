@@ -1,6 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
@@ -40,11 +39,14 @@ import { useAntigravityUsage } from './hooks/useAntigravityUsage';
 import { useAntigravityModels } from './hooks/useAntigravityModels';
 import { useStartupUpdate } from './hooks/useStartupUpdate';
 import { useWorkbenchActivity } from './hooks/useWorkbenchActivity';
-import { parseAttentionAction, type AttentionTarget } from './lib/attention';
+import { useAndroidEntryNavigation } from './hooks/useAndroidEntryNavigation';
+import { publishWidgetTraining } from './lib/todayWidget';
+import { loadTraining } from './lib/trainingStore';
+import type { AttentionTarget } from './lib/attention';
 import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updateBackgroundThread } from './lib/background';
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
-import { homeQuotaPercent } from './lib/usageDisplay';
+import { assistantQuotaPercent, homeQuotaPercent } from './lib/usageDisplay';
 import { supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
@@ -84,7 +86,6 @@ export function App() {
   const [preview, setPreview] = useState(false);
   const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
-  const todoLaunchRead = useRef(false);
   const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
@@ -274,33 +275,6 @@ export function App() {
     void updateBackgroundThread(remote.selectedThreadId ?? undefined, remote.selectedThread?.title);
   }, [config, remote.selectedThread?.title, remote.selectedThreadId]);
 
-  useEffect(() => {
-    if (!config || !Capacitor.isNativePlatform()) return;
-    let listener: { remove: () => Promise<void> } | null = null;
-    let disposed = false;
-    const consumedNonces = new Set<string>();
-    const openAction = (action: { threadId?: string; nonce?: string; action?: string }) => {
-      if (disposed || clearingRemoteData.current) return;
-      if (action.nonce && consumedNonces.has(action.nonce)) return;
-      if (action.nonce) consumedNonces.add(action.nonce);
-      const mailId = /^openMail:([a-f0-9]{64})$/.exec(action.action ?? '')?.[1];
-      if (mailId) {
-        if (pairedDevice) return;
-        remote.selectThread(null);
-        setShowNewThread(false);
-        setShowSettings(false);
-        openMail(mailId);
-        return;
-      }
-      if (action.threadId && action.threadId !== 'global') openRootThread(action.threadId, parseAttentionAction(action.action));
-    };
-    void CodexBackground.addListener('notificationAction', openAction).then((handle) => {
-      if (disposed) void handle.remove();
-      else listener = handle;
-    });
-    void CodexBackground.consumePendingAction().then(({ action }) => { if (action) openAction(action); }).catch(() => undefined);
-    return () => { disposed = true; void listener?.remove(); };
-  }, [config, openMail, openRootThread, pairedDevice, remote.selectThread]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -331,45 +305,30 @@ export function App() {
   }, [changeComputerSection, closeCopilot, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
+  useAndroidEntryNavigation(Boolean(config), entry => {
+    if (clearingRemoteData.current) return;
+    if (entry.kind === 'thread') {
+      if (config) openRootThread(entry.id, entry.target);
+      return;
+    }
+    if (entry.kind === 'mail' && (!config || pairedDevice)) return;
+    remote.selectThread(null);
+    setShowNewThread(false);
+    setShowSettings(false);
+    setPreview(false);
+    if (entry.kind === 'todos') openPersonalTodo(entry.id);
+    else if (entry.kind === 'training') goToPage('training');
+    else openMail(entry.id);
+  });
+
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    let disposed = false;
-    function openTodo(id: number) {
-      if (disposed || clearingRemoteData.current) return;
-      remote.selectThread(null);
-      setShowNewThread(false);
-      setShowSettings(false);
-      setPreview(false);
-      openPersonalTodo(id);
-    }
-    function openTodoUrl(url: string | undefined) {
-      const id = /^rovedock-todo:\/\/open\/(-\d{10})$/.exec(url ?? '')?.[1];
-      if (id && Number(id) <= -1_000_000_000 && Number(id) > -2_000_000_000) openTodo(Number(id));
-    }
-    const urlListener = CapacitorApp.addListener('appUrlOpen', ({ url }) => openTodoUrl(url));
-    if (!todoLaunchRead.current) void CapacitorApp.getLaunchUrl().then(value => {
-      if (disposed) return;
-      todoLaunchRead.current = true;
-      openTodoUrl(value?.url);
+    if (Capacitor.getPlatform() !== 'android') return;
+    let active = true;
+    void loadTraining().then(data => {
+      if (active) publishWidgetTraining(data.history, !!data.active);
     }).catch(() => undefined);
-    const localListener = LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
-      if (disposed || clearingRemoteData.current) return;
-      const extra = notification.extra as { threadId?: unknown; action?: unknown; trainingRest?: unknown; personalTodoId?: number } | undefined;
-      if (typeof extra?.personalTodoId === 'number') { openTodo(extra.personalTodoId); return; }
-      if (extra?.trainingRest === true) {
-        remote.selectThread(null);
-        setShowNewThread(false);
-        setShowSettings(false);
-        goToPage('training');
-        return;
-      }
-      if (typeof extra?.threadId === 'string') openRootThread(extra.threadId, parseAttentionAction(extra.action));
-    });
-    return () => {
-      disposed = true;
-      void Promise.allSettled([urlListener.then(handle => handle.remove()), localListener.then(handle => handle.remove())]);
-    };
-  }, [goToPage, openPersonalTodo, openRootThread, remote.selectThread]);
+    return () => { active = false; };
+  }, []);
 
   function resetConnectionView() {
     setTrainingPhotoEvidence(undefined);
@@ -435,7 +394,7 @@ export function App() {
       onReset: () => remote.refreshUsage(true) };
   const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
-  const quotaPercent = homeQuotaPercent(activeUsage.usage, activeAssistant);
+  const quotaPercent = assistantQuotaPercent(activeUsage.usage, activeAssistant);
   const localNotes = supportsPrivateNotes();
   const showBodyRecords = () => openNotes('training');
   const trainingScope = config ? cacheScope(config.serverUrl, config.pairingToken) : undefined;
@@ -630,6 +589,7 @@ export function App() {
         ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
           <TrainingScreen onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis}
             photoEvidence={photoEvidence} onRemovePhotoEvidence={() => setTrainingPhotoEvidence(undefined)}
+            backupComputer={connected && !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.27.0') ?? -1) >= 0 ? deviceConfig ?? undefined : undefined}
             copilotAvailable={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.20.0') ?? -1) >= 0}
             reviewConfig={deviceConfig ?? undefined} reviewScope={trainingScope} reviewUnavailable={
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能生成训练分析。' : undefined

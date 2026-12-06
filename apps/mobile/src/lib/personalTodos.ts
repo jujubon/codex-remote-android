@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
+import { refreshTodayWidget } from './todayWidget';
 
 export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[];
   dailyCompletion?: { day: string; times: string[] } };
@@ -121,7 +122,11 @@ export function setDailyTodoCompleted(id: number, time: string, done: boolean, d
 }
 
 function updateTodos<T>(update: (todos: PersonalTodo[]) => Promise<T>): Promise<T> {
-  const operation = pending.then(async () => update(await readTodos()));
+  const operation = pending.then(async () => {
+    const result = await update(await readTodos());
+    refreshTodayWidget();
+    return result;
+  });
   pending = operation.then(() => undefined, () => undefined);
   return operation;
 }

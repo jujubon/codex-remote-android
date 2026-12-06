@@ -19,6 +19,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CompanionUpdatePlugin.class);
         registerPlugin(TodoDailyRemindersPlugin.class);
         registerPlugin(PrivateJournalPlugin.class);
+        registerPlugin(TrainingBackupPlugin.class);
+        registerPlugin(TodayWidgetPlugin.class);
         super.onCreate(savedInstanceState);
         var webView = getBridge().getWebView();
         // Keep app chrome in the viewport. Android's accessibility magnification is independent.

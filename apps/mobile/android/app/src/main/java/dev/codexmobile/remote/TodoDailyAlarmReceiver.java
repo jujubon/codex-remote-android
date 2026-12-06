@@ -31,6 +31,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        TodayWidget.refresh(context);
         if (!ALARM.equals(intent.getAction())) {
             rearmAll(context);
             return;
@@ -169,17 +170,22 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     }
 
     static long nextAt(Calendar now, String time) {
-        Calendar next = (Calendar) now.clone();
-        next.set(Calendar.HOUR_OF_DAY, Integer.parseInt(time.substring(0, 2)));
-        next.set(Calendar.MINUTE, Integer.parseInt(time.substring(3, 5)));
-        next.set(Calendar.SECOND, 0);
-        next.set(Calendar.MILLISECOND, 0);
+        Calendar next = atOnDay(now, time);
         if (!next.after(now)) {
             next.add(Calendar.DATE, 1);
             next.set(Calendar.HOUR_OF_DAY, Integer.parseInt(time.substring(0, 2)));
             next.set(Calendar.MINUTE, Integer.parseInt(time.substring(3, 5)));
         }
         return next.getTimeInMillis();
+    }
+
+    static Calendar atOnDay(Calendar now, String time) {
+        Calendar at = (Calendar) now.clone();
+        at.set(Calendar.HOUR_OF_DAY, Integer.parseInt(time.substring(0, 2)));
+        at.set(Calendar.MINUTE, Integer.parseInt(time.substring(3, 5)));
+        at.set(Calendar.SECOND, 0);
+        at.set(Calendar.MILLISECOND, 0);
+        return at;
     }
 
     private static Intent alarmIntent(Context context, int id, String time) {

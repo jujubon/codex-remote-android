@@ -6,7 +6,8 @@ const storage = vi.hoisted(() => new Map<string, string>());
 const updateDaily = vi.hoisted(() => vi.fn());
 const dismissDaily = vi.hoisted(() => vi.fn(async () => {}));
 const getStatus = vi.hoisted(() => vi.fn(async () => ({ display: true, exact: true, banner: true })));
-vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' }, registerPlugin: () => ({ update: updateDaily, dismiss: dismissDaily, getStatus }) }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: () => 'android' },
+  registerPlugin: () => ({ update: updateDaily, dismiss: dismissDaily, getStatus, refresh: async () => {} }) }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: {
   checkPermissions: vi.fn(async () => ({ display: 'granted' })),
   requestPermissions: vi.fn(),

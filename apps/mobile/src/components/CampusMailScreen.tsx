@@ -11,6 +11,7 @@ import { cacheScope } from '../lib/remoteCache';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardIcon, MailIcon, MonitorIcon, PowerIcon, SettingsIcon, UpdateIcon } from './Icons';
 import { SearchField } from './SearchField';
+import { MailReplyDraft } from './MailReplyDraft';
 
 type Importance = 'important' | 'normal' | 'promotion';
 type Provider = 'antigravity' | 'copilot' | 'auto' | 'ollama' | 'off';
@@ -20,7 +21,7 @@ type Row = { id: string; subject: string; sender: string; receivedAt: number; pr
   importance?: Importance; task?: Task; action?: string; deadline?: string };
 type Mailbox = { id: string; address: string; kind: 'csu' | 'qq'; pending: number };
 type Detail = Omit<Row, 'summary'> & { mailboxId?: string; address: string; body: string; truncated: boolean; summaryFailed?: boolean;
-  importanceOverride?: Importance; translation?: string;
+  importanceOverride?: Importance; translation?: string; provider?: Provider;
   summary?: { overview: string; action: string; deadline: string; quote: string; needsTranslation?: boolean } };
 type Inbox = { configured: boolean; mailbox?: 'csu' | 'qq'; mailboxId?: string; syncing: boolean; status: string;
   mailboxes?: Mailbox[];
@@ -356,6 +357,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
+        {detail.importance !== 'promotion' && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} />}
         <section className="mail-body" aria-label="邮件正文">
           {detail.translation
             ? <div className="segmented-controls mail-body-tabs" data-selected={bodyVersion === 'original' ? 0 : 1} role="group" aria-label="正文语言">

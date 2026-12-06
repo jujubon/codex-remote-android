@@ -202,7 +202,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
             onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh(); }}>
             <span className="dock-quota-title"><strong>{assistants[assistant]}</strong><b>{quota.percent === undefined ? '—' : `${quota.percent}%`}</b></span>
             <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${(quota.percent ?? 0) / 100})` }} /></span>
-            <small>{assistant === 'antigravity' ? 'Gemini · 5 小时' : '5 小时'}</small>
+            <small>{assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时'}</small>
           </button>;
         })}</div>
       </section>

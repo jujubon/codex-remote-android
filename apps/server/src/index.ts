@@ -31,6 +31,7 @@ import { codexLoginIdentity, CodexLoginWatch } from "./codex-login-watch.js";
 import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
+import { handleTrainingBackup } from "./training-backup.js";
 import { bodyReviewHandler } from "./body-review.js";
 import { antigravityImageReview } from "./antigravity-vision.js";
 import { GatewayRequestError } from "./gateway-values.js";
@@ -376,6 +377,11 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     await reviewTraining(request, response, actor.kind === "owner" ? "owner" : actor.id, request.url.endsWith("/saved"), actor.kind === "owner");
     return;
   }
+  if (request.url === "/api/device/training/backup" && (request.method === "GET" || request.method === "POST")) {
+    if (actor.kind !== "owner") { json(response, 403, { error: "请使用主配对设备管理训练备份。" }); return; }
+    await handleTrainingBackup(request, response, join(dirname(config.promptQueueFile), "training-backup.encrypted.json"));
+    return;
+  }
   if (campusMail && request.method === "GET" && request.url === "/api/device/mail/overview") {
     await campusMail.discover();
     json(response, 200, campusMail.overview());
@@ -405,6 +411,21 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     } catch (error) {
       json(response, 400, { error: error instanceof Error ? error.message : "无法保存邮箱设置。" });
     }
+    return;
+  }
+  const mailReplyId = /^\/api\/device\/mail\/([a-f0-9]{64})\/reply-draft$/.exec(request.url ?? "")?.[1];
+  if (campusMail && request.method === "POST" && mailReplyId) {
+    const { provider, confirmed } = await readJsonBody(request, 1024);
+    if (confirmed !== true) { json(response, 400, { error: "请先确认要交给助手的邮件内容。" }); return; }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    try {
+      const result = await campusMail.draftReply(mailReplyId, provider, AbortSignal.any([controller.signal, AbortSignal.timeout(100_000)]));
+      if (!response.destroyed) json(response, 200, result);
+    } catch (error) {
+      if (!response.destroyed) json(response, 409, { error: error instanceof Error ? error.message : "暂时无法生成草稿。" });
+    } finally { response.off("close", abort); }
     return;
   }
   const mailActionId = /^\/api\/device\/mail\/([a-f0-9]{64})\/action$/.exec(request.url ?? "")?.[1];

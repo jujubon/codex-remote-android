@@ -1,5 +1,6 @@
 import { defaultTrainingTemplates, upgradeTrainingTemplateGroups, type SavedWorkout, type TrainingTemplates, type Workout } from './training';
 import type { BodyMeasurement, TrainingPersonalData, TrainingProfile } from './trainingPersonalData';
+import type { TrainingBackup } from './trainingBackup';
 
 let database: Promise<IDBDatabase> | undefined;
 export class TrainingDatabaseBlockedError extends Error {}
@@ -131,4 +132,57 @@ export async function closeActiveTraining(previous: Workout, workout?: SavedWork
     settings.delete('active');
   };
   await finish(transaction);
+}
+
+export async function readTrainingBackup(): Promise<TrainingBackup> {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction(['settings', 'history']);
+  const settings = transaction.objectStore('settings');
+  const templates = settings.get('templates');
+  const profile = settings.get('profile');
+  const measurements = settings.get('bodyMeasurements');
+  const history = transaction.objectStore('history').getAll();
+  await finish(transaction);
+  return { version: 1, createdAt: Date.now(), workouts: history.result, templates: templates.result ?? defaultTrainingTemplates,
+    profile: profile.result, measurements: measurements.result ?? [] };
+}
+
+export async function restoreTrainingBackup(backup: TrainingBackup, apply: boolean) {
+  const db = await openTrainingDatabase();
+  const transaction = db.transaction(['settings', 'history'], apply ? 'readwrite' : 'readonly');
+  const settings = transaction.objectStore('settings');
+  const history = transaction.objectStore('history');
+  const workoutIds = history.getAllKeys();
+  const savedMeasurements = settings.get('bodyMeasurements');
+  const templates = settings.getKey('templates');
+  const profile = settings.getKey('profile');
+  const result = { workouts: 0, measurements: 0, templates: false, profile: false };
+  const requests = [workoutIds, savedMeasurements, templates, profile];
+  let ready = requests.length;
+  for (const request of requests) request.onsuccess = () => {
+    if (--ready !== 0) return;
+    const ids = new Set(workoutIds.result);
+    for (const record of backup.workouts) {
+      if (ids.has(record.id)) continue;
+      ids.add(record.id);
+      result.workouts++;
+      if (apply) history.add(record);
+    }
+    const stored = (savedMeasurements.result as BodyMeasurement[] | undefined) ?? [];
+    const byDay = new Map(stored.map(entry => [entry.date, entry]));
+    for (const entry of backup.measurements) {
+      if (byDay.has(entry.date)) continue;
+      byDay.set(entry.date, entry);
+      result.measurements++;
+    }
+    result.templates = templates.result === undefined;
+    result.profile = profile.result === undefined && !!backup.profile;
+    if (apply) {
+      if (result.measurements) settings.put([...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)), 'bodyMeasurements');
+      if (result.templates) settings.put(backup.templates, 'templates');
+      if (result.profile) settings.put(backup.profile, 'profile');
+    }
+  };
+  await finish(transaction);
+  return result;
 }

@@ -9,7 +9,9 @@ import { closeActiveTraining, loadTraining, saveActiveTraining, saveTrainingTemp
 import type { RemoteConfig } from '../lib/configStore';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useHomeNoticeClearance } from './HomeNoticeStack';
-import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon } from './Icons';
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, DumbbellIcon, EditIcon, SettingsIcon } from './Icons';
+import { TrainingBackupSheet } from './TrainingBackupSheet';
+import { publishWidgetTraining } from '../lib/todayWidget';
 import { TrainingCalendar } from './TrainingHistory';
 import { TrainingReview } from './TrainingReview';
 import { TrainingTemplateSheet } from './TrainingTemplateSheet';
@@ -23,10 +25,11 @@ let trainingWrites = Promise.resolve();
 const trainingDayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
 
 export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewConfig, reviewScope, reviewUnavailable, copilotAvailable,
-  photoEvidence, onRemovePhotoEvidence }: {
+  photoEvidence, onRemovePhotoEvidence, backupComputer }: {
   onBack?: () => void; reviewConfig?: RemoteConfig; reviewScope?: string; reviewUnavailable?: string;
   onBodyRecords?: () => void; startInAnalysis?: boolean; copilotAvailable?: boolean;
   photoEvidence?: TrainingPhotoEvidence; onRemovePhotoEvidence?: () => void;
+  backupComputer?: RemoteConfig;
 }) {
   const [view, setView] = useState<TrainingView>(startInAnalysis ? 'review' : 'today');
   const [today, setToday] = useState(() => trainingDateKey(new Date()));
@@ -39,6 +42,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState<TrainingPart>();
   const [confirming, setConfirming] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const current = useRef<TrainingData | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLElement>(null);
@@ -47,6 +51,9 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
   const latest = useMemo(() => previousTrainingExercises(data?.history ?? []), [data?.history]);
 
   const receive = useCallback((next: TrainingData) => { current.current = next; setData(next); }, []);
+  useEffect(() => {
+    if (data) publishWidgetTraining(data.history, !!data.active);
+  }, [data?.history, !!data?.active]);
   const notify = useCallback((rest: TrainingRest | null) => {
     void updateTrainingRestNotification(rest).then(() => setNotificationError(false), () => setNotificationError(true));
   }, []);
@@ -207,7 +214,10 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
         <span className="training-title-icon"><DumbbellIcon /></span>
         <h1>健身</h1>
       </div>
-      {data?.active && view !== 'today' && <button className="secondary-button" type="button" onClick={() => setView('today')}>继续训练</button>}
+      <div className="training-header-actions">
+        {data?.active && view !== 'today' && <button className="secondary-button" type="button" onClick={() => setView('today')}>继续训练</button>}
+        <button className="nav-icon-button" type="button" aria-label="健身备份与恢复" onClick={() => setBackupOpen(true)}><SettingsIcon /></button>
+      </div>
     </header>
     <div className="training-scroll" ref={scroller}>
       <div className="segmented-controls training-subtabs" data-selected={trainingViews.findIndex(item => item.id === view)}
@@ -275,6 +285,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest} onAdjust={adjustRest}
         onDismiss={() => saveChange(workout => workout.rest?.setId === rest.setId ? { ...workout, rest: null } : workout)} />}
     </footer>
+    {backupOpen && <TrainingBackupSheet computer={backupComputer} onImported={read} onClose={() => setBackupOpen(false)} />}
     {editing && data && <TrainingTemplateSheet key={editing} title={`编辑${trainingPartLabel[editing]}日模板`}
       exercises={data.templates[editing]} onSave={exercises => saveTemplate(editing, exercises)} onClose={() => setEditing(undefined)} />}
     {confirming && <ConfirmationDialog title={didComplete ? '结束这次训练？' : '结束空白训练？'} icon={<CheckIcon />}

@@ -13,10 +13,18 @@ export function codexUsageFailure(message?: string, code?: string) {
 }
 
 export function homeQuotaPercent(usage: AccountUsage | null, assistant: Assistant) {
-  const fiveHourWindows = usage?.windows.filter(window => window.minutes === 300 && Number.isFinite(window.remainingPercent));
+  return quotaPercent(usage, assistant, assistant === 'antigravity' ? 10080 : 300);
+}
+
+export function assistantQuotaPercent(usage: AccountUsage | null, assistant: Assistant) {
+  return quotaPercent(usage, assistant, 300) ?? homeQuotaPercent(usage, assistant);
+}
+
+function quotaPercent(usage: AccountUsage | null, assistant: Assistant, minutes: number) {
+  const windows = usage?.windows.filter(window => window.minutes === minutes && Number.isFinite(window.remainingPercent));
   const window = assistant === 'antigravity'
-    ? fiveHourWindows?.find(window => /^gemini\b/i.test(window.group.trim()))
-    : fiveHourWindows?.find(window => /^codex$/i.test(window.group.trim())) ?? fiveHourWindows?.[0];
+    ? windows?.find(window => /^gemini\b/i.test(window.group.trim()))
+    : windows?.find(window => /^codex$/i.test(window.group.trim())) ?? windows?.[0];
   return window ? Math.round(Math.min(100, Math.max(0, window.remainingPercent))) : undefined;
 }
 

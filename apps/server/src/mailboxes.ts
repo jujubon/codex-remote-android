@@ -176,4 +176,11 @@ export class Mailboxes {
     const result = await entry.mail.change(id, operation);
     return result ? { ...result, mailboxId: entry.id } : undefined;
   }
+
+  async draftReply(id: string, provider: unknown, signal: AbortSignal) {
+    const selected = this.read(id);
+    const entry = selected && this.accounts.get(selected.mailboxId);
+    if (!entry) throw new Error("这封邮件已离开近期收件箱。");
+    return entry.mail.draftReply(id, provider, signal);
+  }
 }

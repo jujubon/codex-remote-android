@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexUsageFailure, homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
+import { assistantQuotaPercent, codexUsageFailure, homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
 import type { AccountUsage } from '../src/types/protocol';
 
 function usage(...windows: [group: string, minutes: number, remainingPercent: number][]): AccountUsage {
@@ -21,10 +21,13 @@ describe('home quota ring', () => {
     expect(homeQuotaPercent(usage(['Codex', 10080, 4]), 'codex')).toBeUndefined();
   });
 
-  it('shows the Gemini five-hour window and preserves an exhausted zero', () => {
-    expect(homeQuotaPercent(usage(['Claude and GPT models', 300, 10], ['Gemini Models', 10080, 5], ['Gemini Models', 300, 64]), 'antigravity')).toBe(64);
-    expect(homeQuotaPercent(usage(['Gemini Models', 300, 0]), 'antigravity')).toBe(0);
-    expect(homeQuotaPercent(usage(['Claude and GPT models', 300, 80], ['Gemini Models', 10080, 90]), 'antigravity')).toBeUndefined();
+  it('shows the Gemini weekly window on the workbench and preserves an exhausted zero', () => {
+    const quotas = usage(['Claude and GPT models', 10080, 99], ['Gemini Models', 10080, 5], ['Gemini Models', 300, 64]);
+    expect(homeQuotaPercent(quotas, 'antigravity')).toBe(5);
+    expect(assistantQuotaPercent(quotas, 'antigravity')).toBe(64);
+    expect(homeQuotaPercent(usage(['Gemini Models', 10080, 0]), 'antigravity')).toBe(0);
+    expect(assistantQuotaPercent(usage(['Gemini Models', 10080, 90]), 'antigravity')).toBe(90);
+    expect(homeQuotaPercent(usage(['Claude and GPT models', 10080, 80], ['Gemini Models', 300, 90]), 'antigravity')).toBeUndefined();
   });
 });
 

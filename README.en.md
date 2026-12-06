@@ -21,7 +21,7 @@ Check a task's progress, answer a question, attach a screenshot, or start someth
 
 | Page | What you can do from your phone |
 | --- | --- |
-| **Workbench** | Open chats that need an approval or reply, resume recent work, see both 5-hour quotas, and open To-dos or Mail. |
+| **Workbench** | Open chats that need approval or a reply, resume recent work, see Codex 5-hour and Antigravity Gemini weekly quotas, and open To-dos or Mail. |
 | **Assistants** | Switch between Codex, Antigravity, and GitHub Copilot. Handle Codex approvals and account switching, use Antigravity's CLI or desktop panel, and choose a model, resume, rename, or delete Copilot chats. |
 | **Computer** | Check the connection, share files and plain text, preview received images, lock, mute, or shut down the PC, keep it awake with the screen off, mirror your phone, and install updates. |
 | **Mail** | Open Mail from the Workbench or a notification. Sync CSU and QQ Mail in parallel with summaries, to-dos, and Chinese translations. Ordinary mail alerts are silent by default. Settings also let you receive only important alerts or turn them off. |
@@ -72,7 +72,7 @@ Optionally join the PC and phone to the same Tailscale network. With the Windows
 
 - **Pick up a Codex task.** Search projects, conversations, and messages. Open the elapsed-time row to see a turn's tool activity. Live controls in desktop-created chats depend on the available Codex Desktop connection and the session state. [Desktop connection details (Chinese)](docs/desktop-ipc.md)
 - **Launch or close a desktop app.** Tap **Launch** (`启动`) in the relevant assistant tab. Green means the window is open and amber means it is opening or closing. The **⋯** next to search opens project and conversation management. For the Antigravity desktop panel, enable Remote Control on the PC and sign in to the panel with the same Google account.
-- **Check your quota.** The Workbench shows the remaining 5-hour quotas for Codex and the Antigravity Gemini group. Open either card or the badge on the Assistants tab for the per-group limits and their reset times.
+- **Check your quota.** The Workbench shows Codex's remaining 5-hour quota and the Antigravity Gemini group's weekly quota. Open either card or the badge on the Assistants tab for the per-group limits and their reset times.
 - **Send photos and files.** Tap **+** in a chat to take a photo or attach multiple files. The Android share sheet can also send files directly to your PC. [File transfers (Chinese)](docs/file-transfer.md)
 - **See your phone on your PC.** Open phone mirroring from the Computer tab. Local mirroring uses scrcpy and wireless debugging. Android asks for permission when you start cross-network screen sharing. [Phone mirroring setup (Chinese)](docs/phone-reader.md)
 
@@ -105,6 +105,8 @@ Copilot supports quota display, model selection, text chat, stopping a reply, an
 ## Training log
 
 Open **Fitness** in the bottom navigation or start with it from the connection setup screen. **Today** shows the day's plan in the chest, back, shoulders, legs, and rest cycle, then shows what you trained after saving a session. You can also pick a workout manually. All built-in exercises start with four sets, including hanging leg raises. Records are stored on the current phone.
+
+Open the top-right settings button in **Fitness** to export a passphrase-encrypted backup of saved workouts, templates, profile, and measurements. The main paired device can store the latest encrypted backup on Windows. Restore previews new entries and skips duplicate sessions and dates. Add the **RoveDock Today** widget from the Android launcher for quick access to scheduled to-dos and today's workout.
 
 Open **Fitness → Analysis → Progress Photos** to select individual photos, every photo from the current angle, or the full timeline across all angles. Photos are encrypted on the phone. After you confirm, Antigravity, GitHub Copilot, or local Ollama can analyze the photos in date order and combine the results into one report.
 

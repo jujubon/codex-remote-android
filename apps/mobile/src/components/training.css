@@ -678,3 +678,8 @@
     .training-day-number, .training-record svg, .training-exercise-title > svg) { transition: none; }
   .training-screen button:active { scale: 1; }
 }
+.training-header-actions { display: flex; align-items: center; gap: 6px; }
+.training-backup-content { display: grid; gap: 12px; min-width: 0; }
+.training-backup-content p, .training-backup-preview h3 { margin: 0; }
+.training-backup-preview { display: grid; gap: 8px; padding: 12px; }
+.training-backup-content input[type=file] { max-width: 100%; min-width: 0; font-size: 1rem; }
