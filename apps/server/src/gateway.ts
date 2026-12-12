@@ -216,7 +216,7 @@ export class MobileGateway {
     private readonly runDesktopAction = desktopAction,
     private readonly antigravity?: AntigravitySessions,
     private readonly completions?: CompletionJournal,
-    private readonly cliVersion?: string,
+    private cliVersion?: string,
     private readonly devices?: PairedDevices,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
@@ -2588,6 +2588,8 @@ export class MobileGateway {
       this.broadcast(notification);
     }
   }
+
+  setCliVersion(version?: string): void { this.cliVersion = version; }
 
   async checkCodexReadContracts(): Promise<void> {
     const epoch = ++this.codexReadCheckEpoch;

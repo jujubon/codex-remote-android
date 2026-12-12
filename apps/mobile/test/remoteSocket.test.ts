@@ -156,6 +156,8 @@ describe('RemoteSocket foreground recovery', () => {
 
     reachable = undefined;
     await vi.advanceTimersByTimeAsync(10_000);
+    expect(TestWebSocket.instances[1].close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(TestWebSocket.instances[2].url).toBe('wss://remote.example/ws');
   });
 
@@ -174,6 +176,24 @@ describe('RemoteSocket foreground recovery', () => {
     expect(client.serverUrl).toBe(backup);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(TestWebSocket.instances).toHaveLength(2);
+  });
+
+  it('revalidates a recently working fallback first, then returns to primary if proof fails', async () => {
+    const backupUrl = 'https://backup.example';
+    const client = new RemoteSocket({ serverUrl: 'https://remote.example', backupUrl,
+      token: 'test-token', onPhase: vi.fn(), onMessage: vi.fn() });
+    vi.mocked(verifyLocalRoute).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    client.connect();
+    TestWebSocket.instances[0].onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(0);
+    TestWebSocket.instances[1].welcome();
+    TestWebSocket.instances[1].onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(verifyLocalRoute).toHaveBeenCalledTimes(2);
+    expect(TestWebSocket.instances.map(s => s.url)).toEqual([
+      'wss://remote.example/ws', 'wss://backup.example/ws', 'wss://remote.example/ws',
+    ]);
+    client.disconnect();
   });
 
   it('rejects an unproved backup, retries immediately on demand and stops after explicit revocation', async () => {

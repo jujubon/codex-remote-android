@@ -23,6 +23,19 @@ public final class TodoDailyRemindersPlugin extends Plugin {
                 || getContext().getSystemService(NotificationManager.class)
                 .getNotificationChannel(TodoDailyAlarmReceiver.CHANNEL).getImportance() >= NotificationManager.IMPORTANCE_HIGH;
         result.put("banner", banner);
+        result.put("testAt", TodoDailyAlarmReceiver.testAt(getContext()));
+        result.put("testReceived", TodoDailyAlarmReceiver.testReceived(getContext()));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void scheduleTest(PluginCall call) {
+        if (!TodoDailyAlarmReceiver.exactAllowed(getContext())) {
+            call.reject("Exact alarms disabled");
+            return;
+        }
+        JSObject result = new JSObject();
+        result.put("testAt", TodoDailyAlarmReceiver.scheduleTest(getContext()));
         call.resolve(result);
     }
 

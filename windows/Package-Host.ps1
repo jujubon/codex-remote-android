@@ -1,6 +1,8 @@
 param([Parameter(Mandatory=$true)][string]$PythonDirectory, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+& node.exe (Join-Path $root 'scripts\check-workspace.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Workspace check failed. Verify source files before packaging.' }
 $version = [regex]::Match((Get-Content -LiteralPath "$root\apps\server\src\config.ts" -Raw), 'HOST_VERSION = "([0-9.]+)"').Groups[1].Value
 if (!$version) { throw 'Could not determine the Windows companion version.' }
 $label = if ($Preview) { "$version-preview" } else { $version }
@@ -17,7 +19,15 @@ foreach ($name in @('Start.cmd','Start-VPN.cmd','Start-Tunnel.cmd','Start-CodexM
 }
 $launcherBuild = Join-Path $stage ("watch-build-$PID.exe")
 try {
-    Add-Type -Path (Join-Path $PSScriptRoot 'DesktopWatchLauncher.cs') -OutputAssembly $launcherBuild -OutputType WindowsApplication
+    $source = Join-Path $PSScriptRoot 'DesktopWatchLauncher.cs'
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        # PowerShell Core Add-Type cannot emit a .NET Framework Windows executable.
+        $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        & $compiler /nologo /target:winexe "/out:$launcherBuild" $source
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile DesktopWatchLauncher.' }
+    } else {
+        Add-Type -Path $source -OutputAssembly $launcherBuild -OutputType WindowsApplication
+    }
     Move-Item -LiteralPath $launcherBuild -Destination (Join-Path $stage 'CodexRemoteWatch.exe') -Force
 } finally {
     if (Test-Path -LiteralPath $launcherBuild) { Remove-Item -LiteralPath $launcherBuild }

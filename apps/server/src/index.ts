@@ -22,6 +22,7 @@ import { MobileGateway } from "./gateway.js";
 import { PromptQueueStore } from "./prompt-queue.js";
 import { CompletionJournal } from "./completion-journal.js";
 import { readCodexCliVersion } from "./codex-compatibility.js";
+import { resolveStoreCodex } from "./store-codex.js";
 import { AntigravitySessions, findAntigravityCli } from "./antigravity.js";
 import { antigravityUsageReader } from "./antigravity-usage.js";
 import { UsageResets } from "./usage-resets.js";
@@ -46,6 +47,15 @@ delete process.env.CMR_DEVICE_ADMIN_KEY;
 delete process.env.CMR_TOKEN;
 const bridge = new AppServerBridge({
   codexBin: config.codexBin,
+  resolveBinary: async () => {
+    const installation = await resolveStoreCodex(config.codexBin);
+    if (installation && installation.binary !== config.codexBin) {
+      config.codexBin = installation.binary;
+      config.desktopVersion = installation.version;
+      gateway.setCliVersion(await readCodexCliVersion(config.codexBin));
+    }
+    return config.codexBin;
+  },
   codexArgs: config.codexArgs,
   env: buildCodexEnvironment(config.codexHome),
   expectedCodexHome: config.codexHome,
@@ -691,7 +701,8 @@ process.on("unhandledRejection", (error) => {
 
 console.log(`[server] Codex home ${config.codexHome}`);
 await loginWatch.start();
-await bridge.start();
+// Keep pairing, files, reminders and the other assistants available during a Desktop update.
+void bridge.start().catch(() => console.warn("[server] Codex unavailable, retrying in background."));
 await desktopIpc.start();
 server.listen(config.port, config.host, () => {
   reader.listen();

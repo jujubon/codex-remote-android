@@ -7,12 +7,14 @@ export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?
   dailyCompletion?: { day: string; times: string[] } };
 
 const storageKey = 'codex.remote.personal-todos';
-export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean };
+export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean; testAt?: number; testReceived?: number };
 const dailyReminders = registerPlugin<{
+  scheduleTest(): Promise<{ testAt: number }>;
   getStatus(): Promise<TodoReminderStatus>;
   update(options: { id: number; previousTimes: string[]; previousOnce: boolean }): Promise<void>;
   dismiss(options: { id: number; time: string }): Promise<void>;
 }>('TodoDailyReminders');
+export const testTodoAlarm = () => dailyReminders.scheduleTest();
 export const maxDailyReminderTimes = 6;
 let pending = Promise.resolve();
 

@@ -110,6 +110,13 @@ final class CodexBackgroundSocket {
                 || !recoveredNotificationEntries.isEmpty();
     }
 
+    synchronized String connectionState() {
+        if (stopped && !revokedFingerprint.isEmpty()) return "revoked";
+        if (stopped || serverUrl.isEmpty()) return "stopped";
+        if (socket != null && welcomed) return "connected";
+        return reconnectAttempts > 0 || backupProof != null ? "retrying" : "connecting";
+    }
+
     synchronized void start(String nextServerUrl) {
         String normalized = nextServerUrl == null ? "" : nextServerUrl.trim();
         String nextBackup = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)

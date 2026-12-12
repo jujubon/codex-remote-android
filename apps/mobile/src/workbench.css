@@ -25,6 +25,7 @@
 }
 .dock-overview .connection-status { min-height: 32px; }
 .dock-overview button.connection-status { min-height: 44px; }
+.dock-overview .dock-service-warning { display: block; color: var(--amber); font-size: .75rem; margin-top: 2px; }
 .dock-connection-actions { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
 .dock-connection-actions .dock-link { min-height: 44px; }
 .notification-diagnostics { display: grid; gap: 10px; min-width: 0; }

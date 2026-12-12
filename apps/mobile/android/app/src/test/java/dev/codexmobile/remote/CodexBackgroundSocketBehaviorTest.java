@@ -44,6 +44,18 @@ public class CodexBackgroundSocketBehaviorTest {
     }
 
     @Test
+    public void aRunningListenerWithoutCredentialsDoesNotReportAConnection() {
+        CodexBackgroundSocket socket = new CodexBackgroundSocket(context);
+        assertEquals("stopped", socket.connectionState());
+        socket.start("");
+        assertEquals("stopped", socket.connectionState());
+        socket.start("https://example.invalid");
+        assertEquals("retrying", socket.connectionState());
+        socket.stop();
+        assertEquals("stopped", socket.connectionState());
+    }
+
+    @Test
     public void successfulAndInterruptedTasksAreQuietWhileProblemsCanShowABanner() throws Exception {
         CodexBackgroundSocket socket = new CodexBackgroundSocket(context);
         var method = new Class<?>[] { String.class, JSONObject.class };

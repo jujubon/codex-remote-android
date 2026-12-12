@@ -30,6 +30,7 @@ interface PendingRequest {
 
 export interface AppServerBridgeOptions {
   codexBin: string;
+  resolveBinary?: () => Promise<string>;
   codexArgs?: string[];
   requestTimeoutMs?: number;
   restartDelayMs?: number;
@@ -45,6 +46,9 @@ export class AppServerBridge extends EventEmitter {
   private initialized = false;
   private startPromise: Promise<void> | null = null;
   private restartPromise?: Promise<void>;
+  private retryTimer?: NodeJS.Timeout;
+  private failures = 0;
+  private generation = 0;
   private readonly requestTimeoutMs: number;
   private readonly restartDelayMs: number;
 
@@ -61,15 +65,22 @@ export class AppServerBridge extends EventEmitter {
   async start(): Promise<void> {
     if (this.ready) return;
     if (this.startPromise) return this.startPromise;
+    if (this.retryTimer) throw new Error("Codex 正在恢复连接，请稍后再试。");
     this.stopping = false;
-    this.startPromise = this.spawnAndInitialize().finally(() => {
+    const generation = this.generation;
+    this.startPromise = this.spawnAndInitialize(generation).catch(error => {
+      if (generation === this.generation) this.scheduleRetry();
+      throw error;
+    }).finally(() => {
       this.startPromise = null;
     });
     return this.startPromise;
   }
 
-  private async spawnAndInitialize(): Promise<void> {
-    const child = spawn(this.options.codexBin, [
+  private async spawnAndInitialize(generation: number): Promise<void> {
+    const binary = await this.options.resolveBinary?.() ?? this.options.codexBin;
+    if (generation !== this.generation) throw new Error("app-server stopped");
+    const child = spawn(binary, [
       ...(this.options.codexArgs ?? []),
       "app-server",
       "--listen",
@@ -78,6 +89,7 @@ export class AppServerBridge extends EventEmitter {
       env: this.options.env ?? process.env,
       stdio: ["pipe", "pipe", "pipe"],
       shell: false,
+      windowsHide: true,
     });
     this.child = child;
     this.initialized = false;
@@ -87,6 +99,11 @@ export class AppServerBridge extends EventEmitter {
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => this.emit("diagnostic", String(chunk)));
     child.once("error", (error) => { if (this.child === child) this.handleExit(error); });
+    child.stdin.on("error", error => {
+      if (this.child !== child) return;
+      this.handleExit(error);
+      if (!child.killed) child.kill("SIGTERM");
+    });
     child.once("exit", (code, signal) => {
       if (this.child === child) this.handleExit(new Error(`codex app-server exited code=${code} signal=${signal}`));
     });
@@ -100,6 +117,7 @@ export class AppServerBridge extends EventEmitter {
     });
 
     try {
+      if (this.child !== child) throw new Error("app-server stopped");
       const initializeResult = await this.request("initialize", {
         clientInfo: { name: "codex-mobile-remote", title: "Codex Mobile Remote", version: "0.3.2" },
         capabilities: {
@@ -119,8 +137,10 @@ export class AppServerBridge extends EventEmitter {
           );
         }
       }
+      if (this.child !== child) throw new Error("app-server stopped");
       this.notify("initialized");
       this.initialized = true;
+      this.failures = 0;
       this.emit("ready");
     } catch (error) {
       if (this.child === child) this.child = null;
@@ -131,6 +151,10 @@ export class AppServerBridge extends EventEmitter {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    ++this.generation;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.failures = 0;
     this.initialized = false;
     const child = this.child;
     this.child = null;
@@ -156,6 +180,7 @@ export class AppServerBridge extends EventEmitter {
 
   async request(method: string, params: unknown = {}, timeoutMs = this.requestTimeoutMs): Promise<unknown> {
     if (method !== "initialize" && this.restartPromise) await this.restartPromise;
+    if (this.stopping) throw new Error("app-server stopped");
     if (method !== "initialize" && !this.ready) await this.start();
     if (!this.child) throw new Error("codex app-server is not running");
     const id = this.nextId++;
@@ -231,10 +256,17 @@ export class AppServerBridge extends EventEmitter {
     this.child = null;
     this.initialized = false;
     this.rejectPending(error);
-    this.emit("offline", error);
-    if (!this.stopping) {
-      setTimeout(() => void this.start().catch((restartError) => this.emit("offline", restartError)), this.restartDelayMs).unref();
-    }
+    this.scheduleRetry();
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopping || this.retryTimer) return;
+    const wait = Math.min(30_000, this.restartDelayMs * 2 ** Math.min(this.failures, 10));
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.start().catch(() => { /* start schedules the next attempt */ });
+    }, wait).unref();
+    if (this.failures++ === 0) this.emit("offline", new Error("Codex 暂时不可用，电脑正在自动重连。"));
   }
 
   private rejectPending(error: Error): void {

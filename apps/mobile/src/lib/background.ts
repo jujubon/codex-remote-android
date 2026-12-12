@@ -10,7 +10,8 @@ export interface BackgroundAction {
 
 interface CodexBackgroundPluginApi {
   requestNotificationPermission(): Promise<{ granted: boolean }>;
-  getStatus(): Promise<{ running: boolean; notificationsGranted: boolean; sdkInt: number }>;
+  getStatus(): Promise<{ running: boolean; notificationsGranted: boolean; sdkInt: number;
+    connection?: 'connected' | 'connecting' | 'retrying' | 'stopped' | 'revoked' }>;
   notificationSettings(): Promise<{ allowed: boolean; modes: Partial<Record<NotificationKind, NotificationMode>> }>;
   openNotificationSettings(options: { kind?: NotificationKind }): Promise<void>;
   start(options: { title?: string; text?: string; threadId?: string; action?: string; serverUrl?: string }): Promise<{ running: boolean }>;
@@ -52,7 +53,8 @@ export async function resumeBackgroundRuntime(config: RemoteConfig, threadId?: s
   if (!Capacitor.isNativePlatform()) return false;
   try {
     const status = await CodexBackground.getStatus();
-    if (status.running) return true;
+    if (status.running && status.connection !== 'stopped' && status.connection !== 'revoked') return true;
+    if (status.connection === 'revoked') return false;
   } catch {
     // Fall through to a full permission check and start attempt.
   }

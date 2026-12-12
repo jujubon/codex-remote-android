@@ -20,6 +20,24 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 28)
 public class TodoDailyAlarmReceiverTest {
     @Test
+    public void testReminderUsesRealAlarmReceiverWithoutModifyingTodos() {
+        Context context = ApplicationProvider.getApplicationContext();
+        var manager = context.getSystemService(AlarmManager.class);
+        long at = TodoDailyAlarmReceiver.scheduleTest(context);
+        assertEquals(at, TodoDailyAlarmReceiver.testAt(context));
+        assertEquals(0, TodoDailyAlarmReceiver.testReceived(context));
+        var alarm = Shadows.shadowOf(manager).getNextScheduledAlarm();
+        Intent event = Shadows.shadowOf(alarm.operation).getSavedIntent();
+        var receiver = new TodoDailyAlarmReceiver();
+        receiver.onReceive(context, new Intent(event).putExtra("scheduledAt", at - 1));
+        assertEquals(0, TodoDailyAlarmReceiver.testReceived(context));
+        receiver.onReceive(context, event);
+        assertEquals(true, TodoDailyAlarmReceiver.testReceived(context) > 0);
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+        assertEquals(0, TodoDailyAlarmReceiver.todos(context).length());
+    }
+
+    @Test
     public void nextAlarmUsesTheSelectedClockTimeAcrossDaysAndDaylightSaving() {
         Calendar now = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"));
         now.clear();

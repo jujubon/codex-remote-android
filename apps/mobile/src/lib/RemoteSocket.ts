@@ -45,6 +45,8 @@ export class RemoteSocket {
   private routeTimer: number | null = null;
   private routeGeneration = 0;
   private failedLocalRoute?: { url: string; retryAfter: number };
+  private preferBackupUntil = 0;
+  private missedLocalChecks = 0;
   private checkingRoute = false;
   private activeServerUrl = '';
   private activeRoute?: Route['kind'];
@@ -99,6 +101,7 @@ export class RemoteSocket {
 
   retry(): void {
     if (this.revoked || this.manualRecovery) return;
+    this.preferBackupUntil = 0;
     this.manualRecovery = this.online();
     this.failedLocalRoute = undefined;
     this.reconnectNow(true);
@@ -107,6 +110,7 @@ export class RemoteSocket {
   networkChanged(network: DefaultNetwork): void {
     if (this.network?.id === network.id && this.network.cellular === network.cellular) return;
     this.network = network;
+    this.preferBackupUntil = 0;
     if (!this.networkListenersInstalled || this.manuallyClosed) return;
     this.failedLocalRoute = undefined;
     this.manualRecovery = false;
@@ -155,8 +159,13 @@ export class RemoteSocket {
     if (this.manuallyClosed || generation !== this.routeGeneration) return;
     const routes: Route[] = [];
     if (local && local !== this.options.serverUrl) routes.push({ kind: 'local', url: local });
-    routes.push({ kind: 'primary', url: this.options.serverUrl });
-    if (this.options.backupUrl) routes.push({ kind: 'backup', url: this.options.backupUrl });
+    const primary: Route = { kind: 'primary', url: this.options.serverUrl };
+    if (this.options.backupUrl) {
+      // Remember a successful fallback briefly, but never cache its pairing proof.
+      const backup: Route = { kind: 'backup', url: this.options.backupUrl };
+      if (Date.now() < this.preferBackupUntil) routes.push(backup, primary);
+      else routes.push(primary, backup);
+    } else routes.push(primary);
     const failures = canCheckLan && !local ? ['未发现可用的局域网'] : [];
     void this.tryRoute(routes, 0, generation, phase, failures);
   }
@@ -204,7 +213,7 @@ export class RemoteSocket {
       socket.close();
       markLocalFailure();
       next(`${label}连接超时`);
-    }, kind === 'local' ? 2600 : kind === 'primary' && this.options.backupUrl ? 14_000 : 24_000);
+    }, kind === 'local' ? 2600 : index < routes.length - 1 ? 14_000 : 24_000);
 
     socket.onopen = () => {
       if (socket !== this.socket) return;
@@ -222,6 +231,8 @@ export class RemoteSocket {
             if (this.handshakeTimer !== null) window.clearTimeout(this.handshakeTimer);
             this.handshakeTimer = null;
             this.welcomed = true;
+            this.missedLocalChecks = 0;
+            this.preferBackupUntil = kind === 'backup' ? Date.now() + 60_000 : 0;
             this.manualRecovery = false;
             this.options.onRoute?.(serverUrl);
             this.reconnectAttempts = 0;
@@ -312,8 +323,12 @@ export class RemoteSocket {
     this.checkingRoute = true;
     try {
       const next = await this.findLocalRoute();
-      if (!next && this.activeRoute !== 'local') return;
-      if (generation !== this.routeGeneration || !this.welcomed || this.suspended || next === this.activeServerUrl) return;
+      if (generation !== this.routeGeneration || !this.welcomed || this.suspended) return;
+      if (next) this.missedLocalChecks = 0;
+      // A missed discovery packet is not a network switch. Android network events
+      // and the socket heartbeat can still trigger immediate recovery independently.
+      if (!next && (this.activeRoute !== 'local' || ++this.missedLocalChecks < 2)) return;
+      if (next === this.activeServerUrl) return;
       this.clearTimers();
       const old = this.socket;
       this.socket = null;

@@ -123,7 +123,10 @@ export function supportsDesktopStreamVersion(version: number): boolean {
  */
 export class DesktopIpcBridge extends EventEmitter {
   private socket: Socket | null = null;
-  private buffer = Buffer.alloc(0);
+  private readonly frameHeader = Buffer.alloc(4);
+  private headerBytes = 0;
+  private frameBody = Buffer.alloc(0);
+  private bodyBytes = 0;
   private clientId: string | null = null;
   private observedStreamVersion: number | undefined;
   private disposed = false;
@@ -542,7 +545,7 @@ export class DesktopIpcBridge extends EventEmitter {
   private connect(): void {
     if (this.socket || this.disposed) return;
     this.reconnectTimer = null;
-    this.buffer = Buffer.alloc(0);
+    this.resetFrame();
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     this.connectionGeneration += 1;
@@ -571,7 +574,7 @@ export class DesktopIpcBridge extends EventEmitter {
       this.clientId = null;
       this.initializeRequestId = null;
       this.connectionGeneration += 1;
-      this.buffer = Buffer.alloc(0);
+      this.resetFrame();
       if (this.initializeTimer) clearTimeout(this.initializeTimer);
       this.initializeTimer = null;
       this.rejectPending(new Error("Desktop IPC connection closed."));
@@ -595,11 +598,25 @@ export class DesktopIpcBridge extends EventEmitter {
     this.reconnectTimer.unref();
   }
 
+  private resetFrame(): void {
+    this.headerBytes = this.bodyBytes = 0;
+    this.frameBody = Buffer.alloc(0);
+  }
+
   private handleData(chunk: Buffer): void {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    while (this.buffer.length >= 4) {
-      const length = this.buffer.readUInt32LE(0);
+    // Desktop snapshots can be split across thousands of pipe reads. Grow only as
+    // bytes arrive, without copying the entire prefix for every chunk.
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (this.headerBytes < 4) {
+        const copied = chunk.copy(this.frameHeader, this.headerBytes, offset);
+        this.headerBytes += copied;
+        offset += copied;
+        if (this.headerBytes < 4) return;
+      }
+      const length = this.frameHeader.readUInt32LE(0);
       if (length === 0 || length > 256 * 1024 * 1024) {
+        this.resetFrame();
         this.emit(
           "diagnostic",
           new Error(`Invalid Desktop IPC frame length: ${length}`),
@@ -607,9 +624,24 @@ export class DesktopIpcBridge extends EventEmitter {
         this.socket?.destroy();
         return;
       }
-      if (this.buffer.length < 4 + length) return;
-      const body = this.buffer.subarray(4, 4 + length);
-      this.buffer = this.buffer.subarray(4 + length);
+      const count = Math.min(length - this.bodyBytes, chunk.length - offset);
+      let body: Buffer;
+      if (!this.bodyBytes && count === length) {
+        body = chunk.subarray(offset, offset + count);
+      } else {
+        const required = this.bodyBytes + count;
+        if (required > this.frameBody.length) {
+          const expanded = Buffer.allocUnsafe(Math.min(length, Math.max(required, this.frameBody.length * 2)));
+          this.frameBody.copy(expanded, 0, 0, this.bodyBytes);
+          this.frameBody = expanded;
+        }
+        chunk.copy(this.frameBody, this.bodyBytes, offset, offset + count);
+        this.bodyBytes += count;
+        if (this.bodyBytes < length) return;
+        body = this.frameBody;
+      }
+      offset += count;
+      this.resetFrame();
       try {
         this.handleFrame(JSON.parse(body.toString("utf8")) as IpcFrame);
       } catch (error) {

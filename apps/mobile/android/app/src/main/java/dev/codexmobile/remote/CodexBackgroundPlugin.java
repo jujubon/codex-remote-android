@@ -70,6 +70,7 @@ public class CodexBackgroundPlugin extends Plugin {
     public void getStatus(PluginCall call) {
         JSObject result = new JSObject();
         result.put("running", CodexBackgroundService.isMarkedRunning(getContext()));
+        result.put("connection", CodexBackgroundService.connectionState());
         result.put("notificationsGranted", notificationsGranted());
         result.put("sdkInt", Build.VERSION.SDK_INT);
         call.resolve(result);

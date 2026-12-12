@@ -25,8 +25,9 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
 }
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
-  onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection }: {
+  onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
+  codexReady: boolean;
   detail: string;
   threads: RemoteThread[];
   attention: Record<string, AttentionTarget>;
@@ -167,7 +168,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <div className="dock-overview">
         {phase === 'connected' && onConnection
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
-            <span className="status-dot" />已连接<ChevronRightIcon />
+            <span className="status-dot" /><span>电脑已连接
+              {!codexReady && <span className="dock-service-warning" role="status">Codex 恢复中</span>}
+            </span><ChevronRightIcon />
           </button>
           : <div className="dock-connection-actions">
             <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
@@ -198,11 +201,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         <h2 id="dock-usage">剩余额度</h2>
         <div className="dock-quota-grid">{(['codex', 'antigravity'] as const).map(assistant => {
           const quota = quotas[assistant];
+          const unavailable = phase !== 'connected' || (assistant === 'codex' && !codexReady);
+          const percent = unavailable ? undefined : quota.percent;
           return <button key={assistant} type="button" className="dock-quota-card" aria-haspopup="dialog"
             onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh(); }}>
-            <span className="dock-quota-title"><strong>{assistants[assistant]}</strong><b>{quota.percent === undefined ? '—' : `${quota.percent}%`}</b></span>
-            <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${(quota.percent ?? 0) / 100})` }} /></span>
-            <small>{assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时'}</small>
+            <span className="dock-quota-title"><strong>{assistants[assistant]}</strong><b>{percent === undefined ? '—' : `${percent}%`}</b></span>
+            <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${(percent ?? 0) / 100})` }} /></span>
+            <small>{unavailable ? '暂时无法读取' : assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时'}</small>
           </button>;
         })}</div>
       </section>

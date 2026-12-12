@@ -28,6 +28,25 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     static final String ONCE = "once";
     private static final String AT = "scheduledAt";
     private static final String STATE = "todo_alarm_permissions";
+    // Outside the personal todo id range. No note title, reminder time or other user data is logged.
+    private static final int TEST_ID = -18422;
+    private static final String TEST_TIME = "diagnostic";
+
+    static long scheduleTest(Context context) {
+        long at = System.currentTimeMillis() + 20_000;
+        schedule(context, TEST_ID, TEST_TIME, at);
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit()
+                .putLong("testAt", at).remove("testReceived").apply();
+        return at;
+    }
+
+    static long testReceived(Context context) {
+        return context.getSharedPreferences(STATE, Context.MODE_PRIVATE).getLong("testReceived", 0);
+    }
+
+    static long testAt(Context context) {
+        return context.getSharedPreferences(STATE, Context.MODE_PRIVATE).getLong("testAt", 0);
+    }
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -38,6 +57,16 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         }
         int id = intent.getIntExtra(ID, 0);
         String time = intent.getStringExtra(TIME);
+        if (id == TEST_ID && TEST_TIME.equals(time)) {
+            long at = intent.getLongExtra(AT, 0);
+            if (at <= 0 || at != testAt(context) || testReceived(context) != 0) return;
+            context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit()
+                    .putLong("testReceived", System.currentTimeMillis()).apply();
+            if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                showNotification(context, id, time, "随行台 · 锁屏测试提醒，可以直接清除。");
+            }
+            return;
+        }
         JSONObject todo = findTodo(context, id);
         if (!validId(id) || todo == null || todo.optBoolean("done")) return;
         long at = intent.getLongExtra(AT, 0);
@@ -251,7 +280,8 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
 
     private static void showNotification(Context context, int id, String time, String title) {
         ensureChannel(context);
-        Intent open = new Intent(TodayWidget.ACTION_OPEN, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
+        Intent open = id == TEST_ID ? new Intent(context, MainActivity.class)
+                : new Intent(TodayWidget.ACTION_OPEN, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
         PendingIntent content = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification redacted = new NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_codex_notification).setContentTitle("待办提醒").build();

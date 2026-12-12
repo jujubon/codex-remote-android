@@ -558,7 +558,7 @@ export function App() {
       ) : <div className="home-shell">
         <HomeNoticeStack notice={notice}>
         {visiblePage === 'workbench' ? (
-          <WorkbenchScreen phase={remote.phase} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
+          <WorkbenchScreen phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
               codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
               antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),

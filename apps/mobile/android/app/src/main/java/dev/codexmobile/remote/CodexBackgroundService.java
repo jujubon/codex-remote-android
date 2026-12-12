@@ -41,6 +41,12 @@ public class CodexBackgroundService extends Service {
     private static final String KEY_SERVER_URL = "serverUrl";
     private static final int NOTIFICATION_ID = 41001;
     private CodexBackgroundSocket backgroundSocket;
+    private static volatile CodexBackgroundSocket activeSocket;
+
+    static String connectionState() {
+        CodexBackgroundSocket current = activeSocket;
+        return current == null ? "stopped" : current.connectionState();
+    }
     private ConnectivityManager connectivity;
     private Network network;
     private boolean watchingNetwork;
@@ -61,6 +67,7 @@ public class CodexBackgroundService extends Service {
         super.onCreate();
         CodexNotificationChannels.ensureCreated(this);
         backgroundSocket = new CodexBackgroundSocket(this);
+        activeSocket = backgroundSocket;
         connectivity = getSystemService(ConnectivityManager.class);
         if (connectivity != null) {
             network = connectivity.getActiveNetwork();
@@ -110,6 +117,7 @@ public class CodexBackgroundService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeSocket == backgroundSocket) activeSocket = null;
         if (watchingNetwork) {
             watchingNetwork = false;
             connectivity.unregisterNetworkCallback(networkCallback);

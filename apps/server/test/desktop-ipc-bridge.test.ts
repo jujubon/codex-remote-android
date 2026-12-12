@@ -10,6 +10,20 @@ function ipcFrame(value: unknown): Buffer {
   return Buffer.concat([header, body]);
 }
 
+it("reads fragmented UTF-8 snapshots and packed messages without mixing frames", () => {
+  const bridge = new DesktopIpcBridge(false);
+  const decoded: unknown[] = [];
+  const reader = bridge as unknown as { handleData(chunk: Buffer): void; handleFrame(frame: unknown): void };
+  reader.handleFrame = frame => decoded.push(frame);
+  const frames = [{ text: "分片数据".repeat(2000) }, { id: 2 }, { text: "🏋️" }];
+  const payload = Buffer.concat(frames.map(ipcFrame));
+  for (let i = 0; i < 128; ++i) reader.handleData(payload.subarray(i, i + 1));
+  reader.handleData(payload.subarray(128, payload.length - 1));
+  expect(decoded).toEqual(frames.slice(0, 2));
+  reader.handleData(payload.subarray(-1));
+  expect(decoded).toEqual(frames);
+});
+
 async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
   const startedAt = Date.now();
   while (!predicate()) {
