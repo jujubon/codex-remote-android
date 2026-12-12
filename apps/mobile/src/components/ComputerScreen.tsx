@@ -16,6 +16,7 @@ import { ClashControlsPanel } from './ClashControlsPanel';
 import { NotificationDiagnostics } from './NotificationDiagnostics';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
+const desktopReadLabels = { native: '桌面跟随', standby: '备用通道就绪', history: '历史补同步', unavailable: '正在重试' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
 export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
@@ -139,11 +140,14 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
               : codexCompatibility.readCheck === 'checking' ? '正在检查只读协议' : '基础只读协议检查失败'}</small>}
           </div>
           <div>
-            <dt>Codex 桌面通道</dt>
-            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopIpc === 'ready' ? 'success'
+            <dt>Codex 桌面同步</dt>
+            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopReadMode === 'native' ? 'success'
+              : codexCompatibility.desktopReadMode ? undefined : codexCompatibility.desktopIpc === 'ready' ? 'success'
               : codexCompatibility.desktopIpc === 'incompatible' ? 'error' : undefined}>
-              {desktopProtocolLabels[codexCompatibility.desktopIpc]}
+              {codexCompatibility.desktopReadMode ? desktopReadLabels[codexCompatibility.desktopReadMode]
+                : desktopProtocolLabels[codexCompatibility.desktopIpc]}
             </dd>
+            {codexCompatibility.desktopReadMode && <small>实时推送{desktopProtocolLabels[codexCompatibility.desktopIpc]}</small>}
             {codexCompatibility.desktopVersion && <small>桌面 {codexCompatibility.desktopVersion}</small>}
             {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
           </div>

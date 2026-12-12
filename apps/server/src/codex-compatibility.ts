@@ -12,7 +12,8 @@ export function readCodexCliVersion(binary: string): Promise<string | undefined>
 
 export function codexCompatibility(appReady: boolean, ipc?: DesktopIpcBridge, desktopVersion?: string, cliVersion?: string): CodexCompatibility {
   const version = ipc?.streamVersion;
-  const desktopIpc = !ipc?.supported ? "disabled" : !ipc.ready ? "offline"
-    : version !== undefined && !supportsDesktopStreamVersion(version) ? "incompatible" : "ready";
+  const desktopIpc = !ipc?.supported ? "disabled"
+    : version !== undefined && !supportsDesktopStreamVersion(version) ? "incompatible"
+    : ipc.ready ? "ready" : "offline";
   return { appServer: appReady ? "ready" : "offline", desktopIpc, desktopVersion, cliVersion, streamVersion: version };
 }

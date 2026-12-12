@@ -159,6 +159,7 @@ export type CompletionEvent = {
 export type CodexCompatibility = {
   appServer: "ready" | "offline";
   desktopIpc: "disabled" | "offline" | "ready" | "incompatible";
+  desktopReadMode?: "standby" | "native" | "history" | "unavailable";
   desktopVersion?: string;
   cliVersion?: string;
   streamVersion?: number;

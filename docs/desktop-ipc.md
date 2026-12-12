@@ -1,5 +1,23 @@
 # Desktop IPC 跟随与双端一致性
 
+## Windows 桌面跟随与降级（2026-12-13）
+
+在本机 OpenAI.Codex 26.1209.2770.0 上，桌面进程运行时未发现旧的 `codex-ipc` 命名管道，已验证的桌面工具仍提供 `read_thread`。这次观察不能确定管道从哪一版开始缺失。下方 7 月的记录是历史协议基线。
+
+| 连接详情 | 实际能力 |
+| --- | --- |
+| 已连接 | 旧 IPC 已握手。单个对话还需确认为桌面拥有，才可执行对应的实时操作。 |
+| 备用通道就绪 | 已在校验过进程身份的工具目录中找到读取能力，尚未验证某条具体对话。 |
+| 桌面跟随 | 正在通过桌面工具读取最新一轮，用轮次和消息 ID 合并进度。 |
+| 历史补同步 | 桌面读取暂不可用，通过独立 App Server 只读获取已写入的记录。 |
+| 正在重试 | 暂时没有可核实的进度。保留已有记录，自动重试。 |
+
+Windows Host 对活动对话约每 1.25 秒安排一次读取，空闲约 5 秒。受支持的本地会话文件有变化时可提前刷新，只观察文件属性。轮询间隔不包含读取和传输耗时。桌面读取失败后逐步延长重试间隔，最长 30 秒。手机离开对话后，已观察到的进行中轮次最多再跟踪 30 分钟，Host 重启后需要重新订阅。完成事件按已观察到的轮次写入现有通知日志。
+
+独立 App Server 的 [thread/read 和 thread/turns/list](https://developers.openai.com/codex/app-server/) 用于补历史，不调用 `thread/resume` 抢占桌面会话。实测正在执行的桌面轮次可能在独立进程中表现为 `notLoaded` 和 `interrupted` 且无结束时间，不能据此发送完成通知。收到未知版本的 IPC 流时撤销旧 owner，兼容快照恢复时退出备用读取。降级过程不会自动重发消息或代替桌面确认审批、引导、中断。
+
+升级回归时，在同一条长对话核对打开、执行中更新、临时断读、重新跟随、排队连续两轮和完成通知。可运行 `apps/server/test/desktop-sync.test.ts`、`gateway.test.ts` 和 `desktop-ipc-bridge.test.ts`。健康接口的 `desktopIpcReady` 仅表示旧 IPC 的可用性，实际读取方式见已认证连接的 `codexCompatibility.desktopReadMode`。
+
 > 验证日期：2026-07-25。Desktop IPC 是 Codex GUI 私有、版本化协议，不是公开稳定 API。当前验证对象为 Desktop `CFBundleShortVersionString 26.721.41059` / `CFBundleVersion 5848`。
 
 ## 1. 原始传输

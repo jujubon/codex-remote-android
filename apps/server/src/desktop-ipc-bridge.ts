@@ -131,6 +131,7 @@ export class DesktopIpcBridge extends EventEmitter {
   private observedStreamVersion: number | undefined;
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectFailures = 0;
   private initializeTimer: NodeJS.Timeout | null = null;
   private initializeRequestId: string | null = null;
   private connectionGeneration = 0;
@@ -154,7 +155,8 @@ export class DesktopIpcBridge extends EventEmitter {
   }
 
   get ready(): boolean {
-    return this.clientId !== null && this.socket?.writable === true;
+    return this.clientId !== null && this.socket?.writable === true &&
+      (this.observedStreamVersion === undefined || supportsDesktopStreamVersion(this.observedStreamVersion));
   }
 
   get supported(): boolean {
@@ -195,6 +197,9 @@ export class DesktopIpcBridge extends EventEmitter {
 
   reconnect(): void {
     if (!this.supported) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.reconnectFailures = 0;
     if (this.socket) this.socket.destroy();
     else void this.start();
   }
@@ -594,7 +599,7 @@ export class DesktopIpcBridge extends EventEmitter {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.start();
-    }, 1_000);
+    }, Math.min(15_000, 1000 * 2 ** Math.min(this.reconnectFailures++, 4)));
     this.reconnectTimer.unref();
   }
 
@@ -660,6 +665,7 @@ export class DesktopIpcBridge extends EventEmitter {
       typeof frame.result?.clientId === "string"
     ) {
       this.clientId = frame.result.clientId;
+      this.reconnectFailures = 0;
       this.initializeRequestId = null;
       if (this.initializeTimer) clearTimeout(this.initializeTimer);
       this.initializeTimer = null;
@@ -710,7 +716,21 @@ export class DesktopIpcBridge extends EventEmitter {
     const expectedVersion = IPC_VERSION[frame.method];
     const knownStream = frame.method === "thread-stream-state-changed" && supportsDesktopStreamVersion(frame.version ?? 0);
     if (frame.method === "thread-stream-state-changed" && this.observedStreamVersion !== (frame.version ?? 0)) {
+      const wasReady = this.ready;
       this.observedStreamVersion = frame.version ?? 0;
+      if (!knownStream) {
+        // A successful handshake is not proof that the new stream can be read.
+        this.connectionGeneration += 1;
+        this.rejectPending(new Error("Desktop IPC connection closed: unsupported stream."));
+        this.resolveAllFollowWaiters(null);
+        for (const target of this.follows.values()) delete target.ownerClientId;
+        this.conversations.clear();
+        this.revisions.clear();
+        this.streamVersions.clear();
+        this.emit("reset");
+      } else if (!wasReady && this.ready) {
+        this.emit("ready");
+      }
       this.emit("compatibility");
     }
     if (!knownStream && expectedVersion != null && (frame.version ?? 0) !== expectedVersion) {

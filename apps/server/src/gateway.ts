@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { DesktopSync, historySnapshot, nativeSnapshot, type DesktopReadMode, type DesktopSnapshot } from "./desktop-sync.js";
 import { desktopAction, DesktopActionError } from "./windows-desktop.js";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { watchFile, unwatchFile } from "node:fs";
@@ -76,7 +77,6 @@ interface ModelListResult {
 const EMPTY_THREAD_INDEX_TTL_MS = 5_000;
 const THREAD_INDEX_TTL_MS = 60_000;
 const RECENT_TURNS_TO_REPLAY = 3;
-const NATIVE_OBSERVATION_INTERVAL_MS = 5_000;
 const MOBILE_THREAD_CONFIG = { thread_unload_delay_secs: 1 };
 const THREAD_SOURCE_KINDS = [
   "cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview",
@@ -185,15 +185,15 @@ export class MobileGateway {
   private readonly syncJournal = new SyncJournal();
   private readonly threadIndex = new ThreadIndexStore();
   private readonly socketThreads = new WeakMap<WebSocket, Set<string>>();
-  private readonly nativeDesktopTurns = new Map<string, NodeJS.Timeout | null>();
-  private readonly nativeObservationDigests = new Map<string, string>();
-  private nativeObservationTimer?: NodeJS.Timeout;
+  private readonly nativeDesktopTurns = new Set<string>();
+  private readonly desktopSync: DesktopSync;
+  private desktopReadMode?: DesktopReadMode;
+  private desktopReaderAvailable = false;
   private readonly projectMembershipPath: string;
   private readonly onProjectMembershipChange = () => { void this.refreshProjectMembership(); };
   private readonly mobileProjectlessIds = new Set<string>();
   private membershipLoad?: Promise<void>;
   private membershipStamp?: string;
-  private observingNativeDesktop = false;
   private cleaningAttachments = false;
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
@@ -221,6 +221,37 @@ export class MobileGateway {
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
     this.transport = new GatewayTransport(config, devices);
+    this.desktopSync = new DesktopSync({
+      home: config.codexHome,
+      selected: () => {
+        const selected = new Set<string>();
+        for (const socket of this.transport.clients) {
+          if (socket.readyState !== WebSocket.OPEN) continue;
+          const id = [...(this.socketThreads.get(socket) ?? [])].at(-1);
+          if (id) selected.add(id);
+        }
+        return selected;
+      },
+      eligible: id => !this.accountSwitching && !this.archivedIds.has(id) && !this.nativeDesktopTurns.has(id)
+        && !this.desktopIpc?.hasOwner(id) && !this.subscribedMobileThreads.has(id) && !isAntigravityThread(id),
+      read: id => this.readDesktopSnapshot(id),
+      history: async (id, activeId) => {
+        if (!bridge.ready) return;
+        const meta = await bridge.request("thread/read", { threadId: id, includeTurns: false }, 3500);
+        if (asRecord(asRecord(meta)?.thread)?.id !== id) return;
+        const page = await bridge.request("thread/turns/list", {
+          threadId: id, limit: activeId ? 3 : 1, sortDirection: "desc", itemsView: "full",
+        }, 4500);
+        return historySnapshot(id, meta, page, activeId);
+      },
+      publish: (id, data, complete, valid) => this.publishDesktopRead(id, data, complete, valid),
+      mode: mode => {
+        if (this.desktopReadMode === mode) return;
+        if (mode) this.desktopReaderAvailable = mode === "native";
+        this.desktopReadMode = mode;
+        this.publishCodexCompatibility();
+      },
+    });
     if (config.desktopOnly) {
       watchFile(this.projectMembershipPath, { persistent: false, interval: 500 }, this.onProjectMembershipChange);
     }
@@ -379,7 +410,8 @@ export class MobileGateway {
     desktopIpc?.on("snapshot", (thread: Record<string, unknown>) => {
       const id = typeof thread.id === "string" ? thread.id : null;
       if (!id || this.archivedIds.has(id)) return;
-      const wasDesktopActive = conversationIsActive(this.desktopThreads.get(id));
+      const wasDesktopActive = conversationIsActive(this.desktopThreads.get(id)) || this.desktopSync.active(id);
+      this.desktopSync.forget(id);
       this.desktopThreads.set(id, thread);
       if (!conversationIsActive(thread)) {
         const latestTurn = asRecord(canonicalTurns(thread).at(-1));
@@ -423,8 +455,12 @@ export class MobileGateway {
       if (this.config.desktopOnly) this.broadcast({ type: "status", codexReady: this.bridge.ready, desktopIpcReady: false });
     });
     desktopIpc?.on("reset", () => this.clearDesktopState());
-    desktopIpc?.on("compatibility", () => this.publishCodexCompatibility());
+    desktopIpc?.on("compatibility", () => {
+      this.publishCodexCompatibility();
+      if (this.config.desktopOnly) this.broadcast({ type: "status", codexReady: this.bridge.ready, desktopIpcReady: desktopIpc.ready });
+    });
     desktopIpc?.on("ownerLost", (threadId: string) => {
+      this.desktopSync.lostOwner(threadId, activeConversationTurnId(this.desktopThreads.get(threadId)));
       this.desktopThreads.delete(threadId);
       this.desktopQueuedFollowUps.delete(threadId);
       this.clearDesktopApprovalsForThread(threadId);
@@ -460,10 +496,7 @@ export class MobileGateway {
     desktopIpc?.on("diagnostic", (error: unknown) =>
       console.warn("[desktop-ipc]", error),
     );
-    if (config.desktopOnly) {
-      this.nativeObservationTimer = setInterval(() => void this.observeNativeDesktop(), NATIVE_OBSERVATION_INTERVAL_MS);
-      this.nativeObservationTimer.unref();
-    }
+    if (config.desktopOnly) this.desktopSync.start();
   }
 
   private async restoreDesktopSubscription(
@@ -510,8 +543,10 @@ export class MobileGateway {
   }
 
   private clearDesktopState(): void {
-    for (const threadId of this.desktopThreads.keys())
+    for (const [threadId, thread] of this.desktopThreads) {
+      this.desktopSync.lostOwner(threadId, activeConversationTurnId(thread));
       this.threadIndex.remove(threadId);
+    }
     this.desktopThreads.clear();
     this.desktopQueuedFollowUps.clear();
     for (const wireId of [...this.desktopApprovalKeys]) {
@@ -546,11 +581,8 @@ export class MobileGateway {
   close(): void {
     this.antigravity?.close();
     if (this.config.desktopOnly) unwatchFile(this.projectMembershipPath, this.onProjectMembershipChange);
-    for (const timer of this.nativeDesktopTurns.values()) if (timer) clearTimeout(timer);
+    this.desktopSync.close();
     this.nativeDesktopTurns.clear();
-    clearInterval(this.nativeObservationTimer);
-    this.nativeObservationTimer = undefined;
-    this.nativeObservationDigests.clear();
     this.transport.close();
   }
 
@@ -774,13 +806,15 @@ export class MobileGateway {
         }
         case "thread.open": {
           const threadId = requiredString(message.threadId, "threadId");
+          this.socketThreads.get(socket)?.delete(threadId);
           this.socketThreads.get(socket)?.add(threadId);
           if (isAntigravityThread(threadId)) {
             this.openAntigravityThread(socket, threadId, message.requestId, message.historyLimit);
             break;
           }
           try {
-            await this.openThreadPage(socket, threadId, message.requestId, message.historyLimit, message.knownTurnIds);
+            await this.desktopSync.duringOpen(threadId, () =>
+              this.openThreadPage(socket, threadId, message.requestId, message.historyLimit, message.knownTurnIds));
           } catch (error) {
             if (!isMobileHistoryPending(error) || !this.sendMobileThreadStart(socket, threadId, message.requestId)) throw error;
           }
@@ -1247,7 +1281,7 @@ export class MobileGateway {
   }
 
   pauseForAccountSwitch(): boolean {
-    if (this.nativeDesktopTurns.size || this.approvals.size ||
+    if (this.nativeDesktopTurns.size || this.desktopSync.activeIds().length || this.approvals.size ||
       [...this.desktopThreads.values()].some(conversationIsActive)) return false;
     if (!this.pauseForHostUpdate()) return false;
     this.accountSwitching = true;
@@ -1609,9 +1643,9 @@ export class MobileGateway {
 
   private async submitNativeDesktopPrompt(threadId: string, text: string, messageId: string, uploadIds: string[], queued: boolean) {
     const receipt = await this.turnSubmissions.submit(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds]), async () => {
-      if (!queued && this.nativeDesktopTurns.has(threadId))
+      if (!queued && (this.nativeDesktopTurns.has(threadId) || this.desktopSync.hasPending(threadId)))
         throw new GatewayRequestError("desktop_turn_pending", "上次发送还在确认，请稍候。");
-      if (!queued) this.nativeDesktopTurns.set(threadId, null);
+      if (!queued) this.nativeDesktopTurns.add(threadId);
       const pinned: string[] = [];
       let retainUploads = false;
       let submittedTurnId: string | undefined;
@@ -1641,7 +1675,8 @@ export class MobileGateway {
           ...(selected ? { model: selected.model } : {}), ...(selected?.effort ? { thinking: selected.effort } : {}) });
         retainUploads = true;
         submittedTurnId = result.turn_id;
-        this.pollNativeDesktopTurn(threadId, result.previous_turn_id ?? null, result.turn_id, Date.now() + 180_000);
+        this.nativeDesktopTurns.delete(threadId);
+        this.desktopSync.submitted(threadId, result.previous_turn_id ?? null, result.turn_id);
         return { turn: { ...(result.turn_id ? { id: result.turn_id } : {}), ...(paths.length ? { submittedText: prompt } : {}) } };
       } catch (error) {
         if (!queued) this.nativeDesktopTurns.delete(threadId);
@@ -1667,83 +1702,32 @@ export class MobileGateway {
     return receipt as { queueId?: string; turn?: Record<string, unknown> };
   }
 
-  private pollNativeDesktopTurn(threadId: string, previous: string | null, turnId: string | undefined, deadline: number): void {
-    if (!this.nativeDesktopTurns.has(threadId)) return;
-    if (Date.now() >= deadline) { this.nativeDesktopTurns.delete(threadId); return; }
-    const timer = setTimeout(async () => {
-      try {
-        const result = await this.runDesktopAction({ action: "native-read", threadId });
-        if (!this.nativeDesktopTurns.has(threadId)) return;
-        const payload = asRecord(result.snapshot);
-        const thread = asRecord(payload?.thread);
-        const turns = Array.isArray(payload?.turns) ? payload.turns : [];
-        const latest = asRecord(turns.at(-1));
-        const id = typeof latest?.id === "string" ? latest.id : undefined;
-        if (thread?.id === threadId && latest && id && (turnId ? id === turnId : id !== previous)) {
-          const settings = this.nativeDesktopModelOverrides.get(threadId);
-          const projected = { ...thread, status: nativeSnapshotStatus(thread, turns), name: thread.title, turns,
-            ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) };
-          await this.trustDesktopAttachments(projected);
-          if (!this.nativeDesktopTurns.has(threadId)) return;
-          this.upsertThreadSummary(toThreadSummary(projected));
-          for (const socket of this.transport.clients) {
-            if (this.socketThreads.get(socket)?.has(threadId))
-              this.send(socket, { type: "thread", thread: { thread: projected } });
-          }
-          if (["completed", "failed", "interrupted", "cancelled"].includes(String(latest.status))) {
-            void this.recordCompletion(threadId, latest, toThreadSummary(projected));
-            this.nativeDesktopTurns.delete(threadId);
-            return;
-          }
-        }
-      } catch { /* Continue reading through a temporary desktop restart. */ }
-      this.pollNativeDesktopTurn(threadId, previous, turnId, deadline);
-    }, 2300);
-    timer.unref();
-    this.nativeDesktopTurns.set(threadId, timer);
+  private async readDesktopSnapshot(threadId: string) {
+    const result = await this.runDesktopAction({ action: "native-read", threadId });
+    return nativeSnapshot(threadId, result.snapshot);
   }
 
-  private async observeNativeDesktop(): Promise<void> {
-    if (this.observingNativeDesktop) return;
-    const watched = new Set<string>();
+  private async publishDesktopRead(threadId: string, data: DesktopSnapshot, complete: boolean, valid: () => boolean) {
+    const { thread, turns } = data;
+    const settings = this.nativeDesktopModelOverrides.get(threadId);
+    const status = nativeSnapshotStatus(thread, turns);
+    const stored = this.threadIndex.get(threadId) ?? (this.bridge.ready
+      ? threadMetadataFromPayload(await this.bridge.request("thread/read", { threadId, includeTurns: false }, 3000).catch(() => undefined), threadId)
+      : undefined);
+    if (!valid()) return;
+    const projection = { ...stored, ...thread, turns, status, threadRuntimeStatus: status,
+      name: thread.title ?? thread.name ?? stored?.name, mobileRuntimeActive: false,
+      ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) };
+    await this.trustDesktopAttachments(projection);
+    if (!valid()) return;
+    const summary = toThreadSummary(projection);
+    if (complete) {
+      void this.recordCompletion(threadId, turns.at(-1), summary);
+      void this.refreshThreadDiff(threadId, true);
+    }
+    this.upsertThreadSummary(summary);
     for (const socket of this.transport.clients) {
-      if (socket.readyState !== WebSocket.OPEN) continue;
-      const selected = [...(this.socketThreads.get(socket) ?? [])].at(-1);
-      if (selected && !this.desktopIpc?.hasOwner(selected)) watched.add(selected);
-    }
-    for (const threadId of this.nativeObservationDigests.keys()) {
-      if (!watched.has(threadId)) this.nativeObservationDigests.delete(threadId);
-    }
-    this.observingNativeDesktop = true;
-    try {
-      for (const threadId of watched) {
-        if (!this.nativeObservationTimer) break;
-        if (this.nativeDesktopTurns.has(threadId) || this.archivedIds.has(threadId) || this.subscribedMobileThreads.has(threadId)) continue;
-        const result = await this.runDesktopAction({ action: "native-read", threadId }).catch(() => null);
-        if (!this.nativeObservationTimer || this.desktopIpc?.hasOwner(threadId) || this.nativeDesktopTurns.has(threadId) || this.archivedIds.has(threadId) || this.subscribedMobileThreads.has(threadId)) continue;
-        const snapshot = asRecord(result?.snapshot);
-        const thread = asRecord(snapshot?.thread);
-        if (thread?.id !== threadId || !Array.isArray(snapshot?.turns)) continue;
-        const settings = this.nativeDesktopModelOverrides.get(threadId);
-        const projected = { ...thread, status: nativeSnapshotStatus(thread, snapshot.turns), name: thread.title, turns: snapshot.turns,
-          ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) };
-        const digest = createHash("sha256").update(JSON.stringify(projected)).digest("hex");
-        if (this.nativeObservationDigests.get(threadId) === digest) continue;
-        await this.trustDesktopAttachments(projected);
-        if (!this.nativeObservationTimer || this.desktopIpc?.hasOwner(threadId) || this.nativeDesktopTurns.has(threadId) || this.archivedIds.has(threadId) || this.subscribedMobileThreads.has(threadId)) continue;
-        this.nativeObservationDigests.set(threadId, digest);
-        const stored = await this.bridge.request("thread/read", { threadId, includeTurns: false }).catch(() => undefined);
-        if (this.subscribedMobileThreads.has(threadId)) continue;
-        const metadata = threadMetadataFromPayload(stored, threadId);
-        const projection = { ...metadata, ...projected, mobileRuntimeActive: false };
-        if (this.isThreadActive(threadId)) void this.recordCompletion(threadId, asRecord(snapshot.turns.at(-1)), toThreadSummary(projection));
-        this.upsertThreadSummary(toThreadSummary(projection));
-        for (const socket of this.transport.clients) {
-          if (this.socketThreads.get(socket)?.has(threadId)) this.send(socket, { type: "thread", thread: { thread: projection } });
-        }
-      }
-    } finally {
-      this.observingNativeDesktop = false;
+      if (this.socketThreads.get(socket)?.has(threadId)) this.send(socket, { type: "thread", thread: { thread: projection } });
     }
   }
 
@@ -1860,7 +1844,7 @@ export class MobileGateway {
   }
 
   private isThreadActive(threadId: string): boolean {
-    if (this.appServerTurns.isActive(threadId)) return true;
+    if (this.appServerTurns.isActive(threadId) || this.desktopSync.active(threadId)) return true;
     return this.desktopIpc?.hasOwner(threadId) === true && conversationIsActive(this.desktopIpc.getConversation(threadId));
   }
 
@@ -1869,7 +1853,7 @@ export class MobileGateway {
     const desktopThread = this.desktopThreads.get(threadId);
     const desktopStatus = desktopThread?.threadRuntimeStatus ?? desktopThread?.status;
     const appServerActive = this.appServerTurns.isActive(threadId);
-    const desktopActive = conversationIsActive(desktopThread);
+    const desktopActive = conversationIsActive(desktopThread) || this.desktopSync.active(threadId);
     if (statusType(fallback) === "quotalimited" || (!appServerActive && this.appServerTurns.hasQuotaFailure(threadId))) return { type: "quotaLimited" };
     if (appServerActive || desktopActive) {
       return {
@@ -1993,6 +1977,7 @@ export class MobileGateway {
   }
 
   private markArchived(threadId: string): void {
+    this.desktopSync.forget(threadId);
     this.archivedIds.add(threadId);
     for (const socket of this.transport.clients) this.socketThreads.get(socket)?.delete(threadId);
     this.desktopThreads.delete(threadId);
@@ -2232,6 +2217,7 @@ export class MobileGateway {
       : null;
     let metadataPayload: unknown;
     let liveTurns: unknown[] = [];
+    let nativeRead: DesktopSnapshot | undefined;
     if (desktopThread && this.desktopIpc?.hasOwner(threadId)) {
       this.desktopThreads.set(threadId, desktopThread);
       const projected = projectDesktopLiveThread(desktopThread);
@@ -2242,24 +2228,30 @@ export class MobileGateway {
       }
       metadataPayload = { thread: projected };
     } else {
+      if (this.config.desktopOnly && !this.subscribedMobileThreads.has(threadId) && !this.desktopIpc?.hasOwner(threadId)) {
+        nativeRead = await this.readDesktopSnapshot(threadId).catch(() => undefined);
+      }
       metadataPayload = this.config.desktopOnly
-        ? await this.bridge.request("thread/read", { threadId, includeTurns: false })
+        ? await this.bridge.request("thread/read", { threadId, includeTurns: false }, nativeRead ? 3500 : undefined)
+          .catch(error => {
+            if (!nativeRead) throw error;
+            return { thread: nativeRead.thread };
+          })
         : await this.bridge.request("thread/resume", { threadId, excludeTurns: true });
-      if (this.config.desktopOnly && !this.subscribedMobileThreads.has(threadId) && (!this.desktopIpc?.ready || mobile)) {
-        const native = await this.runDesktopAction({ action: "native-read", threadId }).catch(() => null);
-        const snapshot = asRecord(native?.snapshot);
-        const live = asRecord(snapshot?.thread);
+      if (nativeRead) {
         const stored = asRecord(asRecord(metadataPayload)?.thread);
-        if (live?.id === threadId && stored) {
-          metadataPayload = { thread: { ...stored, status: live.status } };
-          if (Array.isArray(snapshot?.turns)) liveTurns = snapshot.turns;
-        }
+        metadataPayload = { thread: { ...stored, ...nativeRead.thread, threadRuntimeStatus: nativeRead.thread.status } };
+        liveTurns = nativeRead.turns;
       }
     }
     this.rememberThreadCwd(threadId, metadataPayload);
     // Older clients report a turn as known as soon as they have any item from it.
     // Replay the newest turns so a reconnect can recover a missed final response.
-    const page = await this.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY);
+    const page = await this.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY, liveTurns.length ? 5000 : undefined)
+      .catch(error => {
+        if (!liveTurns.length) throw error;
+        return { turns: [], cachedTurns: [], history: undefined };
+      });
     const metadata = threadMetadataFromPayload(metadataPayload, threadId);
     await this.refreshProjectMembership();
     if (metadata.threadSource === MOBILE_PROJECTLESS_SOURCE) this.mobileProjectlessIds.add(threadId);
@@ -2276,7 +2268,17 @@ export class MobileGateway {
       metadata.mobileActiveTurnId = activeTurn;
     }
     const turns = mergeTurns(page.turns, liveTurns);
+    const last = turns.at(-1);
+    if (this.config.desktopOnly && !mobile && !liveTurns.length && last?.status === "interrupted"
+      && !(Number(last.completedAt ?? last.completedAtMs) > 0) && statusType(metadata.status) === "notloaded") {
+      // A persisted, still-running turn has no terminal timestamp in a second App Server.
+      last.status = this.desktopSync.active(threadId) ? "inProgress" : "unknown";
+    }
     if (this.archivedIds.has(threadId)) throw new Error("这段对话已归档，可在已归档列表中恢复。");
+    if (nativeRead && this.desktopIpc?.hasOwner(threadId)) {
+      await this.restoreDesktopSubscription(socket, threadId);
+      return;
+    }
     const start = this.recentMobileStarts.get(threadId);
     if (start) {
       if (turns.some(turn => turn.id === start.turn.id) || start.expiresAt <= Date.now()) this.recentMobileStarts.delete(threadId);
@@ -2295,6 +2297,7 @@ export class MobileGateway {
       thread: { thread },
       history: page.history,
     });
+    this.desktopSync.opened(threadId, metadata.path, nativeRead);
     this.scheduleQueueDrain(threadId);
   }
 
@@ -2320,8 +2323,8 @@ export class MobileGateway {
 
   async isInboxAttachmentInUse(path: string): Promise<boolean> {
     if (this.antigravity?.attachmentInUse(path)) return true;
-    const active = new Set([...this.appServerTurns.trackedThreads(), ...this.desktopThreads.keys(), ...this.nativeDesktopTurns.keys()]);
-    const matches = await Promise.all([...active].filter(id => this.isThreadActive(id) || this.nativeDesktopTurns.has(id) ||
+    const active = new Set([...this.appServerTurns.trackedThreads(), ...this.desktopThreads.keys(), ...this.nativeDesktopTurns.keys(), ...this.desktopSync.activeIds()]);
+    const matches = await Promise.all([...active].filter(id => this.isThreadActive(id) || this.nativeDesktopTurns.has(id) || this.desktopSync.hasPending(id) ||
       conversationIsActive(this.desktopThreads.get(id))).map(async id => {
       const history = await this.readTurnsPage(id, null, 1).catch(() => null);
       return history?.turns.some(turn => !isFinishedAttachmentTurn(turn) && turnReferencesAttachment(turn, path));
@@ -2362,6 +2365,7 @@ export class MobileGateway {
     limit: number,
     knownTurnIds?: string[],
     replayLatest = 0,
+    timeoutMs?: number,
   ): Promise<{
     turns: Array<Record<string, unknown>>;
     cachedTurns: Array<Record<string, unknown>>;
@@ -2382,7 +2386,7 @@ export class MobileGateway {
         limit,
         sortDirection: "desc",
         itemsView: "full",
-      })) as ThreadTurnsListResult;
+      }, timeoutMs)) as ThreadTurnsListResult;
       const recent = result.data ?? [];
       return {
         turns: recent.filter((turn, index) => index < replayLatest || !cached(turn)).reverse(),
@@ -2395,7 +2399,7 @@ export class MobileGateway {
       };
     } catch (error) {
       if (!isMethodUnavailable(error)) throw error;
-      const result = await this.bridge.request("thread/read", { threadId, includeTurns: true });
+      const result = await this.bridge.request("thread/read", { threadId, includeTurns: true }, timeoutMs);
       const metadata = threadMetadataFromPayload(result, threadId);
       const allTurns = Array.isArray(metadata.turns) ? metadata.turns.filter((turn): turn is Record<string, unknown> => Boolean(asRecord(turn))) : [];
       return {
@@ -2595,6 +2599,9 @@ export class MobileGateway {
     const epoch = ++this.codexReadCheckEpoch;
     this.codexReadCheck = "checking";
     this.publishCodexCompatibility();
+    const reader = this.config.desktopOnly && process.platform === "win32"
+      ? this.runDesktopAction({ action: "native-check" }).then(() => true, () => false)
+      : undefined;
     const results = await Promise.allSettled([
       this.bridge.request("thread/list", { limit: 1 }),
       this.bridge.request("model/list", { limit: 1 }),
@@ -2603,11 +2610,18 @@ export class MobileGateway {
     this.codexReadCheck = results.every(result => result.status === "fulfilled" && Array.isArray(asRecord(result.value)?.data))
       ? "passed" : "failed";
     this.publishCodexCompatibility();
+    if (reader) {
+      const available = await reader;
+      if (epoch !== this.codexReadCheckEpoch || this.desktopReadMode) return;
+      this.desktopReaderAvailable = available;
+      this.publishCodexCompatibility();
+    }
   }
 
   private codexCompatibilityStatus() {
-    return { ...codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion),
-      readCheck: this.codexReadCheck };
+    const status = codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion);
+    const standby = status.desktopIpc !== "ready" && this.desktopReaderAvailable ? "standby" as const : undefined;
+    return { ...status, readCheck: this.codexReadCheck, desktopReadMode: this.desktopReadMode ?? standby };
   }
 
   private publishCodexCompatibility(): void {

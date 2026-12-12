@@ -88,6 +88,10 @@ def new_project(name, get_projects):
 
 
 def run(request):
+    if request['action'] == 'native-check':
+        # Check the verified tool catalogue only, without opening a conversation.
+        current_desktop_tools(('read_thread',))
+        return {'state': 'confirmed'}
     if request['action'] == 'projects':
         try:
             tools, identity = project_desktop_tools(('read_thread', 'list_projects'))
@@ -121,7 +125,7 @@ def run(request):
         return {'state': result.get('state', 'unknown'), 'reply': '桌面未确认新标题，请刷新对话后核对。'}
     if request['action'] in ('native-send', 'native-read', 'native-model-check'):
         try:
-            tools, identity = current_desktop_tools()
+            tools, identity = current_desktop_tools(('read_thread',)) if request['action'] == 'native-read' else current_desktop_tools()
             thread = request['threadId']
             if request['action'] == 'native-read':
                 return {'state': 'confirmed', 'snapshot': tools.thread_snapshot(thread, identity)}

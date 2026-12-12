@@ -1282,6 +1282,29 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  it("keeps the real Desktop turn visible when stored history is unavailable, without creating another owner", async () => {
+    const desktop = new FakeDesktop();
+    desktop.ready = desktop.owner = false;
+    const { port, bridge } = await start(desktop, undefined, { desktopOnly: true }, async () => ({
+      snapshot: { thread: { id: "thread-1", status: { type: "active" } },
+        turns: [{ id: "current", status: "inProgress", items: [{ type: "agentMessage", id: "x", text: "working" }] }] },
+    }));
+    const methods: string[] = [];
+    bridge.request = async method => { methods.push(method); throw new Error("App Server restarting"); };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    closers.push(async () => { ws.terminate(); });
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(m => m.type === "welcome"));
+    ws.send(JSON.stringify({ type: "thread.open", threadId: "thread-1", requestId: "offline-open" }));
+    await waitFor(() => messages.some(m => m.requestId === "offline-open"));
+    expect(messages.find(m => m.requestId === "offline-open")).toMatchObject({ type: "thread",
+      thread: { thread: { id: "thread-1", status: { type: "active" }, turns: [{ id: "current", status: "inProgress" }] } } });
+    expect(methods.every(m => m === "thread/read" || m === "thread/turns/list")).toBe(true);
+    expect(messages).toContainEqual(expect.objectContaining({ type: "codex.compatibility",
+      status: expect.objectContaining({ desktopReadMode: "native", desktopIpc: "offline" }) }));
+  });
+
   it("updates an open phone chat when the native Desktop receives a picture", async () => {
     const desktop = new FakeDesktop();
     desktop.ready = desktop.owner = false;
@@ -1421,8 +1444,14 @@ describe("MobileGateway", () => {
     const encoded = Buffer.from(token).toString("base64url");
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${encoded}`], { origin: "capacitor://localhost" });
     await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+    // The in-memory list empties before the atomic write finishes. Wait for its receipt before removing the fixture.
+    let drained = false;
+    ws.on("message", raw => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "prompt.queue.updated" && message.threadId === "thread-1" && message.items.length === 0) drained = true;
+    });
     ws.send(JSON.stringify({ type: "turn.start", requestId: "appserver-queued", threadId: "thread-1", text: "next", clientUserMessageId: "appserver-q1", deliveryMode: "queue" }));
-    await waitFor(() => bridge.calls.some((call) => call.method === "turn/start") && queue.list("thread-1").length === 0);
+    await waitFor(() => drained && bridge.calls.some((call) => call.method === "turn/start") && queue.list("thread-1").length === 0);
     ws.close();
   });
 
