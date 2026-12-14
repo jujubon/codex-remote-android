@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import type { RemoteConfig } from './configStore';
 import { deviceRequest } from './deviceTools';
 import { completedSets } from './training';
@@ -23,6 +24,7 @@ export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; t
 export type BodyReviewPart = { angle: PhotoAngle; start: string; end: string; report: BodyReview };
 
 export const privateJournal = registerPlugin<{
+  trainingObservation(input: { scope: string; clear?: boolean; evidence?: TrainingPhotoEvidence; noteIds?: string[] }): Promise<{ evidence?: TrainingPhotoEvidence }>;
   list(): Promise<{ notes: Note[] }>;
   photo(input: { noteId: string; photoId: string }): Promise<{ data: string }>;
   exportPhoto(input: { noteId: string; photoId: string }): Promise<void>;

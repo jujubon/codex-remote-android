@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { watchFile, unwatchFile } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { rolloutPath, watchRollout } from "./desktop-rollout.js";
 import { asRecord } from "./gateway-values.js";
 import { nativeSnapshotStatus, turnInProgress } from "./gateway-thread-projection.js";
 
@@ -55,6 +54,11 @@ interface Follow {
   activeId?: string;
   until: number;
   digest?: string;
+  file?: string;
+  wake?: NodeJS.Timeout;
+  dirty?: boolean;
+  started: number;
+  historyReady?: boolean;
   release?: () => void;
   pending?: { previous: string | null; expected?: string; expires: number };
 }
@@ -63,6 +67,8 @@ interface Dependencies {
   home: string;
   selected(): Set<string>;
   eligible(id: string): boolean;
+  submitting?(id: string): boolean;
+  watch?: typeof watchRollout;
   read(id: string): Promise<DesktopSnapshot | undefined>;
   history(id: string, activeId?: string): Promise<DesktopSnapshot | undefined>;
   publish(id: string, data: DesktopSnapshot, complete: boolean, valid: () => boolean): Promise<void>;
@@ -90,14 +96,16 @@ export class DesktopSync {
   }
 
   forget(id: string) {
-    this.follows.get(id)?.release?.();
+    const state = this.follows.get(id);
     this.follows.delete(id);
+    clearTimeout(state?.wake);
+    state?.release?.();
   }
 
   private follow(id: string): Follow {
     let state = this.follows.get(id);
     if (!state) {
-      state = { due: 0, busy: false, failures: 0, retryNative: 0, until: 0 };
+      state = { due: 0, busy: false, failures: 0, retryNative: 0, until: 0, started: 0 };
       this.follows.set(id, state);
     }
     return state;
@@ -122,7 +130,7 @@ export class DesktopSync {
     state.due = 0;
   }
 
-  // Only monitor mtime/size, never read a session file or accept a path from a phone.
+  // Only trust the local App Server's path, never a path from a phone.
   opened(id: string, file: unknown, snapshot?: DesktopSnapshot) {
     if (!this.timer || !this.deps.eligible(id) || !this.deps.selected().has(id)) return;
     const state = this.follow(id);
@@ -138,23 +146,42 @@ export class DesktopSync {
       }
       this.deps.mode(snapshot.source);
     }
-    if (state.release || typeof file !== "string" || !isAbsolute(file) ||
-      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return;
-    const parts = relative(join(this.deps.home, "sessions"), file).split(sep);
-    if (parts.length !== 4 || !/^\d{4}\/\d{2}\/\d{2}$/.test(parts.slice(0, 3).join("/")) ||
-      !parts[3].startsWith("rollout-") || !parts[3].endsWith(`-${id}.jsonl`)) return;
-    const changed = () => {
-      if (this.deps.selected().has(id) && !state.failures) state.due = Math.min(state.due, Date.now() + 150);
-    };
-    watchFile(file, { persistent: false, interval: 450 }, changed);
-    state.release = () => unwatchFile(file, changed);
+    this.observe(id, state, file);
+  }
+
+  private observe(id: string, state: Follow, raw: unknown) {
+    const file = rolloutPath(this.deps.home, id, raw);
+    if (!file || file === state.file) return;
+    state.release?.();
+    state.file = file;
+    state.release = (this.deps.watch ?? watchRollout)(file, () => {
+      if (state.file === file) this.changed(id, state);
+    });
+  }
+
+  // Coalesce a burst from the first event, without repeatedly pushing the
+  // deadline back. A write during a read needs one trailing reconciliation.
+  private changed(id: string, state: Follow) {
+    if (this.follows.get(id) !== state || state.wake || (state.failures && !state.historyReady)) return;
+    if (state.busy) { state.dirty = true; return; }
+    const minGap = !this.deps.selected().has(id) ? 1500 : state.historyReady ? 1000 : 400;
+    const due = Math.max(Date.now() + 70, state.started + minGap);
+    if (state.due <= due) return;
+    state.due = due;
+    state.wake = setTimeout(() => {
+      state.wake = undefined;
+      if (this.follows.get(id) === state) this.tick();
+    }, due - Date.now());
+    state.wake.unref();
   }
 
   submitted(id: string, previous: string | null, expected?: string) {
     if (!this.timer) return;
+    const file = this.follows.get(id)?.file;
     this.forget(id);
     const state = this.follow(id);
     state.pending = { previous, expected, expires: Date.now() + 180_000 };
+    this.observe(id, state, file);
   }
 
   hasPending(id: string) { return Boolean(this.follows.get(id)?.pending); }
@@ -166,6 +193,7 @@ export class DesktopSync {
     const now = Date.now();
     for (const id of selected) if (this.deps.eligible(id)) this.follow(id);
     for (const [id, state] of this.follows) {
+      if (this.deps.submitting?.(id)) continue;
       if (state.pending && now >= state.pending.expires) state.pending = undefined;
       if (!this.deps.eligible(id) || (!selected.has(id) && !state.pending && now >= state.until)) {
         this.forget(id);
@@ -173,14 +201,23 @@ export class DesktopSync {
       }
       if (this.running >= 2 || state.busy || now < state.due || this.opening.has(id)) continue;
       state.busy = true;
+      state.started = now;
+      clearTimeout(state.wake);
+      state.wake = undefined;
       this.running++;
       state.due = Infinity;
       void this.refresh(id, state).catch(() => {
+        state.dirty = false;
+        state.historyReady = false;
         state.due = Date.now() + 3000;
       }).finally(() => {
         if (!Number.isFinite(state.due)) state.due = Date.now() + 500;
         state.busy = false;
         this.running--;
+        if (state.dirty) {
+          state.dirty = false;
+          this.changed(id, state);
+        }
       });
     }
     if (!this.follows.size) this.deps.mode();
@@ -204,11 +241,13 @@ export class DesktopSync {
     if (!valid()) return;
     const now = Date.now();
     const selected = visible();
+    state.historyReady = data?.source === "history";
     if (selected) this.deps.mode(data?.source ?? "unavailable");
     if (!data) {
       state.due = now + Math.min(10_000, 1000 * Math.max(1, state.failures));
       return;
     }
+    if (data.source === "history") this.observe(id, state, data.thread.path);
     const last = data.turns.at(-1);
     // A queued turn may already be visible before we see the preceding final.
     // Only complete the exact turn previously observed, never an unrelated one.
@@ -240,6 +279,6 @@ export class DesktopSync {
     if (!active) state.until = 0;
     else if (selected || !state.until) state.until = now + 30 * 60_000;
     const delay = !selected ? 6000 : active ? 1250 : data.source === "history" ? 3000 : 5000;
-    state.due = Math.max(now + 500, Math.min(state.due, now + delay));
+    state.due = now + delay;
   }
 }

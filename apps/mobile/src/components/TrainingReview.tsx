@@ -46,8 +46,8 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
   photoEvidence?: TrainingPhotoEvidence; onRemovePhotoEvidence?: () => void;
 }) {
   const photoMonth = photoEvidence ? Math.min(0, monthDistance(photoEvidence.end, today)) : 0;
-  const [period, setPeriod] = useState<TrainingReviewPeriod>(photoEvidence ? 'month' : 'day');
-  const [offset, setOffset] = useState(photoMonth);
+  const [period, setPeriod] = useState<TrainingReviewPeriod>('day');
+  const [offset, setOffset] = useState(0);
   const [personal, setPersonal] = useState<TrainingPersonalData>();
   const [personalError, setPersonalError] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -60,7 +60,8 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
   const { input: statistics, featured, referenceRange } = useMemo(() => summarizeTraining(history, today, period, offset), [history, today, period, offset]);
   const body = useMemo(() => personal ? bodyTrends(personal.measurements, statistics, referenceRange) : undefined,
     [personal, statistics, referenceRange]);
-  const photos = photoEvidence && photoEvidence.end >= statistics.start && photoEvidence.end <= statistics.end
+  const photos = photoEvidence && photoEvidence.end <= statistics.end &&
+    (photoEvidence.end >= statistics.start || Date.parse(statistics.end) - Date.parse(photoEvidence.end) <= 30 * 86400000)
     ? photoEvidence : undefined;
   const input = useMemo(() => {
     const review = { ...statistics, format: 2 as const };
@@ -140,7 +141,7 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
       reportKey={reportKey + (photos ? ':photos' : input.context ? ':personal' : ':standard')}
       input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable}
       photoEvidence={photoEvidence} onRemovePhotos={onRemovePhotoEvidence}
-      onOpenRecords={onBodyRecords} onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
+      onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
     {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
     {personal && profileOpen && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setProfileOpen(false)}
       onSave={async profile => { await saveTrainingProfile(profile); setPersonal(current => current && { ...current, profile }); }} />}

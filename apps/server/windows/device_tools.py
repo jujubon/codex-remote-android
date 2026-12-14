@@ -293,6 +293,14 @@ def send(result=None, error=None):
 def handle(request):
     require_desktop_session()
     action = request["action"]
+    if action in ("clash-profiles", "clash-tray"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import clash_tray
+        if action == "clash-profiles":
+            send({"profiles": clash_tray.profiles()})
+        else:
+            send({"changed": clash_tray.apply_tray(request["kind"], request["target"], request.get("expected"))})
+        return
     if action in ("clash-installation", "clash-open", "clash-system-proxy"):
         # The standalone Python distribution omits the script directory from sys.path.
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

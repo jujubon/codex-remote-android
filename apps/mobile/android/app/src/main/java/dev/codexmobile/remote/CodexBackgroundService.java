@@ -49,6 +49,7 @@ public class CodexBackgroundService extends Service {
     }
     private ConnectivityManager connectivity;
     private Network network;
+    private Network blockedNetwork;
     private boolean watchingNetwork;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
@@ -57,7 +58,30 @@ public class CodexBackgroundService extends Service {
             main.post(() -> {
                 if (!watchingNetwork || available.equals(network) || !available.equals(connectivity.getActiveNetwork())) return;
                 network = available;
+                blockedNetwork = null;
                 backgroundSocket.networkChanged();
+            });
+        }
+
+        @Override
+        public void onLost(Network lost) {
+            main.post(() -> {
+                if (!watchingNetwork || !lost.equals(network)) return;
+                network = null;
+                blockedNetwork = null;
+            });
+        }
+
+        @Override
+        public void onBlockedStatusChanged(Network changed, boolean blocked) {
+            // The same Wi-Fi network can become usable again without another onAvailable.
+            main.post(() -> {
+                if (!watchingNetwork || !changed.equals(network)) return;
+                if (blocked) blockedNetwork = changed;
+                else if (changed.equals(blockedNetwork)) {
+                    blockedNetwork = null;
+                    backgroundSocket.networkChanged();
+                }
             });
         }
     };
@@ -104,6 +128,7 @@ public class CodexBackgroundService extends Service {
                 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 : 0;
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundType);
+        if (intent == null) TodoDailyAlarmReceiver.restoreMissingOnLaunch(this);
         persistState(title, text, threadId, openAction, serverUrl, true);
         backgroundSocket.start(serverUrl);
         return START_STICKY;
@@ -113,6 +138,13 @@ public class CodexBackgroundService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Re-register Android alarms independently of the WebView being dismissed.
+        TodoDailyAlarmReceiver.rearmAll(this);
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

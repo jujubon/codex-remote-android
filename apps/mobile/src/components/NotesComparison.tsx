@@ -34,7 +34,7 @@ function ReviewDetails({ report }: { report: BodyReview }) {
 }
 
 export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
-  notes: Note[]; config?: RemoteConfig; onClose: () => void; onUseForTraining?: (evidence: TrainingPhotoEvidence) => void;
+  notes: Note[]; config?: RemoteConfig; onClose: () => void; onUseForTraining?: (evidence: TrainingPhotoEvidence, noteIds: string[]) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const angleOptions = useMemo(() => angles.map(angle => ({ angle, rows: photosAt(notes, angle) })).filter(group => group.rows.length), [notes]);
@@ -66,6 +66,8 @@ export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
   const [checkAttempt, setCheckAttempt] = useState(0);
   const [preferredProvider, setPreferredProvider] = useState<BodyReviewProvider>();
   const [running, setRunning] = useState(false);
+  const [useObservation, setUseObservation] = useState(true);
+  const [savedObservation, setSavedObservation] = useState('');
   const [stopping, setStopping] = useState(false);
   const [progress, setProgress] = useState<TimelineProgress>();
   const [feedback, setFeedback] = useState<{ key: string; error?: string }>();
@@ -129,13 +131,23 @@ export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
     setProgress({ completed: 0, total: count, phase: 'photos' });
     setFeedback(undefined);
     setReport(undefined);
-    void run(controller.signal, setProgress).then(result => {
+    setSavedObservation('');
+    void run(controller.signal, setProgress).then(async result => {
       if (controller.signal.aborted) {
         setFeedback({ key: selectionKey });
         return;
       }
       setReport({ key: selectionKey, provider, result });
       unfinished.current = undefined;
+      if (onUseForTraining && useObservation) {
+        const dates = groups.flatMap(group => group.photos.map(photo => photo.date)).sort();
+        const { observations, limits } = result.summary;
+        try {
+          const noteIds = [...new Set(groups.flatMap(group => group.photos.map(photo => photo.noteId)))];
+          await onUseForTraining({ start: dates[0]!, end: dates.at(-1)!, count, observations, limits }, noteIds);
+          setSavedObservation('已保存文字观察，返回健身后自动用于综合分析。');
+        } catch { setSavedObservation('照片已分析，但文字观察未能保存。'); }
+      }
     }, failure => {
       setFeedback({ key: selectionKey, error: controller.signal.aborted ? undefined
         : failure instanceof Error ? failure.message : '分析暂未完成，请重试。' });
@@ -211,12 +223,7 @@ export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
             <div className="notes-section-heading"><strong>照片观察</strong>
               <small>{providerLabels[reportForSelection.provider]} · {count} 张</small></div>
             <ReviewDetails report={reportForSelection.result.summary} />
-            {onUseForTraining && groups.some(group => new Set(group.photos.map(photo => photo.date)).size > 1) &&
-              <button type="button" className="secondary-button notes-add-to-training" onClick={() => {
-                const dates = groups.flatMap(group => group.photos.map(photo => photo.date)).sort();
-                const { observations, limits } = reportForSelection.result.summary;
-                onUseForTraining({ start: dates[0]!, end: dates.at(-1)!, count, observations, limits });
-              }}>带入训练综合分析</button>}
+            {savedObservation && <p className="notes-help" role="status">{savedObservation}</p>}
           </section>
           {reportForSelection.result.angles?.map(part => <details className="notes-report notes-angle-report" key={part.angle}>
             <summary>{photoAngles[part.angle]}<small>{part.start}{part.end !== part.start && ' 至 ' + part.end}</small></summary>
@@ -241,6 +248,8 @@ export function NotesComparison({ notes, config, onClose, onUseForTraining }: {
       <p>{selectionTitle}的{count}张照片将{provider === 'local' ? '发送给电脑上的 Ollama 处理。'
         : '经电脑发送给 ' + providerLabels[provider] + '，使用对应账号的额度。'}</p>
       {(count > aiLimit || groups.length > 1) && <p>按角度分批分析，最后生成一份汇总。照片越多，耗时越长。</p>}
+      {onUseForTraining && <label className="notes-check"><input type="checkbox" checked={useObservation}
+        onChange={event => setUseObservation(event.target.checked)} />加密保存本次文字观察，自动用于综合分析（可发送至 Antigravity 或已启用的 Copilot，不重复上传原图）</label>}
       <label className="notes-check"><input type="checkbox" checked={includeTraining} disabled={resumable}
         onChange={event => setIncludeTraining(event.target.checked)} />附上这段时间的训练组数、体重和腰围记录</label>
     </ConfirmationDialog>}

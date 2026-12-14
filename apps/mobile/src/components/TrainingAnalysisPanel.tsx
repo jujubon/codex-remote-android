@@ -42,9 +42,9 @@ const verdictLabels: Record<TrainingProgress, string> = {
 };
 
 export function TrainingAnalysisPanel({ reportKey, input, config, scope, unavailable, copilotAvailable,
-  photoEvidence, onRemovePhotos, onShowPhotoMonth, onOpenRecords }: {
+  photoEvidence, onRemovePhotos, onShowPhotoMonth }: {
   reportKey: string; input: TrainingReviewInput; config?: RemoteConfig; scope?: string; unavailable?: string; copilotAvailable?: boolean;
-  photoEvidence?: TrainingPhotoEvidence; onRemovePhotos?: () => void; onShowPhotoMonth: () => void; onOpenRecords?: () => void;
+  photoEvidence?: TrainingPhotoEvidence; onRemovePhotos?: () => void; onShowPhotoMonth: () => void;
 }) {
   const key = scope ? 'codex.remote.training-analysis.' + scope : undefined;
   const [preference, setPreference] = useState<'0' | '1' | 'auto'>('0');
@@ -102,19 +102,19 @@ export function TrainingAnalysisPanel({ reportKey, input, config, scope, unavail
       {photos && <li>{photos.count} 张照片的观察</li>}
     </ul>
     {photoEvidence ? <div className="training-analysis-attachment">
-      <div><strong>照片观察</strong><small>{photoEvidence.start} 至 {photoEvidence.end}</small></div>
+      <div><strong>{photos ? '已引用照片观察' : '照片观察不在本期范围'}</strong><small>{photoEvidence.start} 至 {photoEvidence.end}</small></div>
       {!photos && <button type="button" className="training-text-button" onClick={onShowPhotoMonth}>查看照片月份</button>}
       <button type="button" className="training-text-button" onClick={onRemovePhotos}>移除</button>
-    </div> : onOpenRecords && <button type="button" className="training-text-button training-analysis-add" onClick={onOpenRecords}>从身材记录加入照片观察</button>}
+    </div> : null}
     {key && enabled && copilotAvailable && !allowCopilot && <button type="button" className="training-text-button"
       disabled={confirm} onClick={() => setConfirm(true)}>启用 Copilot 后备</button>}
-    {!loading && hasData && <AnalysisResult key={reportKey} enabled={enabled && !photos} allowCopilot={allowCopilot}
+    {!loading && hasData && <AnalysisResult key={reportKey} enabled={enabled} allowCopilot={allowCopilot}
       reportKey={(scope ?? 'offline') + ':' + reportKey} input={input} config={config} unavailable={unavailable} />}
     {!loading && !hasData && <p className="training-ai-note">有训练记录、已授权的身体数据或照片观察后，可以生成分析。</p>}
     {settingsError && <p className="training-review-error" role="alert">{settingsError}</p>}
     {confirm && <ConfirmationDialog title={enabled ? '启用 Copilot 后备？' : '开启自动训练分析？'} icon={<GaugeIcon />} confirmLabel={enabled ? '启用后备' : '开启自动分析'}
       onConfirm={enable} onClose={() => setConfirm(false)}>
-      <p>有新记录时，电脑会把训练统计、动作对照和已授权的训练档案与身体数据发送给 Antigravity。
+      <p>有新记录时，电脑会把训练统计、动作对照和已授权的训练档案、身体数据与照片文字观察发送给 Antigravity。
         {copilotAvailable && ' Antigravity 暂不可用时，由 GitHub Copilot 处理，使用对应账号的额度。'}</p>
       <p>同一份训练数据会优先使用电脑上已保存的报告。</p>
     </ConfirmationDialog>}

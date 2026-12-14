@@ -2,7 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useState } from 'react';
 import { CodexBackground } from '../lib/background';
-import { allowExactTodoReminders, testTodoAlarm, todoReminderStatus } from '../lib/personalTodos';
+import { allowExactTodoReminders, setTodoClockMode, testTodoAlarm, todoReminderStatus } from '../lib/personalTodos';
 
 const connectionLabels = {
   connected: '已连接', connecting: '连接中', retrying: '重连中', stopped: '未连接', revoked: '授权已撤销',
@@ -90,6 +90,9 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
   return <section className="notification-diagnostics" aria-label="通知自检">
     <h3>通知自检</h3>
     {status && <dl className="computer-check-results">
+      <div><dt>后台限制</dt><dd>{status.reminder.restricted ? '系统已限制' : '未检测到'}</dd></div>
+      {status.reminder.lastDelay != null && status.reminder.lastDelay >= 0 &&
+        <div><dt>上次待办触发延迟</dt><dd>{Math.round(status.reminder.lastDelay / 1000)} 秒</dd></div>}
       <div><dt>系统通知</dt><dd>{status.reminder.display ? '已允许' : '未允许'}</dd></div>
       <div><dt>精确定时</dt><dd>{status.reminder.exact ? '已允许' : '未允许'}</dd></div>
       <div><dt>待办横幅</dt><dd>{!status.reminder.display || status.settings.modes.todo === 'off' ? '已关闭' :
@@ -105,6 +108,20 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
             <small>邮件和助手提醒可能延迟。请检查手机网络和电脑服务。本机待办可独立提醒。</small>}
       </div>}
     </dl>}
+    {status && <div className="utility-muted">
+      <button type="button" className="dock-link" disabled={busy} onClick={async () => {
+        if (!status.reminder.clockMode && !status.reminder.exact) { await openSettings(); return; }
+        setBusy(true);
+        try {
+          const reminder = await setTodoClockMode(!status.reminder.clockMode);
+          setStatus(last => last && { ...last, reminder });
+          setMessage('已重新安排待办提醒，请锁屏测试。');
+        } catch { setMessage('无法切换，请检查精确定时权限。'); }
+        finally { setBusy(false); }
+      }}>{status.reminder.clockMode ? '关闭待办闹钟模式' : '开启待办闹钟模式'}</button>
+      <p>锁屏后经常延迟时可开启。系统可能显示下次闹钟时间，仍按待办通知渠道提醒。</p>
+      {status.reminder.restricted && <p>请在手机应用管理中允许随行台后台运行。荣耀手机还需检查应用启动管理中的自启动和后台活动。</p>}
+    </div>}
     <div className="computer-control-grid">
       <button type="button" className="secondary-button" disabled={!status} onClick={() => void openSettings()}>系统通知设置</button>
       <button type="button" className="primary-button" disabled={!status || busy}

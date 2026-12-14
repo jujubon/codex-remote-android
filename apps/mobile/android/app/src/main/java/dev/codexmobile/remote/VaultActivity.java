@@ -27,9 +27,10 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
@@ -71,7 +72,14 @@ public final class VaultActivity extends AppCompatActivity {
     private byte[] sealedExport;
     private Uri pendingImport;
     private LinearLayout root;
-    private LinearLayout rows;
+    private ListView rows;
+    private EditText search;
+    private TextView counter;
+    private Button favorites;
+    private Button clear;
+    private VaultAdapter adapter;
+    private boolean favoritesOnly;
+    private boolean firstOpen = true;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -85,6 +93,10 @@ public final class VaultActivity extends AppCompatActivity {
         super.onResume();
         resumed = true;
         if (authorized && storage != null) unlockAuthenticated();
+        else if (firstOpen && storage != null && !isFinishing()) {
+            firstOpen = false;
+            authenticate();
+        }
     }
 
     @Override protected void onPause() {
@@ -109,14 +121,20 @@ public final class VaultActivity extends AppCompatActivity {
         dismissDialog();
         sessionKey = null;
         entries = null;
-        if (rows != null) rows.removeAllViews();
+        if (rows != null) rows.setAdapter(null);
         rows = null;
+        search = null;
+        counter = null;
+        adapter = null;
+        clear = null;
+        favorites = null;
+        favoritesOnly = false;
         page(false);
         LinearLayout card = column();
         card.setBackground(surface(Color.WHITE));
         card.setPadding(dp(18), dp(22), dp(18), dp(18));
         card.addView(heading("已锁定", 22));
-        card.addView(text(message.isEmpty() ? "使用指纹或手机锁屏凭据解锁。" : message, 15, MUTED));
+        card.addView(text(message.isEmpty() ? "使用系统支持的人脸、指纹或锁屏凭据解锁。" : message, 15, MUTED));
         card.addView(button(pendingImport != null ? "解锁并导入" : "解锁密码箱", true, this::authenticate));
         addWithTopGap(root, card, 18);
     }
@@ -129,11 +147,13 @@ public final class VaultActivity extends AppCompatActivity {
         }
         authentication = new CancellationSignal();
         new BiometricPrompt.Builder(this).setTitle("解锁密码箱")
+                .setConfirmationRequired(false)
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
                         | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build().authenticate(authentication, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
                     @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                         authentication = null;
+                        if (isFinishing() || isDestroyed()) return;
                         authorized = true;
                         if (resumed) unlockAuthenticated();
                     }
@@ -162,91 +182,200 @@ public final class VaultActivity extends AppCompatActivity {
     }
 
     private void page(boolean open) {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BG);
-        scroll.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        scroll.setSaveEnabled(false);
         root = column();
+        root.setBackgroundColor(BG);
+        root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         root.setFocusableInTouchMode(true);
-        ViewCompat.setOnApplyWindowInsetsListener(scroll, (view, insets) -> {
-            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            root.setPadding(bars.left + dp(18), bars.top + dp(10), bars.right + dp(18), bars.bottom + dp(24));
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left + dp(14), bars.top + dp(8), bars.right + dp(14), bars.bottom + dp(8));
             return insets;
         });
-        scroll.addView(root);
-        setContentView(scroll);
+        setContentView(root);
         LinearLayout header = row();
-        header.addView(button("返回", false, this::finish));
-        TextView title = heading("密码箱", 23);
-        title.setPadding(dp(12), 0, dp(8), 0);
+        header.addView(link("返回", this::finish));
+        TextView title = heading("密码箱", 20);
+        title.setGravity(android.view.Gravity.CENTER);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        if (open) header.addView(button("锁定", false, () -> locked("")));
+        Button lock = link("锁定", () -> locked(""));
+        if (!open) lock.setVisibility(View.INVISIBLE);
+        header.addView(lock);
         root.addView(header);
-        addWithTopGap(root, text("本机加密存储", 14, MUTED), 4);
-        ViewCompat.requestApplyInsets(scroll);
+        ViewCompat.requestApplyInsets(root);
     }
 
     private void unlocked() {
         page(true);
-        LinearLayout actions = row();
-        addAction(actions, button("添加密码", true, () -> edit(-1)));
-        addAction(actions, button("备份与恢复", false, this::backupMenu));
-        addWithTopGap(root, actions, 12);
-        EditText search = input("搜索名称或账号", 160, false);
+        LinearLayout bar = row();
+        bar.setBackground(surface(Color.WHITE));
+        search = input("搜索名称、账号", 160, false);
+        search.setBackground(null);
+        search.setTextColor(INK);
+        search.setHintTextColor(MUTED);
         search.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_SEARCH);
-        addWithTopGap(root, search, 12);
-        rows = column();
-        root.addView(rows);
-        showEntries("");
+        search.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            hideKeyboard();
+            return true;
+        });
+        bar.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        clear = link("清空", () -> search.setText(""));
+        bar.addView(clear);
+        addWithTopGap(root, bar, 8);
+
+        LinearLayout tools = row();
+        favorites = link("☆ 常用", () -> {
+            favoritesOnly = !favoritesOnly;
+            refreshEntries();
+        });
+        tools.addView(favorites);
+        counter = text("", 13, MUTED);
+        counter.setGravity(android.view.Gravity.CENTER);
+        tools.addView(counter, new LinearLayout.LayoutParams(0, -2, 1));
+        tools.addView(link("备份与恢复", this::backupMenu));
+        addWithTopGap(root, tools, 4);
+        rows = new ListView(this);
+        rows.setDivider(new android.graphics.drawable.ColorDrawable(LINE));
+        rows.setDividerHeight(dp(1));
+        rows.setBackground(surface(Color.WHITE));
+        rows.setClipToOutline(true);
+        rows.setSaveEnabled(false);
+        rows.setFastScrollEnabled(true);
+        rows.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(android.widget.AbsListView view, int state) {
+                if (state == SCROLL_STATE_TOUCH_SCROLL) hideKeyboard();
+            }
+            public void onScroll(android.widget.AbsListView view, int first, int visible, int count) {}
+        });
+        root.addView(rows, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView empty = text("", 15, MUTED);
+        empty.setGravity(android.view.Gravity.CENTER);
+        empty.setBackground(surface(Color.WHITE));
+        root.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
+        rows.setEmptyView(empty);
+        adapter = new VaultAdapter();
+        rows.setAdapter(adapter);
+        addWithTopGap(root, button("＋  添加密码", true, () -> edit(-1)), 10);
+        refreshEntries();
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) { if (entries != null) showEntries(s.toString()); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { refreshEntries(); }
             public void afterTextChanged(Editable s) {}
         });
         root.requestFocus();
     }
 
-    private void showEntries(String query) {
-        rows.removeAllViews();
-        String filter = query.trim().toLowerCase(Locale.ROOT);
-        for (int index = 0; index < entries.length(); index++) {
-            JSONObject entry = entries.optJSONObject(index);
-            String title = entry.optString("title");
-            String account = entry.optString("account");
-            if (!(title + " " + account).toLowerCase(Locale.ROOT).contains(filter)) continue;
-            final int selected = index;
-            LinearLayout card = column();
-            card.setBackground(surface(Color.WHITE));
-            card.setPadding(dp(14), dp(10), dp(14), dp(8));
-            card.addView(heading(title, 17));
-            if (!account.isEmpty()) card.addView(text(account, 14, MUTED));
-            LinearLayout actions = row();
-            addAction(actions, button("查看", false, () -> showPassword(entry)));
-            addAction(actions, button("复制", false, () -> copyPassword(entry.optString("password"))));
-            addAction(actions, button("编辑", false, () -> edit(selected)));
-            addWithTopGap(card, actions, 6);
-            addWithTopGap(rows, card, 10);
+    private void hideKeyboard() {
+        if (search == null || !search.hasFocus()) return;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(), 0);
+        root.requestFocus();
+    }
+
+    private void refreshEntries() {
+        if (entries == null || rows == null) return;
+        String query = search.getText().toString();
+        clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+        favorites.setText(favoritesOnly ? "★ 常用" : "☆ 常用");
+        favorites.setSelected(favoritesOnly);
+        favorites.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24513ab2),
+                surface(favoritesOnly ? TINT : Color.TRANSPARENT), null));
+        adapter.indices = VaultIndex.select(entries, query, favoritesOnly);
+        counter.setText(adapter.getCount() + " 项");
+        ((TextView) rows.getEmptyView()).setText(!query.trim().isEmpty() ? "没有匹配的记录" :
+                favoritesOnly ? "点一下常用，返回全部记录\n点击星标即可置顶" : "还没有密码记录\n添加后会在本机加密保存");
+        adapter.notifyDataSetChanged();
+        rows.setSelection(0);
+    }
+
+    private void toggleFavorite(int index) {
+        if (sessionKey == null) return;
+        try {
+            JSONArray next = new JSONArray(entries.toString());
+            JSONObject item = next.getJSONObject(index);
+            item.put("favorite", !item.optBoolean("favorite"));
+            save(next);
+        } catch (Exception failure) { toast("无法更新常用密码。"); }
+    }
+
+    private final class EntryRow extends LinearLayout {
+        int source;
+        final TextView name = heading("", 16);
+        final TextView account = text("", 13, MUTED);
+        final Button star = link("", () -> toggleFavorite(source));
+        final Button copy = link("复制", () -> {
+            if (entries != null) copyPassword(entries.optJSONObject(source).optString("password"));
+        });
+        EntryRow() {
+            super(VaultActivity.this);
+            setGravity(android.view.Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(68));
+            setPadding(0, dp(6), dp(4), dp(6));
+            star.setTextSize(22);
+            star.setPadding(0, 0, 0, 0);
+            addView(star, new LayoutParams(dp(48), dp(48)));
+            LinearLayout label = column();
+            label.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            label.setMinimumHeight(dp(52));
+            for (TextView field : new TextView[]{name, account}) {
+                field.setPadding(0, dp(1), dp(4), dp(1));
+                field.setSingleLine(true);
+                field.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                label.addView(field, new LayoutParams(-1, -2));
+            }
+            label.setBackground(new RippleDrawable(ColorStateList.valueOf(0x18513ab2), surface(Color.TRANSPARENT), null));
+            label.setOnClickListener(v -> { if (entries != null) showPassword(source); });
+            label.setOnLongClickListener(v -> { edit(source); return true; });
+            addView(label, new LayoutParams(0, -2, 1));
+            addView(copy);
         }
-        if (rows.getChildCount() == 0) {
-            TextView empty = text(filter.isEmpty() ? "还没有密码记录" : "没有匹配的记录", 15, MUTED);
-            empty.setBackground(surface(Color.WHITE));
-            empty.setGravity(android.view.Gravity.CENTER);
-            empty.setPadding(dp(16), dp(22), dp(16), dp(22));
-            addWithTopGap(rows, empty, 10);
+        void bind(int index) {
+            source = index;
+            JSONObject item = entries.optJSONObject(source);
+            String title = item.optString("title");
+            name.setText(title);
+            String user = item.optString("account");
+            account.setText(user.isEmpty() ? "••••••••" : user);
+            boolean pinned = item.optBoolean("favorite");
+            star.setText(pinned ? "★" : "☆");
+            star.setTextColor(pinned ? ACCENT : MUTED);
+            star.setContentDescription((pinned ? "取消常用 " : "设为常用 ") + title);
+            copy.setContentDescription("复制密码 " + title);
         }
     }
 
-    private void showPassword(JSONObject entry) {
+    private final class VaultAdapter extends BaseAdapter {
+        java.util.List<Integer> indices = java.util.Collections.emptyList();
+        @Override public int getCount() { return indices.size(); }
+        @Override public Integer getItem(int position) { return indices.get(position); }
+        @Override public long getItemId(int position) { return getItem(position); }
+        @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
+            EntryRow cell = recycled instanceof EntryRow ? (EntryRow) recycled : new EntryRow();
+            cell.bind(getItem(position));
+            return cell;
+        }
+    }
+
+    private void showPassword(int index) {
         if (sessionKey == null) return;
-        TextView value = text(entry.optString("password"), 18, INK);
+        JSONObject entry = entries.optJSONObject(index);
+        TextView value = text("••••••••", 18, INK);
         value.setTypeface(Typeface.MONOSPACE);
         value.setBackground(surface(TINT));
         value.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout details = form();
+        if (!entry.optString("account").isEmpty()) details.addView(text(entry.optString("account"), 15, MUTED));
         details.addView(value);
+        Button reveal = link("显示密码", () -> {});
+        reveal.setOnClickListener(v -> {
+            if (sessionKey == null) return;
+            reveal.setSelected(!reveal.isSelected());
+            value.setText(reveal.isSelected() ? entry.optString("password") : "••••••••");
+            reveal.setText(reveal.isSelected() ? "隐藏密码" : "显示密码");
+        });
+        details.addView(reveal);
         AlertDialog detail = new AlertDialog.Builder(this).setTitle(entry.optString("title")).setView(details)
                 .setNegativeButton("关闭", null)
+                .setNeutralButton("编辑", (ignored, which) -> edit(index))
                 .setPositiveButton("复制", (dialog, which) -> copyPassword(entry.optString("password"))).create();
         display(detail);
     }
@@ -295,10 +424,16 @@ public final class VaultActivity extends AppCompatActivity {
                 JSONObject replacement = new JSONObject().put("id", existing == null ? UUID.randomUUID().toString() : existing.getString("id"))
                         .put("title", label).put("account", account.getText().toString().trim())
                         .put("password", password.getText().toString());
+                if (existing != null && existing.optBoolean("favorite")) replacement.put("favorite", true);
                 JSONArray next = new JSONArray(entries.toString());
                 if (index < 0) next.put(replacement);
                 else next.put(index, replacement);
                 save(next);
+                if (index < 0) {
+                    favoritesOnly = false;
+                    search.setText("");
+                    rows.setSelection(adapter.indices.indexOf(next.length() - 1));
+                }
                 password.getText().clear();
                 editor.dismiss();
             } catch (Exception failure) { toast("保存失败，原有记录已保留。"); }
@@ -320,7 +455,7 @@ public final class VaultActivity extends AppCompatActivity {
         if (sessionKey == null) return;
         storage.save(sessionKey, next);
         entries = next;
-        unlocked();
+        refreshEntries();
     }
 
     private void backupMenu() {
@@ -475,12 +610,6 @@ public final class VaultActivity extends AppCompatActivity {
         parent.addView(child, params);
     }
 
-    private void addAction(LinearLayout parent, Button button) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (parent.getChildCount() > 0) params.setMarginStart(dp(8));
-        parent.addView(button, params);
-    }
-
     private void addField(LinearLayout parent, String caption, EditText field) {
         field.setId(View.generateViewId());
         TextView label = text(caption, 13, MUTED);
@@ -519,6 +648,14 @@ public final class VaultActivity extends AppCompatActivity {
         field.setPadding(dp(12), dp(8), dp(12), dp(8));
         field.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(length) });
         return field;
+    }
+
+    private Button link(String title, Runnable action) {
+        Button button = button(title, false, action);
+        button.setMinWidth(dp(48));
+        button.setMinimumWidth(dp(48));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24513ab2), surface(Color.TRANSPARENT), null));
+        return button;
     }
 
     private Button button(String title, boolean primary, Runnable action) {

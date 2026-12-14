@@ -19,7 +19,7 @@ const failureMessage = (failure: unknown, fallback: string) => failure instanceo
 
 export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTraining }: {
   body: boolean; onBack: () => void; backLabel: string; reviewConfig?: RemoteConfig;
-  onUseForTraining?: (evidence: TrainingPhotoEvidence) => void;
+  onUseForTraining?: (evidence: TrainingPhotoEvidence, noteIds: string[]) => Promise<void>;
 }) {
   const [notes, setNotes] = useState<Note[]>();
   const [search, setSearch] = useState('');

@@ -36,10 +36,57 @@ if ($EnableAutostart -or $DisableAutostart) {
     & (Join-Path $PSScriptRoot 'Set-DesktopLifecycle.ps1') -Disable:$DisableAutostart
     return
 }
+function Resolve-CompanionNode {
+    # AppX can report NotAvailable even while the packaged Node is usable.
+    # Probe registered local packages only, before falling back to PATH.
+    $packages = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstallLocation -and $_.Status -in @('Ok', 'NotAvailable') } |
+        Sort-Object @{Expression = { $_.Status -eq 'Ok' }; Descending = $true}, @{Expression = { [version]$_.Version }; Descending = $true}
+    foreach ($package in $packages) {
+        if ($package.Status -ne 'Ok' -and $package.PublisherId -ne '3k8sg7r9htsxt') { continue }
+        $candidate = Join-Path $package.InstallLocation 'dependencies\node\bin\node.exe'
+        if (!(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $versionText = & $candidate --version 2>$null
+            if ($LASTEXITCODE -eq 0 -and $versionText -match '^v\d+\.\d+\.\d+$') { return $candidate }
+        } catch { continue }
+    }
+    return (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
+}
+function Test-CompanionLanAccess([string]$NodePath, [string]$StateDirectory) {
+    # Read-only preflight for unattended tunnel starts. A new packaged Node
+    # has a new path, so an older executable's firewall rules do not apply.
+    try {
+        $adapter = (Get-Content -LiteralPath (Join-Path $StateDirectory 'lan-interface.txt') -Raw -ErrorAction Stop).Trim()
+        if (!$adapter) { return $false }
+        $profiles = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.InterfaceAlias -eq $adapter })
+        if ($profiles.Count -ne 1) { return $false }
+        $network = [string]$profiles[0].NetworkCategory
+        if ($network -eq 'DomainAuthenticated') { $network = 'Domain' }
+        if ($network -notin @('Private', 'Public', 'Domain')) { return $false }
+        $rules = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program $NodePath -ErrorAction SilentlyContinue |
+            Where-Object { $_.Program -eq $NodePath } | Get-NetFirewallRule -ErrorAction Stop)
+        if ($network -eq 'Private') {
+            $rules += @(Get-NetFirewallRule -PolicyStore ActiveStore -Name 'CodexRemote.TrustedLan.*' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -in @('CodexRemote.TrustedLan.TCP','CodexRemote.TrustedLan.UDP') })
+        }
+        $allowed = @{}
+        foreach ($rule in $rules) {
+            if ($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound') { continue }
+            $scope = ([string]$rule.Profile) -split ',\s*'
+            if ('Any' -notin $scope -and $network -notin $scope) { continue }
+            $interfaces = @((Get-NetFirewallInterfaceFilter -AssociatedNetFirewallRule $rule -ErrorAction Stop).InterfaceAlias)
+            if ('Any' -notin $interfaces -and $adapter -notin $interfaces) { continue }
+            $port = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction Stop
+            if ('Any' -notin $port.LocalPort -and '18788' -notin $port.LocalPort) { continue }
+            if ($rule.Action -eq 'Block') { return $false }
+            if ($rule.Action -eq 'Allow') { $allowed[[string]$port.Protocol] = $true }
+        }
+        return ($allowed['TCP'] -and $allowed['UDP'])
+    } catch { return $false }
+}
 function Resolve-CompanionRuntime {
-    $runtime = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' | Where-Object { $_.Status -eq 'Ok' } | Sort-Object Version -Descending | Select-Object -First 1
-    $nodePath = if ($runtime) { Join-Path $runtime.InstallLocation 'dependencies\node\bin\node.exe' }
-    if (!$nodePath -or !(Test-Path -LiteralPath $nodePath)) { $nodePath = (Get-Command node.exe).Source }
+    $nodePath = Resolve-CompanionNode
     $desktop = Get-AppxPackage 'OpenAI.Codex' | Where-Object { $_.Status -eq 'Ok' } | Sort-Object Version -Descending | Select-Object -First 1
     $env:CMR_CODEX_DESKTOP_VERSION = if ($desktop) { $desktop.Version.ToString() } else { '' }
     $env:CMR_CODEX_DESKTOP_APP_ID = if ($desktop.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0') {
@@ -156,6 +203,9 @@ try {
         }
         if ($Background -and !$lanIP -and !$vpnAddress) { Start-Sleep -Seconds 5; continue }
         $nodePath = Resolve-CompanionRuntime
+        if ($Background -and $Tunnel) {
+            $env:CMR_SKIP_LAN_LISTENER = if (Test-CompanionLanAccess $nodePath $stateDir) { '0' } else { '1' }
+        }
         & $nodePath $entry
         if (!$Background) { break }
         Start-Sleep -Seconds 5

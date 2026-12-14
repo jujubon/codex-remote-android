@@ -10,10 +10,11 @@ import { GaugeIcon, MonitorIcon, PowerIcon, ShieldIcon, UpdateIcon } from './Ico
 
 type Group = { name: string; selected: string; nodes: string[]; selectable: boolean };
 type Snapshot = {
+  profiles?: { id: string; name: string; active: boolean }[];
   installed: boolean; ready: boolean; mode?: 'rule' | 'global' | 'direct'; tun?: boolean; system?: boolean; systemReason?: string; groups: Group[];
   pending?: { until: number; phase: 'applying' | 'verifying' | 'restoring' }; notice?: string;
 };
-type Change = { type: 'tun' | 'system'; enabled: boolean } | { type: 'node'; group: string; node: string };
+type Change = { type: 'tun' | 'system'; enabled: boolean } | { type: 'node'; group: string; node: string } | { type: 'profile'; profile: string };
 type Result = 'confirmed' | 'waiting' | 'expired' | 'unavailable';
 
 const modeText = {
@@ -45,6 +46,7 @@ function verify(config: RemoteConfig, id: string, signal: AbortSignal): Promise<
 }
 
 function changeTitle(change: Change) {
+  if (change.type === 'profile') return '切换订阅';
   if (change.type === 'node') return '切换代理节点';
   return (change.enabled ? '开启' : '关闭') + (change.type === 'system' ? '系统代理' : 'TUN');
 }
@@ -59,6 +61,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
   const [latency, setLatency] = useState<{ group: string; node: string; ms: number | null }>();
   const [target, setTarget] = useState<Change>();
   const scope = useRef<AbortController | null>(null);
+  const changing = busy === 'change';
   const route = useRef(config);
   useEffect(() => { route.current = config; }, [config]);
   useEffect(() => {
@@ -68,7 +71,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
   }, [config.pairingToken]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || changing) return;
     let current = true;
     let retry: number | undefined;
     const refresh = async () => {
@@ -83,7 +86,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
     };
     void refresh();
     return () => { current = false; clearTimeout(retry); };
-  }, [config, connected]);
+  }, [config, connected, changing]);
 
   async function update(action: 'refresh' | 'open' | 'measure') {
     setBusy(action);
@@ -126,16 +129,18 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '电脑未确认代理操作。');
     } finally {
       if (!controller.signal.aborted) {
-        try {
-          setStatus(await deviceRequest<Snapshot>(route.current, 'clash/status'));
-          if (values.type === 'node') setNodeName('');
-        } catch { /* The host can roll back while the phone is offline. */ }
+        if (values.type === 'node' || values.type === 'profile') setNodeName('');
+        if (values.type === 'profile') {
+          setGroupName('');
+          setLatency(undefined);
+        }
         setBusy(undefined);
       }
     }
   }
 
   const disabled = !connected || Boolean(busy || status?.pending);
+  const activeProfile = status?.profiles?.find(item => item.active);
   const defaultGroup = status?.groups.find(item => status.mode === 'rule' ? item.name !== 'GLOBAL' : item.name === 'GLOBAL');
   const group = status?.groups.find(item => item.name === groupName) ?? defaultGroup ?? status?.groups[0];
   const node = group?.nodes.includes(nodeName) ? nodeName : group?.selected;
@@ -157,15 +162,25 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
         onClick={() => void update('open')}><PowerIcon />{busy === 'open' ? '正在启动…' : '启动 Clash Verge'}</button>}
       <div className="computer-control-grid clash-toggle-grid">
         <ComputerControlSwitch label="系统代理" icon={<ShieldIcon />} checked={connected ? status?.system : undefined}
-          disabled={disabled} pending={false} onToggle={() => setTarget({ type: 'system', enabled: !status?.system })} />
+          disabled={disabled || status?.system === undefined} pending={false} onToggle={() => setTarget({ type: 'system', enabled: !status?.system })} />
         <ComputerControlSwitch label="TUN" icon={<GaugeIcon />} checked={connected ? status?.tun : undefined}
-          disabled={disabled} pending={false} onToggle={() => setTarget({ type: 'tun', enabled: !status?.tun })} />
+          disabled={disabled || status?.tun === undefined} pending={false} onToggle={() => setTarget({ type: 'tun', enabled: !status?.tun })} />
       </div>
       {status?.systemReason && <p className="utility-muted">{status.systemReason}</p>}
       {error && <p className="computer-feedback" role="alert">{error}</p>}
       {(pendingText || status?.notice || message) &&
         <p className="computer-feedback" role="status">{busy === 'change' ? message : pendingText || status?.notice || message}</p>}
     </section>
+    {status?.ready && <section className="computer-utility clash-control-card" aria-label="订阅">
+      <ComputerCardHeading title="订阅" icon={<UpdateIcon />} />
+      {activeProfile ? <label className="assistant-model-field"><span>{connected ? '当前订阅' : '上次读取'}</span>
+        <AssistantSelect aria-label="切换订阅" value={activeProfile.id}
+          disabled={disabled || (status.profiles?.length ?? 0) < 2}
+          onValueChange={profile => { if (profile !== activeProfile.id) setTarget({ type: 'profile', profile }); }}>
+          {status.profiles?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </AssistantSelect>
+      </label> : <p className="utility-muted">{status.profiles ? '无法识别当前订阅，请检查电脑上的订阅名称是否重复。' : '更新电脑端后可切换已有订阅。'}</p>}
+    </section>}
     {group && <section className="computer-utility clash-control-card" aria-label="策略组与节点">
       <ComputerCardHeading title="策略组与节点" icon={<GaugeIcon />} />
       {connected && status?.mode && <p className="utility-muted">{modeText[status.mode]}</p>}
@@ -194,6 +209,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
       onClose={() => setTarget(current => current === target ? undefined : current)}
       onConfirm={() => { void change(target); }}>
       {target.type === 'node' && <p>{target.group} → {target.node}</p>}
+      {target.type === 'profile' && <p>{activeProfile?.name} → {status?.profiles?.find(item => item.id === target.profile)?.name}</p>}
       <p>电脑会验证手机能否重新连上。验证超时后，电脑会尝试恢复原设置。</p>
     </ConfirmationDialog>}
   </>;

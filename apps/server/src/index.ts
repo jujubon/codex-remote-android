@@ -712,7 +712,8 @@ server.listen(config.port, config.host, () => {
     console.log(`[server] packaged Node REPL runtime ${config.packagedNodeReplRuntime.nodeRepl}`);
 });
 backupServer?.listen(18790, "127.0.0.1");
-if (config.host === "127.0.0.1") {
+// The tunnel and local recovery endpoints stay available without a LAN exception.
+if (config.host === "127.0.0.1" && process.env.CMR_SKIP_LAN_LISTENER !== "1") {
   const stateDirectory = dirname(config.promptQueueFile);
   const adapterFile = join(stateDirectory, "lan-interface.txt");
   const readSetting = (path: string) => readFile(path, "utf8").then(value => value.trim(), () => "");

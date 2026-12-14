@@ -234,6 +234,7 @@ export class MobileGateway {
       },
       eligible: id => !this.accountSwitching && !this.archivedIds.has(id) && !this.nativeDesktopTurns.has(id)
         && !this.desktopIpc?.hasOwner(id) && !this.subscribedMobileThreads.has(id) && !isAntigravityThread(id),
+      submitting: id => this.nativeDesktopTurns.has(id),
       read: id => this.readDesktopSnapshot(id),
       history: async (id, activeId) => {
         if (!bridge.ready) return;

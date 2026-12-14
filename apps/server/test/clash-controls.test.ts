@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ClashControls, type WindowsClash } from "../src/clash-controls.js";
+import { ClashControls, WindowsClash } from "../src/clash-controls.js";
 import { canAccessHttp } from "../src/device-permissions.js";
 import type { Actor } from "../src/paired-devices.js";
 
@@ -79,6 +79,54 @@ it("recovers interrupted switches and retries a failed restoration", async () =>
   await controller.confirm(null, owner);
   expect(enabled).toBe(true);
   expect((await controller.status()).pending).toBeUndefined();
+});
+
+it("verifies the new subscription and rolls back an unconfirmed change", async () => {
+  let active = "first";
+  backend.before = async () => ({ type: "profile", profile: active });
+  backend.write = async (change, before, restoring) => {
+    if (change.type === "profile" && before.type === "profile") active = restoring ? before.profile : change.profile;
+  };
+  const controller = new ClashControls(backend, file);
+  await expect(controller.begin({ type: "profile", profile: "https://example.invalid" }, phone)).rejects.toThrow("无效");
+  await controller.begin({ type: "profile", profile: "second" }, phone);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(active).toBe("second");
+  await vi.advanceTimersByTimeAsync(39_700);
+  await controller.confirm(null, phone);
+  expect(active).toBe("first");
+  const operation = await controller.begin({ type: "profile", profile: "second" }, phone);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(await controller.confirm(operation.id, phone)).toBe("confirmed");
+  expect(active).toBe("second");
+});
+
+it("uses the desktop switches and checks the OS, core and local subscription after applying", async () => {
+  vi.useRealTimers();
+  let system = false;
+  let active = "first";
+  const device = {
+    clashInstalled: async () => true, openClash: async () => {},
+    clashProxy: async () => ({ enabled: system, server: "127.0.0.1:7890", perUser: true, pac: false }),
+    clashProfiles: async () => ["first", "second"].map(id => ({ id, name: id, active: active === id })),
+    clashTray: vi.fn(async (kind: string, value: string | boolean, expected?: string) => {
+      if (kind === "tun") enabled = Boolean(value);
+      if (kind === "system") system = Boolean(value);
+      if (kind === "profile" && active === expected) active = String(value);
+      return true;
+    }),
+  };
+  const windows = new WindowsClash(device);
+  Object.assign(windows, {
+    findCore: async () => ({ pipe: "fixture", config: { "mixed-port": 7890, tun: { enable: enabled } } }),
+    systemTarget: async () => ({ endpoint: "127.0.0.1:7890" }),
+  });
+  await expect(windows.before({ type: "profile", profile: "unknown" })).rejects.toThrow("订阅");
+  for (const change of [{ type: "system", enabled: true }, { type: "tun", enabled: false }, { type: "profile", profile: "second" }] as const) {
+    await windows.write(change, await windows.before(change));
+    expect(await windows.before(change)).toMatchObject(change);
+  }
+  expect(device.clashTray).toHaveBeenCalledTimes(3);
 });
 
 it("requires the computer-control permission", () => {

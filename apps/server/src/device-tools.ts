@@ -12,7 +12,9 @@ import { FileTransferError, sanitizeFileName, type FileTransferManager, type Sto
 type Settings = { folder: string; autoOpen: boolean };
 type Receipt = { fileName: string; opened: boolean };
 export type WindowsProxy = { enabled: boolean; server: string; pac: boolean; perUser: boolean };
-type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean; available?: boolean; proxy?: WindowsProxy };
+export type ClashProfile = { id: string; name: string; active: boolean };
+type NativeReply = { ok: boolean; text?: string; opened?: boolean; muted?: boolean; displayOff?: boolean; available?: boolean; proxy?: WindowsProxy;
+  profiles?: ClashProfile[]; changed?: boolean };
 type CodexDesktopState = "unavailable" | "closed" | "starting" | "open";
 type PowerHold = { child: ChildProcessWithoutNullStreams; until: number; tick: NodeJS.Timeout };
 type SettingsDocument = { receiveFolder?: unknown; autoOpen?: unknown; chatAttachmentFolder?: unknown };
@@ -446,6 +448,16 @@ export class DeviceTools {
     const env = { ...process.env };
     delete env.CMR_TOKEN;
     return spawn(process.env.CMR_PYTHON || "python", ["-B", "-X", "utf8", windowsDeviceScript], { env, windowsHide: true });
+  }
+
+  async clashProfiles(): Promise<ClashProfile[]> {
+    return (await this.native({ action: "clash-profiles" })).profiles ?? [];
+  }
+
+  async clashTray(kind: "profile" | "system" | "tun", target: string | boolean, expected?: string): Promise<boolean> {
+    const reply = await this.native({ action: "clash-tray", kind, target, expected });
+    if (typeof reply.changed !== "boolean") throw new Error("Clash Verge tray unavailable");
+    return reply.changed;
   }
 
   async clashInstalled(): Promise<boolean> {

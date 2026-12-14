@@ -3,20 +3,21 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { DeviceTools, WindowsProxy } from "./device-tools.js";
+import type { ClashProfile, DeviceTools, WindowsProxy } from "./device-tools.js";
 import { FileTransferError } from "./file-transfer.js";
 import type { Actor } from "./paired-devices.js";
 
 type Mode = "rule" | "global" | "direct";
 type Core = { tun: { enable: boolean }; "mixed-port": number; mode?: unknown };
 type Group = { name: string; selected: string; nodes: string[]; selectable: boolean };
-type Change = { type: "tun"; enabled: boolean } | { type: "system"; enabled: boolean } | { type: "node"; group: string; node: string };
+type ProfileChange = { type: "profile"; profile: string };
+type Change = ProfileChange | { type: "tun"; enabled: boolean } | { type: "system"; enabled: boolean } | { type: "node"; group: string; node: string };
 type Previous = { type: "tun"; enabled: boolean } | { type: "system"; enabled: boolean; server: string } |
-  { type: "node"; group: string; node: string };
+  ProfileChange | { type: "node"; group: string; node: string };
 type Entry = { id: string; actor: string; before: Previous; change: Change; until: number };
 type Phase = "applying" | "verifying" | "restoring";
 type Snapshot = { installed: boolean; ready: boolean; mode?: Mode; tun?: boolean; system?: boolean; systemReason?: string;
-  groups: Group[]; pending?: { until: number; phase: Phase }; notice?: string };
+  groups: Group[]; profiles?: ClashProfile[]; pending?: { until: number; phase: Phase }; notice?: string };
 
 const expiry = 40_000;
 const pipePattern = /^\\\\\.\\pipe\\verge-mihomo(?:-(?:production|sidecar-release)-[a-f0-9]{64})?$/i;
@@ -26,11 +27,14 @@ const actorKey = (actor: Actor) => actor.kind === "owner" ? "owner" : actor.id;
 const clashError = (message: string, status = 409) => new FileTransferError("INVALID_ARGUMENT", message, status);
 
 function matches(change: Change, state: Previous) {
+  if (change.type === "profile") return state.type === "profile" && change.profile === state.profile;
   return change.type === "node" && state.type === "node" ? change.group === state.group && change.node === state.node
     : "enabled" in change && "enabled" in state && change.type === state.type && change.enabled === state.enabled;
 }
 
 function parseChange(value: Record<string, unknown>): Change {
+  if (value.type === "profile" && typeof value.profile === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value.profile))
+    return { type: "profile", profile: value.profile };
   if ((value.type === "system" || value.type === "tun") && typeof value.enabled === "boolean")
     return { type: value.type, enabled: value.enabled };
   if (value.type === "node" && nameOk(value.group) && nameOk(value.node))
@@ -77,11 +81,13 @@ function groupList(value: unknown): Group[] {
   });
 }
 
+class ExternalProfileChange extends Error {}
+
 export class WindowsClash {
   private folder = process.env.APPDATA && join(process.env.APPDATA, "io.github.clash-verge-rev.clash-verge-rev");
   private launch?: Promise<void>;
 
-  constructor(private readonly device: Pick<DeviceTools, "clashInstalled" | "openClash" | "clashProxy">) {}
+  constructor(private readonly device: Pick<DeviceTools, "clashInstalled" | "openClash" | "clashProxy" | "clashProfiles" | "clashTray">) {}
 
   private async findCore(): Promise<{ pipe: string; config: Core } | undefined> {
     if (!this.folder) return;
@@ -118,13 +124,13 @@ export class WindowsClash {
   async status(): Promise<Snapshot> {
     const [installed, core] = await Promise.all([this.device.clashInstalled(), this.findCore()]);
     if (!core) return { installed, ready: false, groups: [] };
-    const [proxy, groups] = await Promise.all([this.device.clashProxy(),
-      callCore(core.pipe, "/proxies").then(groupList).catch(() => [])]);
+    const [proxy, groups, profiles] = await Promise.all([this.device.clashProxy(),
+      callCore(core.pipe, "/proxies").then(groupList).catch(() => []), this.device.clashProfiles().catch(() => [])]);
     const system = await this.systemTarget(core.config["mixed-port"], proxy);
     const { mode } = core.config;
     return { installed, ready: true, mode: mode === "rule" || mode === "global" || mode === "direct" ? mode : undefined,
       tun: core.config.tun.enable, system: system.endpoint ? proxy.enabled : undefined,
-      systemReason: system.reason, groups };
+      systemReason: system.reason, groups, profiles };
   }
 
   open() {
@@ -144,6 +150,13 @@ export class WindowsClash {
 
   async before(change: Change): Promise<Previous> {
     const core = await this.requireCore();
+    if (change.type === "profile") {
+      const profiles = await this.device.clashProfiles();
+      const active = profiles.filter(p => p.active);
+      if (active.length !== 1 || !profiles.some(p => p.id === change.profile))
+        throw clashError("请刷新电脑上的订阅列表，确认当前和目标订阅均可用。");
+      return { type: "profile", profile: active[0]!.id };
+    }
     if (change.type === "tun") return { type: "tun", enabled: core.config.tun.enable };
     if (change.type === "system") {
       const proxy = await this.device.clashProxy();
@@ -172,7 +185,36 @@ export class WindowsClash {
     return { delay: Number.isFinite(result?.delay) ? result!.delay : null };
   }
 
+  private async applyDesktop(change: Exclude<Change, { type: "node" }>, restoring: boolean, expected?: string) {
+    const target = change.type === "profile" ? change.profile : change.enabled;
+    const changed = await this.device.clashTray(change.type, target, expected).catch(() => {
+      if (restoring && change.type !== "profile") return false;
+      throw clashError("无法操作 Clash Verge 托盘，请确认桌面已登录且菜单可用。");
+    });
+    // If the tray was already checked, only the OS or runtime needs reconciliation.
+    if (!changed && change.type !== "profile") return false;
+    const until = Date.now() + 7500;
+    do {
+      await delay(250);
+      const actual = await this.before(change).catch(() => undefined);
+      if (actual && matches(change, actual)) return true;
+    } while (Date.now() < until);
+    throw clashError("Clash Verge 未确认更改。");
+  }
+
   async write(change: Change, before: Previous, restoring = false) {
+    if (change.type === "profile" && before.type === "profile") {
+      const desired = restoring ? before : change;
+      const expected = restoring ? change : before;
+      const current = await this.before(desired);
+      if (matches(desired, current)) return;
+      if (!matches(expected, current)) {
+        if (restoring) throw new ExternalProfileChange();
+        throw clashError("当前订阅已变化，请刷新。");
+      }
+      await this.applyDesktop(desired, restoring, expected.profile);
+      return;
+    }
     if (change.type === "system" && before.type === "system") {
       const current = await this.device.clashProxy();
       const core = await this.findCore();
@@ -185,6 +227,7 @@ export class WindowsClash {
       const enabled = restoring ? before.enabled : change.enabled;
       const server = restoring ? before.server : (enabled ? target!.endpoint! : null);
       if (current.enabled === enabled && (server === null || current.server === server)) return;
+      if (target?.endpoint && current.enabled !== enabled && await this.applyDesktop({ type: "system", enabled }, restoring)) return;
       const actual = await this.device.clashProxy({ enabled, server, expectedEnabled: current.enabled, expectedServer: current.server });
       if (actual.enabled !== enabled || (server !== null && actual.server !== server)) throw clashError("Windows 未确认代理状态。");
       return;
@@ -193,6 +236,7 @@ export class WindowsClash {
     if (change.type === "tun" && before.type === "tun") {
       const enabled = restoring ? before.enabled : change.enabled;
       if (config.tun.enable === enabled) return;
+      if (await this.applyDesktop({ type: "tun", enabled }, restoring)) return;
       await callCore(pipe, "/configs", "PATCH", { tun: { enable: enabled } }, 7000);
       if ((await this.requireCore()).config.tun.enable !== enabled) throw clashError("Clash Verge 未确认 TUN 状态。");
     } else if (change.type === "node" && before.type === "node") {
@@ -269,8 +313,9 @@ export class ClashControls {
           await this.backend.write(change, before);
           this.phase = "verifying";
           this.schedule(entry.until - Date.now(), () => this.restore("连接验证超时，电脑已恢复原代理设置。"));
-        } catch {
-          await this.restore("切换未能完成，电脑已恢复原代理设置。");
+        } catch (error) {
+          const reason = error instanceof FileTransferError ? error.message : "切换未能完成。";
+          await this.restore(reason + "电脑已恢复原代理设置。");
         }
       });
       return { id: entry.id, until: entry.until };
@@ -323,7 +368,12 @@ export class ClashControls {
       await this.backend.write(change, before, true);
       await this.clear();
       this.notice = message;
-    } catch {
+    } catch (error) {
+      if (error instanceof ExternalProfileChange) {
+        await this.clear();
+        this.notice = "电脑已另选订阅，已保留桌面选择。";
+        return;
+      }
       this.notice = "电脑暂未能恢复原代理设置，正在重试。";
       this.schedule(5000, () => this.restore(message));
     }

@@ -47,7 +47,7 @@ import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updat
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { assistantQuotaPercent, homeQuotaPercent } from './lib/usageDisplay';
-import { supportsPrivateNotes } from './lib/privateNotes';
+import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
@@ -163,6 +163,7 @@ export function App() {
   }, []);
 
   const openNotes = useCallback((from: 'workbench' | 'training') => {
+    if (from === 'training') setTrainingPhotoEvidence(undefined);
     notesOrigin.current = from;
     goToPage('notes');
   }, [goToPage]);
@@ -344,6 +345,8 @@ export function App() {
   }
 
   async function forgetConnection() {
+    if (trainingScope && localNotes) await privateJournal.trainingObservation({ scope: trainingScope, clear: true })
+      .catch(() => setBackgroundError('未能清除手机上的照片观察。'));
     await stopCrossNetworkReader();
     if (Capacitor.isNativePlatform()) await CodexBackground.stop().catch(() => undefined);
     await clearRemoteConfig();
@@ -362,6 +365,7 @@ export function App() {
     try {
       const [credentialResult, ...cleanup] = await Promise.allSettled([
         clearRemoteConfig(),
+        trainingScope && localNotes ? privateJournal.trainingObservation({ scope: trainingScope, clear: true }) : Promise.resolve(),
         remote.discardLocalRemoteData(),
         stopCrossNetworkReader(),
         forgetAttachmentDrafts(),
@@ -380,6 +384,18 @@ export function App() {
     }
   }
 
+  const localNotes = supportsPrivateNotes();
+  const showBodyRecords = () => openNotes('training');
+  const trainingScope = config ? cacheScope(config.serverUrl, config.pairingToken) : undefined;
+  useEffect(() => {
+    if (!localNotes || !trainingScope || pairedDevice || homePage !== 'training') return;
+    let current = true;
+    void privateJournal.trainingObservation({ scope: trainingScope }).then(({ evidence }) => {
+      if (current) setTrainingPhotoEvidence(evidence ? { scope: trainingScope, evidence } : undefined);
+    }).catch(() => { if (current) setTrainingPhotoEvidence(undefined); });
+    return () => { current = false; };
+  }, [trainingScope, localNotes, homePage, pairedDevice]);
+
   if (config === undefined) {
     return (
       <main className="loading-screen">
@@ -395,15 +411,12 @@ export function App() {
   const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
   const accountPanel = <AccountUsagePanel {...activeUsage} />;
   const quotaPercent = assistantQuotaPercent(activeUsage.usage, activeAssistant);
-  const localNotes = supportsPrivateNotes();
-  const showBodyRecords = () => openNotes('training');
-  const trainingScope = config ? cacheScope(config.serverUrl, config.pairingToken) : undefined;
   const photoEvidence = trainingPhotoEvidence?.scope === trainingScope ? trainingPhotoEvidence?.evidence : undefined;
   const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
     backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
-    onUseForTraining={trainingScope && notesOrigin.current === 'training' ? evidence => {
+    onUseForTraining={trainingScope && !pairedDevice && notesOrigin.current === 'training' ? async (evidence, noteIds) => {
+      await privateJournal.trainingObservation({ scope: trainingScope, evidence, noteIds });
       setTrainingPhotoEvidence({ scope: trainingScope, evidence });
-      closeNotes();
     } : undefined}
     reviewConfig={config && !pairedDevice && remote.phase === 'connected' && config.serverUrl.startsWith('https://')
       ? (deviceConfig?.serverUrl.startsWith('https://') ? deviceConfig : config) : undefined} />;
@@ -588,7 +601,11 @@ export function App() {
             onConnection={() => changeComputerSection('connection')} />
         ) : visiblePage === 'notes' ? notesScreen : visiblePage === 'training' ? (
           <TrainingScreen onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis}
-            photoEvidence={photoEvidence} onRemovePhotoEvidence={() => setTrainingPhotoEvidence(undefined)}
+            photoEvidence={photoEvidence} onRemovePhotoEvidence={() => {
+              setTrainingPhotoEvidence(undefined);
+              if (trainingScope) void privateJournal.trainingObservation({ scope: trainingScope, clear: true })
+                .catch(() => setBackgroundError('未能清除手机上的照片观察，请重试。'));
+            }}
             backupComputer={connected && !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.27.0') ?? -1) >= 0 ? deviceConfig ?? undefined : undefined}
             copilotAvailable={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.20.0') ?? -1) >= 0}
             reviewConfig={deviceConfig ?? undefined} reviewScope={trainingScope} reviewUnavailable={

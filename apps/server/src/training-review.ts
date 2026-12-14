@@ -118,7 +118,8 @@ export function parseTrainingReview(body: Record<string, unknown>): TrainingRevi
   const context = parseContext(body.context, period, format === 2);
   if (!current || (!current.sessions && !(format && (context?.body || context?.photos)))
       || (body.previous !== undefined && !previous)) return;
-  if (context?.photos && (context.photos.end < start || context.photos.end > end)) return;
+  if (context?.photos && (context.photos.end > end ||
+      (context.photos.end < start && Date.parse(end) - Date.parse(context.photos.end) > 30 * 86400000))) return;
   const validated: TrainingReviewMovement[] = [];
   for (const value of movements) {
     const { name, load, latest, previous, latestSets, previousSets, recentBest } = record(value);

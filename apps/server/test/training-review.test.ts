@@ -93,6 +93,11 @@ test("comprehensive review grounds the outcome in matched lifts and includes onl
   expect(generate.mock.calls[0]![0]).toContain("每期至少两条");
   expect(generate.mock.calls[0]![0]).not.toContain("private fixture");
   expect(parseTrainingReview({ ...input, format: 2, context: { photos: { ...photos, end: "2026-12-06" } } })).toBeUndefined();
+  const withObservation = (end: string) => parseTrainingReview({ ...input, format: 2, context: {
+    photos: { ...photos, start: "2026-10-25", end },
+  } });
+  expect(withObservation("2026-11-02")?.context?.photos?.end).toBe("2026-11-02");
+  expect(withObservation("2026-11-01")).toBeUndefined();
 });
 
 test("reuses reports after reconnecting and restarting, and regenerates for edited training data", async () => {

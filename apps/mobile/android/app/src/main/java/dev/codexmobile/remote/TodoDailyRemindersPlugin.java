@@ -23,9 +23,24 @@ public final class TodoDailyRemindersPlugin extends Plugin {
                 || getContext().getSystemService(NotificationManager.class)
                 .getNotificationChannel(TodoDailyAlarmReceiver.CHANNEL).getImportance() >= NotificationManager.IMPORTANCE_HIGH;
         result.put("banner", banner);
+        result.put("clockMode", TodoDailyAlarmReceiver.clockMode(getContext()));
+        result.put("lastDelay", TodoDailyAlarmReceiver.lastDelay(getContext()));
+        result.put("restricted", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                getContext().getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
         result.put("testAt", TodoDailyAlarmReceiver.testAt(getContext()));
         result.put("testReceived", TodoDailyAlarmReceiver.testReceived(getContext()));
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setClockMode(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled"));
+        if (enabled && !TodoDailyAlarmReceiver.exactAllowed(getContext())) {
+            call.reject("Exact alarms disabled");
+            return;
+        }
+        TodoDailyAlarmReceiver.setClockMode(getContext(), enabled);
+        call.resolve();
     }
 
     @PluginMethod

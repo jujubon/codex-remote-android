@@ -42,6 +42,47 @@ public final class PrivateJournalPlugin extends Plugin {
     }
 
     private File record(String note) { return new File(root(), id(note) + ".note"); }
+    private File observation() { return new File(root(), "training-observation.enc"); }
+
+    private void invalidateObservation(String noteId) {
+        if (!observation().isFile()) return;
+        try {
+            var data = new JSONObject(new String(read(observation(), PrivateFile.deviceKey(KEY, false, false)), StandardCharsets.UTF_8));
+            JSONArray ids = data.getJSONArray("noteIds");
+            for (int i = 0; i < ids.length(); i++) {
+                if (noteId.equals(ids.getString(i))) {
+                    new AtomicFile(observation()).delete();
+                    return;
+                }
+            }
+        } catch (Exception unreadable) { new AtomicFile(observation()).delete(); }
+    }
+
+    @PluginMethod
+    public synchronized void trainingObservation(PluginCall call) {
+        try {
+            File file = observation();
+            String scope = call.getString("scope", "");
+            if (!scope.matches("[a-z0-9]{1,12}")) throw new IllegalArgumentException();
+            JSObject response = new JSObject();
+            if (Boolean.TRUE.equals(call.getBoolean("clear"))) {
+                new AtomicFile(file).delete();
+            } else if (call.getObject("evidence") != null) {
+                JSONArray ids = call.getArray("noteIds", new JSArray());
+                if (ids.length() < 2 || ids.length() > MAX_NOTES) throw new IllegalArgumentException();
+                for (int i = 0; i < ids.length(); i++)
+                    if (!record(ids.getString(i)).isFile()) throw new IllegalArgumentException();
+                var data = new JSONObject().put("scope", scope).put("evidence", call.getObject("evidence")).put("noteIds", ids);
+                byte[] bytes = data.toString().getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > 48000) throw new IllegalArgumentException();
+                write(file, PrivateFile.deviceKey(KEY, false, false), bytes);
+            } else if (file.isFile()) {
+                var data = new JSONObject(new String(read(file, PrivateFile.deviceKey(KEY, false, false)), StandardCharsets.UTF_8));
+                if (scope.equals(data.optString("scope"))) response.put("evidence", data.getJSONObject("evidence"));
+            }
+            call.resolve(response);
+        } catch (Exception failure) { call.reject("照片观察未能保存或读取。"); }
+    }
     private File image(String note, String photo) { return new File(root(), id(note) + "-" + id(photo) + ".jpg"); }
     private static byte[] context(File file) { return file.getName().getBytes(StandardCharsets.UTF_8); }
     private byte[] read(File file, SecretKey key) throws Exception { return PrivateFile.decrypt(key, PrivateFile.read(file), context(file)); }
@@ -143,6 +184,7 @@ public final class PrivateJournalPlugin extends Plugin {
             }
             for (String photoId : referenced) if (!image(noteId, photoId).isFile()) throw new IllegalArgumentException();
             write(file, key, metadata);
+            invalidateObservation(noteId);
             committed = true;
             pruneImages(noteId, referenced);
             call.resolve();
@@ -155,6 +197,7 @@ public final class PrivateJournalPlugin extends Plugin {
         try {
             String noteId = id(call.getString("id"));
             File file = record(noteId);
+            invalidateObservation(noteId);
             new AtomicFile(file).delete();
             if (file.exists()) throw new IllegalStateException();
             pruneImages(noteId, java.util.Collections.emptySet());

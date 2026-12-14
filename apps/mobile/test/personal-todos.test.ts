@@ -82,10 +82,13 @@ test('completes and restores individual reminders, and starts a new day with bot
   expect(personalTodoDone(first!, day)).toBe(false);
   const { todos: [second] } = await setDailyTodoCompleted(id, '18:30', true, day);
   expect(personalTodoDone(second!, day)).toBe(true);
-  expect(updateDaily).toHaveBeenCalledTimes(1);
+  expect(updateDaily).toHaveBeenCalledTimes(3);
+  expect(updateDaily).toHaveBeenLastCalledWith({ id, previousTimes: [], previousOnce: false });
   expect(dismissDaily.mock.calls).toEqual([[{ id, time: '12:30' }], [{ id, time: '18:30' }]]);
   const { todos: [restored] } = await setDailyTodoCompleted(id, '18:30', false, day);
   expect(personalTodoDone(restored!, day)).toBe(false);
+  expect(updateDaily).toHaveBeenCalledTimes(4);
+  expect(updateDaily).toHaveBeenLastCalledWith({ id, previousTimes: [], previousOnce: false });
   await setDailyTodoCompleted(id, '18:30', true, day);
   vi.setSystemTime(new Date(2026, 11, 3, 0, 0));
   const [today] = await loadPersonalTodos();

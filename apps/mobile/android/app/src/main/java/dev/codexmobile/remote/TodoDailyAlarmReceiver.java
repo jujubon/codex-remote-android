@@ -50,7 +50,12 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        TodayWidget.refresh(context);
+        // Widget updates must never block notification delivery.
+        try { handleAlarm(context, intent); }
+        finally { TodayWidget.refresh(context); }
+    }
+
+    private void handleAlarm(Context context, Intent intent) {
         if (!ALARM.equals(intent.getAction())) {
             rearmAll(context);
             return;
@@ -75,11 +80,20 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
             if (at <= 0 || at != onceAt(todo) || at > now.getTimeInMillis()) return;
         } else {
             if (!validTime(time) || !hasTime(todo, time)) return;
+            if (at > now.getTimeInMillis()) {
+                schedule(context, id, time, at);
+                return;
+            }
             schedule(context, id, time, nextAt(now, time));
             if ((at > 0 && !localDay(now).equals(localDay(at))) || completedToday(todo, now, time)) return;
         }
+        var receipt = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
+        String key = "received:" + id + ":" + time;
+        if (at > 0 && receipt.getLong(key, 0) == at) return;
         if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             showNotification(context, id, time, todo.optString("title"));
+            if (at > 0) receipt.edit().putLong(key, at).putLong("lastDue", at)
+                    .putLong("lastReceived", now.getTimeInMillis()).apply();
         }
     }
 
@@ -154,9 +168,9 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     }
 
     static void restoreMissingOnLaunch(Context context) {
-        if (syncPermissions(context)) return;
-        JSONArray todos = todos(context);
-        for (int index = 0; index < todos.length(); index++) armTodo(context, todos.optJSONObject(index), true);
+        // A PendingIntent can survive cancellation of the corresponding OS alarm.
+        // Replacing the same operation is idempotent.
+        rearmAll(context);
     }
 
     static void rearmAll(Context context) {
@@ -174,26 +188,29 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     }
 
     static void armTodo(Context context, JSONObject todo) {
-        armTodo(context, todo, false);
+        armTodo(context, todo, Calendar.getInstance());
     }
 
-    private static void armTodo(Context context, JSONObject todo, boolean onlyMissing) {
+    static void armTodo(Context context, JSONObject todo, Calendar now) {
         if (todo == null || todo.optBoolean("done")) return;
         int id = todo.optInt("id");
         JSONArray times = todo.optJSONArray("dailyTimes");
         if (!validId(id)) return;
-        Calendar now = Calendar.getInstance();
         if (times == null || times.length() == 0) {
             long at = onceAt(todo);
-            if (at > now.getTimeInMillis() && (!onlyMissing || existingAlarm(context, id, ONCE) == null)) {
+            if (at > now.getTimeInMillis()) {
                 schedule(context, id, ONCE, at);
             }
             return;
         }
         for (int index = 0; index < times.length(); index++) {
             String time = times.optString(index);
-            if (validTime(time) && (!onlyMissing || existingAlarm(context, id, time) == null)) {
-                schedule(context, id, time, nextAt(now, time));
+            if (validTime(time)) {
+                long next = nextAt(now, time);
+                if (completedToday(todo, now, time) && localDay(now).equals(localDay(next))) {
+                    next = nextAt(atOnDay(now, time), time);
+                }
+                schedule(context, id, time, next);
             }
         }
     }
@@ -228,12 +245,37 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
                 || context.getSystemService(AlarmManager.class).canScheduleExactAlarms();
     }
 
+    static boolean clockMode(Context context) {
+        return context.getSharedPreferences(STATE, Context.MODE_PRIVATE).getBoolean("alarmClock", false);
+    }
+
+    static void setClockMode(Context context, boolean enabled) {
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit().putBoolean("alarmClock", enabled).apply();
+        rearmAll(context);
+    }
+
+    static long lastDelay(Context context) {
+        var prefs = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
+        return prefs.contains("lastDue") ? Math.max(0, prefs.getLong("lastReceived", 0) - prefs.getLong("lastDue", 0)) : -1;
+    }
+
     private static void schedule(Context context, int id, String time, long at) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         PendingIntent intent = PendingIntent.getBroadcast(context, id, alarmIntent(context, id, time).putExtra(AT, at),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         if (exactAllowed(context)) {
-            try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent); return; }
+            try {
+                if (clockMode(context)) {
+                    Intent open = id == TEST_ID ? new Intent(context, MainActivity.class)
+                            : new Intent(TodayWidget.ACTION_OPEN, Uri.parse("rovedock-todo://open/" + id), context, MainActivity.class);
+                    PendingIntent show = PendingIntent.getActivity(context, id, open,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    manager.setAlarmClock(new AlarmManager.AlarmClockInfo(at, show), intent);
+                } else {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent);
+                }
+                return;
+            }
             catch (SecurityException permissionChanged) { /* Use an inexact alarm if access was revoked. */ }
         }
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent);
@@ -251,6 +293,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
     }
 
     static void cancel(Context context, int id, String time) {
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit().remove("received:" + id + ":" + time).apply();
         PendingIntent intent = existingAlarm(context, id, time);
         if (intent != null) {
             context.getSystemService(AlarmManager.class).cancel(intent);

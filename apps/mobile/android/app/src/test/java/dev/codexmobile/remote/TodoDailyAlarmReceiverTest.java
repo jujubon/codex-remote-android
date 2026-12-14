@@ -20,6 +20,59 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 28)
 public class TodoDailyAlarmReceiverTest {
     @Test
+    public void alarmClockSurvivesLostScheduleAndDoesNotAlertAgainAfterDelivery() {
+        Context context = ApplicationProvider.getApplicationContext();
+        var alarms = context.getSystemService(AlarmManager.class);
+        var prefs = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE);
+        int id = -1000000066;
+        long at = System.currentTimeMillis() + 60000;
+        prefs.edit().putString("codex.remote.personal-todos", "[{\"id\":" + id + ",\"remindAt\":" + at + "}]").apply();
+        TodoDailyAlarmReceiver.setClockMode(context, true);
+        assertEquals(at, alarms.getNextAlarmClock().getTriggerTime());
+        var scheduled = Shadows.shadowOf(alarms).getNextScheduledAlarm();
+        alarms.cancel(scheduled.operation);
+        TodoDailyAlarmReceiver.restoreMissingOnLaunch(context);
+        assertEquals(at, alarms.getNextAlarmClock().getTriggerTime());
+        var notices = context.getSystemService(NotificationManager.class);
+        long due = System.currentTimeMillis() - 100;
+        prefs.edit().putString("codex.remote.personal-todos", "[{\"id\":" + id + ",\"remindAt\":" + due + "}]").apply();
+        var event = new Intent("dev.codexmobile.remote.DAILY_TODO_ALARM").putExtra("todoId", id)
+                .putExtra("time", "once").putExtra("scheduledAt", due);
+        new TodoDailyAlarmReceiver().onReceive(context, event);
+        assertEquals(1, notices.getActiveNotifications().length);
+        notices.cancelAll();
+        new TodoDailyAlarmReceiver().onReceive(context, event);
+        assertEquals(0, notices.getActiveNotifications().length);
+    }
+
+    @Test
+    public void completingEarlyMovesOnlyThatAlarmToTomorrowAndUndoRestoresToday() {
+        Context context = ApplicationProvider.getApplicationContext();
+        var prefs = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE);
+        Calendar now = Calendar.getInstance();
+        now.set(2026, Calendar.DECEMBER, 14, 10, 0, 0);
+        TodoDailyAlarmReceiver.setClockMode(context, true);
+        String todo = "[{\"id\":-1000000011,\"dailyTimes\":[\"12:05\",\"18:05\"]";
+        prefs.edit().putString("codex.remote.personal-todos", todo +
+                ",\"dailyCompletion\":{\"day\":\"2026-12-14\",\"times\":[\"12:05\"]}}]").apply();
+        var alarms = context.getSystemService(AlarmManager.class);
+        TodoDailyAlarmReceiver.armTodo(context, TodoDailyAlarmReceiver.findTodo(context, -1000000011), now);
+        Calendar tomorrow = (Calendar) now.clone();
+        tomorrow.add(Calendar.DATE, 1);
+        assertEquals(java.util.Arrays.asList(TodoDailyAlarmReceiver.nextAt(now, "18:05"),
+                TodoDailyAlarmReceiver.nextAt(tomorrow, "12:05")), scheduledTimes(alarms));
+        prefs.edit().putString("codex.remote.personal-todos", todo + "}]").apply();
+        TodoDailyAlarmReceiver.armTodo(context, TodoDailyAlarmReceiver.findTodo(context, -1000000011), now);
+        assertEquals(java.util.Arrays.asList(TodoDailyAlarmReceiver.nextAt(now, "12:05"),
+                TodoDailyAlarmReceiver.nextAt(now, "18:05")), scheduledTimes(alarms));
+    }
+
+    private static java.util.List<Long> scheduledTimes(AlarmManager alarms) {
+        return Shadows.shadowOf(alarms).getScheduledAlarms().stream().map(a -> a.triggerAtTime)
+                .sorted().collect(java.util.stream.Collectors.toList());
+    }
+
+    @Test
     public void testReminderUsesRealAlarmReceiverWithoutModifyingTodos() {
         Context context = ApplicationProvider.getApplicationContext();
         var manager = context.getSystemService(AlarmManager.class);

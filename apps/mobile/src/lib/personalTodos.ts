@@ -7,14 +7,20 @@ export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?
   dailyCompletion?: { day: string; times: string[] } };
 
 const storageKey = 'codex.remote.personal-todos';
-export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean; testAt?: number; testReceived?: number };
+export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean; testAt?: number; testReceived?: number;
+  clockMode?: boolean; lastDelay?: number; restricted?: boolean };
 const dailyReminders = registerPlugin<{
   scheduleTest(): Promise<{ testAt: number }>;
+  setClockMode(options: { enabled: boolean }): Promise<void>;
   getStatus(): Promise<TodoReminderStatus>;
   update(options: { id: number; previousTimes: string[]; previousOnce: boolean }): Promise<void>;
   dismiss(options: { id: number; time: string }): Promise<void>;
 }>('TodoDailyReminders');
 export const testTodoAlarm = () => dailyReminders.scheduleTest();
+export async function setTodoClockMode(enabled: boolean) {
+  await dailyReminders.setClockMode({ enabled });
+  return todoReminderStatus();
+}
 export const maxDailyReminderTimes = 6;
 let pending = Promise.resolve();
 
@@ -118,7 +124,11 @@ export function setDailyTodoCompleted(id: number, time: string, done: boolean, d
     if (done) times.push(time);
     const next = todos.map(item => item.id === id ? { ...item, dailyCompletion: { day, times } } : item);
     await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
-    if (done && supportsTodoReminders()) await dailyReminders.dismiss({ id, time }).catch(() => undefined);
+    if (supportsTodoReminders()) {
+      if (done) await dailyReminders.dismiss({ id, time }).catch(() => undefined);
+      try { await dailyReminders.update({ id, previousTimes: [], previousOnce: false }); }
+      catch { return { todos: next, notice: '已记录完成状态，但提醒未能重新安排。' }; }
+    }
     return { todos: next, notice: '' };
   });
 }
