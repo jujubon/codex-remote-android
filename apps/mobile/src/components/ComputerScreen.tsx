@@ -5,7 +5,7 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { PhoneReader } from './CrossNetworkReader';
 import { DeviceTools } from './DeviceTools';
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, ShieldIcon, UpdateIcon } from './Icons';
 import type { InboxFile } from '../lib/deviceTools';
 import type { StartupUpdate } from '../lib/updates';
 import { ConnectionDiagnostics, UpdatePanel } from './ComputerUtilities';
@@ -13,6 +13,8 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { InboxPanel } from './InboxPanel';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { ClashControlsPanel } from './ClashControlsPanel';
+import { EmqxDiagnostics } from './EmqxDiagnostics';
+import type { Mode, RouteStats } from '../lib/routePolicy';
 import { NotificationDiagnostics } from './NotificationDiagnostics';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
@@ -21,11 +23,15 @@ const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件',
 export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
 
-export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
-  section, onSection, backLabel, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup,
+export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnectedAt, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
+  section, onSection, backLabel, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, routeStats, onMode, onOptimize,
   onReconnect, onSettings, hostVersion, updatesExpanded, onToggleUpdates, requestedUpdate, onUpdateStarted }: {
   config: RemoteConfig;
   connectionUrl?: string;
+  usingEmqx?: boolean;
+  routeStats?: RouteStats;
+  onMode?: (mode: Mode) => Promise<void>;
+  onOptimize?: () => void;
   lastConnectedAt?: number;
   phase: ConnectionPhase;
   detail: string;
@@ -50,15 +56,16 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
 }) {
   const active = connectionUrl || config.serverUrl;
-  const endpoint = URL.canParse(active) ? new URL(active).host : '';
+  const endpoint = usingEmqx ? config.emqxHost ?? '' : URL.canParse(active) ? new URL(active).host : '';
   const deviceConfig = useMemo(() => active === config.serverUrl ? config : { ...config, serverUrl: active }, [config, active]);
   const connected = phase === 'connected';
   const routeLabel = useMemo(() => {
+    if (usingEmqx) return 'EMQX 备用通道';
     if (active === config.backupUrl) return '备用远程连接';
     const address = active.replace(/^ws(s?):/i, 'http$1:');
     try { if (normalizeLocalUrl(address)) return '局域网直连'; } catch { /* Non-LAN address. */ }
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
-  }, [active, config.backupUrl]);
+  }, [active, config.backupUrl, usingEmqx]);
   const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
   const updatesId = useId();
   useEffect(() => {
@@ -100,8 +107,8 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
             <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
           </button>}
-          {canControl && status?.clashControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
-            <span className="dock-row-icon"><GaugeIcon /></span>
+          {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
+            <span className="dock-row-icon"><ShieldIcon /></span>
             <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
             <ChevronRightIcon />
           </button>}
@@ -152,13 +159,18 @@ export function ComputerScreen({ config, connectionUrl, lastConnectedAt, phase, 
             {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
           </div>
         </dl>}
+        {config.emqxHost && routeStats && onMode && onOptimize &&
+          <EmqxDiagnostics key={config.emqxHost} mode={config.routeMode ?? 'smart'} stats={routeStats}
+            connected={connected} backup={!!config.backupUrl} onMode={onMode} onOptimize={onOptimize} />}
         <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint}
           routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
         <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
       </section>}
       {section === 'connection' && <div className="computer-utility notification-diagnostics-card"><NotificationDiagnostics paired /></div>}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
-      {section === 'clash' && canControl && <ClashControlsPanel config={deviceConfig} connected={connected} />}
+      {section === 'clash' && canControl && (status?.clashControl === false
+        ? <p className="session-settings-note" role="status">当前电脑未启用代理控制，请检查 Windows 配套服务。</p>
+        : <ClashControlsPanel config={deviceConfig} connected={connected} />)}
       {section === 'transfer' && (canControl || canTransfer) && <DeviceTools config={deviceConfig} status={status}
         updateStatus={updateStatus} connected={connected} section="transfer" canClipboard={canControl} canShare={canTransfer} />}
       {section === 'transfer' && canTransfer && <InboxPanel key={active} config={deviceConfig} onUse={onUseInbox}

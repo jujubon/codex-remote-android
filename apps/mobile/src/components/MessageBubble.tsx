@@ -3,6 +3,7 @@ import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown, stripDesktopDirectives } from './Markdown';
 import { MessageCopyButton } from './MessageCopyButton';
+import { heartbeatSummary } from '../lib/heartbeat';
 import { ChevronRightIcon } from './Icons';
 import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
 import { HostAttachmentUnavailableError } from '../hooks/useRemote';
@@ -203,12 +204,22 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
   const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更'
     : !isTool || author === '计划' || author === '命令' ? author : '工具';
   const inspectable = message.collapsible || isTool || isSubagent;
+  const heartbeat = message.role === 'assistant' ? heartbeatSummary(message.content, message.status === 'streaming') : undefined;
   const rawPreview = inspectable && !isSubagent ? firstLine(message.content) : '';
   const eventPreview = isSubagent
     ? (agentTargets.length > 0 ? '' : '查看 Subagent 活动')
     : ((isFileChange ? filePreview(rawPreview) : rawPreview) || '查看详情');
   const body = () => <>
-    {isDiff
+    {heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
+      <header>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+        </svg>
+        <strong>定时任务</strong>
+        <span>{message.status === 'streaming' ? '正在检查' : heartbeat.notify ? '有新进展' : '静默更新'}</span>
+      </header>
+      {heartbeat.text && <Markdown content={heartbeat.text} hideDesktopDirectives />}
+    </section> : isDiff
       ? <DiffView diff={message.content} />
       : isTool
         ? <pre><code>{message.content}</code></pre>
@@ -280,7 +291,7 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
               {message.status === 'streaming' && <span className="typing-caret" />}
             </div>
             {(isUser || message.role === 'assistant') &&
-              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(message.content)} />}
+              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(heartbeat?.text ?? message.content)} />}
             {!sending && onDiscardLocalMessage && canDiscardLocalMessage(message) &&
               <button type="button" className="secondary-button message-delete-local"
                 onClick={() => onDiscardLocalMessage(message.threadId, message.id)}>删除本地消息</button>}

@@ -8,7 +8,7 @@ const readRequests = new Set([
 ]);
 
 const chatRequests = new Set([
-  "archive.set", "skills.list", "thread.start", "thread.compact", "thread.settings",
+  "archive.set", "skills.list", "thread.start", "thread.handoff", "thread.compact", "thread.settings",
   "prompt.queue.resume", "prompt.queue.cancel", "prompt.queue.promote", "turn.start", "turn.interrupt",
 ]);
 

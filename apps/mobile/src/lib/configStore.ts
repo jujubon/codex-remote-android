@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
+import { parseMode, type Mode } from './routePolicy';
 
 
 interface SecureTokenPluginApi {
@@ -17,12 +18,50 @@ const SERVER_URL_KEY = 'codex.remote.server-url';
 const LOCAL_URL_KEY = 'codex.remote.local-url';
 const BACKUP_URL_KEY = 'codex.remote.backup-url';
 const PAIRING_TOKEN_KEY = 'codex.remote.pairing-token';
+const EMQX_KEY = 'codex.remote.emqx-v1';
+const EMQX_REVISION = 'codex.remote.emqx-revision';
+const ROUTING = 'codex.remote.routing';
+export async function setRouteMode(value: Mode) {
+  await Preferences.set({ key: ROUTING, value });
+}
 
 export interface RemoteConfig {
   serverUrl: string;
   localUrl?: string;
   backupUrl?: string;
+  emqxHost?: string;
+  routeMode?: Mode;
   pairingToken: string;
+}
+
+export function normalizeEmqxHost(input: string) {
+  const host = input.trim().toLowerCase();
+  if (!host) return undefined;
+  if (!/^(?:[a-z0-9][a-z0-9-]{0,62}\.){1,6}emqxsl\.(cn|com)$/.test(host))
+    throw new Error('请填写 EMQX Serverless 完整域名，无需协议或端口。');
+  return host;
+}
+
+async function binding(token: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function savedEmqxHost(token: string) {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const value = (await SecureTokenPlugin.get({ key: EMQX_KEY })).value;
+    if (!value || !(await Preferences.get({ key: EMQX_REVISION })).value) return;
+    const saved = JSON.parse(value);
+    if (saved.binding === await binding(token)) return normalizeEmqxHost(saved.host);
+  } catch { /* Failure of an optional route cannot prevent primary sign-in. */ }
+}
+
+async function forgetEmqx() {
+  try { localStorage.removeItem('rovedock.traffic'); } catch { /* Optional local estimate. */ }
+  await Preferences.remove({ key: ROUTING });
+  await Preferences.remove({ key: EMQX_REVISION });
+  if (Capacitor.isNativePlatform()) await SecureTokenPlugin.remove({ key: EMQX_KEY });
 }
 
 export function normalizeBackupUrl(input: string): string | undefined {
@@ -101,10 +140,12 @@ export async function loadRemoteConfig(): Promise<RemoteConfig | null> {
   if (!serverUrl || !pairingToken) return null;
   let backup: string | undefined;
   try { backup = normalizeBackupUrl(backupUrl ?? ''); } catch { /* An invalid optional route must not block the main entry. */ }
-  return { serverUrl, localUrl: localUrl ?? undefined, backupUrl: backup, pairingToken };
+  const emqxHost = await savedEmqxHost(pairingToken);
+  return { serverUrl, localUrl: localUrl ?? undefined, backupUrl: backup, pairingToken, emqxHost,
+    routeMode: emqxHost ? parseMode((await Preferences.get({ key: ROUTING })).value) : undefined };
 }
 
-export async function saveRemoteConfig(config: RemoteConfig): Promise<RemoteConfig> {
+export async function saveRemoteConfig(config: RemoteConfig, emqxPassword = ''): Promise<RemoteConfig> {
   const serverUrl = normalizeServerUrl(config.serverUrl);
   toWebSocketUrl(serverUrl);
   const localUrl = normalizeLocalUrl(config.localUrl ?? '');
@@ -117,6 +158,19 @@ export async function saveRemoteConfig(config: RemoteConfig): Promise<RemoteConf
   const pairingToken = config.pairingToken.trim();
   if (!pairingToken) throw new Error('请输入配对令牌');
 
+  const emqxHost = normalizeEmqxHost(config.emqxHost ?? '');
+  if (emqxHost) {
+    if (!Capacitor.isPluginAvailable('Emqx')) throw new Error('请在新版 Android 客户端配置 EMQX。');
+    if (emqxPassword) {
+      const value = JSON.stringify({ host: emqxHost, password: emqxPassword, binding: await binding(pairingToken) });
+      await SecureTokenPlugin.set({ key: EMQX_KEY, value });
+      await Preferences.set({ key: EMQX_REVISION, value: String(Date.now()) });
+    } else if (emqxHost !== await savedEmqxHost(pairingToken)) {
+      throw new Error('首次启用或更换域名、配对令牌时，请输入 rovedock-mobile 密码。');
+    }
+    await setRouteMode(config.routeMode ?? 'smart');
+  } else await forgetEmqx();
+
   await Preferences.set({ key: SERVER_URL_KEY, value: serverUrl });
   if (localUrl) await Preferences.set({ key: LOCAL_URL_KEY, value: localUrl });
   else await Preferences.remove({ key: LOCAL_URL_KEY });
@@ -127,10 +181,12 @@ export async function saveRemoteConfig(config: RemoteConfig): Promise<RemoteConf
   } else {
     window.localStorage.setItem(PAIRING_TOKEN_KEY, pairingToken);
   }
-  return { serverUrl, localUrl, backupUrl, pairingToken };
+  return { serverUrl, localUrl, backupUrl, pairingToken, emqxHost, routeMode: emqxHost ? config.routeMode ?? 'smart' : undefined };
 }
 
 export async function clearRemoteConfig(): Promise<void> {
+  // Always proceed with clearing the primary credential even if the optional entry fails.
+  const cleanup = forgetEmqx().then(() => true, () => false);
   await Preferences.remove({ key: SERVER_URL_KEY });
   await Preferences.remove({ key: LOCAL_URL_KEY });
   await Preferences.remove({ key: BACKUP_URL_KEY });
@@ -143,6 +199,7 @@ export async function clearRemoteConfig(): Promise<void> {
   } else {
     window.localStorage.removeItem(PAIRING_TOKEN_KEY);
   }
+  if (!await cleanup) throw new Error('未能完整清除 EMQX 设置，请重试。');
 }
 
 export function storageDescription(): string {

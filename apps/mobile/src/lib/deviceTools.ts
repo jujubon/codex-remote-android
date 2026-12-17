@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { createRequestId } from '../types/protocol';
+import { preferHttpUsage, relayDeviceRequest } from './emqx';
 import { toWebSocketUrl, type RemoteConfig } from './configStore';
 import type { RemoteUploadResult } from './fileTransfer';
 
@@ -116,14 +117,24 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
     : ['inbox/clear', 'thread/rename'].includes(action) ? 60_000 : action === 'reader/open-remote' ? 25_000 : ['antigravity/usage', 'antigravity/models'].includes(action) ? 22_000
     : ['cockpit/accounts', 'cockpit/switch', 'cockpit/quota'].includes(action) ? 30_000 : action.startsWith('usage/reset/') ? 25_000
     : action.startsWith('copilot/') || action.startsWith('clash/') ? 24_000 : action === 'reader/open-local' ? 18_000 : action === 'usage' ? 18_000 : 12_000;
+  const preferDirect = method === 'GET' && preferHttpUsage(config,action);
+  const relay = !preferDirect && relayDeviceRequest(config, action, method, body, timeoutMs);
+  if (relay) {
+    const result = await relay;
+    return deviceResult<T>(result.status, result.data);
+  }
   const headers: Record<string, string> = { Authorization: 'Bearer ' + config.pairingToken, 'ngrok-skip-browser-warning': '1' };
   if (body) headers['Content-Type'] = 'application/json';
   if (Capacitor.isNativePlatform()) {
     const response = await CapacitorHttp.request({
       url: url.href, method, headers, data: body, disableRedirects: true,
-      connectTimeout: Math.min(action === 'usage' ? 12_000 : 8_000, timeoutMs), readTimeout: timeoutMs,
+      connectTimeout: preferDirect ? 3000 : Math.min(action === 'usage' ? 12_000 : 8_000, timeoutMs), readTimeout: timeoutMs,
       responseType: 'json',
-    }).catch(() => { throw new Error('未收到电脑回执，请检查连接后重试。'); });
+    }).catch(() => {
+      const fallback = preferDirect && relayDeviceRequest(config, action, method, body, timeoutMs);
+      if (fallback) return fallback;
+      throw new Error('未收到电脑回执，请检查连接后重试。');
+    });
     return deviceResult<T>(response.status, response.data);
   }
   const controller = new AbortController();

@@ -88,6 +88,16 @@ def new_project(name, get_projects):
 
 
 def run(request):
+    if request['action'] == 'native-create-check':
+        # Read-only probe. Never repeat create_thread after a lost acknowledgement.
+        required = ['read_thread', 'create_thread', 'send_message_to_thread']
+        if request.get('destination') != 'projectless':
+            required.append('list_projects')
+        tools, identity = current_desktop_tools(required)
+        tools.thread(request['threadId'], identity)
+        if request.get('cwd') and not find_project(tools.projects(request['threadId'], identity), request['cwd']):
+            return {'state': 'rejected'}
+        return {'state': 'confirmed'}
     if request['action'] == 'native-check':
         # Check the verified tool catalogue only, without opening a conversation.
         current_desktop_tools(('read_thread',))
@@ -138,9 +148,8 @@ def run(request):
     thread = request['threadId']
     operation = uuid.uuid4().hex
     if request['action'] == 'open':
-        with WindowsDesktopPipe() as pipe:
-            identity, _, _ = pipe_server_identity(pipe)
-        return NativeAppTools().open_thread(thread, identity, operation)
+        tools, identity = project_desktop_tools(('read_thread', 'navigate_to_codex_page'))
+        return tools.open_thread(thread, identity, operation)
     if request['action'] != 'create':
         raise ValueError('unknown action')
     prompt = request.get('prompt')

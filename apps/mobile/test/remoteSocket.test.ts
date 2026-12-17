@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteSocket, REVOKED_CONNECTION } from '../src/lib/RemoteSocket';
+import { EmqxSocket } from '../src/lib/emqx';
+import { normalizeEmqxHost } from '../src/lib/configStore';
+vi.mock('../src/lib/emqx', () => ({
+  EmqxSocket: class extends TestWebSocket {
+    constructor() { super('mqtt'); }
+    activate = vi.fn();
+  },
+}));
 import { discoverLanUrl, supportsLanDiscovery, verifyLocalRoute } from '../src/lib/localRoute';
 import type { ClientMessage, ServerMessage } from '../src/types/protocol';
 
@@ -9,7 +17,7 @@ vi.mock('../src/lib/localRoute', () => ({
   verifyLocalRoute: vi.fn(),
 }));
 
-class TestWebSocket {
+const TestWebSocket = vi.hoisted(() => class TestWebSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly instances: TestWebSocket[] = [];
@@ -38,7 +46,7 @@ class TestWebSocket {
     this.onopen?.();
     this.receive({ type: 'welcome', serverId: 'test', codexReady: true, version: '0.9.12' });
   }
-}
+});
 
 function connectedSocket() {
   const onResume = vi.fn();
@@ -67,6 +75,82 @@ describe('RemoteSocket foreground recovery', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('in saving mode waits for normal failures and confirmed MQTT pongs, then retries without replay', async () => {
+    const onPhase = vi.fn(), onEmqx = vi.fn();
+    const socket = new RemoteSocket({ serverUrl: 'https://remote.example', backupUrl: 'https://other.example',
+      token: 'test-token', onPhase, onMessage: vi.fn(), onEmqx, emqxHost: 'mock.emqxsl.cn', routeMode:'save' });
+    expect(normalizeEmqxHost(' Mock.emqxsl.cn ')).toBe('mock.emqxsl.cn');
+    expect(() => normalizeEmqxHost('host.emqxsl.cn.evil.example')).toThrow();
+    vi.mocked(verifyLocalRoute).mockResolvedValue(true);
+    socket.connect();
+    expect(TestWebSocket.instances.map(item => item.url)).toEqual(['wss://remote.example/ws']);
+    TestWebSocket.instances[0].onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(TestWebSocket.instances[1].url).toBe('wss://other.example/ws');
+    TestWebSocket.instances[1].onclose?.({ code: 1006 });
+    const backup = TestWebSocket.instances[2];
+    expect(backup).toBeInstanceOf(EmqxSocket);
+    expect(socket.send({ type:'ping' })).toBe(false);
+    expect(onEmqx).not.toHaveBeenCalled();
+    backup.welcome();
+    expect(socket.send({type:'ping'})).toBe(false);
+    backup.receive({type:'pong',id:'route-0'});
+    backup.receive({type:'pong',id:'route-1'});
+    expect(onEmqx).toHaveBeenLastCalledWith(true);
+    expect(socket.serverUrl).toBe('https://remote.example');
+    expect(socket.send({ type:'ping' })).toBe(true);
+    socket.retry();
+    expect(backup.close).toHaveBeenCalledOnce();
+    const primary = TestWebSocket.instances[3];
+    primary.welcome();
+    expect(primary.url).toBe('wss://remote.example/ws');
+    primary.receive({type:'pong',id:'route-0'});
+    primary.receive({type:'pong',id:'route-1'});
+    await vi.advanceTimersByTimeAsync(710);
+    expect(primary.sent.map(m => m.type)).toEqual(['ping','ping']);
+    expect(onEmqx).toHaveBeenLastCalledWith(false);
+    socket.disconnect();
+  });
+
+  it('races authenticated candidates and commits only the faster connection', async () => {
+    const onMessage = vi.fn(), onEmqx = vi.fn();
+    const client = new RemoteSocket({serverUrl:'https://remote.example', token:'test-token',
+      emqxHost:'mock.emqxsl.cn', onPhase:vi.fn(), onMessage, onEmqx});
+    client.connect();
+    const primary = TestWebSocket.instances[0];
+    primary.welcome();
+    await vi.advanceTimersByTimeAsync(250);
+    const relay = TestWebSocket.instances[1];
+    relay.welcome();
+    primary.receive({type:'pong',id:'route-0'});
+    for (const id of ['route-0','route-1']) {
+      await vi.advanceTimersByTimeAsync(45);
+      relay.receive({type:'pong',id});
+    }
+    expect(client.send({type:'threads.list'})).toBe(false);
+    await vi.advanceTimersByTimeAsync(160);
+    primary.receive({type:'pong',id:'route-1'});
+    expect(onEmqx).toHaveBeenLastCalledWith(true);
+    expect(primary.close).toHaveBeenCalledOnce();
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(client.send({type:'threads.list'})).toBe(true);
+    expect(primary.sent.map(m=>m.type)).toEqual(['ping','ping']);
+    expect(relay.sent.at(-1)?.type).toBe('threads.list');
+    client.disconnect();
+  });
+
+  it('cancels stale candidates when the network changes, and normal mode never contacts MQTT', async () => {
+    const client = new RemoteSocket({serverUrl:'https://remote.example', token:'test',
+      routeMode:'normal', emqxHost:'mock.emqxsl.cn', onPhase:vi.fn(), onMessage:vi.fn()});
+    client.connect();
+    client.networkChanged({id:'changed', cellular:true});
+    expect(TestWebSocket.instances[0].close).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(TestWebSocket.instances.map(s=>s.url)).toEqual(['wss://remote.example/ws','wss://remote.example/ws']);
+    client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('keeps the current connection and catches up once after the matching pong', () => {

@@ -7,8 +7,8 @@ android {
         applicationId "dev.codexmobile.companion"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 159
-        versionName "1.28.0"
+        versionCode 160
+        versionName "1.28.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -40,6 +40,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "com.squareup.okhttp3:okhttp:5.3.2"
+    implementation "org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     testImplementation "androidx.test:core:1.6.1"

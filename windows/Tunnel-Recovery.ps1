@@ -1,9 +1,13 @@
 param([string]$LifecycleDir, [string]$CompanionScript, [int]$ParentProcessId, [switch]$FunctionsOnly)
 $ErrorActionPreference = 'Stop'
 
-function Get-RecoveryProtocol([string]$Protocol, [string]$Health, [int]$UnhealthySeconds, [int]$SecondsSinceSwitch) {
+function Get-RecoveryProtocol([string]$Protocol, [string]$Health, [int]$UnhealthySeconds, [int]$SecondsSinceSwitch, [int]$SwitchCount = 0) {
     $grace = if ($Protocol -eq 'auto') { 90 } else { 45 }
-    if ($Health -ne 'unhealthy' -or $UnhealthySeconds -lt $grace -or $SecondsSinceSwitch -lt 90) { return }
+    # Both transports can be unavailable. Give the running tunnel time to reconnect
+    # rather than continuously replacing it during a sustained network outage.
+    $cooldown = if ($SwitchCount -ge 4) { 300 } elseif ($SwitchCount -ge 2) { 180 } else { 90 }
+    if ($Health -ne 'unhealthy' -or $UnhealthySeconds -lt $grace -or $SecondsSinceSwitch -lt $cooldown) { return }
+    if ($SwitchCount -ge 2 -and $Protocol -in @('http2','quic') -and $SwitchCount % 3 -eq 2) { return 'auto' }
     if ($Protocol -eq 'http2') { return 'quic' }
     if ($Protocol -in @('quic','auto')) { return 'http2' }
 }
@@ -84,6 +88,8 @@ $monitoredKey = ''
 $metricsOwner = ''
 $metricsPort = 0
 $lastHealthy = ''
+$healthySince = $null
+$switchCount = 0
 
 while (!$parent.HasExited) {
     try {
@@ -106,6 +112,9 @@ while (!$parent.HasExited) {
             if ($metricsOwner -ne $identity) {
                 $metricsOwner = $identity
                 $metricsPort = 0
+                $unhealthySince = $null
+                $healthySince = $null
+                $lastHealthy = ''
             }
             if (!$metricsPort) {
                 $ports = Get-NetTCPConnection -OwningProcess $owner.Id -State Listen -ErrorAction SilentlyContinue |
@@ -115,23 +124,38 @@ while (!$parent.HasExited) {
                     if ($ready -and $ready.PSObject.Properties['readyConnections']) { $metricsPort = $port; break }
                 }
             } else { $ready = Read-LoopbackJson $metricsPort '/ready' }
-            if ($metricsPort -and $ready.readyConnections -gt 0) {
+            if (!$ready -or !$ready.PSObject.Properties['readyConnections'] -or $null -eq $ready.readyConnections) {
+                # A timeout reading metrics does not establish that all connections are down.
+                $metricsPort = 0
+                $healthySince = $null
+                $unhealthySince = $null
+            } elseif ($metricsPort -and $ready.readyConnections -gt 0) {
+                if ($null -eq $healthySince) { $healthySince = $elapsed }
+                if ($elapsed - $healthySince -ge 120) { $switchCount = 0 }
                 if ($lastHealthy -ne $config.protocol) {
                     Add-Content -LiteralPath $recoveryLog -Value "$(Get-Date -Format o) Tunnel ready using $($config.protocol)."
                     $lastHealthy = $config.protocol
                 }
                 $unhealthySince = $null
-            } elseif ($metricsPort) {
-                if ($null -eq $unhealthySince) { $unhealthySince = $elapsed }
-                $next = Get-RecoveryProtocol $config.protocol 'unhealthy' ($elapsed - $unhealthySince) ($elapsed - $lastSwitch)
+            } elseif ($metricsPort -and $ready.readyConnections -eq 0) {
+                $healthySince = $null
+                $lastHealthy = ''
+                if ($null -eq $unhealthySince) {
+                    $unhealthySince = $elapsed
+                    Add-Content -LiteralPath $recoveryLog -Value "$(Get-Date -Format o) No ready connections using $($config.protocol)."
+                }
+                $next = Get-RecoveryProtocol $config.protocol 'unhealthy' ($elapsed - $unhealthySince) ($elapsed - $lastSwitch) $switchCount
                 if ($next -and !$parent.HasExited -and (Switch-ManagedProtocol $original $config.protocol $next)) {
+                    $switchCount++
                     $lastSwitch = $elapsed
                     $unhealthySince = $null
                 }
             } else { $unhealthySince = $null }
             $owner.Dispose()
-        } else { $unhealthySince = $null }
+        } else { $unhealthySince = $null; $healthySince = $null }
     } catch {
+        $unhealthySince = $null
+        $healthySince = $null
         # A transient read or a companion update must not trigger a protocol change.
     }
     Start-Sleep -Seconds 8

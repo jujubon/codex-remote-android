@@ -14,7 +14,7 @@ foreach ($dir in @($stage, $target, $modules, $protocol)) { New-Item -Force -Ite
 foreach ($name in @('Start.cmd','Start-VPN.cmd','Start-Tunnel.cmd','Start-CodexMobile.ps1','Enable-Autostart.cmd','Disable-Autostart.cmd',
     'Set-DesktopLifecycle.ps1','Watch-CodexDesktop.ps1','Update-Companion.ps1','Tunnel-Recovery.ps1','Set-CampusMail.cmd','Set-CampusMail.ps1',
     'Phone-Reading-Window.cmd','Phone-Reading-Window.ps1','PhoneReader.Core.ps1','PhoneReader.xaml','Enable-Trusted-LAN.cmd',
-    'Device-Pairing.cmd','Device-Pairing.ps1')) {
+    'Device-Pairing.cmd','Device-Pairing.ps1','Set-EMQX.cmd','Set-EMQX.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage -Force
 }
 $launcherBuild = Join-Path $stage ("watch-build-$PID.exe")
@@ -39,6 +39,9 @@ Get-ChildItem -LiteralPath "$root\apps\server\dist" | Where-Object Name -NotMatc
 Copy-Item "$root\apps\server\windows" -Destination $target -Recurse -Force -Exclude '*.pyc','__pycache__'
 Copy-Item "$root\apps\server\package.json" -Destination $target -Force
 Copy-Item "$root\node_modules\ws" -Destination $modules -Force -Recurse
+# Include MQTT.js and its runtime dependencies only in the Windows package.
+& node.exe (Join-Path $root 'scripts\package-mqtt.mjs') $modules
+if ($LASTEXITCODE -ne 0) { throw 'Could not package MQTT.js' }
 Copy-Item "$root\node_modules\qrcode-generator" -Destination $modules -Force -Recurse
 $copilotPackages = @('@microsoft/copilot-sdk', '@microsoft/copilot-sdk-win32-x64', 'koffi',
     '@koromix/koffi-win32-x64', 'lossless-json', 'vscode-jsonrpc', 'zod')
@@ -48,8 +51,8 @@ foreach ($name in $copilotPackages) {
         throw "Run npm ci with Windows x64 optional dependencies before packaging. Missing $name."
     }
     $destination = Join-Path $modules $name
-    New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
-    Copy-Item -LiteralPath $package -Destination $destination -Force -Recurse
+    New-Item -ItemType Directory -Force $destination | Out-Null
+    Get-ChildItem -LiteralPath $package -Force | Copy-Item -Destination $destination -Force -Recurse
 }
 Copy-Item "$root\packages\protocol\dist","$root\packages\protocol\package.json" -Destination $protocol -Recurse -Force
 Copy-Item "$root\LICENSE" -Destination $stage -Force

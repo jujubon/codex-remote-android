@@ -65,7 +65,7 @@ export function consumeThreadActivationIntent(
 
 export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTurn = false) {
   const { socketRef, phase, setPhase, phaseDetail, setPhaseDetail,
-    connectionUrl, lastConnectedAt, openSession, reconnect } = useRemoteConnection(config?.serverUrl);
+    connectionUrl, usingEmqx, lastConnectedAt, openSession, reconnect, routeStats, optimize } = useRemoteConnection(config?.serverUrl);
   const [archiveSupported, setArchiveSupported] = useState(false);
   const archiveRequests = useRef(new Map<string, { resolve: (value: ArchiveResult) => void; reject: (err: Error) => void }>());
   const archiveRequest = useCallback((request: ArchiveRequest): Promise<ArchiveResult> => {
@@ -99,6 +99,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const [codexReady, setCodexReady] = useState(false);
   const [desktopOnly, setDesktopOnly] = useState(false);
+  const [handoffSupported, setHandoffSupported] = useState(false);
+  const [handoffResult, setHandoffResult] = useState<{ threadId: string; text: string }>();
   const mobileManagedSupportedRef = useRef(false);
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
   const [compatibility, setCompatibility] = useState<CodexCompatibility>();
@@ -954,6 +956,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           setArchiveSupported(message.archiveManagement === true);
           setDesktopOnly(message.desktopOnly === true);
           mobileManagedSupportedRef.current = message.mobileManagedThreads === true;
+          setHandoffSupported(message.threadHandoff === true);
+          setHandoffResult(undefined);
           setDesktopIpcReady(message.desktopIpcReady);
           setDesktopProjectMenus(message.desktopOnly === true && message.projectCreation === true);
           setDesktopProjects([]);
@@ -1109,6 +1113,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         case 'thread.diff':
           setGitDiffByThread((current) => ({ ...current, [message.snapshot.threadId]: message.snapshot }));
+          break;
+        case 'thread.handoff.done':
+          sendReceipts.settle(message.requestId, true);
+          setHandoffResult({ threadId: message.threadId, text: message.opened
+            ? '电脑已打开这段对话，可以在电脑继续。'
+            : '手机已停止占用，请在电脑 Codex 中打开原对话。' });
           break;
         case 'thread.compaction.accepted':
           if (message.requestId) pendingCompactionRequestsRef.current.delete(message.requestId);
@@ -1796,6 +1806,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         id: localId,
         threadId,
         turnId: expectedTurnId,
+        itemType: deliveryMode === 'steer' ? 'steeringUserMessage' : 'userMessage',
         role: 'user',
         content: asyncAnswer?.text ?? (prompt || `请查看我上传的 ${attachmentCount} 个文件。`),
         ...(asyncAnswer ? { asyncAnswerIds: asyncAnswer.ids } : {}),
@@ -1928,21 +1939,31 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       type: 'thread.start',
       prompt: prompt || (attachments.length ? `请查看这 ${attachments.length} 个附件。` : prompt),
       requestId,
-      ...(assistant === 'antigravity' ? { assistant } : mobileManagedSupportedRef.current ? { mobileManaged: true } : {}),
+      ...(assistant === 'antigravity' ? { assistant } : mobileManagedSupportedRef.current ? { mobileManaged: true, preferDesktop: true } : {}),
       ...(destination ? { destination, projectName } : { cwd: normalizedCwd }),
       ...(model?.trim() ? { model: model.trim() } : {}),
       ...(modelProvider?.trim() ? { modelProvider: modelProvider.trim() } : {}),
       ...(attachments.length ? { attachments } : {}),
     });
     if (!sent) pendingThreadStartRequestsRef.current.delete(requestId);
-    if (sent && assistant === 'antigravity') {
-      return sendReceipts.wait(requestId, 30_000, () => {
+    if (sent && (assistant === 'antigravity' || mobileManagedSupportedRef.current)) {
+      return sendReceipts.wait(requestId, assistant === 'antigravity' ? 30_000 : 85_000, () => {
         pendingThreadStartRequestsRef.current.delete(requestId);
-        setLastError('未收到新聊天回执，请先检查项目列表。');
+        setLastError('未收到新聊天回执，请先刷新项目列表核对，避免重复提交。');
       });
     }
     return Boolean(sent);
   }, [uploadAttachments, sendReceipts]);
+
+  const handoffThread = useCallback(async (threadId: string) => {
+    const requestId = createRequestId('handoff');
+    setHandoffResult(undefined);
+    if (!socketRef.current?.send({ type: 'thread.handoff', requestId, threadId })) {
+      setLastError('连接已断开，未发送移交请求。');
+      return;
+    }
+    await sendReceipts.wait(requestId, 70000, () => setLastError('未收到移交回执，请先在电脑核对原对话。'));
+  }, [sendReceipts]);
 
   const selectModel = useCallback((modelId: string) => {
     if (selectedThreadRef.current?.startsWith('antigravity:')) {
@@ -2125,7 +2146,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {
     const target = attentionForThread(thread, approvals, promptQueueByThread[thread.id] ?? [],
-      thread.mobileManaged ? pendingAsyncQuestions(messagesByThread[thread.id] ?? [])[0]?.id : undefined,
+      thread.assistant !== 'antigravity' ? pendingAsyncQuestions(messagesByThread[thread.id] ?? [])[0]?.id : undefined,
       thread.assistant !== 'antigravity' && desktopOnly && !thread.mobileManaged && desktopIpcReady === false);
     return target ? [[thread.id, target]] : [];
   })), [threads, approvals, promptQueueByThread, messagesByThread, desktopOnly, desktopIpcReady]);
@@ -2134,7 +2155,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     phase,
     phaseDetail,
     mailRevision,
-    connectionUrl, lastConnectedAt,
+    connectionUrl, usingEmqx, lastConnectedAt, routeStats, optimize,
     hostVersion: phase === 'connected' ? hostVersion : '',
     checkConversationSync,
     threadAttention,
@@ -2185,6 +2206,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     resolveApproval,
     startThread,
     selectModel,
+    handoffThread: handoffSupported ? handoffThread : undefined,
+    handoffStatus: handoffResult?.threadId === selectedThread?.id ? handoffResult?.text : undefined,
     selectEffort,
     selectPermissionMode,
     reconnect,

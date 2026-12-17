@@ -1,12 +1,29 @@
 import { describe, expect, it } from 'vitest';
+import { normalizeApproval } from '../src/hooks/remote-approval-state';
+import { heartbeatTrigger } from '../src/lib/heartbeat';
 import { applyPendingMessageDeltas, canonicalProjectedItems, compactionStatusFromThreadPayload, consumeThreadActivationIntent, contextCompactionItemIdsFromThreadPayload, createSelectedMessagesSelector, dedupeMessages, eventThreadId, isActiveTurnStatus, normalizeThreadPayload, optimisticAttachmentsFromUploads, permissionModeLabel, reconcileMessages, reconcileThreadSnapshot, shouldApplyPermissionModeSnapshot, shouldNotifyThreadCompletion, staleApprovalWireIds, stateFromStatus, turnIdsAfterSnapshot, visibleUserText } from '../src/hooks/useRemote';
 import type { RemoteMessage } from '../src/types/protocol';
 import { canDiscardLocalMessage, keepObservedTurn, orderConversationTurns, upsertLiveItem } from '../src/hooks/useRemote';
-import { encodeAsyncAnswer, isAsyncQuestionTranscript, pendingAsyncQuestions } from '../src/lib/asyncQuestions';
+import { describeAsyncAnswer, encodeAsyncAnswer, encodeAsyncAnswers, isAsyncQuestionTranscript, pendingAsyncQuestions, questionGroups } from '../src/lib/asyncQuestions';
 
 function user(id: string, content: string, createdAt: number): RemoteMessage {
   return { id, threadId: 'thread', role: 'user', content, createdAt, status: 'complete' };
 }
+
+it('keeps both plain text and structured choices in blocking user input requests', () => {
+  const request = normalizeApproval({
+    requestId: 1, method: 'item/tool/requestUserInput', title: '选择', availableDecisions: [],
+    raw: { questions: [{ id: 'q', question: '下一步', options: ['继续', { label: '停止' }, null] }] },
+  });
+  expect(request.questions?.[0]?.options).toEqual(['继续', '停止']);
+});
+
+it('recognizes only a complete scheduled trigger, not a quoted example', () => {
+  const trigger = '<heartbeat><automation_id>job</automation_id><current_time_iso>2026-12-17T10:00:00Z</current_time_iso><instructions>检查</instructions></heartbeat>';
+  expect(heartbeatTrigger(trigger)).toBe(true);
+  expect(heartbeatTrigger('示例 ' + trigger)).toBe(false);
+  expect(heartbeatTrigger(trigger.slice(0, -1))).toBe(false);
+});
 
 it('distinguishes the async question text mirror from actual conversation replies', () => {
   const questions = [{ title: 'Choose one', options: ['First', 'Second'] }];
@@ -82,6 +99,27 @@ it('preserves the desktop waiting-input status while a turn is still open', () =
   });
   expect(result.thread?.state).toBe('waiting_input');
   expect(result.currentTurnId).toBe('open-turn');
+});
+
+it('keeps a late opening message above the process without moving steering or answers', () => {
+  const input = { ...user('local_prompt', 'Question', 10), turnId: 'turn' };
+  const tool = { ...input, id: 'command', role: 'tool' as const };
+  const steer = { ...input, id: 'follow', itemType: 'steeringUserMessage' };
+  const reply = { ...input, id: 'choice', asyncAnswerIds: ['choice'] };
+  expect(orderConversationTurns([tool, input, steer, reply])).toEqual([input, tool, steer, reply]);
+  expect(orderConversationTurns([tool, steer, reply])).toEqual([tool, steer, reply]);
+});
+
+it('answers all questions in one desktop card and tolerates trailing newlines on replay', () => {
+  const item = { ...user('ask', 'Choose', 1), role: 'assistant' as const, detail: { id: 'ask', questions: [
+    { title: 'First?', options: ['A', 'B'] }, { title: 'Second?', options: [{ label: 'C' }] },
+  ] } };
+  const group = questionGroups([item])[0]!;
+  expect(group[1]?.options).toEqual(['C']);
+  const response = encodeAsyncAnswers(group, { [group[0]!.id]: 'B', [group[1]!.id]: 'C' });
+  const answer = describeAsyncAnswer(response + '\n')!;
+  expect(answer.text).toBe('B\n\nC');
+  expect(questionGroups([item, { ...user('reply', answer.text, 2), asyncAnswerIds: answer.ids }])).toEqual([]);
 });
 
 it('restores a late user message to its own turn above the final answer', () => {

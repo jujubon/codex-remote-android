@@ -7,34 +7,48 @@ function stringDecision(decision: ApprovalDecision): string | null {
   return typeof decision === 'string' ? decision : null;
 }
 
-export function AsyncQuestionCard({ question, disabled, onAnswer }: {
-  question: AsyncQuestion;
+export function AsyncQuestionCard({ questions, disabled, onAnswer }: {
+  questions: AsyncQuestion[];
   disabled: boolean;
-  onAnswer: (answer: string) => Promise<boolean> | boolean;
+  onAnswer: (answers: Record<string, string>) => Promise<boolean> | boolean;
 }) {
-  const [choice, setChoice] = useState('');
-  const [custom, setCustom] = useState('');
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [custom, setCustom] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState(false);
-  const answer = custom.trim() || choice;
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const complete = questions.every(question => answers[question.id]?.trim());
   return (
     <form className="approval-card new-thread-form async-question" onSubmit={async event => {
       event.preventDefault();
-      if (!answer || disabled || sending) return;
+      if (!complete || disabled || sending) return;
       setSending(true);
-      try { await onAnswer(answer); } finally { setSending(false); }
+      setUnconfirmed(false);
+      try { setUnconfirmed(!await onAnswer(answers)); }
+      catch { setUnconfirmed(true); }
+      finally { setSending(false); }
     }}>
-      <h3>{question.title}</h3>
-      {question.options.map((option, index) => (
-        <button key={index} type="button" className="secondary-button" aria-pressed={option === choice && !custom}
-          disabled={disabled || sending} onClick={() => { setChoice(option); setCustom(''); }}>{option}</button>
+      {questions.map((question, questionIndex) => (
+        <div className="async-question-fields" key={question.id}>
+          <h3>{questions.length > 1 && `${questionIndex + 1}. `}{question.title}</h3>
+          {question.options.map((option, index) => (
+            <button key={index} type="button" className="secondary-button" aria-pressed={!custom[question.id] && option === answers[question.id]}
+              disabled={disabled || sending} onClick={() => {
+                setCustom(current => ({ ...current, [question.id]: false }));
+                setAnswers(current => ({ ...current, [question.id]: option }));
+              }}>{option}</button>
+          ))}
+          <input aria-label={`自行撰写答复 · ${question.title}`} value={custom[question.id] ? answers[question.id] ?? '' : ''}
+            onChange={event => {
+              setCustom(current => ({ ...current, [question.id]: true }));
+              setAnswers({ ...answers, [question.id]: event.target.value });
+            }}
+            placeholder="自行撰写答复…" disabled={disabled || sending} maxLength={4000} />
+        </div>
       ))}
-      <div className="async-question-response">
-        <input aria-label="自行撰写答复" value={custom} onChange={event => setCustom(event.target.value)}
-          placeholder="自行撰写答复…" disabled={disabled || sending} maxLength={4000} />
-        <button className="primary-button" type="submit" disabled={!answer || disabled || sending}>
-          {sending ? '正在提交' : '提交回答'}
-        </button>
-      </div>
+      <button className="primary-button" type="submit" disabled={!complete || disabled || sending}>
+        {sending ? '正在提交' : unconfirmed ? '未确认，核对后重试' : '提交回答'}
+      </button>
+      {unconfirmed && <small role="status">电脑尚未确认回答，已保留选择。请先核对对话再重试。</small>}
     </form>
   );
 }
@@ -44,11 +58,11 @@ export function ApprovalCard({ approval, permissionMode, onResolve }: { approval
   const [answers, setAnswers] = useState<Record<string, string>>({});
   if (approval.method === 'item/tool/requestUserInput') {
     const questions = approval.questions ?? [];
-    return <form className="approval-card new-thread-form" onSubmit={event => { event.preventDefault(); onResolve(approval.id, { kind: 'answerQuestions', answers }); }}>
+    return <form className="approval-card new-thread-form async-question" onSubmit={event => { event.preventDefault(); onResolve(approval.id, { kind: 'answerQuestions', answers }); }}>
       <h3>{approval.title}</h3>
-      {questions.map(q => <div key={q.id}>
+      {questions.map(q => <div key={q.id} className="async-question-fields">
         <label><span>{q.question}</span><input required type={q.secret ? 'password' : 'text'} value={answers[q.id] ?? ''} onChange={event => setAnswers({ ...answers, [q.id]: event.target.value })} /></label>
-        {q.options.map(option => <button className="secondary-button" type="button" key={option} onClick={() => setAnswers({ ...answers, [q.id]: option })}>{option}</button>)}
+        {q.options.map(option => <button className="secondary-button" type="button" key={option} aria-pressed={answers[q.id] === option} onClick={() => setAnswers({ ...answers, [q.id]: option })}>{option}</button>)}
       </div>)}
       {questions.length ? <button className="primary-button" type="submit">提交回答</button> : <p>请在电脑端查看此问题。</p>}
     </form>;

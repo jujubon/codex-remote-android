@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SecureTokenPlugin.class);
+        registerPlugin(EmqxPlugin.class);
         registerPlugin(CodexBackgroundPlugin.class);
         registerPlugin(CodexFileTransferPlugin.class);
         registerPlugin(DeviceClipboardPlugin.class);

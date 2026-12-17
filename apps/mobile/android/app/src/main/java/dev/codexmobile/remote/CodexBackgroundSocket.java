@@ -70,6 +70,8 @@ final class CodexBackgroundSocket {
     private final Map<String, Long> lastCompletionAt = new ConcurrentHashMap<>();
     private final CodexApprovalTracker approvalTracker = new CodexApprovalTracker();
     private final Set<String> notifiedApprovalIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, Runnable> approvalReminders = new ConcurrentHashMap<>();
+    private final Set<String> remindedApprovals = ConcurrentHashMap.newKeySet();
     private final Set<String> knownThreadIds = ConcurrentHashMap.newKeySet();
     private final Map<String, String> notifiedQueue = new ConcurrentHashMap<>();
     private final CodexNotificationLedger notificationLedger;
@@ -83,6 +85,8 @@ final class CodexBackgroundSocket {
     private volatile int reconnectAttempts;
     private volatile String serverUrl = "";
     private String backupUrl = "";
+    private String emqxRevision = "";
+    private String routing = "smart";
     private Call backupProof;
     private Runnable welcomeTimeout;
     private boolean welcomed;
@@ -129,7 +133,15 @@ final class CodexBackgroundSocket {
                 && nextFingerprint.equals(credentialFingerprint);
         boolean changed = !restoredSession
                 && (!normalized.equals(serverUrl) || !nextFingerprint.equals(credentialFingerprint));
-        if (changed || !nextBackup.equals(backupUrl)) {
+        String nextRevision = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
+                .getString("codex.remote.emqx-revision", "");
+        if (nextRevision == null) nextRevision = "";
+        String mode = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
+                .getString("codex.remote.routing", "smart");
+        if (nextRevision.isEmpty() || mode == null) mode = "smart";
+        if (changed || !nextBackup.equals(backupUrl) || !nextRevision.equals(emqxRevision) || !routing.equals(mode)) {
+            routing = mode;
+            emqxRevision = nextRevision;
             handler.removeCallbacks(reconnectRunnable);
             clearWelcomeTimeout();
             reconnectAttempts = 0;
@@ -202,6 +214,9 @@ final class CodexBackgroundSocket {
         desiredAttention.clear();
         notifiedAttention.clear();
         notifiedApprovalIds.clear();
+        for (Runnable timer : approvalReminders.values()) handler.removeCallbacks(timer);
+        approvalReminders.clear();
+        remindedApprovals.clear();
         approvalTracker.clear();
         knownThreadIds.clear();
         threadTitles.clear();
@@ -236,6 +251,7 @@ final class CodexBackgroundSocket {
                 scheduleReconnect();
                 return;
             }
+            if ("mqtt".equals(routing) && tryEmqx()) return;
             openSocket(serverUrl, token, false);
         } catch (Exception ignored) {
             scheduleReconnect();
@@ -248,6 +264,9 @@ final class CodexBackgroundSocket {
         Request request = new Request.Builder().url(websocketUrl(address))
                 .header("Sec-WebSocket-Protocol", WIRE_PROTOCOL + ", token." + encoded).build();
         long epoch = ++socketEpoch;
+        // Re-arm only from the new connection's authoritative approval list.
+        for (Runnable timer : approvalReminders.values()) handler.removeCallbacks(timer);
+        approvalReminders.clear();
         welcomed = false;
         WebSocket active = client.newWebSocket(request, new Listener(epoch, backup));
         socket = active;
@@ -258,7 +277,7 @@ final class CodexBackgroundSocket {
                 active.cancel();
             }
         };
-        handler.postDelayed(welcomeTimeout, backupUrl.isEmpty() || backup ? 24_000 : 14_000);
+        handler.postDelayed(welcomeTimeout, emqxRevision.isEmpty() && (backupUrl.isEmpty() || backup) ? 24_000 : 14_000);
     }
 
     private void clearWelcomeTimeout() {
@@ -321,7 +340,23 @@ final class CodexBackgroundSocket {
                 return;
             } catch (Exception ignored) { }
         }
-        scheduleReconnect();
+        if (!tryEmqx()) scheduleReconnect();
+    }
+
+    private boolean tryEmqx() {
+        if ("normal".equals(routing) || emqxRevision.isEmpty() || stopped || socket != null) return false;
+        long epoch = ++socketEpoch;
+        EmqxSocket backup = new EmqxSocket(context, new Listener(epoch, true), true);
+        socket = backup;
+        welcomed = false;
+        welcomeTimeout = () -> {
+            synchronized (CodexBackgroundSocket.this) {
+                if (isCurrent(backup,epoch) && !welcomed) backup.cancel();
+            }
+        };
+        handler.postDelayed(welcomeTimeout, 20000);
+        backup.start();
+        return true;
     }
 
     private static String websocketUrl(String raw) throws Exception {
@@ -355,6 +390,7 @@ final class CodexBackgroundSocket {
         socket = null;
         clearWelcomeTimeout();
         if (!backup && !welcomed && tryBackup()) return;
+        if (!welcomed && !(webSocket instanceof EmqxSocket) && tryEmqx()) return;
         scheduleReconnect();
     }
 
@@ -608,6 +644,32 @@ final class CodexBackgroundSocket {
         }
     }
 
+    private void cancelApprovalReminder(String requestId) {
+        Runnable timer = approvalReminders.remove(requestId);
+        if (timer != null) handler.removeCallbacks(timer);
+        remindedApprovals.remove(requestId);
+    }
+
+    private void scheduleApprovalReminder(String requestId, String threadId, boolean input) {
+        if (approvalReminders.containsKey(requestId) || remindedApprovals.contains(requestId)) return;
+        Runnable timer = new Runnable() {
+            @Override public void run() {
+                synchronized (CodexBackgroundSocket.this) {
+                    if (!approvalReminders.remove(requestId, this) || stopped || socket == null || !welcomed
+                            || !approvalTracker.requestIds().contains(requestId)) return;
+                    // Reuse the existing notification, its deep link and the user's channel preferences.
+                    if (post(notificationId("approval:" + requestId),
+                            input ? CodexNotificationChannels.INPUTS : CodexNotificationChannels.APPROVALS,
+                            "approval", threadId, (input ? "openInput:" : "openApproval:") + requestId,
+                            input ? "仍在等待你的回答" : "仍有操作等你确认",
+                            "任务已等待至少 5 分钟，点此回到原对话。")) remindedApprovals.add(requestId);
+                }
+            }
+        };
+        approvalReminders.put(requestId, timer);
+        handler.postDelayed(timer, 5 * 60_000L);
+    }
+
     private synchronized void handleApproval(JSONObject approval) {
         if (approval == null) return;
         String requestId = String.valueOf(approval.opt("requestId"));
@@ -615,6 +677,7 @@ final class CodexBackgroundSocket {
         markRecoveredApprovalCurrent(requestId);
         String threadId = approval.optString("threadId", "global");
         approvalTracker.add(requestId, threadId);
+        scheduleApprovalReminder(requestId, threadId, "item/tool/requestUserInput".equals(approval.optString("method")));
         if (notifiedApprovalIds.contains(requestId)) notificationLedger.putApproval(requestId, threadId);
         cancelAttentionTimer(threadId);
         desiredAttention.put(threadId, "approval");
@@ -662,6 +725,7 @@ final class CodexBackgroundSocket {
     }
 
     private synchronized void handleApprovalResolved(String requestId) {
+        cancelApprovalReminder(requestId);
         recoveredApprovalEntries.remove(requestId);
         int id = notificationId("approval:" + requestId);
         recoveredNotificationEntries.remove(String.valueOf(id));
@@ -861,6 +925,7 @@ final class CodexBackgroundSocket {
         if (requestIds.isEmpty()) return;
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
         for (String requestId : requestIds) {
+            cancelApprovalReminder(requestId);
             notifiedApprovalIds.remove(requestId);
             notificationLedger.removeApproval(requestId);
             int id = notificationId("approval:" + requestId);

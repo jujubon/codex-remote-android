@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
-import { encodeAsyncAnswer, isAsyncQuestionTranscript, pendingAsyncQuestions } from '../lib/asyncQuestions';
+import { encodeAsyncAnswers, pendingTranscript, questionGroups } from '../lib/asyncQuestions';
 import { CompactionStatusBar } from './CompactionStatusBar';
 import { isContextCompactionItem } from '../hooks/remote-thread-state';
 import { orderConversationTurns } from '../hooks/remote-message-sync';
@@ -74,6 +74,8 @@ interface ConversationScreenProps {
   onRefreshGitDiff: () => void;
   onInterrupt: () => void;
   onSelectModel: (model: string) => void;
+  onHandoff?: (threadId: string) => Promise<void>;
+  handoffStatus?: string;
   onSelectEffort: (effort: string) => void;
   onSelectPermissionMode: (mode: PermissionMode) => Promise<boolean>;
   onResolveApproval: (approvalId: string, decision: ApprovalDecision) => void;
@@ -407,7 +409,7 @@ export function visibleConversationContentKey(
   return `${entryKey}::${approvalKey}`;
 }
 
-export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const screenRef = useRef<HTMLElement>(null);
   const focusedAttention = useRef<AttentionTarget | undefined>(undefined);
   const streamRef = useRef<HTMLElement>(null);
@@ -427,6 +429,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const agentDialogRef = useRef<HTMLDialogElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmFullAccess, setConfirmFullAccess] = useState(false);
+  const [handingOff, setHandingOff] = useState(false);
   function openSettings() {
     setSettingsOpen(true);
     settingsRef.current?.showModal();
@@ -440,11 +443,14 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
 
   const antigravity = thread.assistant === 'antigravity';
   const assistantName = antigravity ? 'Antigravity' : 'Codex';
+  const questions = useMemo(() => !antigravity && !selectedAgentId ? questionGroups(messages) : [],
+    [antigravity, selectedAgentId, messages]);
+  const questionIds = useMemo(() => new Set(questions.flatMap(group => group.map(item => item.id))), [questions]);
   const visibleMessages = useMemo(() => withCompletedCompaction(
     messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
-      && (!thread.mobileManaged || selectedAgentId || !isAsyncQuestionTranscript(message))),
+      && (!questionIds.size || !pendingTranscript(message, questionIds))),
     compaction,
-  ), [messages, compaction, thread.mobileManaged, selectedAgentId]);
+  ), [messages, compaction, questionIds]);
   const executing = phase === 'connected' && thread.state === 'running';
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
   const conversationEntries = useMemo(
@@ -660,8 +666,6 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const effortOptions = activeModel?.supportedReasoningEfforts ?? [];
   const antigravityModelLabel = antigravityModels.options.find(option => option.model === selectedModel)?.displayName
     || selectedModel || '跟随 CLI';
-  const questions = useMemo(() => thread.mobileManaged && !selectedAgentId ? pendingAsyncQuestions(messages) : [],
-    [thread.mobileManaged, selectedAgentId, messages]);
   const needsDesktop = attentionStatus?.handling === 'desktop' && attention?.kind === attentionStatus.kind;
   useEffect(() => {
     if (!attention || focusedAttention.current === attention) return;
@@ -918,6 +922,16 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
           {thread.mobileManaged && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
+          {thread.mobileManaged && onHandoff && !readOnly && !selectedAgentId && <>
+            <button type="button" className="secondary-button" disabled={handingOff || running || phase !== 'connected'}
+              onClick={async () => {
+                setHandingOff(true);
+                try { await onHandoff(thread.id); } finally { setHandingOff(false); }
+              }}>{handingOff ? '正在移交…' : '转到电脑继续'}</button>
+            <p className="session-settings-note" role="status">{running
+              ? '请先处理待确认事项，等任务结束后再移交。'
+              : handoffStatus || '空闲时自动释放占用。点此在电脑上打开原对话。'}</p>
+          </>}
           {thread.mobileSendOnly && <p className="session-settings-note">模型与思考强度仅用于手机普通发送。</p>}
           {accountPanel}
           <GitDiffPanel snapshot={gitDiff} onRefresh={onRefreshGitDiff} />
@@ -982,10 +996,10 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               <ApprovalCard approval={approval} permissionMode={selectedPermissionMode} onResolve={onResolveApproval} />
             </div>
           ))}
-          {questions.map(question => (
-            <div key={question.id} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={question.id}>
-              <AsyncQuestionCard question={question} disabled={readOnly || phase !== 'connected' || (running && !canSteer)}
-                onAnswer={answer => onSend(encodeAsyncAnswer(question, answer), undefined, running ? 'steer' : 'auto', true)} />
+          {questions.map(group => (
+            <div key={group[0]!.id} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
+              <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected'}
+                onAnswer={answers => onSend(encodeAsyncAnswers(group, answers), undefined, running && canSteer && currentTurnId ? 'steer' : 'auto', true)} />
             </div>
           ))}
         </section>

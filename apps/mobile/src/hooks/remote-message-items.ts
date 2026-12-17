@@ -1,6 +1,7 @@
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { type RemoteAttachment, type RemoteMessage } from '../types/protocol';
 import { describeAsyncAnswer } from '../lib/asyncQuestions';
+import { heartbeatTrigger } from '../lib/heartbeat';
 import { parsedTimestamp, record, stringValue, type UnknownRecord } from './remote-values';
 import { isContextCompactionItem } from './remote-thread-state';
 
@@ -277,6 +278,10 @@ export function itemToMessage(itemValue: unknown, threadId: string, turnId: stri
     collapsible = role === 'tool';
   }
 
+  if (role === 'tool' && (item.name === 'automation_run' || item.tool === 'automation_run') && heartbeatTrigger(content)) {
+    toolName = '定时任务';
+    content = '已按计划启动检查';
+  }
   const assistantPhase = role === 'assistant' && (item.phase === 'commentary' || item.phase === 'final_answer') ? item.phase : undefined;
   if (!content && attachments.length === 0 && !(assistantPhase && turnInProgress)) return null;
   if (!content && attachments.length > 0) content = attachments.every((attachment) => attachment.type === 'image')

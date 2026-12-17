@@ -29,7 +29,7 @@ import { emptyAttachmentDraft, forgetAttachmentDrafts, saveAttachmentDraft } fro
 import { loadAttachmentCleanupPreference, saveAttachmentCleanupPreference } from './lib/attachmentPreferences';
 import { cacheScope } from './lib/remoteCache';
 import { useRemote } from './hooks/useRemote';
-import { clearRemoteConfig, loadRemoteConfig, type RemoteConfig } from './lib/configStore';
+import { clearRemoteConfig, loadRemoteConfig, setRouteMode, type RemoteConfig } from './lib/configStore';
 import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
 import { loadInboxImage, type InboxFile } from './lib/deviceTools';
@@ -559,6 +559,8 @@ export function App() {
           onRefreshGitDiff={remote.refreshGitDiff}
           onInterrupt={remote.interrupt}
           onSelectModel={remote.selectModel}
+          onHandoff={remote.handoffThread}
+          handoffStatus={remote.handoffStatus}
           onSelectEffort={remote.selectEffort}
           onSelectPermissionMode={remote.selectPermissionMode}
           onResolveApproval={remote.resolveApproval}
@@ -645,6 +647,13 @@ export function App() {
               goToPage(lastAssistantPage.current);
             }}
             connectionUrl={remote.connectionUrl}
+            usingEmqx={remote.usingEmqx}
+            routeStats={remote.routeStats}
+            onOptimize={remote.optimize}
+            onMode={async routeMode => {
+              await setRouteMode(routeMode);
+              setConfig(current => current === config ? { ...config, routeMode } : current);
+            }}
             lastConnectedAt={remote.lastConnectedAt}
             phase={remote.phase}
             detail={phaseDetail}

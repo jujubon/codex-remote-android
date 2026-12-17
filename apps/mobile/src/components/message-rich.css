@@ -1,0 +1,34 @@
+.markdown-content .message-math {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: .12em;
+  overflow-wrap: normal;
+  word-break: normal;
+  color: inherit;
+}
+.markdown-content .message-math .katex { font-size: 1.1em; }
+.markdown-content .math-block {
+  display: block;
+  padding-block: .65em;
+  margin-block: .45em .8em;
+  background: var(--surface-subtle, #f6f5fa);
+  border-radius: 12px;
+  overscroll-behavior-x: contain;
+}
+.markdown-content .math-block .katex-display { min-width: max-content; margin: 0; padding: 0 12px; }
+.heartbeat-summary {
+  background: var(--surface-subtle, #f6f5fa);
+  padding: 12px 14px;
+  border-radius: 14px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.heartbeat-summary > header { display: flex; align-items: center; gap: 6px; color: var(--muted, #665f75); font-size: 13px; }
+.heartbeat-summary > header strong { color: var(--text, #262337); }
+.heartbeat-summary > header span { margin-inline-start: auto; }
+.heartbeat-summary[data-notify="true"] > header { color: var(--accent); }
+.heartbeat-summary .markdown-content > :last-child { margin-bottom: 0; }

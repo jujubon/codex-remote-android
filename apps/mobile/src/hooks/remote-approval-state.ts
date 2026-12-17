@@ -1,5 +1,6 @@
 import { type ApprovalRequest, type WireApprovalRequest } from '../types/protocol';
 import { record } from './remote-values';
+import { optionLabels } from '../lib/asyncQuestions';
 
 export function staleApprovalWireIds(
   current: Array<Pick<ApprovalRequest, 'wireId'>>,
@@ -16,9 +17,9 @@ export function normalizeApproval(approval: WireApprovalRequest): ApprovalReques
   return {
     questions: Array.isArray(questions) ? questions.flatMap(value => {
       const q = record(value);
-      if (!q || typeof q.id !== 'string' || typeof q.question !== 'string') return [];
-      const options = Array.isArray(q.options) ? q.options.flatMap(o => typeof record(o)?.label === 'string' ? [String(record(o)!.label)] : []) : [];
-      return [{ id: q.id, question: q.question, secret: q.isSecret === true, options }];
+      const title = q?.question ?? q?.title;
+      if (!q || typeof q.id !== 'string' || typeof title !== 'string') return [];
+      return [{ id: q.id, question: title, secret: q.isSecret === true, options: optionLabels(q.options) }];
     }) : undefined,
     id: String(approval.requestId),
     wireId: approval.requestId,

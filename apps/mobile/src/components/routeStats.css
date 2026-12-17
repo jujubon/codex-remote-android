@@ -1,0 +1,21 @@
+.route-stats { display:grid; gap:12px; min-width:0; font-size:.875rem; font-variant-numeric:tabular-nums; }
+.route-heading, .route-lines > div, .route-meter > div, .route-actions {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;
+}
+.route-heading > strong { flex:none; }
+.route-stats small { color:var(--muted); font-size:.75rem; line-height:1.55; font-weight:450; }
+.route-lines > div { min-height:36px; color:var(--muted); }
+.route-lines > div + div { border-top:1px solid var(--line); }
+.route-lines [data-active=true] { color:var(--accent); font-weight:650; }
+.route-lines small { color:inherit; margin-inline-start:8px; padding:3px 7px; background:var(--accent-soft); border-radius:8px; }
+.route-meter { display:grid; gap:8px; padding:12px; background:var(--surface-subtle); border-radius:12px; }
+.route-meter span, .route-meter div:nth-child(2) strong { color:var(--accent); font-size:.75rem; }
+.route-meter b { font-size:1.125rem; }
+.route-meter progress { display:block; width:100%; height:6px; border:0; appearance:none; }
+.route-meter progress::-webkit-progress-bar { background:var(--line); border-radius:8px; }
+.route-meter progress::-webkit-progress-value { background:var(--accent); border-radius:8px; }
+.route-meter[data-tight=true] progress::-webkit-progress-value { background:#b26515; }
+.route-meter[data-tight=true] span { color:#935414; }
+.route-actions { flex-wrap:wrap; }
+.route-actions button { flex:1; font-size:.8125rem; }
+.route-actions button:first-child { color:white; background:var(--accent); }

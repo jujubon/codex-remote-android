@@ -19,6 +19,7 @@ import { FileTransferError, FileTransferManager } from "./file-transfer.js";
 import { FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
 import { MobileGateway } from "./gateway.js";
+import { watchEmqx } from "./emqx.js";
 import { PromptQueueStore } from "./prompt-queue.js";
 import { CompletionJournal } from "./completion-journal.js";
 import { readCodexCliVersion } from "./codex-compatibility.js";
@@ -665,7 +666,9 @@ server.on("upgrade", handleUpgrade);
 backupServer?.on("upgrade", handleUpgrade);
 backupServer?.on("error", error => console.warn("[server] Loopback backup listener unavailable:", error.message));
 
+let stopEmqx: (() => void) | undefined;
 async function shutdown(signal: string): Promise<void> {
+  stopEmqx?.();
   console.log(`[server] received ${signal}; shutting down`);
   clearInterval(heartbeat);
   clearInterval(fileCleanup);
@@ -705,6 +708,7 @@ await loginWatch.start();
 void bridge.start().catch(() => console.warn("[server] Codex unavailable, retrying in background."));
 await desktopIpc.start();
 server.listen(config.port, config.host, () => {
+  stopEmqx = watchEmqx(config, pairedDevices);
   reader.listen();
   console.log(`[server] listening on http://${config.host}:${config.port}`);
   console.log(`[server] websocket endpoint ws://${config.host}:${config.port}/ws`);

@@ -619,16 +619,50 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  it.each([true, false])("submits only once through Desktop (lost receipt: %s)", async lostReceipt => {
+    const actions: string[] = [];
+    const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async request => {
+      actions.push(request.action);
+      if (request.action === "create") {
+        if (lostReceipt) throw new Error("lost creation receipt");
+        return { thread_id: "desktop-new" };
+      }
+      return {};
+    });
+    const fallback = bridge.request.bind(bridge);
+    bridge.request = async (method, params) => method === "thread/read"
+      ? { thread: { id: "desktop-new", cwd: tmpdir(), status: { type: "notLoaded" } } }
+      : fallback(method, params);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`], { origin: "capacitor://localhost" });
+    closers.push(async () => { ws.terminate(); });
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on("message", data => messages.push(JSON.parse(String(data))));
+    await waitFor(() => messages.some(message => message.type === "welcome"));
+    ws.send(JSON.stringify({ type: "thread.start", requestId: "create", mobileManaged: true, preferDesktop: true,
+      cwd: tmpdir(), prompt: "first" }));
+    await waitFor(() => messages.some(message => message.requestId === "create"));
+    expect(actions.filter(name => name === "native-create-check" || name === "create")).toEqual(["native-create-check", "create"]);
+    expect(messages.find(message => message.requestId === "create")?.type).toBe(lostReceipt ? "error" : "thread");
+    expect(bridge.calls.some(call => call.method === "thread/start" || call.method === "turn/start")).toBe(false);
+  });
+
   it("manages a mobile-created thread inside the desktop host and releases it after the queue finishes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cmr-managed-thread-"));
     closers.push(async () => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
     const queue = await PromptQueueStore.create(join(directory, "queue.json"));
-    const { bridge, port } = await start(undefined, queue, { desktopOnly: true, promptQueueFile: join(directory, "queue.json") });
-    const thread = { id: "managed", cwd: directory, model: "model-1", reasoningEffort: "medium", threadSource: "codex-remote-mobile" };
+    const actions: string[] = [];
+    const { bridge, port } = await start(undefined, queue, { desktopOnly: true, promptQueueFile: join(directory, "queue.json") }, async request => {
+      actions.push(request.action);
+      if (request.action === "native-create-check") throw new Error("desktop unavailable");
+      return {};
+    });
+    const thread = { id: "managed", cwd: directory, model: "model-1", reasoningEffort: "medium", threadSource: "codex-remote-mobile", status: { type: "notLoaded" } };
+    let releases = 0;
     let started = 0;
     let persisted = false;
     const request = bridge.request.bind(bridge);
     bridge.request = async (method, params) => {
+      if (method === "thread/unsubscribe" && ++releases === 1) throw new Error("temporary failure");
       if (!["thread/start", "turn/start", "thread/read", "thread/turns/list"].includes(method)) return request(method, params);
       bridge.calls.push({ method, params });
       if (method === "turn/start") return { turn: { id: `mobile-turn-${++started}` } };
@@ -642,8 +676,14 @@ describe("MobileGateway", () => {
     ws.on("message", data => messages.push(JSON.parse(String(data))));
     await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
     const send = (value: Record<string, unknown>) => ws.send(JSON.stringify(value));
-    send({ type: "thread.start", requestId: "new", mobileManaged: true, cwd: directory, prompt: "first" });
+    send({ type: "thread.start", requestId: "new", mobileManaged: true, preferDesktop: true, cwd: directory, prompt: "first" });
     await waitFor(() => messages.some(message => message.requestId === "new"));
+    expect(actions).toContain("native-create-check");
+    expect(actions).not.toContain("create");
+    send({ type: "thread.handoff", requestId: "busy", threadId: "managed" });
+    await waitFor(() => messages.some(message => message.requestId === "busy"));
+    expect(messages.find(message => message.requestId === "busy")).toMatchObject({ type: "error", code: "thread_busy" });
+    expect(releases).toBe(0);
     expect(messages.find(message => message.requestId === "new")).toMatchObject({ type: "thread",
       thread: { thread: { mobileManaged: true, mobileRuntimeActive: true, mobileActiveTurnId: "mobile-turn-1", turns: [
         { id: "mobile-turn-1", items: [{ type: "userMessage", deliveryAcknowledged: true, content: [{ type: "text", text: "first" }] }] },
@@ -679,7 +719,19 @@ describe("MobileGateway", () => {
     await waitFor(() => bridge.calls.some(call => call.method === "turn/interrupt"));
     expect(bridge.calls.find(call => call.method === "turn/interrupt")).toMatchObject({ params: { threadId: "managed", turnId: "mobile-turn-2" } });
     bridge.emit("notification", { method: "turn/completed", params: { threadId: "managed", turn: { id: "mobile-turn-2", status: "interrupted" } } });
-    await waitFor(() => bridge.calls.some(call => call.method === "thread/unsubscribe"));
+    await waitFor(() => bridge.calls.some(call => call.method === "thread/unsubscribe"), 2500);
+    expect(releases).toBe(2);
+    thread.status.type = "active";
+    send({ type: "thread.handoff", requestId: "still-active", threadId: "managed" });
+    await waitFor(() => messages.some(message => message.requestId === "still-active"));
+    expect(messages.find(message => message.requestId === "still-active")).toMatchObject({ type: "error", code: "handoff_busy" });
+    expect(actions).not.toContain("open");
+    thread.status.type = "notLoaded";
+    send({ type: "thread.handoff", requestId: "idle", threadId: "managed" });
+    await waitFor(() => messages.some(message => message.requestId === "idle"), 2500);
+    expect(messages.find(message => message.requestId === "idle")).toMatchObject({ type: "thread.handoff.done", opened: true });
+    expect(actions.filter(action => action === "open")).toHaveLength(1);
+    expect(started).toBe(2);
     ws.close();
   });
   it("authenticates and sends thread data", async () => {

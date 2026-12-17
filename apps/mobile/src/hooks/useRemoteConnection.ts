@@ -2,6 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
+import type { RouteStats } from '../lib/routePolicy';
 import { defaultNetwork } from '../lib/defaultNetwork';
 import { RemoteSocket } from '../lib/RemoteSocket';
 import type { ConnectionPhase } from '../types/protocol';
@@ -13,10 +14,13 @@ type SessionCallbacks = Pick<ConstructorParameters<typeof RemoteSocket>[0], 'onM
 };
 
 export function useRemoteConnection(serverUrl: string | undefined) {
+  const [routeStats, setRouteStats] = useState<RouteStats>({rtt:{}});
+  const optimize = useCallback(() => socketRef.current?.optimize(), []);
   const socketRef = useRef<RemoteSocket | null>(null);
   const [phase, setPhase] = useState<ConnectionPhase>('idle');
   const [phaseDetail, setPhaseDetail] = useState('');
   const [connectionUrl, setConnectionUrl] = useState('');
+  const [usingEmqx, setUsingEmqx] = useState(false);
   const [lastConnectedAt, setLastConnectedAt] = useState<number>();
 
   useEffect(() => {
@@ -36,6 +40,10 @@ export function useRemoteConnection(serverUrl: string | undefined) {
       serverUrl: config.serverUrl,
       localUrl: config.localUrl,
       backupUrl: config.backupUrl,
+      emqxHost: config.emqxHost,
+      routeMode: config.routeMode,
+      onStats: setRouteStats,
+      onEmqx: setUsingEmqx,
       token: config.pairingToken,
       onRoute: url => {
         setConnectionUrl(url);
@@ -96,5 +104,6 @@ export function useRemoteConnection(serverUrl: string | undefined) {
 
   const reconnect = useCallback(() => socketRef.current?.retry(), []);
   return { socketRef, phase, setPhase, phaseDetail, setPhaseDetail,
-    connectionUrl: phase === 'connected' ? connectionUrl : '', lastConnectedAt, openSession, reconnect };
+    connectionUrl: phase === 'connected' ? connectionUrl : '', usingEmqx: phase === 'connected' && usingEmqx,
+    lastConnectedAt, openSession, reconnect, routeStats, optimize };
 }

@@ -145,6 +145,7 @@ function sameRemoteMessage(left: RemoteMessage, right: RemoteMessage): boolean {
     && left.assistantPhase === right.assistantPhase
     && left.deliveryAcknowledged === right.deliveryAcknowledged
     && left.deliveryState === right.deliveryState
+    && sameJsonLikeValue(left.asyncAnswerIds, right.asyncAnswerIds)
     && left.status === right.status
     && left.toolName === right.toolName
     && left.itemType === right.itemType
@@ -313,9 +314,16 @@ export function orderConversationTurns(messages: RemoteMessage[]): RemoteMessage
     if (key) groups.set(key, group);
   }
   return order.flatMap(group => {
-    const firstPrompt = group.findIndex(message => message.role === 'user');
-    const replies = new Set(group.filter((message, index) => message.role === 'assistant' &&
+    // A prompt can arrive after its tool events on reconnect. Only move the opening
+    // message, never a mid-turn steer or a reply to an asynchronous question.
+    const firstPrompt = group.findIndex(message => message.role === 'user' && !message.asyncAnswerIds?.length
+      && !message.itemType?.toLowerCase().includes('steer'));
+    const replies = new Set(group.filter((message, index) => message.role === 'assistant' && !asyncQuestionDetail(message) &&
       (message.assistantPhase === 'final_answer' || (!message.assistantPhase && index < firstPrompt))));
+    const prompt = group[firstPrompt];
+    if (firstPrompt > 0 && prompt && !group.slice(0, firstPrompt).some(message => message.role === 'user')) {
+      return [prompt, ...group.filter(message => message !== prompt && !replies.has(message)), ...replies];
+    }
     return replies.size ? [...group.filter(message => !replies.has(message)), ...replies] : group;
   });
 }

@@ -3,11 +3,18 @@ import { isServerMessage, WIRE_PROTOCOL } from '../types/protocol';
 import { toWebSocketUrl } from './configStore';
 import { discoverLanUrl, supportsLanDiscovery, verifyLocalRoute } from './localRoute';
 import type { DefaultNetwork } from './defaultNetwork';
+import { EmqxSocket } from './emqx';
+import { budget, type Mode, type RouteStats } from './routePolicy';
+import { raceRoutes, rememberTraffic, type Candidate } from './routeRace';
 
 interface RemoteSocketOptions {
   serverUrl: string;
   localUrl?: string;
   backupUrl?: string;
+  emqxHost?: string;
+  routeMode?: Mode;
+  onStats?: (stats: RouteStats) => void;
+  onEmqx?: (active: boolean) => void;
   onRoute?: (url: string) => void;
   onResume?: () => void;
   onRemoteUnavailable?: () => void;
@@ -20,8 +27,8 @@ const MAX_RECONNECT_DELAY = 20_000;
 const HEARTBEAT_INTERVAL = 20_000;
 const PROBE_TIMEOUT = 10_000;
 export const REVOKED_CONNECTION = '这台设备的授权已撤销，请重新扫码配对。';
-type Route = { kind: 'local' | 'primary' | 'backup'; url: string };
-const routeLabels = { local: '局域网', primary: '远程入口', backup: '备用远程入口' } as const;
+type Route = { kind: 'local' | 'primary' | 'backup' | 'emqx'; url: string };
+const routeLabels = { local: '局域网', primary: '远程入口', backup: '备用远程入口', emqx: 'EMQX 备用通道' } as const;
 
 function base64UrlUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -35,7 +42,7 @@ export function remoteSocketProtocols(token: string): string[] {
 }
 
 export class RemoteSocket {
-  private socket: WebSocket | null = null;
+  private socket: WebSocket | EmqxSocket | null = null;
   private reconnectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private reconnectAttempts = 0;
@@ -57,8 +64,22 @@ export class RemoteSocket {
   private probeSequence = 0;
   private suspended = false;
   private network?: DefaultNetwork;
+  private contest?: AbortController;
+  private stats: RouteStats = { rtt: {} };
+  private historySockets = new Set<WebSocket>();
+  private lastRequest = 0;
+  private lastRace = 0;
+  private slowSamples = 0;
+  private pingStarted = 0;
+  private get mode() { return this.options.routeMode ?? 'smart'; }
+  private get budgetKey() { return 'rovedock.traffic'; }
 
-  constructor(private readonly options: RemoteSocketOptions) {}
+  constructor(private readonly options: RemoteSocketOptions) {
+    if (options.emqxHost) {
+      try { this.stats.traffic = JSON.parse(localStorage.getItem(this.budgetKey) || 'null') ?? undefined; }
+      catch { /* Offline estimates are optional. */ }
+    }
+  }
 
   get serverUrl(): string {
     return this.welcomed ? this.activeServerUrl : this.options.serverUrl;
@@ -129,7 +150,7 @@ export class RemoteSocket {
 
   resume(): void {
     this.suspended = false;
-    if (this.manuallyClosed || !this.online()) return;
+    if (this.manuallyClosed || !this.online() || this.contest) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.welcomed) {
       if (!this.probe?.resuming) this.checkConnection(true);
     } else if (this.socket?.readyState !== WebSocket.CONNECTING && this.socket?.readyState !== WebSocket.OPEN) {
@@ -139,8 +160,116 @@ export class RemoteSocket {
 
   send(message: ClientMessage): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.welcomed) return false;
+    if (message.type !== 'ping') this.lastRequest = Date.now();
+    if (this.activeRoute === 'emqx') {
+      if (message.type === 'thread.history' && message.requestId) return this.loadHistory(message);
+      if (message.type === 'thread.open') {
+        const limit = budget(this.stats.traffic).tier >= 4 ? 2 : 6;
+        message = { ...message, historyLimit: Math.min(message.historyLimit ?? limit, limit) };
+      }
+    }
     this.socket.send(JSON.stringify(message));
     return true;
+  }
+
+  // Older pages are read-only and correlated by request ID. Never replay a turn on another transport.
+  private loadHistory(message: Extract<ClientMessage,{type:'thread.history'}>) {
+    const generation = this.routeGeneration;
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(toWebSocketUrl(this.options.serverUrl), remoteSocketProtocols(this.options.token));
+    } catch { return false; }
+    this.historySockets.add(socket);
+    let sent = false;
+    const finish = (reply?: ServerMessage) => {
+      window.clearTimeout(timer);
+      socket.onclose = null;
+      socket.onmessage = null;
+      this.historySockets.delete(socket);
+      socket.close();
+      if (this.routeGeneration === generation && this.welcomed)
+        this.options.onMessage(reply ?? {type:'error',code:'history_unavailable',requestId:message.requestId,
+          message:'批量历史需要原线路连接，稍后请重试。'});
+    };
+    const timer = window.setTimeout(() => finish(), 18000);
+    socket.onclose = () => finish();
+    socket.onmessage = event => {
+      try {
+        const value = JSON.parse(String(event.data));
+        for (const item of Array.isArray(value) ? value : [value]) {
+          if (!isServerMessage(item)) continue;
+          if (!sent && item.type === 'welcome') { sent = true; socket.send(JSON.stringify(message)); }
+          if (sent && (item.type === 'error' || item.type === 'thread.history') && item.requestId === message.requestId)
+            return finish(item);
+        }
+      } catch { finish(); }
+    };
+    return true;
+  }
+
+  optimize = () => {
+    if (this.contest || this.revoked || this.manuallyClosed || !this.online()) return;
+    if (!this.welcomed) return this.retry();
+    this.choose(this.routeGeneration, true);
+  };
+
+  private publishStats() {
+    this.options.onStats?.({ ...this.stats, rtt: { ...this.stats.rtt } });
+    if (this.stats.traffic) {
+      try { localStorage.setItem(this.budgetKey, JSON.stringify(this.stats.traffic)); } catch { /* optional */ }
+    }
+  }
+
+  private choose(generation: number, measure = false, localRoute?: string | null) {
+    const { serverUrl, backupUrl, token } = this.options;
+    const controller = this.contest = new AbortController();
+    const mode = this.mode;
+    this.lastRace = Date.now();
+    const routes: Parameters<typeof raceRoutes>[0] = [];
+    if (mode !== 'mqtt') {
+      routes.push({ kind:'primary', url:serverUrl });
+      if (backupUrl) routes.push({ kind:'backup', url:verifyLocalRoute(backupUrl,token,3000).then(ok => ok ? backupUrl : undefined) });
+      if (localRoute || (localRoute === undefined && this.canCheckLocalRoute()))
+        routes.push({ kind:'local', url:localRoute || this.findLocalRoute() });
+    }
+    if (mode !== 'normal') routes.push({ kind:'emqx', url:serverUrl });
+    const before = this.lastRequest;
+    const stats = { ...this.stats, cellular:this.network?.cellular };
+    raceRoutes(routes, {
+      mode, stats, measure, signal:controller.signal,
+      update: value => { this.stats = value; this.publishStats(); },
+      connect: route => route.kind === 'emqx' ? new EmqxSocket()
+        : new WebSocket(toWebSocketUrl(route.url), remoteSocketProtocols(token)),
+      revoked: () => {
+        this.revoked = true;
+        this.disconnect();
+        this.options.onPhase('error', REVOKED_CONNECTION);
+      },
+      finish: (winner,reason) => {
+        this.contest = undefined;
+        if (generation !== this.routeGeneration || this.manuallyClosed) { winner?.socket.close(); return; }
+        if (this.welcomed) {
+          if (!winner || winner.kind === this.activeRoute || this.lastRequest !== before || this.historySockets.size ||
+              (this.socket instanceof EmqxSocket && this.socket.hasRequests)) {
+            winner?.socket.close();
+            return;
+          }
+          const old = this.socket;
+          this.socket = null;
+          this.welcomed = false;
+          this.clearTimers();
+          old?.close();
+          this.options.onPhase('reconnecting','正在切换连接线路');
+        }
+        if (!winner) {
+          this.manualRecovery = false;
+          this.scheduleReconnect(reason || '可用线路均未响应');
+          this.options.onRemoteUnavailable?.();
+          return;
+        }
+        void this.tryRoute([winner],0,generation,'reconnecting',[],winner);
+      },
+    });
   }
 
   private async open(reconnecting: boolean, localRoute?: string | null): Promise<void> {
@@ -153,6 +282,11 @@ export class RemoteSocket {
 
     const generation = ++this.routeGeneration;
     const phase = reconnecting ? 'reconnecting' : 'connecting';
+    if (this.options.emqxHost) {
+      this.options.onPhase(phase, this.mode === 'mqtt' ? '正在连接 EMQX' : '正在选择连接线路');
+      this.choose(generation,false,localRoute);
+      return;
+    }
     const canCheckLan = localRoute === undefined && this.canCheckLocalRoute();
     if (canCheckLan) this.options.onPhase(phase, '正在查找局域网主机');
     const local = localRoute ?? (canCheckLan ? await this.findLocalRoute() : undefined);
@@ -171,7 +305,7 @@ export class RemoteSocket {
   }
 
   private async tryRoute(routes: Route[], index: number, generation: number,
-    phase: 'connecting' | 'reconnecting', failures: string[]): Promise<void> {
+    phase: 'connecting' | 'reconnecting', failures: string[], winner?: Candidate): Promise<void> {
     if (this.manuallyClosed || generation !== this.routeGeneration) return;
     const route = routes[index];
     if (!route) {
@@ -182,9 +316,9 @@ export class RemoteSocket {
     }
     const { kind, url: serverUrl } = route;
     const label = routeLabels[kind];
-    this.options.onPhase(phase, kind === 'backup' ? '正在验证备用远程入口' : `正在连接${label}`);
+    if (!winner) this.options.onPhase(phase, kind === 'backup' ? '正在验证备用远程入口' : `正在连接${label}`);
     const next = (reason: string) => void this.tryRoute(routes, index + 1, generation, phase, [...failures, reason]);
-    if (kind === 'backup') {
+    if (!winner && kind === 'backup') {
       if (!await verifyLocalRoute(serverUrl, this.options.token, 3_000)) {
         next('备用入口未响应或未通过配对验证');
         return;
@@ -192,10 +326,9 @@ export class RemoteSocket {
       if (this.manuallyClosed || generation !== this.routeGeneration) return;
       this.options.onPhase(phase, '正在连接备用远程入口');
     }
-    let socket: WebSocket;
+    let socket: WebSocket | EmqxSocket;
     try {
-      const wsUrl = toWebSocketUrl(serverUrl);
-      socket = new WebSocket(wsUrl, remoteSocketProtocols(this.options.token));
+      socket = winner?.socket ?? new WebSocket(toWebSocketUrl(serverUrl), remoteSocketProtocols(this.options.token));
     } catch {
       next(`${label}地址无效`);
       return;
@@ -220,21 +353,31 @@ export class RemoteSocket {
       this.welcomed = false;
     };
 
-    socket.onmessage = (event) => {
+    socket.onmessage = (event: { data: unknown }) => {
       if (socket !== this.socket) return;
       try {
         const payload: unknown = JSON.parse(String(event.data));
         const messages = Array.isArray(payload) ? payload : [payload];
         for (const message of messages) {
           if (!isServerMessage(message)) continue;
+          if (this.options.emqxHost && (message.type === 'welcome' || message.type === 'pong') && message.emqxTraffic)
+            rememberTraffic(this.stats, message.emqxTraffic);
           if (message.type === 'welcome') {
             if (this.handshakeTimer !== null) window.clearTimeout(this.handshakeTimer);
             this.handshakeTimer = null;
             this.welcomed = true;
+            if (socket instanceof EmqxSocket) socket.activate(this.options.token, this.options.serverUrl,
+              typeof this.stats.rtt.primary === 'number' && this.mode !== 'mqtt');
             this.missedLocalChecks = 0;
             this.preferBackupUntil = kind === 'backup' ? Date.now() + 60_000 : 0;
             this.manualRecovery = false;
             this.options.onRoute?.(serverUrl);
+            this.options.onEmqx?.(kind === 'emqx');
+            if (this.options.emqxHost) {
+              this.stats.active = kind;
+              this.slowSamples = 0;
+              this.publishStats();
+            }
             this.reconnectAttempts = 0;
             this.options.onPhase('connected', message.codexReady ? undefined : 'Bridge 已连接，但 Codex app-server 尚未就绪');
             this.startHeartbeat();
@@ -242,6 +385,15 @@ export class RemoteSocket {
           if (message.type === 'pong' && this.probe && message.id === this.probe.id) {
             const { resuming } = this.probe;
             this.clearProbe();
+            if (this.options.emqxHost) {
+              const delay = Math.max(1,Math.round(performance.now()-this.pingStarted));
+              this.stats.rtt[kind] = delay;
+              this.publishStats();
+              this.slowSamples = delay > 450 ? this.slowSamples + 1 : 0;
+              if (!this.contest && !this.suspended && Date.now()-this.lastRace >= 120000 &&
+                  Date.now()-this.lastRequest > 30000 && this.mode !== 'mqtt' &&
+                  (this.slowSamples >= 2 || kind === 'emqx')) this.choose(this.routeGeneration);
+            }
             if (resuming) {
               this.options.onResume?.();
               void this.refreshRoute();
@@ -254,7 +406,7 @@ export class RemoteSocket {
       }
     };
 
-    socket.onclose = (event) => {
+    socket.onclose = (event: { code: number; reason?: string }) => {
       if (socket !== this.socket) return;
       const wasConnected = this.welcomed;
       this.socket = null;
@@ -271,9 +423,13 @@ export class RemoteSocket {
       if (wasConnected) this.scheduleReconnect(`${label}连接已断开`);
       else {
         markLocalFailure();
-        next(`${label}未响应`);
+        next(kind === 'emqx' && event.reason ? event.reason : `${label}未响应`);
       }
     };
+    if (winner) {
+      const receive = socket.onmessage as (event: { data: string }) => void;
+      receive({ data:JSON.stringify(winner.messages) });
+    }
   }
 
 
@@ -318,6 +474,7 @@ export class RemoteSocket {
   }
 
   private async refreshRoute(): Promise<void> {
+    if (this.contest || this.mode === 'mqtt' || this.historySockets.size || this.socket instanceof EmqxSocket && this.socket.hasRequests) return;
     if (!this.canCheckLocalRoute() || this.checkingRoute || !this.welcomed || this.manuallyClosed || this.suspended || document.hidden) return;
     const generation = this.routeGeneration;
     this.checkingRoute = true;
@@ -378,6 +535,7 @@ export class RemoteSocket {
   private checkConnection(resuming: boolean): void {
     this.clearProbe();
     const id = `ping_${++this.probeSequence}`;
+    this.pingStarted = performance.now();
     if (!this.send({ type: 'ping', id })) {
       this.reconnectNow(true);
       return;
@@ -400,6 +558,10 @@ export class RemoteSocket {
   }
 
   private clearTimers(): void {
+    this.contest?.abort();
+    this.contest = undefined;
+    for (const socket of this.historySockets) socket.close();
+    this.historySockets.clear();
     if (this.handshakeTimer !== null) window.clearTimeout(this.handshakeTimer);
     this.handshakeTimer = null;
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);

@@ -1,5 +1,7 @@
 import { Fragment, memo, useState, type ReactNode } from 'react';
 import { writePhoneClipboard } from '../lib/deviceTools';
+import { MessageMath } from './MessageMath';
+import './message-rich.css';
 
 interface InlineOptions {
   keyPrefix: string;
@@ -37,7 +39,7 @@ function localImagePath(target: string): string | undefined {
  * It produces React nodes only: HTML in model output is rendered as text.
  */
 function renderInline(source: string, { keyPrefix }: InlineOptions): ReactNode[] {
-  const expression = /(?<image>!)?\[(?<label>[^\]]*)\]\((?:<(?<wrappedTarget>[^<>\n]+)>|(?<target>[^\s)]+))\)|`(?<code>[^`]+)`|\*\*(?<strong>[^*]+)\*\*|__(?<strongUnderscores>[^_]+)__|\*(?<emphasis>[^*]+)\*|_(?<emphasisUnderscores>[^_]+)_/g;
+  const expression = /(?<image>!)?\[(?<label>[^\]]*)\]\((?:<(?<wrappedTarget>[^<>\n]+)>|(?<target>[^\s)]+))\)|`(?<code>[^`]+)`|\\\((?<tex>.+?)\\\)|\\\[(?<bracket>.+?)\\\]|\$\$(?<display>.+?)\$\$|(?<![\\$])\$(?<math>[^\s$](?:[^$]*?[^\s$])?)\$(?![\d$])|\*\*(?<strong>[^*]+)\*\*|__(?<strongUnderscores>[^_]+)__|\*(?<emphasis>[^*]+)\*|_(?<emphasisUnderscores>[^_]+)_/g;
   const nodes: ReactNode[] = [];
   let index = 0;
   let last = 0;
@@ -47,7 +49,10 @@ function renderInline(source: string, { keyPrefix }: InlineOptions): ReactNode[]
     const key = `${keyPrefix}-${index++}`;
     const { image, label, wrappedTarget, target, code, strong, strongUnderscores, emphasis, emphasisUnderscores } = match.groups!;
     const destination = wrappedTarget ?? target ?? '';
-    if (/^https?:\/\/\S+$/i.test(destination)) {
+    const { tex, bracket, display, math } = match.groups!;
+    if (tex || bracket || display || math) {
+      nodes.push(<MessageMath key={key} tex={tex ?? bracket ?? display ?? math} display={!!(bracket || display)} />);
+    } else if (/^https?:\/\/\S+$/i.test(destination)) {
       nodes.push(<a key={key} href={destination} target="_blank" rel="noreferrer">{label || (image ? '查看图片' : destination)}</a>);
     } else if (image) {
       nodes.push(<span key={key}>{label || '图片'}</span>);
@@ -56,9 +61,9 @@ function renderInline(source: string, { keyPrefix }: InlineOptions): ReactNode[]
     } else if (code) {
       nodes.push(<code key={key}>{code}</code>);
     } else if (strong || strongUnderscores) {
-      nodes.push(<strong key={key}>{strong ?? strongUnderscores}</strong>);
+      nodes.push(<strong key={key}>{renderInline(strong ?? strongUnderscores, { keyPrefix: key })}</strong>);
     } else if (emphasis || emphasisUnderscores) {
-      nodes.push(<em key={key}>{emphasis ?? emphasisUnderscores}</em>);
+      nodes.push(<em key={key}>{renderInline(emphasis ?? emphasisUnderscores, { keyPrefix: key })}</em>);
     } else {
       nodes.push(match[0]);
     }
@@ -133,6 +138,21 @@ export const Markdown = memo(function Markdown({ content, hideDesktopDirectives 
       continue;
     }
 
+    const mathStart = line.trimStart().match(/^(\\\[|\$\$)/)?.[1];
+    if (mathStart) {
+      const end = mathStart === '$$' ? '$$' : '\\]';
+      let last = cursor;
+      let text = line.trimStart().slice(2);
+      while (!text.trimEnd().endsWith(end) && last + 1 < lines.length && text.length < 8192
+             && !codeFence.test(lines[last + 1]!) && !/^\s*(?:\\\[|\$\$.+)/.test(lines[last + 1]!)) {
+        text += '\n' + lines[++last];
+      }
+      if (text.trimEnd().endsWith(end) && text.indexOf(end) === text.trimEnd().length - 2) {
+        blocks.push(<MessageMath key={`block-${blockIndex++}`} tex={text.trimEnd().slice(0, -2).trim()} display />);
+        cursor = last + 1;
+        continue;
+      }
+    }
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
       const level = Math.min(4, heading[1].length);
@@ -193,6 +213,7 @@ export const Markdown = memo(function Markdown({ content, hideDesktopDirectives 
     const paragraph: string[] = [line];
     cursor += 1;
     while (cursor < lines.length && lines[cursor]?.trim() && !isDesktopDirective(lines[cursor] ?? '') && !/^```/.test(lines[cursor] ?? '') && !/^(#{1,4})\s+/.test(lines[cursor] ?? '') && !/^\s*>\s?/.test(lines[cursor] ?? '') && !isListLine(lines[cursor] ?? '') && !imageSyntax.test(lines[cursor]!.trim())) {
+      if (/^\s*(?:\\\[|\$\$)/.test(lines[cursor]!)) break;
       paragraph.push(lines[cursor] ?? '');
       cursor += 1;
     }

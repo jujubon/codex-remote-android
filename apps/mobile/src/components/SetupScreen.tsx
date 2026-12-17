@@ -23,6 +23,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [backupUrl, setBackupUrl] = useState(initialConfig?.backupUrl ?? '');
+  const [emqxHost, setEmqxHost] = useState(initialConfig?.emqxHost ?? '');
+  const [emqxPassword, setEmqxPassword] = useState('');
   const [pairingToken, setPairingToken] = useState(initialConfig?.pairingToken ?? '');
   const [showToken, setShowToken] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -32,7 +34,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [showNotifications, setShowNotifications] = useState(false);
   const android = Capacitor.getPlatform() === 'android';
   const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
-  const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl || initialConfig?.backupUrl));
+  const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl || initialConfig?.backupUrl || initialConfig?.emqxHost));
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const lanId = useId();
   const maintenanceId = useId();
@@ -50,12 +52,15 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         serverUrl: normalizeServerUrl(serverUrl),
         localUrl,
         backupUrl,
+        emqxHost,
+        routeMode: initialConfig?.emqxHost === emqxHost ? initialConfig.routeMode : 'smart',
         pairingToken,
-      });
+      }, emqxPassword);
+      setEmqxPassword('');
       onSaved(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '配置保存失败');
-      if (localUrl.trim() || backupUrl.trim()) setLanExpanded(true);
+      if (localUrl.trim() || backupUrl.trim() || emqxHost.trim()) setLanExpanded(true);
     } finally {
       setSaving(false);
     }
@@ -124,7 +129,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
                 if (lanExpanded && lanPanel.current?.contains(document.activeElement)) event.currentTarget.focus();
                 setLanExpanded(open => !open);
               }}>
-                <span>备用连接</span><small>{localUrl.trim() || backupUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
+                <span>备用连接</span><small>{emqxHost.trim() ? 'EMQX' : localUrl.trim() || backupUrl.trim() ? '已填写' : '可选'}</small><ChevronDownIcon />
               </button>
               <div className="setup-lan-panel disclosure-motion" ref={lanPanel} id={lanId} inert={!lanExpanded}>
                 <div className="setup-lan-content">
@@ -140,6 +145,19 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
                       placeholder="https://computer.example.ts.net:8443" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
                     <small>填写同一台电脑的独立 HTTPS 入口，例如 Tailscale Serve。</small>
                   </label>
+                  {android && <>
+                    <label>
+                      <span>EMQX 备用通道（可选）</span>
+                      <input value={emqxHost} onChange={e => { setEmqxHost(e.target.value); setEmqxPassword(''); }}
+                        autoCapitalize="none" autoCorrect="off" inputMode="url" enterKeyHint="next" placeholder="概览页的连接域名" />
+                      <small>按延迟与流量预算选路，可在电脑 → 连接详情调整。清空域名并保存即可关闭。</small>
+                    </label>
+                    {emqxHost.trim() && <label>
+                      <span>rovedock-mobile 密码</span>
+                      <input type="password" value={emqxPassword} onChange={e => setEmqxPassword(e.target.value)}
+                        autoComplete="off" enterKeyHint="done" placeholder={initialConfig?.emqxHost === emqxHost ? '已加密保存，留空不修改' : '请输入手机端 MQTT 密码'} />
+                    </label>}
+                  </>}
                 </div>
               </div>
             </div>
@@ -213,6 +231,8 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           setBackupUrl('');
           setPairingToken('');
           setLanExpanded(false);
+          setEmqxHost('');
+          setEmqxPassword('');
           await onClearRemoteData();
         }} onClose={() => setConfirmation(undefined)}>
         <p>清除这部手机的连接配置、远程对话缓存、草稿和远程通知。电脑上的数据、已导出的文件和训练记录会保留。</p>

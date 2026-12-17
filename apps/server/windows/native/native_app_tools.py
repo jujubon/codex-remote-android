@@ -32,6 +32,59 @@ class NativeToolError(DesktopControlError):
     pass
 
 
+def question_replies(prompt: str) -> list:
+    if not isinstance(prompt, str) or len(prompt) > 20000:
+        return []
+    match = re.fullmatch(r'<send_user_message_question_reply>\s*(.+?)\s*</send_user_message_question_reply>', prompt.strip(), re.S)
+    if not match:
+        return []
+    try:
+        replies = json.loads(match[1])
+        return replies if isinstance(replies, list) and all(isinstance(r, dict) for r in replies) else []
+    except (ValueError, RecursionError):
+        return []
+
+
+def matches_active_question(prompt: str, turn: dict) -> bool:
+    """Allow a reply to a visible async question, never an arbitrary active-turn prompt."""
+    replies = question_replies(prompt)
+    if not replies or not isinstance(turn.get('items'), list):
+        return False
+    questions = {}
+    answered = set()
+    for item in turn['items']:
+        if isinstance(item, dict) and item.get('type') in ('userMessage', 'steeringUserMessage', 'UserMessage'):
+            texts = [item.get('text')]
+            for field in ('content', 'input'):
+                parts = item.get(field)
+                if isinstance(parts, list):
+                    texts.extend(part.get('text') for part in parts if isinstance(part, dict))
+            for text in texts:
+                answered.update(reply['questionItemId'] for reply in question_replies(text)
+                                if isinstance(reply.get('questionItemId'), str))
+        if not isinstance(item, dict) or item.get('type') not in ('agentMessage', 'AgentMessage'):
+            continue
+        if not isinstance(item.get('questions'), list) or not isinstance(item.get('id'), str):
+            continue
+        for index, question in enumerate(item['questions']):
+            if isinstance(question, dict) and isinstance(question.get('title'), str):
+                questions[(item['id'], index)] = re.sub(r'[\r\n]', ' ', question['title'][:128])
+    try:
+        for reply in replies:
+            if set(reply) != {'questionItemId', 'question', 'answer'} or reply['questionItemId'] in answered:
+                return False
+            key = json.loads(reply['questionItemId'])
+            if (not isinstance(key, list) or len(key) != 3 or key[0] != 'request_user_input_async'
+                    or not isinstance(key[1], str) or type(key[2]) is not int
+                    or not isinstance(reply['question'], str)
+                    or questions.pop((key[1], key[2]), None) != reply['question']
+                    or not isinstance(reply['answer'], str) or not 1 <= len(reply['answer'].strip()) <= 4000):
+                return False
+        return True
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
 class NativeAppTools:
     def __init__(self, *, pipe_factory: Any = WindowsDesktopPipe,
                  identity_reader: Any = pipe_server_identity,
@@ -258,21 +311,23 @@ class NativeAppTools:
     def send_text(self, thread_id: str, prompt: str, expected_identity: str, operation_id: str,
                   *, model: str | None = None, thinking: str | None = None) -> dict:
         before = self.thread_snapshot(thread_id, expected_identity)
-        status = before['thread'].get('status')
+        status = before['thread'].get('threadRuntimeStatus') or before['thread'].get('status')
         turns = before.get('turns')
         if not isinstance(turns, list) or (turns and (not isinstance(turns[-1], dict) or not isinstance(turns[-1].get('id'), str))):
             return {'state': 'rejected', 'code': 'desktop_state_unconfirmed', 'reply': '无法核对原对话的最新消息。'}
         status_type = status.get('type') if isinstance(status, dict) else None
         latest_status = turns[-1].get('status') if turns else None
-        if status_type == 'active' or latest_status in ('inProgress', 'running', 'active'):
+        active = status_type == 'active' or latest_status in ('inProgress', 'running', 'active')
+        answering = active and bool(turns) and matches_active_question(prompt, turns[-1])
+        if active and not answering:
             return {'state': 'rejected', 'code': 'desktop_turn_active', 'reply': '桌面仍报告任务在运行。已保留草稿，可以选择排队下一轮。'}
         failed_turn_ended = status_type == 'systemError' and latest_status in ('completed', 'failed', 'interrupted', 'cancelled', 'canceled')
-        if status_type not in ('idle', 'notLoaded') and not failed_turn_ended:
+        if status_type not in ('idle', 'notLoaded') and not failed_turn_ended and not answering:
             return {'state': 'rejected', 'code': 'desktop_state_unconfirmed', 'reply': '桌面尚未确认任务已结束。请刷新对话后再试。'}
         args = {'threadId': thread_id, 'hostId': 'local', 'prompt': prompt}
-        if model is not None:
+        if model is not None and not answering:
             args['model'] = model
-        if thinking is not None:
+        if thinking is not None and not answering:
             args['thinking'] = thinking
         result = self.call('send_message_to_thread', args,
                            source_thread_id=thread_id, expected_identity=expected_identity,
@@ -282,6 +337,8 @@ class NativeAppTools:
         data = result['data']
         if data.get('threadId', thread_id) != thread_id or data.get('hostId', 'local') != 'local':
             return {'state': 'unknown', 'reply': '桌面没有确认同一个对话。'}
+        if answering and data.get('turnId') in (None, turns[-1]['id']):
+            return {'state': 'confirmed', 'answered_active': True, 'turn_id': turns[-1]['id']}
         return {'state': 'confirmed', 'previous_turn_id': turns[-1]['id'] if turns else None,
                 'turn_id': data.get('turnId') if isinstance(data.get('turnId'), str) else None}
 

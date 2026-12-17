@@ -22,7 +22,8 @@
     "test:public-sync": "node apps/server/scripts/test-public-sync.mjs"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "esbuild": "^0.28.1"
   },
   "engines": {
     "node": ">=22"

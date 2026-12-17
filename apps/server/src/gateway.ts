@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { emqxTraffic } from "./emqx-traffic.js";
 import { randomUUID } from "node:crypto";
 import { DesktopSync, historySnapshot, nativeSnapshot, type DesktopReadMode, type DesktopSnapshot } from "./desktop-sync.js";
 import { desktopAction, DesktopActionError } from "./windows-desktop.js";
@@ -198,6 +199,8 @@ export class MobileGateway {
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
   private readonly subscribedMobileThreads = new Set<string>();
+  private readonly releaseRetries = new Map<string, NodeJS.Timeout>();
+  private readonly compactingMobileThreads = new Set<string>();
   private readonly desktopThreadIds = new Set<string>();
   private readonly mobileOperations = new Map<string, Promise<unknown>>();
   private readonly mobileModelOverrides = new Map<string, { model: string; effort: string | null }>();
@@ -275,6 +278,7 @@ export class MobileGateway {
       this.turnDiffs.clear();
       this.appServerTurns.resetRuntime();
       this.subscribedMobileThreads.clear();
+      this.clearReleaseTimers();
       this.broadcast({
         type: "status",
         codexReady: false,
@@ -288,12 +292,15 @@ export class MobileGateway {
         const params = asRecord(message.params);
         if (message.method === "thread/closed" && typeof params?.threadId === "string") {
           this.subscribedMobileThreads.delete(params.threadId);
+          this.clearReleaseTimers(params.threadId);
         }
         if (
           message.method === "thread/status/changed" &&
           typeof params?.threadId === "string"
         ) {
           this.appServerTurns.observeStatus(params.threadId, params.status);
+          if (statusType(params.status) === "idle" && this.compactingMobileThreads.delete(params.threadId))
+            this.scheduleMobileThreadRelease(params.threadId);
         }
         if (message.method === "turn/started" && typeof params?.threadId === "string") {
           this.appServerTurns.started(params.threadId, params.turn);
@@ -336,6 +343,7 @@ export class MobileGateway {
           this.clearAppServerApprovals(params.threadId);
           if (typeof turn?.id === "string") this.turnDiffs.delete(turnKey(params.threadId, turn.id));
           this.appServerTurns.completed(params.threadId, turn);
+          this.compactingMobileThreads.delete(params.threadId);
           const completedStatus = String(turn?.status ?? params.status ?? "").toLowerCase();
           void this.recordCompletion(params.threadId, turn);
           if (this.appServerTurns.hasQuotaFailure(params.threadId)) {
@@ -353,6 +361,7 @@ export class MobileGateway {
           params.quotaLimited = true;
           void this.recordCompletion(params.threadId, { id: params.turnId, quotaLimited: true });
           this.appServerTurns.completed(params.threadId, { id: params.turnId });
+          this.compactingMobileThreads.delete(params.threadId);
           this.upsertThreadStatus(params.threadId, { type: "quotaLimited" });
           this.clearAppServerApprovals(params.threadId, { turnId: params.turnId });
           void this.pausePromptQueue(params.threadId, USAGE_LIMIT_MESSAGE);
@@ -580,6 +589,8 @@ export class MobileGateway {
   disconnectDevice(id: string, revoked: boolean): void { this.transport.disconnectDevice(id, revoked); }
 
   close(): void {
+    this.subscribedMobileThreads.clear();
+    this.clearReleaseTimers();
     this.antigravity?.close();
     if (this.config.desktopOnly) unwatchFile(this.projectMembershipPath, this.onProjectMembershipChange);
     this.desktopSync.close();
@@ -610,10 +621,12 @@ export class MobileGateway {
 
     this.send(socket, {
       type: "welcome",
+      emqxTraffic: emqxTraffic(),
       desktopOnly: this.config.desktopOnly,
       desktopIpcReady: this.config.desktopOnly ? this.desktopIpc?.ready === true : undefined,
       projectCreation: this.config.desktopOnly && hasPermission(actor, "chat"),
       mobileManagedThreads: this.config.desktopOnly,
+      threadHandoff: this.config.desktopOnly,
       archiveManagement: true,
       attachmentCleanup: Boolean(this.files) && hasPermission(actor, "files"),
       antigravityAvailable: this.antigravity?.available,
@@ -693,7 +706,7 @@ export class MobileGateway {
         code: "forbidden", message: "这台设备没有执行此操作的权限。" });
       return;
     }
-    const startsWork = ["thread.start", "thread.compact", "thread.settings", "turn.start",
+    const startsWork = ["thread.start", "thread.handoff", "thread.compact", "thread.settings", "turn.start",
       "prompt.queue.resume", "prompt.queue.promote"].includes(message.type);
     if (startsWork) this.taskRequests++;
     try {
@@ -702,7 +715,7 @@ export class MobileGateway {
       if (startsWork && this.hostUpdating) throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
       switch (message.type) {
         case "ping":
-          this.send(socket, { type: "pong", id: message.id });
+          this.send(socket, { type: "pong", id: message.id, emqxTraffic: emqxTraffic() });
           break;
         case "completion.resume": {
           if (!this.completions) break;
@@ -869,15 +882,18 @@ export class MobileGateway {
             break;
           }
           if (message.assistant !== undefined && message.assistant !== "codex") throw new Error("未知的 AI 助手。");
-          if (this.config.desktopOnly && message.mobileManaged === true) {
-            await this.startMobileThread(socket, message);
-            break;
-          }
           if (this.config.desktopOnly) {
             const prompt = requiredString(message.prompt, "首条任务");
             if (message.destination !== undefined && !["projectless", "newProject"].includes(message.destination)) throw new Error("未知的对话位置。");
             const cwd = message.destination ? undefined : requiredAbsolutePath(message.cwd, "cwd");
-            const source = await this.desktopProjectSource(cwd);
+            // Only fall back before submission. A lost create receipt is not proof of failure.
+            const source = message.mobileManaged === true
+              ? await this.probeDesktopCreation(message, cwd)
+              : await this.desktopProjectSource(cwd);
+            if (!source) {
+              await this.startMobileThread(socket, message);
+              break;
+            }
             const created = await this.runDesktopAction({ action: "create", threadId: source.id, cwd, prompt, destination: message.destination, projectName: message.projectName });
             if (!created.thread_id) throw new Error("桌面未返回新对话编号，请刷新列表核对。");
             this.threadIndexLoadedAt = 0;
@@ -885,7 +901,11 @@ export class MobileGateway {
               await this.refreshProjectMembership();
               this.projectlessIds.add(created.thread_id);
             }
-            await this.openThreadPage(socket, created.thread_id, message.requestId);
+            try {
+              await this.openThreadPage(socket, created.thread_id, message.requestId);
+            } catch {
+              throw new GatewayRequestError("created_not_loaded", "桌面已创建对话，暂时无法读取。请刷新列表打开原对话，不要重复提交。");
+            }
             break;
           }
           const cwd = requiredAbsolutePath(message.cwd, "cwd");
@@ -910,13 +930,35 @@ export class MobileGateway {
           });
           break;
         }
+        case "thread.handoff": {
+          const threadId = requiredString(message.threadId, "threadId");
+          if (isAntigravityThread(threadId) || !await this.isMobileThread(threadId))
+            throw new Error("只有手机托管的 Codex 对话需要移交。");
+          const opened = await this.withMobileThread(threadId, async () => {
+            if (this.mobileThreadBusy(threadId) || this.promptQueue?.list(threadId).some(item =>
+              item.status === "queued" || item.status === "sending"))
+              throw new GatewayRequestError("thread_busy", "请先处理审批并等任务和队列结束，再转到电脑。");
+            await this.releaseMobileThread(threadId);
+            await this.waitForMobileUnload(threadId);
+            return this.runDesktopAction({ action: "open", threadId }).then(() => true, () => false);
+          });
+          this.send(socket, { type: "thread.handoff.done", requestId: message.requestId, threadId, opened });
+          break;
+        }
         case "thread.compact": {
           const threadId = requiredString(message.threadId, "threadId");
           if (isAntigravityThread(threadId)) throw new Error("请在电脑端管理 Antigravity 的上下文。");
           if (await this.isMobileThread(threadId)) {
             await this.withMobileThread(threadId, async () => {
               await this.loadMobileThread(threadId);
-              await this.bridge.request("thread/compact/start", { threadId });
+              this.compactingMobileThreads.add(threadId);
+              try {
+                await this.bridge.request("thread/compact/start", { threadId });
+              } catch (error) {
+                this.compactingMobileThreads.delete(threadId);
+                this.scheduleMobileThreadRelease(threadId);
+                throw error;
+              }
             });
             this.send(socket, { type: "thread.compaction.accepted", requestId: message.requestId, threadId });
             break;
@@ -1359,6 +1401,17 @@ export class MobileGateway {
     throw new GatewayRequestError("archive_unconfirmed", "电脑未确认归档。请在已归档列表核对后再试。");
   }
 
+  private async probeDesktopCreation(message: Extract<ClientMessage, { type: "thread.start" }>, cwd?: string) {
+    if (!message.preferDesktop || message.modelProvider || message.attachments?.length) return;
+    try {
+      const source = await this.desktopProjectSource(cwd);
+      await this.runDesktopAction({ action: "native-create-check", threadId: source.id, cwd, destination: message.destination });
+      return source;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async desktopProjectSource(cwd?: string) {
     await this.ensureThreadIndex();
     const threads = this.threadIndex.snapshot().filter(row => !row.parentThreadId);
@@ -1421,16 +1474,62 @@ export class MobileGateway {
     this.subscribedMobileThreads.add(threadId);
   }
 
-  private scheduleMobileThreadRelease(threadId: string): void {
+  private clearReleaseTimers(threadId?: string): void {
+    if (threadId) {
+      clearTimeout(this.releaseRetries.get(threadId));
+      this.releaseRetries.delete(threadId);
+      this.compactingMobileThreads.delete(threadId);
+      return;
+    }
+    for (const timer of this.releaseRetries.values()) clearTimeout(timer);
+    this.releaseRetries.clear();
+    this.compactingMobileThreads.clear();
+  }
+
+  private mobileThreadBusy(threadId: string): boolean {
+    return this.appServerTurns.isActive(threadId) || this.compactingMobileThreads.has(threadId)
+      || this.queueDrains.has(threadId)
+      || [...this.approvals.values()].some(approval => approval.params?.threadId === threadId);
+  }
+
+  private async releaseMobileThread(threadId: string): Promise<void> {
+    if (!this.subscribedMobileThreads.has(threadId)) return;
+    await this.bridge.request("thread/unsubscribe", { threadId });
+    this.subscribedMobileThreads.delete(threadId);
+    this.clearReleaseTimers(threadId);
+  }
+
+  private async waitForMobileUnload(threadId: string): Promise<void> {
+    // Unsubscribe acknowledges the subscription, not the writer. Read without resuming.
+    for (const wait of [0, 400, 850, 1250]) {
+      if (wait) await delay(wait);
+      const result = await this.bridge.request("thread/read", { threadId, includeTurns: false }, 2000);
+      const thread = asRecord(asRecord(result)?.thread);
+      if (thread?.id !== threadId || this.mobileThreadBusy(threadId) || statusType(thread.status) === "active")
+        throw new GatewayRequestError("handoff_busy", "无法确认对话空闲，请稍后再试。");
+      if (statusType(thread.status) === "notloaded") return;
+      // Older hosts may omit runtime status altogether. Allow their configured unload delay.
+      if (!statusType(thread.status) && wait >= 850) return;
+    }
+    throw new GatewayRequestError("handoff_pending", "电脑仍在释放对话，请稍后再试。");
+  }
+
+  private scheduleMobileThreadRelease(threadId: string, attempt = 0): void {
     if (!this.mobileThreads.has(threadId) || !this.subscribedMobileThreads.has(threadId)) return;
     void Promise.resolve().then(async () => {
-      await this.queueDrains.get(threadId);
+      await this.queueDrains.get(threadId)?.catch(() => {});
       await this.withMobileThread(threadId, async () => {
-        if (this.appServerTurns.isActive(threadId) || !this.subscribedMobileThreads.has(threadId)) return;
-        await this.bridge.request("thread/unsubscribe", { threadId });
-        this.subscribedMobileThreads.delete(threadId);
+        if (!this.mobileThreadBusy(threadId)) await this.releaseMobileThread(threadId);
       });
-    }).catch(() => console.warn("[mobile-thread] unable to release idle subscription"));
+    }).catch(() => {
+      if (!this.subscribedMobileThreads.has(threadId) || this.releaseRetries.has(threadId)) return;
+      if (attempt >= 3) return console.warn("[mobile-thread] unable to release idle subscription");
+      const timer = setTimeout(() => {
+        this.releaseRetries.delete(threadId);
+        this.scheduleMobileThreadRelease(threadId, attempt + 1);
+      }, 1000 * 3 ** attempt);
+      this.releaseRetries.set(threadId, timer.unref());
+    });
   }
 
   private async mobileWorkspace(message: Extract<ClientMessage, { type: "thread.start" }>): Promise<{ cwd: string; projectId?: string }> {
@@ -1539,12 +1638,15 @@ export class MobileGateway {
     this.socketThreads.get(socket)?.add(id);
     try {
       const clientUserMessageId = randomUUID();
-      const result = asRecord(await this.withMobileThread(id, () => this.bridge.request("turn/start", {
-        threadId: id,
-        clientUserMessageId,
-        input: [{ type: "text", text: prompt, text_elements: [] }],
-      })));
-      this.appServerTurns.started(id, result);
+      const result = await this.withMobileThread(id, async () => {
+        const started = asRecord(await this.bridge.request("turn/start", {
+          threadId: id,
+          clientUserMessageId,
+          input: [{ type: "text", text: prompt, text_elements: [] }],
+        }));
+        this.appServerTurns.started(id, started);
+        return started;
+      });
       const turn = asRecord(result?.turn) ?? result ?? {};
       const turnId = requiredString(turn.id ?? turn.turnId, "首轮任务编号");
       const items = Array.isArray(turn.items) ? turn.items : [];
@@ -1677,7 +1779,7 @@ export class MobileGateway {
         retainUploads = true;
         submittedTurnId = result.turn_id;
         this.nativeDesktopTurns.delete(threadId);
-        this.desktopSync.submitted(threadId, result.previous_turn_id ?? null, result.turn_id);
+        if (!result.answered_active) this.desktopSync.submitted(threadId, result.previous_turn_id ?? null, result.turn_id);
         return { turn: { ...(result.turn_id ? { id: result.turn_id } : {}), ...(paths.length ? { submittedText: prompt } : {}) } };
       } catch (error) {
         if (!queued) this.nativeDesktopTurns.delete(threadId);

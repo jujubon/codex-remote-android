@@ -183,7 +183,8 @@ export type ClientMessage =
   | { type: "thread.open"; requestId?: string; threadId: string; historyLimit?: number; knownTurnIds?: string[] }
   | { type: "thread.close"; requestId?: string; threadId: string }
   | { type: "thread.history"; requestId?: string; threadId: string; cursor?: string | null; limit?: number; knownTurnIds?: string[] }
-  | { type: "thread.start"; requestId?: string; cwd?: string; destination?: "projectless" | "newProject"; projectName?: string; model?: string; modelProvider?: string; prompt?: string; mobileManaged?: boolean; assistant?: Assistant; attachments?: MessageAttachment[] }
+  | { type: "thread.start"; requestId?: string; cwd?: string; destination?: "projectless" | "newProject"; projectName?: string; model?: string; modelProvider?: string; prompt?: string; mobileManaged?: boolean; preferDesktop?: boolean; assistant?: Assistant; attachments?: MessageAttachment[] }
+  | { type: "thread.handoff"; requestId: string; threadId: string }
   | { type: "thread.compact"; requestId?: string; threadId: string }
   | { type: "thread.settings"; requestId?: string; threadId: string; model?: string; effort?: string; summary?: "auto" | "concise" | "detailed" | "none"; permissionMode?: PermissionMode; collaborationMode?: unknown }
   | { type: "prompt.queue.list"; requestId?: string; threadId?: string }
@@ -210,12 +211,14 @@ export type ClientMessage =
   | { type: "turn.interrupt"; requestId?: string; threadId: string; turnId: string }
   | { type: "approval.resolve"; requestId?: string; approvalRequestId: number | string; decision: ApprovalDecision };
 
+export type EmqxTraffic = { month: string; day: number; bytes: number; today: number };
+
 export type ServerMessagePayload =
   | ArchiveResult
-  | { type: "welcome"; version: string; serverId: string; codexReady: boolean; codexAccountSwitching?: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number; completionReplay?: boolean; codexCompatibility?: CodexCompatibility; deviceAccess?: DeviceAccess }
+  | { type: "welcome"; emqxTraffic?: EmqxTraffic; version: string; serverId: string; codexReady: boolean; codexAccountSwitching?: boolean; desktopOnly?: boolean; desktopIpcReady?: boolean; projectCreation?: boolean; mobileManagedThreads?: boolean; threadHandoff?: boolean; archiveManagement?: boolean; attachmentCleanup?: boolean; antigravityAvailable?: boolean; antigravityAttachments?: boolean; syncVersion?: string; latestCursor?: number; threadIndexVersion?: number; completionReplay?: boolean; codexCompatibility?: CodexCompatibility; deviceAccess?: DeviceAccess }
   | { type: "completion.events"; generation: string; events: CompletionEvent[]; replay?: boolean }
   | { type: "codex.compatibility"; status: CodexCompatibility }
-  | { type: "pong"; id?: string }
+  | { type: "pong"; emqxTraffic?: EmqxTraffic; id?: string }
   | { type: "sync.replay"; requestId?: string; syncVersion: string; fromCursor: number; toCursor: number; events: ServerMessage[] }
   | { type: "sync.reset"; requestId?: string; syncVersion: string; latestCursor: number; reason: string }
   | { type: "threads"; requestId?: string; threads: ThreadSummary[]; nextCursor?: string | null }
@@ -226,6 +229,7 @@ export type ServerMessagePayload =
   | { type: "skills"; requestId?: string; skills: SkillOption[] }
   | { type: "thread"; requestId?: string; thread: unknown; history?: ThreadHistoryPageInfo }
   | { type: "thread.history"; requestId?: string; threadId: string; turns: unknown[]; history: ThreadHistoryPageInfo }
+  | { type: "thread.handoff.done"; requestId: string; threadId: string; opened: boolean }
   | { type: "thread.compaction.accepted"; requestId?: string; threadId: string }
   | { type: "thread.settings.updated"; requestId?: string; threadId: string; settings?: { model: string | null; effort: string | null; mobileSendOnly?: boolean } }
   | { type: "usage.result"; requestId: string; usage: AccountUsage }
