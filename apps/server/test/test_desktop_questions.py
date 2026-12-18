@@ -45,6 +45,26 @@ class DesktopQuestionTests(unittest.TestCase):
         self.assertFalse(matches_active_question(envelope(answer()), self.turn))
         self.assertTrue(matches_active_question(envelope(answer(1, 'Second')), self.turn))
 
+    def test_desktop_text_mirror_uses_only_matching_history_for_active_turn(self):
+        title = '长问题' * 87
+        text = title + '\n- A\n- B'
+        item = {'type': 'agentMessage', 'id': 'ask', 'phase': 'final_answer', 'text': text}
+        self.turn['items'] = [item]
+        history = {'id': 'ask', 'text': text, 'questions': [{'title': title}]}
+        context = {'turnId': 'turn', 'items': [history]}
+        prompt = envelope(answer(title=title[:128]))
+        for invalid in (None, {**context, 'turnId': 'previous'},
+                        {**context, 'items': [{**history, 'text': text + '!'}]},
+                        {**context, 'items': [{**history, 'id': 'other'}]}):
+            result = self.tools.send_text('chat', prompt, 'identity', 'op', question_context=invalid)
+            self.assertEqual(result['code'], 'desktop_state_unconfirmed')
+        self.tools.call.assert_not_called()
+        result = self.tools.send_text('chat', prompt, 'identity', 'op', question_context=context)
+        self.assertTrue(result['answered_active'])
+        self.tools.call.assert_called_once()
+        self.turn['items'].append({'type': 'userMessage', 'text': prompt})
+        self.assertFalse(matches_active_question(prompt, self.turn, context))
+
 
 if __name__ == '__main__':
     unittest.main()

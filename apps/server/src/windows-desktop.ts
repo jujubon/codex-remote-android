@@ -7,6 +7,7 @@ type DesktopAction = { action: "native-check" } | {
   threadId: string;
   cwd?: string;
   prompt?: string;
+  questionContext?: { turnId: string; items: { id: string; text: string; questions: unknown[] }[] };
   model?: string;
   thinking?: string;
   destination?: "projectless" | "newProject";

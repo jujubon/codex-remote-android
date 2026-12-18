@@ -144,6 +144,7 @@ def run(request):
         except Exception:
             return {'state': 'rejected', 'reply': '新版桌面接口暂不可用，请检查 Codex Desktop。'}
         return tools.send_text(thread, request['prompt'], identity, uuid.uuid4().hex,
+                               question_context=request.get('questionContext'),
                                model=request.get('model'), thinking=request.get('thinking'))
     thread = request['threadId']
     operation = uuid.uuid4().hex

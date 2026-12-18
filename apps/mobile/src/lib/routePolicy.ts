@@ -4,7 +4,7 @@ export const modes = { smart: '智能选择', fast: '速度优先', save: '节�
 export type Mode = keyof typeof modes;
 export type Kind = 'local' | 'primary' | 'backup' | 'emqx';
 export type RouteStats = {
-  rtt: Partial<Record<Kind, number | null>>;
+  rtt: Partial<Record<Kind, number | null | 'timeout' | 'skipped'>>;
   traffic?: EmqxTraffic;
   active?: Kind;
   cellular?: boolean;

@@ -264,29 +264,27 @@ export class DeviceTools {
     return { requested: true };
   }
 
-  private get codexDesktopAvailable(): boolean {
-    return this.supported && process.env.CMR_CODEX_DESKTOP_APP_ID === "OpenAI.Codex_2p2nqsd0c76g0!App";
-  }
-
   private async codexDesktopStatus(): Promise<CodexDesktopState> {
-    if (!this.codexDesktopAvailable) return "unavailable";
+    if (!this.supported) return "unavailable";
     if (this.codexLaunch) return this.codexLaunch;
     this.codexCheck ??= this.native({ action: "codex-status" }).then(reply => {
       if (reply.opened === true) {
         this.codexStartingUntil = 0;
         return "open" as const;
       }
-      return Date.now() < this.codexStartingUntil ? "starting" as const : "closed" as const;
+      if (Date.now() < this.codexStartingUntil) return "starting" as const;
+      return reply.available === false ? "unavailable" as const : "closed" as const;
     }).finally(() => { this.codexCheck = undefined; });
     return this.codexCheck;
   }
 
   async openCodexDesktop(): Promise<CodexDesktopState> {
     if (this.desktopCloseRequests.has("codex")) throw new FileTransferError("INVALID_ARGUMENT", "正在关闭 Codex 桌面，请稍后再试。", 409);
-    if (!this.codexDesktopAvailable) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到可启动的 Codex Desktop。", 409);
+    if (!this.supported) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到可启动的 Codex Desktop。", 409);
     if (this.codexLaunch) return this.codexLaunch;
     if (Date.now() < this.codexStartingUntil) return this.codexDesktopStatus();
     this.codexLaunch = this.native({ action: "codex-open" }).then(reply => {
+      if (reply.available === false) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到可启动的 Codex Desktop。", 409);
       if (reply.opened === true) return "open" as const;
       this.codexStartingUntil = Date.now() + 20_000;
       return "starting" as const;
@@ -323,10 +321,12 @@ export class DeviceTools {
     if (existing) return existing;
     const operation = (async () => {
       if (assistant === "codex") {
-        if (!this.codexDesktopAvailable) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到 Codex Desktop。", 409);
+        if (!this.supported) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到 Codex Desktop。", 409);
         if (this.codexLaunch || Date.now() < this.codexStartingUntil)
           throw new FileTransferError("INVALID_ARGUMENT", "Codex 桌面正在启动，请稍后再关闭。", 409);
-        return (await this.native({ action: "codex-close" })).opened === true;
+        const reply = await this.native({ action: "codex-close" });
+        if (reply.available === false) throw new FileTransferError("INVALID_ARGUMENT", "电脑上未找到 Codex Desktop。", 409);
+        return reply.opened === true;
       }
       if (this.antigravityLaunch) throw new FileTransferError("INVALID_ARGUMENT", "Antigravity 桌面正在启动，请稍后再关闭。", 409);
       const target = this.supported ? await findAntigravityDesktop() : undefined;

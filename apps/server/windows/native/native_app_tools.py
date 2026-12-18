@@ -45,13 +45,23 @@ def question_replies(prompt: str) -> list:
         return []
 
 
-def matches_active_question(prompt: str, turn: dict) -> bool:
+def matches_active_question(prompt: str, turn: dict, question_context: dict | None = None) -> bool:
     """Allow a reply to a visible async question, never an arbitrary active-turn prompt."""
     replies = question_replies(prompt)
     if not replies or not isinstance(turn.get('items'), list):
         return False
     questions = {}
     answered = set()
+    # History can report "interrupted" for an active Desktop turn. Use only
+    # its question fields and require an exact match with the live snapshot.
+    mirrors = {}
+    if (isinstance(question_context, dict) and isinstance(turn.get('id'), str)
+            and question_context.get('turnId') == turn['id'] and isinstance(question_context.get('items'), list)):
+        for row in question_context['items']:
+            if (isinstance(row, dict) and isinstance(row.get('id'), str)
+                    and isinstance(row.get('text'), str) and row['text'].strip()
+                    and isinstance(row.get('questions'), list)):
+                mirrors[(row['id'], row['text'])] = row['questions']
     for item in turn['items']:
         if isinstance(item, dict) and item.get('type') in ('userMessage', 'steeringUserMessage', 'UserMessage'):
             texts = [item.get('text')]
@@ -64,9 +74,14 @@ def matches_active_question(prompt: str, turn: dict) -> bool:
                                 if isinstance(reply.get('questionItemId'), str))
         if not isinstance(item, dict) or item.get('type') not in ('agentMessage', 'AgentMessage'):
             continue
-        if not isinstance(item.get('questions'), list) or not isinstance(item.get('id'), str):
+        if not isinstance(item.get('id'), str):
             continue
-        for index, question in enumerate(item['questions']):
+        fields = item.get('questions')
+        if not fields and isinstance(item.get('text'), str):
+            fields = mirrors.get((item['id'], item['text']))
+        if not isinstance(fields, list):
+            continue
+        for index, question in enumerate(fields):
             if isinstance(question, dict) and isinstance(question.get('title'), str):
                 questions[(item['id'], index)] = re.sub(r'[\r\n]', ' ', question['title'][:128])
     try:
@@ -309,7 +324,7 @@ class NativeAppTools:
                 'reply': '电脑未确认归档。请在已归档列表核对后再试。'}
 
     def send_text(self, thread_id: str, prompt: str, expected_identity: str, operation_id: str,
-                  *, model: str | None = None, thinking: str | None = None) -> dict:
+                  *, model: str | None = None, thinking: str | None = None, question_context: dict | None = None) -> dict:
         before = self.thread_snapshot(thread_id, expected_identity)
         status = before['thread'].get('threadRuntimeStatus') or before['thread'].get('status')
         turns = before.get('turns')
@@ -318,7 +333,10 @@ class NativeAppTools:
         status_type = status.get('type') if isinstance(status, dict) else None
         latest_status = turns[-1].get('status') if turns else None
         active = status_type == 'active' or latest_status in ('inProgress', 'running', 'active')
-        answering = active and bool(turns) and matches_active_question(prompt, turns[-1])
+        answering = active and bool(turns) and matches_active_question(prompt, turns[-1], question_context)
+        if active and not answering and question_replies(prompt):
+            return {'state': 'rejected', 'code': 'desktop_state_unconfirmed',
+                    'reply': '未能核对当前问题，可能已回答或已更新。已保留选择，请刷新对话后核对。'}
         if active and not answering:
             return {'state': 'rejected', 'code': 'desktop_turn_active', 'reply': '桌面仍报告任务在运行。已保留草稿，可以选择排队下一轮。'}
         failed_turn_ended = status_type == 'systemError' and latest_status in ('completed', 'failed', 'interrupted', 'cancelled', 'canceled')

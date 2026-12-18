@@ -141,6 +141,36 @@ describe('RemoteSocket foreground recovery', () => {
     client.disconnect();
   });
 
+  it.each(['slow', 'timeout', 'failure'] as const)('finishes manual primary diagnostics after a fast relay: %s', async outcome => {
+    const onStats = vi.fn();
+    const client = new RemoteSocket({ serverUrl: 'https://remote.example', token: 'test',
+      emqxHost: 'mock.emqxsl.cn', onStats, onPhase: vi.fn(), onMessage: vi.fn() });
+    client.networkChanged({ id: 'cell', cellular: true });
+    client.connect();
+    const first = TestWebSocket.instances[0]!;
+    first.welcome();
+    first.receive({ type: 'pong', id: 'route-0' });
+    first.receive({ type: 'pong', id: 'route-1' });
+    client.optimize();
+    const [, primary, relay] = TestWebSocket.instances;
+    relay!.welcome();
+    for (let i = 0; i < 3; i++) relay!.receive({ type: 'pong', id: 'route-' + i });
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(onStats.mock.lastCall?.[0].testing).toBe(true);
+    expect(first.close).not.toHaveBeenCalled();
+    expect(primary!.close).not.toHaveBeenCalled();
+    if (outcome === 'slow') {
+      primary!.welcome();
+      for (let i = 0; i < 3; i++) primary!.receive({ type: 'pong', id: 'route-' + i });
+    } else if (outcome === 'timeout') await vi.advanceTimersByTimeAsync(7000);
+    else primary!.onclose?.({ code: 1006 });
+    expect(onStats.mock.lastCall?.[0]).toMatchObject({ testing: false,
+      rtt: { primary: outcome === 'slow' ? expect.any(Number) : outcome === 'timeout' ? 'timeout' : null,
+        emqx: expect.any(Number) } });
+    client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('cancels stale candidates when the network changes, and normal mode never contacts MQTT', async () => {
     const client = new RemoteSocket({serverUrl:'https://remote.example', token:'test',
       routeMode:'normal', emqxHost:'mock.emqxsl.cn', onPhase:vi.fn(), onMessage:vi.fn()});

@@ -39,10 +39,16 @@ export function raceRoutes(routes: {kind: Kind; url: string | Promise<string | u
       if (item !== winner) item.socket.close();
     }
   }
-  function cancel() { cleanup(); }
+  function cancel() {
+    cleanup();
+    for (const kind of pending) stats.rtt[kind] = 'skipped';
+    stats.testing = false;
+    report();
+  }
   function report() { options.update({ ...stats, rtt: { ...stats.rtt } }); }
   function select() {
     if (done) return;
+    for (const kind of pending) stats.rtt[kind] = options.measure ? 'timeout' : 'skipped';
     const ready = [...candidates].filter(c => c.rtt !== undefined && c.socket.readyState === WebSocket.OPEN)
       .sort((a,b) => a.rtt! - b.rtt!);
     const local = ready.find(c => c.kind === 'local');
@@ -63,20 +69,23 @@ export function raceRoutes(routes: {kind: Kind; url: string | Promise<string | u
     if (done) return;
     const ready = [...candidates].filter(c => c.rtt !== undefined);
     if (!pending.size || (!options.measure && ready.some(c => c.kind === 'local'))) return select();
+    // Manual tests keep the current socket live. Give every enabled route its
+    // own handshake + three-ping deadline, even if another route is fast.
+    if (options.measure) return;
     if (!ready.length || settling) return;
-    if (!options.measure && !normalPending && ready.some(c => c.kind !== 'emqx'
+    if (!normalPending && ready.some(c => c.kind !== 'emqx'
         && (mode === 'save' || tier >= 3 || (mode === 'smart' && c.rtt! < 100)))) return select();
     settling = true;
     later(() => {
       settling = false;
       if ([...candidates].some(c => c.rtt !== undefined)) select();
-    }, options.measure ? 3500 : 700);
+    }, 700);
   }
-  function fail(kind: Kind, candidate?: Candidate, reason?: string) {
+  function fail(kind: Kind, candidate?: Candidate, reason?: string, timedOut = false) {
     if (done) return;
     pending.delete(kind);
     if (reason) lastReason = reason;
-    stats.rtt[kind] = null;
+    stats.rtt[kind] = timedOut ? 'timeout' : null;
     if (candidate) {
       candidates.delete(candidate);
       candidate.socket.onclose = null;
@@ -135,7 +144,7 @@ export function raceRoutes(routes: {kind: Kind; url: string | Promise<string | u
       } catch { fail(kind,item); }
     };
     later(() => {
-      if (candidates.has(item) && item.rtt === undefined) fail(kind,item);
+      if (candidates.has(item) && item.rtt === undefined) fail(kind,item,undefined,true);
     }, kind === 'local' ? 2600 : kind === 'emqx' ? 20000 : 11000);
   }
   if (signal.aborted) return;

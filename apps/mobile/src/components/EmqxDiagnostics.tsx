@@ -57,7 +57,8 @@ export function EmqxDiagnostics({ mode, stats, connected, backup, onMode, onOpti
           (kind === 'local' && stats.cellular);
         return <div key={kind} data-active={active}>
           <span>{names[kind]}{active && <small>使用中</small>}</span>
-          <span>{typeof ms === 'number' ? ms + ' ms' : skip ? '已跳过' : ms === null ? '不可用'
+          <span>{typeof ms === 'number' ? ms + ' ms' : skip || ms === 'skipped' ? '已跳过'
+            : ms === 'timeout' ? '测速超时' : ms === null ? '不可用'
             : stats.testing ? '检测中' : '未测量'}</span>
         </div>;
       })}

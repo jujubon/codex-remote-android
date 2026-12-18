@@ -181,6 +181,18 @@ def display_power(off=None):
         destroy_window(window)
 
 
+def codex_registered():
+    # Query the current user's package registration, including installs or
+    # updates that completed after the companion started. Only need the count.
+    lookup = bind(kernel, "GetPackagesByPackageFamily", w.LONG, w.LPCWSTR,
+                  c.POINTER(w.UINT), c.c_void_p, c.POINTER(w.UINT), c.c_void_p)
+    count, chars = w.UINT(), w.UINT()
+    result = lookup(CODEX_PACKAGE, c.byref(count), None, c.byref(chars), None)
+    if result not in (0, 122):  # ERROR_INSUFFICIENT_BUFFER is expected for a size query.
+        raise c.WinError(result)
+    return count.value > 0
+
+
 def desktop_windows(target=None):
     windows = []
 
@@ -364,13 +376,16 @@ def handle(request):
         send({"opened": opened})
     elif action in ("codex-status", "codex-open", "codex-close"):
         windows = desktop_windows()
+        if not windows and not codex_registered():
+            send({"available": False, "opened": False})
+            return
         if action == "codex-close":
             send(request_desktop_close(windows))
             return
         opened = bool(windows)
         if not opened and action == "codex-open":
             os.startfile("shell:AppsFolder\\" + CODEX_PACKAGE + "!App")
-        send({"opened": opened})
+        send({"available": True, "opened": opened})
     elif action == "hold":
         checked(execution_state(0x80000001))  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
         try:

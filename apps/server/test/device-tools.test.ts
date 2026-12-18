@@ -18,6 +18,22 @@ async function fixture() {
   return { path, config, tools: new DeviceTools(config, path) };
 }
 
+describe("Codex desktop discovery", () => {
+  it("rechecks the registered package and window after startup without restarting the host", async () => {
+    const { tools } = await fixture();
+    let state = { available: false, opened: false };
+    Object.assign(tools, { supported: true, native: async () => ({ ok: true, ...state }) });
+    expect((await tools.status()).codexDesktop).toBe("unavailable");
+    await expect(tools.openCodexDesktop()).rejects.toThrow("未找到");
+    await expect(tools.closeDesktop("codex")).rejects.toThrow("未找到");
+    state = { available: true, opened: false };
+    expect((await tools.status()).codexDesktop).toBe("closed");
+    expect(await tools.openCodexDesktop()).toBe("starting");
+    state.opened = true;
+    expect((await tools.status()).codexDesktop).toBe("open");
+  });
+});
+
 describe("Antigravity desktop discovery", () => {
   it("prefers the per-user desktop app over the system-wide installation", async () => {
     const { path } = await fixture();

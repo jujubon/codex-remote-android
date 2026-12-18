@@ -1287,6 +1287,38 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  it("provides server-side question metadata for a flattened live desktop card", async () => {
+    const desktop = new FakeDesktop();
+    desktop.ready = desktop.owner = false;
+    const actions: Parameters<typeof desktopAction>[0][] = [];
+    const { bridge, port } = await start(desktop, undefined, { desktopOnly: true }, async request => {
+      actions.push(request);
+      return { turn_id: "current", answered_active: true };
+    });
+    const original = bridge.request.bind(bridge);
+    const item = { type: "agentMessage", id: "call_123", text: "Choose\n- A\n- B",
+      questions: [{ title: "Choose", options: ["A", "B"] }] };
+    bridge.request = async (method, params) => method === "thread/turns/list"
+      ? { data: [{ id: "current", status: "interrupted", items: [item, { type: "reasoning", text: "private" }] }] }
+      : original(method, params);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`],
+      { origin: "capacitor://localhost" });
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    try {
+      await waitFor(() => messages.some(m => m.type === "welcome"));
+      const payload = [{ questionItemId: JSON.stringify(["request_user_input_async", item.id, 0]), question: "Choose", answer: "B" }];
+      const text = `<send_user_message_question_reply>\n${JSON.stringify(payload)}\n</send_user_message_question_reply>`;
+      ws.send(JSON.stringify({ type: "turn.start", requestId: "answer", clientUserMessageId: "answer-test",
+        threadId: "thread-1", text }));
+      await waitFor(() => messages.some(m => m.requestId === "answer"));
+      expect(messages.find(m => m.requestId === "answer")?.type).toBe("turn.started");
+      expect(actions.find(action => action.action === "native-send")).toEqual({ action: "native-send",
+        threadId: "thread-1", prompt: text, questionContext: { turnId: "current",
+          items: [{ id: item.id, text: item.text, questions: [{ title: "Choose" }] }] } });
+    } finally { ws.close(); }
+  });
+
   it("sends text through the verified native desktop when follower IPC is absent", async () => {
     const desktop = new FakeDesktop();
     desktop.ready = desktop.owner = false;

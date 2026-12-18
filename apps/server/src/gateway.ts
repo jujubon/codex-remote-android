@@ -1744,6 +1744,21 @@ export class MobileGateway {
     return settings;
   }
 
+  // Desktop read_thread may flatten async questions into an ordinary agentMessage.
+  // Only the paired App Server supplies metadata. Never take it from the phone.
+  private async latestQuestionContext(threadId: string) {
+    const page = await this.readTurnsPage(threadId, null, 1, undefined, 1, 3500);
+    const latest = page.turns.at(-1);
+    if (typeof latest?.id !== "string" || !Array.isArray(latest.items)) return;
+    const items = latest.items.flatMap(raw => {
+      const item = asRecord(raw);
+      if (item?.type !== "agentMessage" || typeof item.id !== "string" || typeof item.text !== "string"
+          || !Array.isArray(item.questions) || !item.questions.length) return [];
+      return [{ id: item.id, text: item.text, questions: item.questions.map(q => ({ title: asRecord(q)?.title })) }];
+    });
+    if (items.length) return { turnId: latest.id, items };
+  }
+
   private async submitNativeDesktopPrompt(threadId: string, text: string, messageId: string, uploadIds: string[], queued: boolean) {
     const receipt = await this.turnSubmissions.submit(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds]), async () => {
       if (!queued && (this.nativeDesktopTurns.has(threadId) || this.desktopSync.hasPending(threadId)))
@@ -1774,7 +1789,10 @@ export class MobileGateway {
           return { queueId: result.queue_id };
         }
         const selected = this.nativeDesktopModelOverrides.get(threadId);
+        const questionContext = prompt.trimStart().startsWith("<send_user_message_question_reply>")
+          ? await this.latestQuestionContext(threadId).catch(() => undefined) : undefined;
         const result = await this.runDesktopAction({ action: "native-send", threadId, prompt,
+          ...(questionContext ? { questionContext } : {}),
           ...(selected ? { model: selected.model } : {}), ...(selected?.effort ? { thinking: selected.effort } : {}) });
         retainUploads = true;
         submittedTurnId = result.turn_id;
