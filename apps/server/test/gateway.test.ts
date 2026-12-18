@@ -896,6 +896,47 @@ describe("MobileGateway", () => {
     observer.close();
   });
 
+  it("checks recent Desktop changes without replacing the full index on missing IPC", async () => {
+    const desktop = new FakeDesktop();
+    desktop.owner = desktop.ready = false;
+    const { gateway, port, bridge } = await start(desktop, undefined, { desktopOnly: true });
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<{type: string; upserts?: {id: string}[]}> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(m => m.type === "welcome"));
+    ws.send(JSON.stringify({ type: "threads.sync" }));
+    await waitFor(() => messages.some(m => m.type === "threads.snapshot"));
+    desktop.emit("unavailable");
+    bridge.threadListData = [{ id: "new", name: "New", cwd: "/tmp", updatedAt: 10 }];
+    const refresh = () => (gateway as unknown as { refreshRecentDesktopThreads(): Promise<void> }).refreshRecentDesktopThreads();
+    await refresh();
+    await refresh();
+    await waitFor(() => messages.some(m => m.type === "threads.delta"));
+    expect(messages.filter(m => m.type === "threads.snapshot")).toHaveLength(1);
+    expect(messages.filter(m => m.type === "status")).toHaveLength(0);
+    expect(messages.flatMap(m => m.upserts ?? []).map(t => t.id)).toEqual(["new"]);
+    expect(bridge.calls.filter(c => c.method === "thread/list")).toHaveLength(3);
+    ws.close();
+  });
+
+  it.skipIf(process.platform !== "win32")("detects a desktop that becomes readable after the initial check", async () => {
+    const desktop = new FakeDesktop();
+    desktop.owner = desktop.ready = false;
+    let available = false;
+    const { gateway } = await start(desktop, undefined, { desktopOnly: true }, async request => {
+      if (request.action !== "native-check" || !available) throw new Error("not ready");
+      return {};
+    });
+    await gateway.checkCodexReadContracts();
+    expect(gateway.desktopReadStatus()).toBeUndefined();
+    available = true;
+    const standby = gateway as unknown as { lastReaderCheck: number; checkStandbyReader(): Promise<void> };
+    standby.lastReaderCheck = 0;
+    await standby.checkStandbyReader();
+    expect(gateway.desktopReadStatus()).toBe("standby");
+    expect(desktop.ready).toBe(false);
+  });
+
   it("drops stale Desktop active state when IPC goes offline", async () => {
     const desktop = new FakeDesktop();
     const { bridge, port } = await start(desktop);

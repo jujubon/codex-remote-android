@@ -190,6 +190,7 @@ export class MobileGateway {
   private readonly desktopSync: DesktopSync;
   private desktopReadMode?: DesktopReadMode;
   private desktopReaderAvailable = false;
+  private lastReaderCheck = 0;
   private readonly projectMembershipPath: string;
   private readonly onProjectMembershipChange = () => { void this.refreshProjectMembership(); };
   private readonly mobileProjectlessIds = new Set<string>();
@@ -459,6 +460,9 @@ export class MobileGateway {
         for (const threadId of this.socketThreads.get(socket) ?? [])
           void this.restoreDesktopSubscription(socket, threadId);
     });
+    desktopIpc?.on("unavailable", () => {
+      this.publishCodexCompatibility();
+    });
     desktopIpc?.on("offline", () => {
       this.clearDesktopState();
       this.publishCodexCompatibility();
@@ -589,6 +593,7 @@ export class MobileGateway {
   disconnectDevice(id: string, revoked: boolean): void { this.transport.disconnectDevice(id, revoked); }
 
   close(): void {
+    this.codexReadCheckEpoch++;
     this.subscribedMobileThreads.clear();
     this.clearReleaseTimers();
     this.antigravity?.close();
@@ -601,6 +606,7 @@ export class MobileGateway {
   private onConnection(socket: WebSocket): void {
     const actor = this.transport.actor(socket)!;
     this.socketThreads.set(socket, new Set());
+    void this.checkStandbyReader();
     socket.on("error", () => undefined);
     socket.on("message", (data, isBinary) => {
       if (isBinary || Buffer.byteLength(data.toString()) > 1_000_000) {
@@ -668,6 +674,10 @@ export class MobileGateway {
 
   startHeartbeat(): NodeJS.Timeout {
     const timer = setInterval(() => {
+      if (this.transport.clients.size && this.config.desktopOnly && !this.desktopIpc?.ready) {
+        void this.checkStandbyReader();
+        void this.refreshRecentDesktopThreads().catch(() => { /* Retry on the next heartbeat. */ });
+      }
       for (const socket of this.transport.clients) {
         const tracked = socket as WebSocket & { isAlive?: boolean };
         if (tracked.isAlive === false) {
@@ -2732,9 +2742,45 @@ export class MobileGateway {
 
   setCliVersion(version?: string): void { this.cliVersion = version; }
 
+  // A desktop started after the companion can become readable without ever
+  // opening the legacy pipe. Recheck only while a client needs the standby path.
+  private async checkStandbyReader() {
+    if (!this.config.desktopOnly || process.platform !== "win32" || !this.bridge.ready
+        || this.desktopIpc?.ready || this.desktopReadMode || this.codexReadCheck !== "passed"
+        || Date.now() - this.lastReaderCheck < 25_000) return;
+    const epoch = this.codexReadCheckEpoch;
+    this.lastReaderCheck = Date.now();
+    const available = await this.runDesktopAction({ action: "native-check" }).then(() => true, () => false);
+    if (epoch !== this.codexReadCheckEpoch || this.desktopReadMode || available === this.desktopReaderAvailable) return;
+    this.desktopReaderAvailable = available;
+    this.publishCodexCompatibility();
+  }
+
+  // Discover new Desktop chats independently of legacy reconnect attempts.
+  // Leave active turns to their verified follower and never infer removals from a page.
+  private async refreshRecentDesktopThreads() {
+    if (!this.bridge.ready || this.accountSwitching || !this.threadIndex.isInitialized || this.threadIndexLoad) return;
+    const epoch = this.codexReadCheckEpoch;
+    const result = await this.bridge.request("thread/list", {
+      limit: 24, sortKey: "updated_at", sortDirection: "desc", sourceKinds: THREAD_SOURCE_KINDS,
+    }, 5000) as ThreadListResult;
+    if (epoch !== this.codexReadCheckEpoch || this.accountSwitching || this.desktopIpc?.ready || !this.transport.clients.size) return;
+    for (const thread of result.data ?? []) {
+      const summary = toThreadSummary(thread);
+      const current = this.threadIndex.get(summary.id);
+      if (!summary.id || this.archivedIds.has(summary.id) || this.mobileThreads.has(summary.id)
+          || this.desktopSync.active(summary.id) || this.desktopSync.hasPending(summary.id)
+          || this.appServerTurns.isActive(summary.id) || this.nativeDesktopTurns.has(summary.id)
+          || (current && current.updatedAt >= summary.updatedAt)) continue;
+      if (this.rememberThreadSource(thread)) continue;
+      this.upsertThreadSummary({ ...summary, status: this.mergedThreadStatus(summary.id, summary.status) });
+    }
+  }
+
   async checkCodexReadContracts(): Promise<void> {
     const epoch = ++this.codexReadCheckEpoch;
     this.codexReadCheck = "checking";
+    this.lastReaderCheck = Date.now();
     this.publishCodexCompatibility();
     const reader = this.config.desktopOnly && process.platform === "win32"
       ? this.runDesktopAction({ action: "native-check" }).then(() => true, () => false)
@@ -2757,8 +2803,11 @@ export class MobileGateway {
 
   private codexCompatibilityStatus() {
     const status = codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion);
-    const standby = status.desktopIpc !== "ready" && this.desktopReaderAvailable ? "standby" as const : undefined;
-    return { ...status, readCheck: this.codexReadCheck, desktopReadMode: this.desktopReadMode ?? standby };
+    return { ...status, readCheck: this.codexReadCheck, desktopReadMode: this.desktopReadStatus() };
+  }
+
+  desktopReadStatus() {
+    return this.desktopReadMode ?? (!this.desktopIpc?.ready && this.desktopReaderAvailable ? "standby" as const : undefined);
   }
 
   private publishCodexCompatibility(): void {

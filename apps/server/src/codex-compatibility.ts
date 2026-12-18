@@ -15,5 +15,6 @@ export function codexCompatibility(appReady: boolean, ipc?: DesktopIpcBridge, de
   const desktopIpc = !ipc?.supported ? "disabled"
     : version !== undefined && !supportsDesktopStreamVersion(version) ? "incompatible"
     : ipc.ready ? "ready" : "offline";
-  return { appServer: appReady ? "ready" : "offline", desktopIpc, desktopVersion, cliVersion, streamVersion: version };
+  return { appServer: appReady ? "ready" : "offline", desktopIpc, desktopVersion, cliVersion, streamVersion: version,
+    ...(desktopIpc === "offline" && ipc?.issue ? { desktopIpcIssue: ipc.issue } : {}) };
 }

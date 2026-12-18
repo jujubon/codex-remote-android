@@ -262,6 +262,38 @@ describe("Desktop IPC canonical history", () => {
     expect(new DesktopIpcBridge(false, undefined, "win32").supported).toBe(false);
   });
 
+  it.skipIf(process.platform !== "win32")("keeps missing pipes distinct from loss of a live session and recovers", async () => {
+    const pipe = `\\\\.\\pipe\\cmr-missing-${randomUUID()}`;
+    const bridge = new DesktopIpcBridge(true, pipe, "win32");
+    const events: string[] = [];
+    for (const event of ["offline", "unavailable", "ready"]) bridge.on(event, () => events.push(event));
+    const server = createServer(socket => {
+      socket.once("data", data => {
+        const request = JSON.parse(data.subarray(4).toString());
+        socket.write(ipcFrame({ type: "response", method: "initialize", requestId: request.requestId,
+          result: { clientId: "restored" } }));
+      });
+    });
+    try {
+      await bridge.start();
+      await waitUntil(() => bridge.issue === "missing");
+      expect(bridge.ready).toBe(false);
+      const retry = bridge as unknown as { reconnectFailures: number };
+      await waitUntil(() => retry.reconnectFailures >= 2, 3000);
+      expect(events).toEqual(["unavailable"]);
+      await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(pipe, resolve); });
+      bridge.reconnect();
+      await waitUntil(() => bridge.ready);
+      expect(bridge.issue).toBeUndefined();
+      bridge.reconnect();
+      await waitUntil(() => events.includes("offline"));
+      expect(events).toEqual(["unavailable", "ready", "offline"]);
+    } finally {
+      await bridge.stop();
+      if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it.skipIf(process.platform !== "win32")("connects to the Windows named pipe and auto-follows the active Desktop task", async () => {
     const pipe = `\\\\.\\pipe\\cmr-ipc-test-${randomUUID()}`;
     const conversationId = "thread-windows-active";

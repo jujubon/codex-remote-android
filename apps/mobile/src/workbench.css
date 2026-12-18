@@ -17,7 +17,7 @@
   overscroll-behavior-y: contain;
   padding: 12px calc(var(--app-safe-right) + 15px) 20px calc(var(--app-safe-left) + 15px);
 }
-.dock-overview, .dock-section-heading {
+.dock-overview, .dock-section-heading, .dock-quota-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -95,32 +95,33 @@
   color: var(--accent);
   font-size: .75rem;
 }
-.dock-quota-grid {
-  display: grid;
-  border: 1px solid var(--line);
-  border-radius: var(--surface-radius);
-  overflow: clip;
-  background: var(--surface);
-  box-shadow: var(--surface-shadow);
-}
+.dock-quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dock-quota-card {
   display: grid;
-  grid-template-columns: 6.6rem minmax(0, 1fr) 3.25rem 16px;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-  min-height: 56px;
-  padding: 8px 10px 8px 13px;
+  overflow: clip;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.dock-quota-button {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
   text-align: start;
   background: transparent;
   border: 0;
+  touch-action: manipulation;
 }
-.dock-quota-card + .dock-quota-card { border-top: 1px solid var(--line); }
-.dock-quota-card:active { background: var(--surface-pressed); }
-.dock-quota-card:focus-visible { outline-offset: -3px; }
-.dock-quota-title { display: grid; gap: 2px; font-size: .875rem; overflow-wrap: anywhere; }
-.dock-quota-card b { color: var(--accent); text-align: end; font-size: .875rem; font-variant-numeric: tabular-nums; }
-.dock-quota-card > svg { color: var(--muted); width: 16px; height: 16px; }
+.dock-quota-button:not(:only-child) { padding-block: 6px; gap: 4px; }
+.dock-quota-button:not(:only-child) small { display: none; }
+.dock-quota-button:active { background: var(--surface-pressed); }
+.dock-quota-button:focus-visible { outline-offset: -3px; }
+.dock-quota-title { flex-wrap: wrap; gap: 2px 6px; font-size: .8125rem; overflow-wrap: anywhere; }
+.dock-quota-title b { color: var(--accent); font-variant-numeric: tabular-nums; }
 .dock-meter { display: block; height: 5px; border-radius: 9px; background: var(--surface-pressed); overflow: hidden; }
 .dock-meter > span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 .dock-preview-detail { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
@@ -145,8 +146,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .dock-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
   .dock-meter > span { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
-  .dock-quota-card { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
-  .dock-quota-card:active { transform: scale(.975); transition-duration: 90ms; }
+  .dock-quota-button { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
+  .dock-quota-button:active { transform: scale(.975); transition-duration: 90ms; }
 }
 .todo-screen .computer-top-bar { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; }
 .todo-add { min-height: 44px; white-space: nowrap; }

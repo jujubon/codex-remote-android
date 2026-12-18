@@ -18,7 +18,8 @@ import type { Mode, RouteStats } from '../lib/routePolicy';
 import { NotificationDiagnostics } from './NotificationDiagnostics';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
-const desktopReadLabels = { native: '桌面跟随', standby: '备用通道就绪', history: '历史补同步', unavailable: '正在重试' } as const;
+const desktopReadLabels = { native: '正在跟随', standby: '跟随就绪', history: '历史补同步', unavailable: '正在重试' } as const;
+const ipcIssues = { missing: '未检测到旧版推送接口', denied: '旧版推送接口访问受限', timeout: '旧版推送握手超时', disconnected: '旧版推送已断开' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
 export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
@@ -150,13 +151,17 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           </div>
           <div>
             <dt>Codex 桌面同步</dt>
-            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopReadMode === 'native' ? 'success'
+            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopReadMode === 'native' || codexCompatibility.desktopReadMode === 'standby' ? 'success'
               : codexCompatibility.desktopReadMode ? undefined : codexCompatibility.desktopIpc === 'ready' ? 'success'
               : codexCompatibility.desktopIpc === 'incompatible' ? 'error' : undefined}>
               {codexCompatibility.desktopReadMode ? desktopReadLabels[codexCompatibility.desktopReadMode]
                 : desktopProtocolLabels[codexCompatibility.desktopIpc]}
             </dd>
-            {codexCompatibility.desktopReadMode && <small>实时推送{desktopProtocolLabels[codexCompatibility.desktopIpc]}</small>}
+            {codexCompatibility.desktopReadMode === 'standby' && <small>打开对话后自动同步进度</small>}
+            {codexCompatibility.desktopReadMode === 'native' && <small>正在同步桌面对话进度</small>}
+            {codexCompatibility.desktopIpcIssue
+              ? <small>{ipcIssues[codexCompatibility.desktopIpcIssue]}</small>
+              : codexCompatibility.desktopReadMode && <small>旧版推送{desktopProtocolLabels[codexCompatibility.desktopIpc]}</small>}
             {codexCompatibility.desktopVersion && <small>桌面 {codexCompatibility.desktopVersion}</small>}
             {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
           </div>

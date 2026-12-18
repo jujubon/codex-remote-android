@@ -242,6 +242,8 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
       desktopIpc: desktopIpc.ready,
       desktopIpcSupported: desktopIpc.supported,
       desktopIpcReady: desktopIpc.ready,
+      desktopIpcIssue: desktopIpc.issue,
+      desktopReadMode: gateway.desktopReadStatus(),
     }));
     return;
   }

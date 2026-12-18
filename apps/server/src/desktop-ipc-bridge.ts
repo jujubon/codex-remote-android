@@ -1,3 +1,4 @@
+import type { CodexCompatibility } from "@codex-mobile/protocol";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
@@ -128,6 +129,7 @@ export class DesktopIpcBridge extends EventEmitter {
   private frameBody = Buffer.alloc(0);
   private bodyBytes = 0;
   private clientId: string | null = null;
+  private lastIssue?: CodexCompatibility["desktopIpcIssue"];
   private observedStreamVersion: number | undefined;
   private disposed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -163,17 +165,17 @@ export class DesktopIpcBridge extends EventEmitter {
     return this.enabled && !this.disposed;
   }
 
+  get issue() { return this.lastIssue; }
+
   get streamVersion(): number | undefined { return this.observedStreamVersion; }
 
   async start(): Promise<void> {
     if (!this.supported) return;
     if (!(await this.isSafeSocket())) {
-      this.emit(
-        "unavailable",
-        new Error(
-          "Desktop Codex IPC endpoint is unavailable or failed its local security check.",
-        ),
-      );
+      if (!this.lastIssue) {
+        this.lastIssue = "disconnected";
+        this.emit("unavailable", new Error("Desktop IPC endpoint is unavailable or failed its local security check."));
+      }
       this.scheduleReconnect();
       return;
     }
@@ -551,6 +553,7 @@ export class DesktopIpcBridge extends EventEmitter {
     if (this.socket || this.disposed) return;
     this.reconnectTimer = null;
     this.resetFrame();
+    let issue: CodexCompatibility["desktopIpcIssue"] = "disconnected";
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     this.connectionGeneration += 1;
@@ -558,6 +561,7 @@ export class DesktopIpcBridge extends EventEmitter {
       if (this.initializeTimer) clearTimeout(this.initializeTimer);
       this.initializeTimer = setTimeout(() => {
         if (this.socket !== socket || this.clientId) return;
+        issue = "timeout";
         this.emit("diagnostic", new Error("Desktop IPC initialize timed out."));
         socket.destroy();
       }, 10_000);
@@ -572,9 +576,18 @@ export class DesktopIpcBridge extends EventEmitter {
       });
     });
     socket.on("data", (chunk) => this.handleData(chunk));
-    socket.on("error", (error) => this.emit("diagnostic", error));
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (this.socket !== socket) return;
+      if (error.code === "ENOENT") issue = "missing";
+      if (error.code === "EACCES" || error.code === "EPERM") issue = "denied";
+      if (error.code === "ETIMEDOUT") issue = "timeout";
+      if (this.lastIssue !== issue) this.emit("diagnostic", new Error("Desktop IPC: " + issue));
+    });
     socket.on("close", () => {
       if (this.socket !== socket) return;
+      const initialized = this.clientId !== null;
+      const changed = this.lastIssue !== issue;
+      this.lastIssue = issue;
       this.socket = null;
       this.clientId = null;
       this.initializeRequestId = null;
@@ -589,7 +602,10 @@ export class DesktopIpcBridge extends EventEmitter {
       this.revisions.clear();
       this.streamVersions.clear();
       this.observedStreamVersion = undefined;
-      this.emit("offline");
+      // A failed connection attempt never acquired a Desktop owner. Only a
+      // lost session should clear subscriptions and invalidate the phone's index.
+      if (initialized) this.emit("offline");
+      else if (changed) this.emit("unavailable");
       this.scheduleReconnect();
     });
   }
@@ -664,6 +680,7 @@ export class DesktopIpcBridge extends EventEmitter {
       frame.requestId === this.initializeRequestId &&
       typeof frame.result?.clientId === "string"
     ) {
+      this.lastIssue = undefined;
       this.clientId = frame.result.clientId;
       this.reconnectFailures = 0;
       this.initializeRequestId = null;
