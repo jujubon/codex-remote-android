@@ -1434,6 +1434,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     let closeSession: (() => void) | undefined;
     const scope = cacheScope(config.serverUrl, config.pairingToken);
     const cacheEpoch = beginCache(scope);
+    projectRequest.current = '';
+    setDesktopProjects([]);
+    setDesktopProjectMenus(false);
+    setProjectStatus('');
 
     setModels([]);
     cancelUsageRequest();

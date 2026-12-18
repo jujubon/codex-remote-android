@@ -46,6 +46,13 @@ function quotaPercent(quota?: Quota) {
   return Math.round(Math.min(100, Math.max(0, quota.remaining)));
 }
 
+export function copilotQuotaSummary(quotas?: Quota[]) {
+  const choices = ['ai_credits', 'premium_interactions', 'chat', 'completions']
+    .map(id => quotas?.find(quota => quota.id === id));
+  const quota = choices.find(item => quotaPercent(item) !== undefined) ?? choices.find(item => item?.unlimited);
+  return { percent: quotaPercent(quota), label: quota && quotaLabels[quota.id], unlimited: quota?.unlimited };
+}
+
 function listThread(thread: Thread): RemoteThread {
   return { id: 'copilot:' + thread.id, title: thread.title, preview: '', updatedAt: thread.updatedAt,
     cwd: thread.project ?? '', projectless: !thread.project, state: thread.state === 'running' ? 'running' : thread.state === 'failed' ? 'error' : 'idle',
@@ -447,8 +454,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     </main>;
   }
 
-  const featuredQuota = ['ai_credits', 'premium_interactions', 'chat'].map(id => quotas?.find(quota => quota.id === id))
-    .find(quota => quotaPercent(quota) !== undefined);
+  const featuredQuota = copilotQuotaSummary(quotas);
   const listEmpty = <div className="copilot-list-state">
       {pairedDevice ? <div className="copilot-card"><h2>使用主设备连接</h2><p>GitHub 授权和 Copilot 对话当前仅向电脑的主配对设备开放。</p></div>
         : !account && !statusError ? <p role="status">{online ? '正在读取 Copilot 状态…' : '等待电脑连接…'}</p>
@@ -485,7 +491,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       onDelete={manageConversations && canChat ? thread => setDeleteTarget({ id: thread.id.slice('copilot:'.length), title: thread.title }) : undefined}
       quota={hasAccount && <CopilotUsage login={account.login} quotas={quotas} status={quotaStatus}
         canChat={canChat} refresh={() => void refreshQuotas()} disconnect={() => setDisconnecting(true)} />}
-      quotaPercent={quotaPercent(featuredQuota)} quotaLabel={featuredQuota && `${quotaLabels[featuredQuota.id]}，`}
+      quotaPercent={featuredQuota.percent} quotaUnlimited={featuredQuota.unlimited} quotaLabel={featuredQuota.label && `${featuredQuota.label}，`}
       listEmpty={hasAccount && threads ? undefined : listEmpty}
       listNotice={issue && <div className="copilot-list-notice">
         <p className="usage-note" role="alert">{issue}</p>{retryStatus}
@@ -500,7 +506,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   </>;
 }
 
-function CopilotUsage({ login, quotas, status, canChat, refresh, disconnect }: {
+export function CopilotUsage({ login, quotas, status, canChat, refresh, disconnect }: {
   login?: string; quotas?: Quota[]; status: string; canChat: boolean; refresh: () => void; disconnect?: () => void;
 }) {
   return <section className="account-usage" aria-label="账号与额度">

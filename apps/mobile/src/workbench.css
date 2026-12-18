@@ -17,13 +17,13 @@
   overscroll-behavior-y: contain;
   padding: 12px calc(var(--app-safe-right) + 15px) 20px calc(var(--app-safe-left) + 15px);
 }
-.dock-overview, .dock-section-heading, .dock-quota-title {
+.dock-overview, .dock-section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.dock-overview .connection-status { min-height: 32px; }
+.dock-overview .connection-status { min-height: 32px; font-size: .8125rem; }
 .dock-overview button.connection-status { min-height: 44px; }
 .dock-overview .dock-service-warning { display: block; color: var(--amber); font-size: .75rem; margin-top: 2px; }
 .dock-connection-actions { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
@@ -95,25 +95,43 @@
   color: var(--accent);
   font-size: .75rem;
 }
-.dock-quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dock-quota-grid {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--surface-radius);
+  overflow: clip;
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+}
 .dock-quota-card {
   display: grid;
-  gap: 6px;
+  grid-template-columns: 6.6rem minmax(0, 1fr) 3.25rem 16px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  padding: 9px 10px;
+  min-height: 56px;
+  padding: 8px 10px 8px 13px;
   text-align: start;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 13px;
+  background: transparent;
+  border: 0;
 }
+.dock-quota-card + .dock-quota-card { border-top: 1px solid var(--line); }
 .dock-quota-card:active { background: var(--surface-pressed); }
-.dock-quota-title { flex-wrap: wrap; gap: 2px 6px; font-size: .8125rem; overflow-wrap: anywhere; }
-.dock-quota-title b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dock-quota-card:focus-visible { outline-offset: -3px; }
+.dock-quota-title { display: grid; gap: 2px; font-size: .875rem; overflow-wrap: anywhere; }
+.dock-quota-card b { color: var(--accent); text-align: end; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.dock-quota-card > svg { color: var(--muted); width: 16px; height: 16px; }
 .dock-meter { display: block; height: 5px; border-radius: 9px; background: var(--surface-pressed); overflow: hidden; }
 .dock-meter > span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 .dock-preview-detail { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .dock-preview-detail p { margin: 0; color: var(--muted); font-size: .8125rem; }
-.computer-summary .utility-muted { margin: 0; }
+.computer-summary .utility-muted { margin: 0; overflow-wrap: anywhere; }
+.computer-summary .computer-utility-header { flex-wrap: wrap; row-gap: 0; }
+.computer-connection-actions { display: flex; align-items: center; margin-inline-start: auto; gap: 6px; }
+.computer-connection-actions .connection-status { font-size: .8125rem; max-width: none; }
+.computer-connection-actions .dock-link { gap: 2px; min-width: 44px; padding-inline: 6px 0; font-size: .8125rem; }
+.computer-connection-actions .dock-link svg { color: inherit; }
+.computer-connection-actions .dock-link:active { opacity: .6; }
 .clash-control-card .computer-control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .clash-control-card .computer-control-grid > button { min-height: 44px; min-width: 0; }
 .clash-control-card .computer-control-grid > button svg { width: 16px; height: 16px; flex: none; }

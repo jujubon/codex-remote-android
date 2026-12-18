@@ -48,6 +48,7 @@ function normalizeSummary(thread: ThreadSummary): RemoteThread {
     title: visibleUserText(thread.name || thread.preview || '未命名任务'),
     preview: visibleUserText(thread.preview),
     cwd: thread.cwd,
+    projectLabel: thread.projectLabel,
     ...(typeof thread.projectless === 'boolean' ? { projectless: thread.projectless } : {}),
     ...(thread.mobileManaged ? { mobileManaged: true } : {}),
     ...(thread.model ? { model: thread.model } : {}),
@@ -185,6 +186,7 @@ export function normalizeThreadPayload(payload: unknown): NormalizedThreadPayloa
       title: stringValue(threadData.name, threadData.title, threadData.preview) ?? '未命名任务',
       preview: stringValue(threadData.preview) ?? '',
       cwd: stringValue(threadData.cwd) ?? '',
+      ...(typeof threadData.projectLabel === 'string' ? { projectLabel: threadData.projectLabel } : {}),
       modelProvider: stringValue(threadData.modelProvider) ?? '',
       updatedAt: timestamp(threadData.updatedAt ?? threadData.updated_at),
       state: currentTurnId && reportedState !== 'waiting_input' && reportedState !== 'waiting_approval' && reportedState !== 'quota_limited'

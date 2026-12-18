@@ -30,6 +30,7 @@ export type UsageResetOutcome = "reset" | "alreadyRedeemed" | "nothingToReset" |
 export interface ThreadSummary {
   assistant?: Assistant;
   projectless?: boolean;
+  projectLabel?: string;
   mobileManaged?: boolean;
   model?: string | null;
   effort?: string | null;
@@ -258,6 +259,7 @@ export type MessageRole = 'user' | 'assistant' | 'system' | 'tool';
 export interface RemoteThread {
   assistant?: Assistant;
   projectless?: boolean;
+  projectLabel?: string;
   mobileManaged?: boolean;
   mobileRuntimeActive?: boolean;
   mobileSendOnly?: boolean;

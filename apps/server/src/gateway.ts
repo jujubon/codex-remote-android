@@ -791,7 +791,7 @@ export class MobileGateway {
         case "archive.list": {
           const page = await this.bridge.request("thread/list", { archived: true, limit: 50,
             cursor: message.cursor ?? null, sourceKinds: THREAD_SOURCE_KINDS, sortKey: "updated_at", sortDirection: "desc" }) as ThreadListResult;
-          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: (page.data ?? []).map(toThreadSummary), nextCursor: page.nextCursor ?? null });
+          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: this.withMembership((page.data ?? []).map(toThreadSummary)), nextCursor: page.nextCursor ?? null });
           break;
         }
         case "archive.set": {
@@ -2108,13 +2108,15 @@ export class MobileGateway {
 
   private projectlessIds = new Set<string>();
   private membershipKnown = false;
+  private projectLabels = new Map<string, string>();
 
   private withMembership(threads: ThreadSummary[]): ThreadSummary[] {
     return threads.map(thread => {
       if (thread.assistant === "antigravity") return thread;
       if (this.mobileThreads.has(thread.id) && !thread.mobileManaged) thread = { ...thread, mobileManaged: true };
-      if (this.mobileProjectlessIds.has(thread.id) || this.projectlessIds.has(thread.id)) return { ...thread, projectless: true };
-      return this.membershipKnown ? { ...thread, projectless: false } : thread;
+      const projectless = this.mobileProjectlessIds.has(thread.id) || this.projectlessIds.has(thread.id);
+      if (!projectless && !this.membershipKnown) return thread;
+      return { ...thread, projectless, projectLabel: projectless ? undefined : this.projectLabels.get(thread.id) };
     });
   }
 
@@ -2130,15 +2132,29 @@ export class MobileGateway {
       if (ids !== undefined && !Array.isArray(ids)) return;
       this.membershipStamp = stamp;
       const next = new Set((ids ?? []).filter((id): id is string => typeof id === "string"));
+      // Desktop projects can have several roots. Resolve local assignments by ID.
+      const projects = asRecord(state["local-projects"]);
+      const assignments = asRecord(state["thread-project-assignments"]);
+      const labels = new Map<string, string>();
+      for (const [threadId, value] of Object.entries(assignments ?? {})) {
+        const assignment = asRecord(value);
+        if (assignment?.projectKind !== "local" || typeof assignment.projectId !== "string") continue;
+        const name = asRecord(projects?.[assignment.projectId])?.name;
+        if (typeof name === "string" && name.trim()) labels.set(threadId, name.trim());
+      }
       if (this.membershipKnown && next.size === this.projectlessIds.size
-          && [...next].every(id => this.projectlessIds.has(id))) return;
+          && [...next].every(id => this.projectlessIds.has(id))
+          && labels.size === this.projectLabels.size
+          && [...labels].every(([id, label]) => this.projectLabels.get(id) === label)) return;
+      this.projectLabels = labels;
       this.projectlessIds = next;
       this.membershipKnown = true;
       for (const thread of this.threadIndex.snapshot()) {
         if (thread.assistant === "antigravity") continue;
         const projectless = next.has(thread.id) || this.mobileProjectlessIds.has(thread.id);
-        if (thread.projectless === projectless) continue;
-        const change = this.threadIndex.patch(thread.id, { projectless });
+        const projectLabel = projectless ? undefined : labels.get(thread.id);
+        if (thread.projectless === projectless && thread.projectLabel === projectLabel) continue;
+        const change = this.threadIndex.patch(thread.id, { projectless, projectLabel });
         if (change) this.broadcast({
           type: "threads.delta", baseVersion: change.version - 1, version: change.version,
           upserts: change.upserts, removedIds: [],
@@ -2281,7 +2297,7 @@ export class MobileGateway {
     this.updateThreadIndexFromNotification("thread/started", params);
     const [summary] = this.withMembership([toThreadSummary(thread)]);
     this.broadcast({ type: "event", method: "thread/started", params: {
-      ...params, thread: { ...thread, projectless: summary?.projectless },
+      ...params, thread: { ...thread, projectless: summary?.projectless, projectLabel: summary?.projectLabel },
     } });
   }
 
@@ -2407,7 +2423,7 @@ export class MobileGateway {
     }
     const [membership] = this.withMembership([toThreadSummary(metadata)]);
     const status = nativeSnapshotStatus(metadata, turns);
-    const thread = { ...metadata, turns, status, threadRuntimeStatus: status, projectless: membership?.projectless };
+    const thread = { ...metadata, turns, status, threadRuntimeStatus: status, projectless: membership?.projectless, projectLabel: membership?.projectLabel };
     await this.trustDesktopAttachments({ turns: [...turns, ...page.cachedTurns] });
     this.replayCachedItems(socket, threadId, page.cachedTurns);
     const summary = toThreadSummary(thread);

@@ -12,7 +12,8 @@ import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { FloatingNotice } from './HomeNoticeStack';
 import { SheetGrip } from './SheetGrip';
-import type { useHiddenProjects } from '../lib/hiddenProjects';
+import { projectPathKey, type useHiddenProjects } from '../lib/hiddenProjects';
+import { projectCatalog } from '../lib/hostPath';
 import type { AttentionTarget } from '../lib/attention';
 
 export const PROJECT_COLLAPSE_STORAGE_KEY = 'codex-mobile.project-collapse.v1';
@@ -149,6 +150,7 @@ interface ThreadListProps {
   quota?: React.ReactNode;
   quotaPercent?: number;
   quotaLabel?: string;
+  quotaUnlimited?: boolean;
   onOpenQuota?: () => void;
   listEmpty?: React.ReactNode;
   listNotice?: React.ReactNode;
@@ -182,7 +184,7 @@ function compactPath(path: string): string {
   return `…/${parts.slice(-3).join('/')}`;
 }
 
-function projectName(path: string): string {
+function directoryName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.at(-1) || path || '未指定目录';
 }
@@ -363,7 +365,7 @@ export function ThreadList(props: ThreadListProps) {
 }
 
 function ThreadListContent({ assistant, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
-  quotaLabel, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
+  quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
@@ -424,6 +426,9 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
     setExpandedParents(next);
   };
 
+  const labels = useMemo(() => projectCatalog(threads.flatMap(thread => !thread.projectless && thread.projectLabel
+    ? [{ path: thread.cwd, name: thread.projectLabel }] : [])), [threads]);
+  const projectName = (path: string) => labels.get(projectPathKey(path)) || directoryName(path);
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return threads.filter(thread => {
@@ -432,7 +437,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
       if (!thread.projectless && thread.cwd && hidden.isHidden(thread.cwd)) return false;
       if (filter === '进行中' && thread.state !== 'running') return false;
       if (filter === '待处理' && !attention[thread.id]) return false;
-      return !term || [thread.title, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
+      return !term || [thread.title, thread.projectLabel, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
     });
   }, [threads, query, filter, hidden, hiddenThreads, visibility, attention]);
   const groups = useMemo(() => groupThreadsByCwd(filtered, removed.isHidden), [filtered, removed]);
@@ -477,10 +482,10 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           </div>
           <div className="project-list-actions">
             {desktopAction}
-            {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 5 小时' : '5 小时')}${quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
+            {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 5 小时' : '5 小时')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
               aria-haspopup="dialog" onClick={() => { setQuotaOpen(true); quotaRef.current?.showModal(); onOpenQuota?.(); }}>
               <span className="quota-ring" data-known={quotaPercent !== undefined} aria-hidden="true" style={{ '--quota-fill': `${quotaPercent ?? 0}%` } as CSSProperties}>
-                <span>{quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>
+                <span>{quotaUnlimited ? '∞' : quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>
               </span>
             </button>}
           </div>
@@ -545,7 +550,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
         ) : !filtered.length ? (
           <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); }}>查看全部项目</button></div>
         ) : flatList ? recent.map(thread => (
-          <div key={thread.id} className="recent-thread"><small>{(thread.projectless || !thread.cwd || removed.isHidden(thread.cwd)) ? NO_PROJECT : projectName(thread.cwd)}</small>
+          <div key={thread.id} className="recent-thread"><small>{(thread.projectless || !thread.cwd || removed.isHidden(thread.cwd)) ? NO_PROJECT : thread.projectLabel || projectName(thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
               childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
           </div>

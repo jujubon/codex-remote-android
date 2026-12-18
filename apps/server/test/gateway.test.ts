@@ -549,11 +549,19 @@ describe("MobileGateway", () => {
     const directory = await mkdtemp(join(tmpdir(), "cmr-project-membership-"));
     closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
     const stateFile = join(directory, ".codex-global-state.json");
-    await writeFile(stateFile, JSON.stringify({ "projectless-thread-ids": ["thread-1"] }));
+    const state = (name: string, projectless: string[]) => JSON.stringify({
+      "projectless-thread-ids": projectless,
+      "local-projects": { alpha: { name, rootPaths: [directory, "other-root"] } },
+      "thread-project-assignments": {
+        "thread-1": { projectId: "alpha", projectKind: "local" },
+        "new-thread": { projectId: "alpha", projectKind: "local" },
+      },
+    });
+    await writeFile(stateFile, state("随行台", ["thread-1"]));
     const { bridge, port } = await start(undefined, undefined, { codexHome: directory, desktopOnly: true });
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`],
       { origin: "capacitor://localhost" });
-    const messages: Array<{ type: string; requestId?: string; upserts?: Array<{ id: string; projectless?: boolean }> }> = [];
+    const messages: Array<{ type: string; requestId?: string; upserts?: Array<{ id: string; projectless?: boolean; projectLabel?: string }> }> = [];
     ws.on("message", data => messages.push(JSON.parse(String(data))));
     await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
     ws.send(JSON.stringify({ type: "threads.sync", requestId: "initial" }));
@@ -565,11 +573,16 @@ describe("MobileGateway", () => {
     bridge.emit("notification", { method: "thread/started", params: { thread: {
       id: "new-thread", cwd: directory, name: "Untitled", updatedAt: 3,
     } } });
-    await writeFile(stateFile, JSON.stringify({ "projectless-thread-ids": ["new-thread"] }));
+    await writeFile(stateFile, state("随行台", ["new-thread"]));
     const changesFor = (id: string) => messages.flatMap(message => message.upserts ?? []).filter(item => item.id === id);
     await waitFor(() => changesFor("new-thread").length > 0 && changesFor("thread-1").length > 0, 2200);
     expect(changesFor("new-thread")[0]?.projectless).toBe(true);
-    expect(changesFor("thread-1").at(-1)?.projectless).toBe(false);
+    expect(changesFor("new-thread")[0]?.projectLabel).toBeUndefined();
+    expect(changesFor("thread-1").at(-1)).toMatchObject({ projectless: false, projectLabel: "随行台" });
+    await writeFile(stateFile, state("桌面改名", ["new-thread"]));
+    await waitFor(() => changesFor("thread-1").at(-1)?.projectLabel === "桌面改名", 2200);
+    await writeFile(stateFile, state("", ["new-thread"]));
+    await waitFor(() => changesFor("thread-1").at(-1)?.projectLabel === undefined, 2200);
     expect(bridge.calls.every(call => call.method !== "thread/read")).toBe(true);
     ws.close();
   });

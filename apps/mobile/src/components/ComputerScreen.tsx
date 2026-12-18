@@ -93,7 +93,12 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
       {!section && <>
         <div className="computer-utility computer-summary">
           <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
-            <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
+            <div className="computer-connection-actions">
+              <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
+              <button type="button" className="dock-link" aria-label="连接详情" onClick={() => onSection('connection')}>
+                详情<ChevronRightIcon />
+              </button>
+            </div>
           </ComputerCardHeading>
           <p className="utility-muted" role="status">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
           {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
@@ -112,9 +117,6 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
             <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
             <ChevronRightIcon />
           </button>}
-          <button type="button" className="dock-list-row" onClick={() => onSection('connection')}>
-            <span className="dock-row-icon"><GaugeIcon /></span><span className="dock-row-copy"><strong>连接详情</strong><small>通道检查与设备权限</small></span><ChevronRightIcon />
-          </button>
           <button type="button" className="dock-list-row computer-updates-toggle" aria-expanded={updatesExpanded}
             aria-controls={updatesId} onClick={onToggleUpdates}>
             <span className="dock-row-icon"><UpdateIcon /></span>

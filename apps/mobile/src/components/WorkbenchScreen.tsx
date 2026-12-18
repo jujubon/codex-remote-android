@@ -11,10 +11,10 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
-type Quota = { percent?: number; panel: ReactNode; refresh: () => void };
+type Quota = { percent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
-const assistants = { codex: 'Codex', antigravity: 'Antigravity' };
+const assistants = { codex: 'Codex', antigravity: 'Antigravity', copilot: 'Copilot' };
 
 function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
   const title = thread.title.trim() || thread.preview.trim();
@@ -31,7 +31,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   detail: string;
   threads: RemoteThread[];
   attention: Record<string, AttentionTarget>;
-  quotas: Record<Assistant, Quota>;
+  quotas: Record<Assistant, Quota> & { copilot?: Quota };
   canCreate: boolean;
   mail?: MailSummary;
   mailTasks?: MailTodo[];
@@ -52,7 +52,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
   const pendingId = useId();
-  const [quotaAssistant, setQuotaAssistant] = useState<Assistant>('codex');
+  const [quotaAssistant, setQuotaAssistant] = useState<keyof typeof assistants>('codex');
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [showPending, setShowPending] = useState(false);
   const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>>>();
@@ -122,7 +122,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     const target = attention[thread.id];
     const status = target?.kind === 'input' ? '待回复' : target?.kind === 'approval' ? '待审批' : target?.kind === 'queue' ? '队列待处理'
       : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'running' ? '进行中' : '';
-    const project = !thread.projectless && thread.cwd.split(/[/\\]/).filter(Boolean).at(-1);
+    const project = !thread.projectless && (thread.projectLabel || thread.cwd.split(/[/\\]/).filter(Boolean).at(-1));
     return <button key={thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onThread(thread.id, target)}>
       <span className="dock-row-icon">{target ? <AlertIcon /> : <ChatIcon />}</span>
       <span className="dock-row-copy"><strong>{taskTitle(thread)}</strong>
@@ -199,15 +199,20 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       </section>
       <section className="dock-group" aria-labelledby="dock-usage">
         <h2 id="dock-usage">剩余额度</h2>
-        <div className="dock-quota-grid">{(['codex', 'antigravity'] as const).map(assistant => {
+        <div className="dock-quota-grid">{(['codex', 'antigravity', 'copilot'] as const).map(assistant => {
           const quota = quotas[assistant];
+          if (!quota) return null;
           const unavailable = phase !== 'connected' || (assistant === 'codex' && !codexReady);
           const percent = unavailable ? undefined : quota.percent;
+          const unlimited = !unavailable && quota.unlimited;
+          const label = assistant === 'copilot' ? quota.label ?? '查看详情' : assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时';
           return <button key={assistant} type="button" className="dock-quota-card" aria-haspopup="dialog"
-            onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh(); }}>
-            <span className="dock-quota-title"><strong>{assistants[assistant]}</strong><b>{percent === undefined ? '—' : `${percent}%`}</b></span>
-            <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${(percent ?? 0) / 100})` }} /></span>
-            <small>{unavailable ? '暂时无法读取' : assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时'}</small>
+            onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh?.(); }}>
+            <span className="dock-quota-title"><strong>{assistants[assistant]}</strong>
+              <small>{unavailable ? '暂时无法读取' : label}</small></span>
+            <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
+            <b>{unlimited ? '不限额' : percent === undefined ? '—' : `${percent}%`}</b>
+            <ChevronRightIcon />
           </button>;
         })}</div>
       </section>
@@ -234,6 +239,6 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       </section>
     </div>
     <AssistantSettingsSheet dialogRef={quotaSheet} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
-      onClosed={() => setQuotaOpen(false)}>{quotaOpen && quotas[quotaAssistant].panel}</AssistantSettingsSheet>
+      onClosed={() => setQuotaOpen(false)}>{quotaOpen && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
   </main>;
 }

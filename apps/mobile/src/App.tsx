@@ -11,6 +11,7 @@ import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
+import { projectCatalog } from './lib/hostPath';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import { NotesScreen } from './components/NotesScreen';
@@ -19,11 +20,11 @@ import { RenameThreadDialog, type RenameThreadTarget } from './components/Rename
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
 import type { AssistantPage } from './components/AssistantSwitcher';
-import { CopilotScreen, type CopilotOverview } from './components/CopilotScreen';
+import { CopilotScreen, CopilotUsage, copilotQuotaSummary, type CopilotOverview } from './components/CopilotScreen';
 import { TrainingScreen } from './components/TrainingScreen';
 import { TodoScreen } from './components/TodoScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
-import { useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
+import { projectPathKey, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
 import { emptyAttachmentDraft, forgetAttachmentDrafts, saveAttachmentDraft } from './lib/attachmentDrafts';
 import { loadAttachmentCleanupPreference, saveAttachmentCleanupPreference } from './lib/attachmentPreferences';
@@ -116,8 +117,10 @@ export function App() {
   const deviceConfig = useMemo(() => config && remote.connectionUrl && config.serverUrl !== remote.connectionUrl
     ? { ...config, serverUrl: remote.connectionUrl } : config, [config, remote.connectionUrl]);
   const activityConfig = !pairedDevice && remote.phase === 'connected' && visiblePage === 'workbench' && !remote.selectedThreadId ? deviceConfig : undefined;
+  const copilotSupported = !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0;
   const workbenchActivity = useWorkbenchActivity(activityConfig, config ? cacheScope(config.serverUrl, config.pairingToken) : '',
-    remote.mailRevision, (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0);
+    remote.mailRevision, copilotSupported);
+  const { copilotUsage, refreshCopilot } = workbenchActivity;
 
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
@@ -126,7 +129,19 @@ export function App() {
   useEffect(() => {
     if (needsAntigravityModels) void antigravityModels.refresh();
   }, [needsAntigravityModels, antigravityModels.refresh]);
-  const pageThreads = useMemo(() => remote.threads.filter(thread => (thread.assistant ?? 'codex') === homePage), [remote.threads, homePage]);
+  const projectLabels = useMemo(() => projectCatalog(remote.desktopProjects), [remote.desktopProjects]);
+  // Older desktop companions only send names through the project picker.
+  const needsCatalog = remote.desktopProjectMenus && !remote.desktopProjects.length && !remote.threads.some(thread => thread.projectLabel)
+    && remote.threads.some(thread => !thread.projectless && thread.assistant !== 'antigravity');
+  useEffect(() => {
+    if (needsCatalog && remote.phase === 'connected' && (homePage === 'codex' || homePage === 'workbench') && !showNewThread) remote.refreshProjects();
+  }, [needsCatalog, remote.phase, homePage, remote.refreshProjects, showNewThread]);
+  const displayThreads = useMemo(() => remote.threads.map(thread => {
+    if (thread.projectLabel || thread.projectless || thread.assistant === 'antigravity') return thread;
+    const projectLabel = projectLabels.get(projectPathKey(thread.cwd));
+    return projectLabel ? { ...thread, projectLabel } : thread;
+  }), [remote.threads, projectLabels]);
+  const pageThreads = useMemo(() => displayThreads.filter(thread => (thread.assistant ?? 'codex') === homePage), [displayThreads, homePage]);
   useEffect(() => {
     if (remote.phase !== 'connected') return;
     if ((homePage === 'workbench' || homePage === 'codex') && (!remote.usage || Date.now() - remote.usage.checkedAt >= 60_000)) remote.refreshUsage();
@@ -140,10 +155,10 @@ export function App() {
   const hidden = useHiddenProjects(projectHost);
   const hiddenThreads = useHiddenThreads(listHost);
   const removed = useRemovedProjects(projectHost);
-  const workbenchThreads = useMemo(() => remote.threads.filter(thread => {
+  const workbenchThreads = useMemo(() => displayThreads.filter(thread => {
     const scope = thread.assistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
     return !hiddenThreads.isHidden(thread.id) && !hidden.isHiddenForHost(thread.cwd, scope) && !removed.isHiddenForHost(thread.cwd, scope);
-  }), [remote.threads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
+  }), [displayThreads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
   const showDirectory = (path: string) => Boolean(path) && !hidden.isHidden(path) && !removed.isHidden(path);
 
   const goToPage = useCallback((page: HomePage) => {
@@ -523,7 +538,7 @@ export function App() {
           accountPanel={accountPanel}
           onRefreshUsage={activeUsage.refresh}
           notice={notice}
-          thread={remote.selectedThread}
+          thread={displayThreads.find(thread => thread.id === remote.selectedThreadId) ?? remote.selectedThread}
           messages={remote.selectedMessages}
           subagents={remote.selectedSubagents}
           approvals={remote.selectedApprovals}
@@ -575,6 +590,12 @@ export function App() {
         {visiblePage === 'workbench' ? (
           <WorkbenchScreen phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
+              copilot: copilotSupported ? {
+                ...copilotQuotaSummary(copilotUsage?.quotas),
+                refresh: copilotUsage?.status.startsWith('正在') ? undefined : refreshCopilot,
+                panel: <CopilotUsage login={copilotUsage?.login} quotas={copilotUsage?.quotas} canChat={connected}
+                  status={connected ? copilotUsage?.status ?? '正在读取额度…' : '请先连接电脑。'} refresh={refreshCopilot} />,
+              } : undefined,
               codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
               antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
                 panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
@@ -734,6 +755,7 @@ export function App() {
           antigravityAttachments={canTransfer && remote.antigravityAttachments}
           antigravityModels={antigravityModels}
           codexProjectMenus={remote.desktopProjectMenus} projectStatus={remote.projectStatus}
+          projectLabels={projectLabels}
           directories={[...new Set([
             ...remote.desktopProjects.map(project => project.path),
             ...(newAssistant === 'antigravity' || !remote.desktopProjectMenus

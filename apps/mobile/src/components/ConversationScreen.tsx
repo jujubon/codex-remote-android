@@ -690,7 +690,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           <h1>{thread.title}</h1>
           <div className="session-controls">
             <span className="session-project">
-              {thread.projectless || !thread.cwd ? '无项目对话' : thread.cwd.split(/[\\/]/).filter(Boolean).at(-1)}
+              {thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1)}
             </span>
           <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
               <b>{antigravity ? antigravityModelLabel : activeModel?.displayName || selectedModel || '模型未读取'}</b>

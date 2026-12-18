@@ -47,6 +47,7 @@ export type UsageResetOutcome = "reset" | "alreadyRedeemed" | "nothingToReset" |
 export interface ThreadSummary {
   assistant?: Assistant;
   projectless?: boolean;
+  projectLabel?: string;
   mobileManaged?: boolean;
   model?: string | null;
   effort?: string | null;

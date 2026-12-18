@@ -96,7 +96,7 @@ function ArchivedThreads({ connected, request, onClose, readOnly }: {
         {rows.length > 0 && <ul className="management-card archive-thread-list">
           {rows.map(row => {
             const date = archiveDate(row.updatedAt);
-            const project = (!row.projectless && row.cwd?.split(/[\\/]/).filter(Boolean).at(-1)) || '无项目';
+            const project = (!row.projectless && (row.projectLabel || row.cwd?.split(/[\\/]/).filter(Boolean).at(-1))) || '无项目';
             return <li className="management-item archive-thread-row" key={row.id}>
               <span className="management-icon" aria-hidden="true"><ChatIcon /></span>
               <div className="management-item-copy">

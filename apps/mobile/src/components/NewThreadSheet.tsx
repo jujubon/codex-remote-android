@@ -2,6 +2,7 @@ import { AssistantSelect } from './AssistantSelect';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Assistant, ModelOption } from '../types/protocol';
+import { projectPathKey } from '../lib/hiddenProjects';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { ChevronDownIcon, CloseIcon } from './Icons';
 import { AttachmentDraftPreview } from './AttachmentDraftPreview';
@@ -22,13 +23,14 @@ interface NewThreadSheetProps {
   codexProjectMenus: boolean;
   projectStatus: string;
   directories: string[];
+  projectLabels: ReadonlyMap<string, string>;
   models: ModelOption[];
   defaultModel: string;
   onClose: () => void;
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [prompt, setPrompt] = useState('');
   const usingAntigravity = assistant === 'antigravity';
@@ -37,7 +39,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
   const [cwd, setCwd] = useState(initialDirectory ?? '');
   const [mode, setMode] = useState<'existing' | 'projectless' | 'newProject'>(hasProjectModes && !initialDirectory ? 'projectless' : 'existing');
   const [projectName, setProjectName] = useState('');
-  const sameDirectory = (path: string) => path.toLowerCase().replaceAll('\\', '/') === cwd.toLowerCase().replaceAll('\\', '/');
+  const sameDirectory = (path: string) => projectPathKey(path) === projectPathKey(cwd);
   const selectedDirectory = directories.find(sameDirectory);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [model, setModel] = useState(usingAntigravity ? '' : defaultModel);
@@ -132,7 +134,10 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             <span>电脑工作目录</span>
             {(directories.length > 0 || projectMenus) && <AssistantSelect aria-label="选择已有项目" value={selectedDirectory ?? ''} onValueChange={setCwd}>
               <option value="">{projectMenus ? '选择电脑上的项目' : '选择已有项目或输入路径'}</option>
-              {directories.map((path) => <option key={path} value={path}>{path}</option>)}
+              {directories.map(path => {
+                const label = projectMenus && projectLabels.get(projectPathKey(path));
+                return <option key={path} value={path}>{label ? label + ' · ' + path : path}</option>;
+              })}
             </AssistantSelect>}
             {!projectMenus && <input value={cwd} onChange={(event) => setCwd(event.target.value)} placeholder="D:\Code\project" autoCapitalize="none" autoCorrect="off" />}
             {projectMenus && projectStatus && <small role="status">{projectStatus}</small>}
