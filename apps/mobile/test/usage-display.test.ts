@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assistantQuotaPercent, codexUsageFailure, homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
+import { assistantQuotaPercent, codexUsageFailure, codexWeeklyPercent, homeQuotaPercent, usageWindowGroups } from '../src/lib/usageDisplay';
 import type { AccountUsage } from '../src/types/protocol';
 
 function usage(...windows: [group: string, minutes: number, remainingPercent: number][]): AccountUsage {
@@ -19,6 +19,11 @@ describe('home quota ring', () => {
   it('shows the Codex five-hour window even when the weekly or separate model quota is lower', () => {
     expect(homeQuotaPercent(usage(['separate-model', 300, 5], ['Codex', 10080, 4], ['Codex', 300, 83]), 'codex')).toBe(83);
     expect(homeQuotaPercent(usage(['Codex', 10080, 4]), 'codex')).toBeUndefined();
+  });
+
+  it('keeps weekly Codex separate from five-hour and model-specific limits', () => {
+    expect(codexWeeklyPercent(usage(['Other', 10080, 94], ['Codex', 300, 71], ['Codex', 10080, 0]))).toBe(0);
+    expect(codexWeeklyPercent(usage(['Codex', 300, 30], ['Other', 10080, 54]))).toBeUndefined();
   });
 
   it('shows the Gemini weekly window on the workbench and preserves an exhausted zero', () => {

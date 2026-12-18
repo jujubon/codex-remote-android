@@ -52,30 +52,56 @@ function quotaSnapshot(reply: unknown, accountId: string) {
   return { status, checkedAt: timestamp(quota?.updatedAt), windows };
 }
 
-async function readJson(path: string): Promise<unknown> {
+async function readJson(path: string, limit = 8192): Promise<unknown> {
   const handle = await open(path, "r");
   try {
     if (!(await handle.stat()).isFile()) throw new Error();
-    const buffer = Buffer.alloc(8193);
+    const buffer = Buffer.alloc(limit + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead === buffer.length) throw new Error();
     return JSON.parse(buffer.toString("utf8", 0, bytesRead).replace(/^\uFEFF/, ""));
   } finally { await handle.close(); }
 }
 
-async function localStatus(home: string) {
+async function cockpitDirectory(home: string) {
   const override = process.env.COCKPIT_TOOLS_DATA_DIR?.trim();
   const preference = override ?? await readJson(join(home, ".cockpit_tools-data-root.json")).catch(error => {
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
   if (preference != null && (typeof preference !== "string" || !isAbsolute(preference))) throw new Error();
-  const localPath = join(typeof preference === "string" ? preference : join(home, ".cockpit_tools"), "server.json");
-  const data = row(await readJson(localPath).catch(error => {
-    if (preference == null && error.code === "ENOENT") return readJson(join(home, ".antigravity_cockpit", "server.json"));
-    throw error;
-  }));
-  return { port: data?.ws_port, token: data?.auth_token, version: data?.automation_version };
+  return typeof preference === "string" ? preference : undefined;
+}
+
+async function localStatus(home: string) {
+  const preference = await cockpitDirectory(home);
+  const directory = preference ?? join(home, ".cockpit_tools");
+  const status = await readJson(join(directory, "server.json")).then(data => ({ data, directory })).catch(async error => {
+    if (preference != null || error.code !== "ENOENT") throw error;
+    const legacy = join(home, ".antigravity_cockpit");
+    return { data: await readJson(join(legacy, "server.json")), directory: legacy };
+  });
+  const data = row(status.data);
+  return { directory: status.directory, port: data?.ws_port, token: data?.auth_token, version: data?.automation_version };
+}
+
+// Automation reports the plan but not its expiry. Only read the local summary
+// index and join by the exact automation ID, never by email or list position.
+async function subscriptionDates(home: string) {
+  const { directory } = await localStatus(home);
+  const index = row(await readJson(join(directory, "codex_accounts.json"), 1024 * 1024));
+  const dates = new Map<string, number>();
+  if (Array.isArray(index?.accounts)) {
+    for (const entry of index.accounts) {
+      const account = row(entry);
+      const until = account?.subscription_active_until;
+      if (typeof account?.id !== "string" || typeof until !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(until)) continue;
+      const time = Date.parse(until);
+      if (Number.isFinite(time)) dates.set(account.id, time);
+    }
+  }
+  return dates;
 }
 
 async function automation(home: string, command: Operation, timeout?: number): Promise<unknown> {
@@ -203,10 +229,10 @@ export class CockpitAccounts {
       this.operation = { ...operation, stage: "verified" };
       this.pendingConfirmation = undefined;
     }
-    const quotas = await savedQuotas;
+    const [quotas, dates] = await Promise.all([savedQuotas, subscriptionDates(this.home).catch(() => undefined)]);
     const matches = email ? accounts.filter(account => account.email === email) : [];
-    return { accounts: accounts.map(({ key, label, plan }) => ({
-      key, label: `${label} · ${key.slice(0, 4)}`, plan, quota: quotas.get(key),
+    return { accounts: accounts.map(({ id, key, label, plan }) => ({
+      key, label: `${label} · ${key.slice(0, 4)}`, plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
       current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
     })), operation: this.operation };
   }

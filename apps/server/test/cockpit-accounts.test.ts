@@ -155,6 +155,21 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(sentSwitches).toEqual([]);
   });
 
+  it("joins subscription dates by ID without exposing the index or depending on its availability", async () => {
+    const path = join(home, ".cockpit_tools", "codex_accounts.json");
+    const until = "2030-05-12T00:00:00Z";
+    await writeFile(path, JSON.stringify({ accounts: [
+      { id: "unrelated", email: source.email, subscription_active_until: until },
+      { id: target.id, subscription_active_until: until, private: "private-fixture" },
+      { id: source.id, subscription_active_until: "not a date" },
+    ] }));
+    const result = await cockpit.list();
+    expect(result.accounts.map(a => a.subscriptionUntil)).toEqual([undefined, Date.parse(until)]);
+    expect(JSON.stringify(result)).not.toContain("private-fixture");
+    await writeFile(path, "{");
+    expect((await cockpit.list()).accounts.map(a => a.subscriptionUntil)).toEqual([undefined, undefined]);
+  });
+
   it("compares saved quotas by account and refreshes only the chosen account without switching", async () => {
     const before = (await cockpit.list()).accounts;
     expect(before[0]?.quota).toMatchObject({ status: "available", checkedAt: 1780000000000,

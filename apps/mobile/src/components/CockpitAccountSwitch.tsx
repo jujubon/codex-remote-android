@@ -11,8 +11,16 @@ type Quota = {
   checkedAt: number | null;
   windows: { kind: 'hourly' | 'weekly'; remainingPercent: number; minutes: number | null; resetsAt: number | null }[];
 };
-type Account = { key: string; label: string; plan?: string; current: boolean; quota?: Quota };
+type Account = { key: string; label: string; plan?: string; subscriptionUntil?: number; current: boolean; quota?: Quota };
 type Operation = { id: string; stage: 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; message?: string };
+
+const subscriptionDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
+function subscriptionLabel(account: Account) {
+  const until = account.subscriptionUntil;
+  if (!until) return account.plan?.toLowerCase() === 'free' ? '免费版' : '有效期未知';
+  return `${until <= Date.now() ? '已到期' : '有效至'} ${subscriptionDate.format(until)}`;
+}
 
 function AccountQuota({ quota, error, loading }: { quota?: Quota; error?: string; loading: boolean }) {
   const checked = quota?.checkedAt ? formatQuotaTime(quota.checkedAt) : '';
@@ -150,7 +158,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
         onClick={() => void refresh(true)}>启动 Cockpit 并读取账号</button>}
         {accounts?.length ? <ul className="cockpit-account-list">{accounts.map(account => <li key={account.key}>
           <div className="cockpit-account-heading">
-            <div className="cockpit-account-identity"><strong>{account.label}</strong>{account.plan && <small>{account.plan.toUpperCase()}</small>}</div>
+            <div className="cockpit-account-identity"><strong>{account.label}</strong>
+              <small>{account.plan && account.plan.toLowerCase() !== 'free' && account.plan.toUpperCase() + ' · '}{subscriptionLabel(account)}</small>
+            </div>
             <div className="cockpit-actions">
               <button className="nav-icon-button usage-icon-button" type="button" aria-label={`刷新 ${account.label} 的额度`}
                 disabled={controlsDisabled} onClick={() => void refreshAccountQuota(account)}><UpdateIcon aria-hidden="true" /></button>

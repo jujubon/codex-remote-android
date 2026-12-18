@@ -11,7 +11,7 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
-type Quota = { percent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
+type Quota = { percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
 const assistants = { codex: 'Codex', antigravity: 'Antigravity', copilot: 'Copilot' };
@@ -118,20 +118,20 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     mailPending ? `邮件 ${mailPending} 项待处理` : '',
   ].filter(Boolean).join(' · ') || '暂无待处理';
 
-  function quotaButton(assistant: keyof typeof assistants) {
+  function quotaButton(assistant: keyof typeof assistants, weekly = false) {
     const quota = quotas[assistant];
     if (!quota) return null;
     const unavailable = phase !== 'connected' || (assistant === 'codex' && !codexReady);
-    const percent = unavailable ? undefined : quota.percent;
+    const percent = unavailable ? undefined : weekly ? quota.weeklyPercent : quota.percent;
     const unlimited = !unavailable && quota.unlimited;
     const value = unlimited ? '不限额' : percent === undefined ? '—' : `${percent}%`;
     const label = unavailable ? '暂时无法读取' : assistant === 'copilot' ? quota.label ?? '查看详情'
-      : assistant === 'antigravity' ? 'Gemini · 周额度' : '5 小时';
+      : assistant === 'antigravity' ? 'Gemini · 周额度' : weekly ? '周额度' : '5 小时';
     const summary = unlimited ? value : percent === undefined ? '额度暂不可用' : '剩余 ' + value;
     return <button type="button" className="dock-quota-button" aria-haspopup="dialog"
       aria-label={`${assistants[assistant]}，${unavailable ? label : label + '，' + summary}`}
       onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh?.(); }}>
-      <span className="dock-quota-title"><strong>{assistants[assistant]}</strong><b>{value}</b></span>
+      <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
     </button>;
@@ -219,7 +219,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <section className="dock-group" aria-labelledby="dock-usage">
         <h2 id="dock-usage">剩余额度</h2>
         <div className="dock-quota-grid">
-          <div className="dock-quota-card">{quotaButton('codex')}</div>
+          <div className="dock-quota-card">
+            {quotaButton('codex')}
+            {quotaButton('codex', true)}
+          </div>
           <div className="dock-quota-card">
             {quotaButton('antigravity')}
             {quotaButton('copilot')}

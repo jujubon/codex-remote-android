@@ -14,6 +14,7 @@ import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { ThreadList, type ThreadListPosition } from './ThreadList';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { cacheScope } from '../lib/remoteCache';
+import { encodeCopilotFiles } from '../lib/copilotAttachments';
 import { composerDraftKey } from '../lib/composerDraft';
 import { useHiddenProjects, useHiddenThreads, useRemovedProjects } from '../lib/hiddenProjects';
 import { formatQuotaTime } from '../lib/usageDisplay';
@@ -30,7 +31,7 @@ interface Thread { id: string; title: string; project?: string; updatedAt: numbe
 type Model = { id: string; name: string };
 const autoModel: Model = { id: 'auto', name: '自动' };
 export interface CopilotOverview { account: Account; threads?: Thread[]; quotas?: Quota[]; models?: Model[] }
-interface Turn { id: string; text: string; response: string; state: 'running' | 'completed' | 'stopped' | 'failed'; error?: string }
+interface Turn { id: string; text: string; files?: string[]; response: string; state: 'running' | 'completed' | 'stopped' | 'failed'; error?: string }
 interface Conversation extends Thread { model?: string; turns: Turn[] }
 const quotaLabels: Record<string, string> = { chat: '聊天', completions: '代码补全', premium_interactions: '高级请求', ai_credits: 'AI 积分' };
 const quotaHelp: Record<string, string> = {
@@ -62,7 +63,7 @@ function listThread(thread: Thread): RemoteThread {
 function failure(error: unknown) { return error instanceof Error ? error.message : '操作失败，请稍后重试。'; }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  initialOverview, onOverviewChange, manageConversations }: {
+  initialOverview, onOverviewChange, manageConversations, allowAttachments }: {
   config: RemoteConfig;
   phase: ConnectionPhase;
   phaseDetail: string;
@@ -75,6 +76,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   initialOverview?: CopilotOverview;
   onOverviewChange: (overview: CopilotOverview) => void;
   manageConversations: boolean;
+  allowAttachments: boolean;
 }) {
   const [overview, setOverview] = useState(() => initialOverview);
   const { account, threads, quotas, models } = overview ?? {};
@@ -93,7 +95,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const [renameTarget, setRenameTarget] = useState<Pick<Thread, 'id' | 'title'>>();
   const [deleteTarget, setDeleteTarget] = useState<Pick<Thread, 'id' | 'title'>>();
   const [copied, setCopied] = useState(false);
-  const requestId = useRef<{ fingerprint: string; id: string } | undefined>(undefined);
+  const requestId = useRef<{ fingerprint: string; files: File[]; id: string } | undefined>(undefined);
   const feed = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const modelSheet = useRef<HTMLDialogElement>(null);
@@ -339,13 +341,20 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     </ConfirmationDialog>}
   </>;
 
-  async function send(text: string) {
+  async function send(text: string, files: File[] = []) {
     if (!canChat || running || modelSaving) return false;
-    const fingerprint = [conversationId, project, model, text].join('\n');
-    if (requestId.current?.fingerprint !== fingerprint) requestId.current = { fingerprint, id: crypto.randomUUID() };
-    const id = requestId.current.id;
     try {
-      const result = await request<Conversation>('send', conversationId === 'new' ? { id, text, project, model } : { id, text, threadId: conversationId });
+      if (files.length && !allowAttachments) throw new Error('请先更新电脑端到 1.30.0 或更高版本。');
+      const fingerprint = JSON.stringify([account.login, conversationId, project, model, text]);
+      const previous = requestId.current;
+      const id = previous?.fingerprint === fingerprint && previous.files.length === files.length &&
+        files.every((file, i) => file === previous.files[i]) ? previous.id : crypto.randomUUID();
+      requestId.current = { id, fingerprint, files };
+      const attachments = files.length ? await encodeCopilotFiles(files) : undefined;
+      const result = await request<Conversation>('send', {
+        id, text, attachments, login: attachments ? account.login : undefined,
+        ...(conversationId === 'new' ? { project, model } : { threadId: conversationId }),
+      });
       setError('');
       setConversation(result);
       requestId.current = undefined;
@@ -392,14 +401,16 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
             <option value="">无项目</option>
             {projects.map(name => <option value={name} key={name}>{name}</option>)}
           </AssistantSelect>
-          <p>项目用于整理对话。你在输入框发送的文字会交给 GitHub Copilot。</p>
+          <p>项目用于整理对话。消息和所选附件会发送给 GitHub Copilot。</p>
           {online && statusChecked && !hasAccount && <p role="status">请返回助手页连接 GitHub Copilot 后再发送。</p>}
         </section>}
         {conversationId !== 'new' && !selected && <p role="status">{online ? '正在读取对话…' : '电脑离线，连接恢复后读取对话。'}</p>}
         {selected?.turns.map(turn => <div className="copilot-turn" key={turn.id}>
           <article className="message-row role-user"><div className="message-column">
-            <div className="message-bubble copilot-user-message">{turn.text}</div>
-            <MessageCopyButton text={turn.text} />
+            <div className="message-bubble copilot-user-message">{turn.text}
+              {turn.files?.map((name, index) => <div key={index}>附件 · {name}</div>)}
+            </div>
+            {turn.text && <MessageCopyButton text={turn.text} />}
           </div></article>
           {turn.response && <article className="message-row role-assistant"><div className="message-column">
             <div className="message-bubble"><Markdown content={turn.response} /></div>
@@ -412,12 +423,12 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       </div>
       {(error || statusError) && <p className="copilot-inline-error" role="alert">{error || statusError}</p>}
       {retryStatus}
-      <Composer draftKey={composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), 'copilot:' + (account?.login ?? '') + ':' + conversationId)}
+      <Composer key={account?.login + ':' + conversationId} draftKey={composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), 'copilot:' + (account?.login ?? '') + ':' + conversationId)}
         assistantName="Copilot" connected={Boolean(canChat && (selected || conversationId === 'new'))}
         allowDisconnectedDraft={conversationId === 'new' && hasAccount}
         modelSwitchPending={modelSaving}
         running={Boolean(running)} waitForIdle canInterrupt={Boolean(running && online)} canSteer={false} models={[]} skills={[]}
-        allowAttachments={false} loadInboxPreview={async () => { throw new Error('暂不支持附件。'); }} onClearInboxFile={() => {}}
+        allowAttachments={allowAttachments} loadInboxPreview={async () => { throw new Error('请从手机选择附件。'); }} onClearInboxFile={() => {}}
         onSend={send} onInterrupt={() => void stop()} />
       <AssistantSettingsSheet dialogRef={modelSheet} titleId="copilot-model-title" title="模型与额度" closeLabel="关闭模型设置" onClosed={() => {}}>
         <section className="assistant-model-fields" aria-label="Copilot 模型">
@@ -482,7 +493,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     </div>;
   const issue = error || statusError || account?.message;
   return <>
-    <ThreadList key={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
+    <ThreadList accountKey={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
       canCreate={canOpenChat} onCreate={cwd => openChat('new', cwd)}
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}
       position={position} threads={threads?.map(listThread) ?? []} attention={emptyAttention} phase={phase} phaseDetail={phaseDetail}

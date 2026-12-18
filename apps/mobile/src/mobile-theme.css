@@ -167,6 +167,7 @@
 }
 .thread-browser .project-filters { --segments: 4; margin-top: 10px; background: #eeebf5; }
 .assistant-switcher { --segments: 3; margin-bottom: 8px; background: var(--surface-pressed); }
+.assistant-switcher::before { transform: var(--slider-start, translateX(calc(var(--selected-segment) * 100%))); }
 .assistant-switcher > button { font-size: .875rem; }
 :is(.segmented-controls, .management-segments):is([data-selected='1'], [data-selected='remote']) { --selected-segment: 1; }
 :is(.segmented-controls, .management-segments)[data-selected='2'] { --selected-segment: 2; }
@@ -825,6 +826,7 @@
   .main-top-bar ~ :is(.dock-scroll, .thread-provider-bar, .thread-browser, .thread-list, .training-scroll, .computer-scroll) {
     animation: home-tab-enter 160ms var(--ease-out) backwards;
   }
+  .main-top-bar ~ .thread-provider-bar:has([data-switching]) { animation: none; }
   .thread-screen[data-returning-from-thread], .computer-screen[data-computer-transition=pop] {
     animation: thread-list-return 225ms var(--ease-settle) backwards;
   }

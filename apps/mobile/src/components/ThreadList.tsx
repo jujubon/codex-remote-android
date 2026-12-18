@@ -141,6 +141,7 @@ export interface ThreadListPosition {
 
 interface ThreadListProps {
   assistant: AssistantPage;
+  accountKey?: string;
   onChangeAssistant: (assistant: AssistantPage) => void;
   returningFromThread?: boolean;
   canCreate: boolean;
@@ -360,7 +361,7 @@ export function ThreadList(props: ThreadListProps) {
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
     <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
-    <ThreadListContent key={assistant} {...props} swipe={swipe} setSwipe={setSwipe} />
+    <ThreadListContent key={props.accountKey ?? assistant} {...props} swipe={swipe} setSwipe={setSwipe} />
   </main>;
 }
 

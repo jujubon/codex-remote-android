@@ -3,6 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { CopilotClient as Client, CopilotSession } from "@microsoft/copilot-sdk";
+import { copilotAttachments, copilotSendLimit } from "./copilot-attachments.js";
 import { CopilotAuth, replaceCopilotFile } from "./copilot-auth.js";
 import { json, readJsonBody } from "./http-api.js";
 import { MailQuotaError, MailResultError, parseModelJson } from "./mail-analysis.js";
@@ -11,11 +12,15 @@ type State = "running" | "completed" | "stopped" | "failed";
 interface Turn {
   id: string;
   text: string;
+  files?: string[];
+  attachmentHash?: string;
   response: string;
   state: State;
   createdAt: number;
   error?: string;
 }
+function publicTurn({ attachmentHash: _hash, ...turn }: Turn) { return turn; }
+
 interface Conversation {
   id: string;
   login: string;
@@ -284,7 +289,7 @@ export class CopilotCompanion {
 
   private snapshot(thread: Conversation) {
     const { id, title, project, updatedAt, turns, model } = thread;
-    return { id, title, project, updatedAt, model: model ?? "auto", turns: turns.slice(-keepTurns) };
+    return { id, title, project, updatedAt, model: model ?? "auto", turns: turns.slice(-keepTurns).map(publicTurn) };
   }
 
   private async changeThread(action: string, body: Record<string, unknown>, login: string, token: string) {
@@ -329,17 +334,20 @@ export class CopilotCompanion {
     const account = await this.requireAccount();
     if (this.changingAccount) throw new Error("Copilot 正在切换登录状态。");
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (!text || text.length > 20_000 || typeof body.id !== "string" || !idPattern.test(body.id)) {
-      throw new Error("请输入 1 至 20,000 个字符的消息。");
+    const attachments = copilotAttachments(body.attachments);
+    if (attachments && body.login !== account.login) throw new Error("Copilot 账号已变化，请核对后再发送附件。");
+    if ((!text && !attachments) || text.length > 20_000 || typeof body.id !== "string" || !idPattern.test(body.id)) {
+      throw new Error("请添加附件或输入消息，正文最多 20,000 个字符。");
     }
     let thread = body.threadId ? this.thread(body.threadId, account.login) : undefined;
-    const duplicate = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login);
+    const duplicate = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, attachments?.digest);
     if (duplicate) return duplicate;
     if (this.active) throw new Error("Copilot 正在回复，请等待当前回复完成。");
     if (thread && this.editing.has(thread.id)) throw new Error("对话设置正在更新，请稍后发送。");
     const storedModel = thread?.model;
     const model = await this.selectModel(account.token, thread ? storedModel : body.model);
-    const retry = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login);
+    if (attachments && (await this.requireAccount()).login !== account.login) throw new Error("Copilot 账号已变化，请核对后再发送附件。");
+    const retry = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, attachments?.digest);
     if (retry) return retry;
     if (this.changingAccount || this.active ||
         (thread && (this.editing.has(thread.id) || this.history.get(thread.id) !== thread || thread.model !== storedModel))) {
@@ -350,9 +358,10 @@ export class CopilotCompanion {
     const created = !thread;
     const now = Date.now();
     const project = typeof body.project === "string" ? body.project.trim().slice(0, 160) : undefined;
-    thread ??= { id: body.id, login: account.login, title: text.replace(/\s+/g, " ").slice(0, 72),
+    const files = attachments?.blobs.map(blob => blob.displayName);
+    thread ??= { id: body.id, login: account.login, title: (text || files?.join("、") || "附件").replace(/\s+/g, " ").slice(0, 72),
       project, updatedAt: now, opened: false, model: model.id, turns: [] };
-    const turn: Turn = { id: body.id, text, response: "", state: "running", createdAt: now };
+    const turn: Turn = { id: body.id, text, files, attachmentHash: attachments?.digest, response: "", state: "running", createdAt: now };
     const previousUpdatedAt = thread.updatedAt;
     thread.updatedAt = now;
     thread.turns.push(turn);
@@ -367,19 +376,20 @@ export class CopilotCompanion {
       this.active = undefined;
       throw new Error("电脑未能保存消息，请重试。");
     }
-    active.task = this.reply(active, account.token, model);
+    active.task = this.reply(active, account.token, model, attachments);
     return this.snapshot(thread);
   }
 
-  private retryTurn(thread: Conversation | undefined, id: string, text: string, login: string) {
+  private retryTurn(thread: Conversation | undefined, id: string, text: string, login: string, attachmentHash?: string) {
     const turn = thread?.turns.find(item => item.id === id);
     if (!thread || !turn) return;
-    if (thread.login !== login || turn.text !== text) throw new Error("这条消息编号已被使用。");
+    if (thread.login !== login || turn.text !== text || turn.attachmentHash !== attachmentHash) throw new Error("这条消息编号已被使用。");
     const accepting = this.active?.turn === turn ? this.active.accepting : undefined;
     return Promise.resolve(accepting).then(() => this.snapshot(thread));
   }
 
-  private async reply(active: NonNullable<CopilotCompanion["active"]>, token: string, model: ChatModel) {
+  private async reply(active: NonNullable<CopilotCompanion["active"]>, token: string, model: ChatModel,
+    attachments: ReturnType<typeof copilotAttachments>) {
     const { thread, turn } = active;
     try {
       if (active.cancelled) return;
@@ -399,7 +409,9 @@ export class CopilotCompanion {
       session.on("assistant.message_delta", ({ data }) => {
         if (!active.cancelled) turn.response = (turn.response + data.deltaContent).slice(0, 200_000);
       });
-      const reply = await session.sendAndWait({ prompt: turn.text }, 180_000);
+      const reply = await session.sendAndWait({
+        prompt: turn.text || "请查看并概述所附文件的内容。", attachments: attachments?.blobs,
+      }, 180_000);
       if (active.cancelled) return;
       if (!reply?.data.content) throw new Error("empty response");
       turn.response = reply.data.content.slice(0, 200_000);
@@ -476,14 +488,14 @@ export class CopilotCompanion {
         return;
       }
       if (request.method === "POST" && ["thread", "progress", "send", "stop"].includes(action ?? "")) {
-        const body = await readJsonBody(request, 100_000);
+        const body = await readJsonBody(request, action === "send" ? copilotSendLimit : 100_000);
         if (action === "send") {
           json(response, 200, await this.send(body));
         } else {
           const thread = this.thread(body.threadId, account.login);
           if (action === "progress") {
             const turn = thread.turns.at(-1);
-            json(response, 200, { updatedAt: thread.updatedAt, turn });
+            json(response, 200, { updatedAt: thread.updatedAt, turn: turn && publicTurn(turn) });
             return;
           }
           if (action === "stop" && this.active?.thread === thread && this.active.turn.id === body.turnId) {

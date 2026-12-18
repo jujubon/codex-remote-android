@@ -19,7 +19,7 @@ import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
-import type { AssistantPage } from './components/AssistantSwitcher';
+import { AssistantSwitchOrigin, type AssistantPage } from './components/AssistantSwitcher';
 import { CopilotScreen, CopilotUsage, copilotQuotaSummary, type CopilotOverview } from './components/CopilotScreen';
 import { TrainingScreen } from './components/TrainingScreen';
 import { TodoScreen } from './components/TodoScreen';
@@ -47,7 +47,7 @@ import type { AttentionTarget } from './lib/attention';
 import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updateBackgroundThread } from './lib/background';
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
-import { assistantQuotaPercent, homeQuotaPercent } from './lib/usageDisplay';
+import { assistantQuotaPercent, codexWeeklyPercent, homeQuotaPercent } from './lib/usageDisplay';
 import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
@@ -91,6 +91,7 @@ export function App() {
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
   const lastAssistantPage = useRef<AssistantPage>(savedAssistantPage());
+  const switchOrigin = useRef<string | null>(null);
   const [copilotConversation, setCopilotConversation] = useState<string>();
   const [copilotOverview, setCopilotOverview] = useState<CopilotOverview>();
   const copilotFromWorkbench = useRef(false);
@@ -587,6 +588,7 @@ export function App() {
         />
       ) : <div className="home-shell">
         <HomeNoticeStack notice={notice}>
+        <AssistantSwitchOrigin.Provider value={switchOrigin}>
         {visiblePage === 'workbench' ? (
           <WorkbenchScreen phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
@@ -596,7 +598,8 @@ export function App() {
                 panel: <CopilotUsage login={copilotUsage?.login} quotas={copilotUsage?.quotas} canChat={connected}
                   status={connected ? copilotUsage?.status ?? '正在读取额度…' : '请先连接电脑。'} refresh={refreshCopilot} />,
               } : undefined,
-              codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
+              codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
+                panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
               antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
                 panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
             }}
@@ -686,6 +689,7 @@ export function App() {
         ) : visiblePage === 'copilot' ? (
           <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            allowAttachments={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.30.0') ?? -1) >= 0}
             manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
             initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
             projects={[...new Set([...remote.desktopProjects.map(project => project.path),
@@ -720,6 +724,7 @@ export function App() {
             onReconnect={remote.reconnect}
           />
         )}
+        </AssistantSwitchOrigin.Provider>
         </HomeNoticeStack>
         {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}
           onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />}

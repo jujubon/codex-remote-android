@@ -233,6 +233,9 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           ))}
         </div>
       )}
+      {!sending && hasAttachments && assistantName === 'Copilot' && (
+        <p className="attachment-draft-status">发送至 GitHub Copilot · 最多 6 个，共 10 MB。图片和 PDF 需模型支持。</p>
+      )}
       {!sending && hasAttachments && (
         <div className="attachment-strip">
           {inboxFile && <div className="attachment-chip">

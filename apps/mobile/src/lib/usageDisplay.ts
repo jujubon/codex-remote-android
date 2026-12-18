@@ -20,11 +20,16 @@ export function assistantQuotaPercent(usage: AccountUsage | null, assistant: Ass
   return quotaPercent(usage, assistant, 300) ?? homeQuotaPercent(usage, assistant);
 }
 
+export function codexWeeklyPercent(usage: AccountUsage | null) {
+  return quotaPercent(usage, 'codex', 10080);
+}
+
 function quotaPercent(usage: AccountUsage | null, assistant: Assistant, minutes: number) {
   const windows = usage?.windows.filter(window => window.minutes === minutes && Number.isFinite(window.remainingPercent));
   const window = assistant === 'antigravity'
     ? windows?.find(window => /^gemini\b/i.test(window.group.trim()))
-    : windows?.find(window => /^codex$/i.test(window.group.trim())) ?? windows?.[0];
+    : usage?.windows.some(window => /^codex$/i.test(window.group.trim()))
+      ? windows?.find(window => /^codex$/i.test(window.group.trim())) : windows?.[0];
   return window ? Math.round(Math.min(100, Math.max(0, window.remainingPercent))) : undefined;
 }
 
