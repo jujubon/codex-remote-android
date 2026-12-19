@@ -13,7 +13,7 @@ import { attentionForThread, queueNeedsAttention } from '../lib/attention';
 import { cancelApprovalNotification, cancelQueueNotification, cancelThreadAttentionNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyThreadAttention, notifyTurnFinished } from '../lib/notifications';
 import { downloadHostFile, fileServerUrl, saveHostFile, uploadRemoteFile } from '../lib/fileTransfer';
 import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
-import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, type CachedHistoryState } from '../lib/remoteCache';
+import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
 import { useRemoteCacheWrites } from './useRemoteCacheWrites';
 import type {
   AccountUsage,
@@ -259,7 +259,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const terminalMessageTurnsRef = useRef<Set<string>>(new Set());
   const syncVersionRef = useRef<string | undefined>(undefined);
   const syncCursorRef = useRef(0);
-  const threadIndexVersionRef = useRef(0);
+  const threadIndexVersionRef = useRef<number | undefined>(undefined);
   const serverIdRef = useRef<string | undefined>(undefined);
   const { begin: beginCache, isCurrent: isCurrentCache, markHydrated: markCacheHydrated,
     schedule: scheduleCache, flush: flushLocalCacheWrites } = useRemoteCacheWrites();
@@ -926,7 +926,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (message.type === 'sync.reset') {
         syncVersionRef.current = message.syncVersion;
         syncCursorRef.current = message.latestCursor;
-        threadIndexVersionRef.current = 0;
+        threadIndexVersionRef.current = undefined;
         socketRef.current?.send({ type: 'threads.sync', requestId: createRequestId('threads-sync') });
         const threadId = selectedThreadRef.current;
         if (threadId) socketRef.current?.send({
@@ -974,11 +974,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             pendingMessageDeltasRef.current.clear();
             terminalMessageItemsRef.current.clear();
             terminalMessageTurnsRef.current.clear();
-            threadIndexVersionRef.current = 0;
+            threadIndexVersionRef.current = undefined;
             syncCursorRef.current = 0;
           }
           serverIdRef.current = message.serverId;
           const sameSyncVersion = !serverChanged && Boolean(message.syncVersion && syncVersionRef.current === message.syncVersion);
+          if (!sameSyncVersion) threadIndexVersionRef.current = undefined;
           if (message.syncVersion) {
             socketRef.current?.send({
               type: 'sync.resume', requestId: createRequestId('resume'),
@@ -1040,6 +1041,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         }
         case 'threads.delta':
           syncChecks.settle(message.requestId, true);
+          // During cache migration only a snapshot can establish the initial list.
+          if (threadIndexVersionRef.current === undefined) break;
           if (message.baseVersion !== threadIndexVersionRef.current) {
             socketRef.current?.send({ type: 'threads.sync', requestId: createRequestId('threads-resync') });
             break;
@@ -1495,7 +1498,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         serverIdRef.current = cached.serverId;
         syncVersionRef.current = cached.syncVersion;
         syncCursorRef.current = cached.syncCursor;
-        threadIndexVersionRef.current = cached.threadIndexVersion;
+        threadIndexVersionRef.current = resumeThreadIndex(cached);
       } else {
         setThreads([]);
         threadsRef.current = [];
@@ -1506,7 +1509,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         serverIdRef.current = undefined;
         syncVersionRef.current = undefined;
         syncCursorRef.current = 0;
-        threadIndexVersionRef.current = 0;
+        threadIndexVersionRef.current = undefined;
       }
       olderHistoryRequests.current.clear();
       setHistoryLoadingByThread({});
@@ -1580,7 +1583,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         serverId: serverIdRef.current,
         syncVersion: syncVersionRef.current,
         syncCursor: syncCursorRef.current,
-        threadIndexVersion: threadIndexVersionRef.current,
+        threadIndexVersion: threadIndexVersionRef.current ?? 0,
+        projectIndexFormat: threadIndexVersionRef.current !== undefined ? 1 : undefined,
         selectedThreadId,
         threads,
         models,
@@ -2089,7 +2093,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     serverIdRef.current = undefined;
     syncVersionRef.current = undefined;
     syncCursorRef.current = 0;
-    threadIndexVersionRef.current = 0;
+    threadIndexVersionRef.current = undefined;
   }, [showPermissionModeStatus]);
 
   const discardLocalRemoteData = useCallback(async () => {

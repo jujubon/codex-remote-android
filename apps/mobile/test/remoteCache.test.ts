@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { cacheScope, clearRemoteCache, compactCache, loadRemoteCache, messagesForThread, type RemoteCacheSnapshot } from "../src/lib/remoteCache";
+import { cacheScope, clearRemoteCache, compactCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type RemoteCacheSnapshot } from "../src/lib/remoteCache";
 
 describe("remote cache", () => {
+  it("refreshes label-only and partly migrated lists without invalidating message history", () => {
+    const thread = { id: "a", title: "task", preview: "", updatedAt: 2, state: "idle" as const,
+      unread: 0, cwd: "/tmp/a", modelProvider: "", projectLabel: "One" };
+    const snapshot: RemoteCacheSnapshot = {
+      schema: 4, savedAt: 1, syncCursor: 12, threadIndexVersion: 7, selectedThreadId: "a",
+      threads: [thread, { ...thread, id: "b", cwd: "/tmp/b", projectId: "p" }],
+      messagesByThread: { a: [{ id: "m", threadId: "a", role: "user", content: "Hi", createdAt: 1, status: "complete" }] },
+      historyByThread: {},
+    };
+    expect(resumeThreadIndex(snapshot)).toBeUndefined();
+    expect(resumeThreadIndex({ ...snapshot, threads: [] })).toBeUndefined();
+    const interrupted = compactCache(snapshot);
+    expect(resumeThreadIndex(interrupted)).toBeUndefined();
+    expect(interrupted.messagesByThread).toEqual(snapshot.messagesByThread);
+    expect(interrupted.syncCursor).toBe(12);
+    expect(resumeThreadIndex({ ...snapshot, projectIndexFormat: 1 })).toBeUndefined();
+    const refreshed = compactCache({ ...snapshot, projectIndexFormat: 1,
+      threads: snapshot.threads.map(row => ({ ...row, projectId: "p", projectRoot: "/tmp/a" })) });
+    expect(resumeThreadIndex(refreshed)).toBe(7);
+  });
+
   it("does not persist streaming reasoning summaries as durable conversation history", () => {
     const reasoning = {
       id: "reason", threadId: "thread", turnId: "turn", role: "system" as const, content: "数小时前的旧梗概",

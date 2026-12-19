@@ -15,6 +15,7 @@ export interface RemoteCacheSnapshot {
   syncVersion?: string;
   syncCursor: number;
   threadIndexVersion: number;
+  projectIndexFormat?: 1;
   selectedThreadId: string | null;
   threads: RemoteThread[];
   models?: ModelOption[];
@@ -47,6 +48,15 @@ export function sanitizeMessagesByThread(messagesByThread: Record<string, Remote
   return Object.fromEntries(
     Object.entries(messagesByThread).map(([threadId, messages]) => [threadId, messagesForThread(threadId, messages)]),
   );
+}
+
+// Older clients saved the host's latest version but discarded project IDs.
+// Keep history and replay cursors, and request a full list before trusting deltas.
+export function resumeThreadIndex(snapshot: RemoteCacheSnapshot): number | undefined {
+  if (snapshot.projectIndexFormat !== 1 || snapshot.threads.some(thread =>
+    thread.assistant !== 'antigravity' && !thread.projectless && thread.projectLabel && !thread.projectId
+  )) return undefined;
+  return snapshot.threadIndexVersion;
 }
 
 export function sanitizeRemoteCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot {
