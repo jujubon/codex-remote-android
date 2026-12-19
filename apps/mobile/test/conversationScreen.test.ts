@@ -122,6 +122,17 @@ describe('Subagent presentation', () => {
 describe('Consecutive tool grouping', () => {
   const message = (id: string, role: RemoteMessage['role']): RemoteMessage => ({ id, threadId: 'thread', role, content: id, createdAt: 1, status: 'complete' });
 
+  it('places the active status after a card reply even before the next event arrives', () => {
+    const before = { ...message('before', 'tool'), turnId: 't' };
+    const answer = { ...message('answer', 'user'), turnId: 't', asyncAnswerIds: ['card'] };
+    for (const tail of [[], [{ ...before, id: 'after' }]]) {
+      const entries = groupConversationMessages([before, answer, ...tail], 't');
+      expect(entries.map(entry => entry.type === 'message' ? entry.message.id : processLabel(entry, 't')))
+        .toEqual(['执行过程', 'answer', '执行中']);
+    }
+    expect(groupConversationMessages([before, answer])).toHaveLength(2);
+  });
+
   it('folds only adjacent tools and keeps user/assistant boundaries', () => {
     const entries = groupConversationMessages([
       message('user', 'user'),

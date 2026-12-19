@@ -132,14 +132,14 @@ export function App() {
   }, [needsAntigravityModels, antigravityModels.refresh]);
   const projectLabels = useMemo(() => projectCatalog(remote.desktopProjects), [remote.desktopProjects]);
   // Older desktop companions only send names through the project picker.
-  const needsCatalog = remote.desktopProjectMenus && !remote.desktopProjects.length && !remote.threads.some(thread => thread.projectLabel)
-    && remote.threads.some(thread => !thread.projectless && thread.assistant !== 'antigravity');
+  const needsCatalog = remote.desktopProjectMenus && !remote.desktopProjects.length
+    && remote.threads.some(thread => !thread.projectLabel && !thread.parentThreadId && !thread.projectless && thread.assistant !== 'antigravity');
   useEffect(() => {
     if (needsCatalog && remote.phase === 'connected' && (homePage === 'codex' || homePage === 'workbench') && !showNewThread) remote.refreshProjects();
   }, [needsCatalog, remote.phase, homePage, remote.refreshProjects, showNewThread]);
   const displayThreads = useMemo(() => remote.threads.map(thread => {
     if (thread.projectLabel || thread.projectless || thread.assistant === 'antigravity') return thread;
-    const projectLabel = projectLabels.get(projectPathKey(thread.cwd));
+    const projectLabel = projectLabels.get(projectPathKey(thread.projectRoot || thread.cwd));
     return projectLabel ? { ...thread, projectLabel } : thread;
   }), [remote.threads, projectLabels]);
   const pageThreads = useMemo(() => displayThreads.filter(thread => (thread.assistant ?? 'codex') === homePage), [displayThreads, homePage]);
@@ -158,7 +158,8 @@ export function App() {
   const removed = useRemovedProjects(projectHost);
   const workbenchThreads = useMemo(() => displayThreads.filter(thread => {
     const scope = thread.assistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
-    return !hiddenThreads.isHidden(thread.id) && !hidden.isHiddenForHost(thread.cwd, scope) && !removed.isHiddenForHost(thread.cwd, scope);
+    const excluded = (path: string) => hidden.isHiddenForHost(path, scope) || removed.isHiddenForHost(path, scope);
+    return !hiddenThreads.isHidden(thread.id) && !excluded(thread.cwd) && !(thread.projectRoot && excluded(thread.projectRoot));
   }), [displayThreads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
   const showDirectory = (path: string) => Boolean(path) && !hidden.isHidden(path) && !removed.isHidden(path);
 

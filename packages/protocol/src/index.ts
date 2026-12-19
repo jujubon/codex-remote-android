@@ -48,6 +48,8 @@ export interface ThreadSummary {
   assistant?: Assistant;
   projectless?: boolean;
   projectLabel?: string;
+  projectId?: string;
+  projectRoot?: string;
   mobileManaged?: boolean;
   model?: string | null;
   effort?: string | null;

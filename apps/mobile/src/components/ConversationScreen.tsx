@@ -236,7 +236,7 @@ export function withCompletedCompaction(messages: RemoteMessage[], compaction: C
   return visible;
 }
 
-export function groupConversationMessages(messages: RemoteMessage[]): ConversationEntry[] {
+export function groupConversationMessages(messages: RemoteMessage[], runningTurnId?: string): ConversationEntry[] {
   const entries: ConversationEntry[] = [];
   const lastProcessByTurn = new Map<string, ConversationGroup>();
   const processCountByTurn = new Map<string, number>();
@@ -280,6 +280,17 @@ export function groupConversationMessages(messages: RemoteMessage[]): Conversati
     else { flush(); entries.push(messageEntry(message)); }
   }
   flush();
+  // Reserve the next process slot until the first event after an answer arrives.
+  const last = messages.at(-1);
+  if (runningTurnId && last?.role === 'user' && last.asyncAnswerIds?.length
+      && (!last.turnId || last.turnId === runningTurnId)) {
+    const group: ConversationGroup = {
+      type: 'process', id: `process:${runningTurnId}:${processCountByTurn.get(runningTurnId) ?? 0}`,
+      messages: [], agentTargets: EMPTY_AGENT_TARGETS, agentTargetsByMessage: {},
+    };
+    entries.push(group);
+    lastProcessByTurn.set(runningTurnId, group);
+  }
   // A user follow-up can split a turn into several process groups. Only the
   // last group carries the overall timing, even when it arrived on another item.
   for (const [turnId, group] of lastProcessByTurn) {
@@ -454,8 +465,10 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
   const executing = phase === 'connected' && thread.state === 'running';
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
   const conversationEntries = useMemo(
-    () => resolveConversationEntryAgentNames(groupConversationMessages(orderConversationTurns(visibleMessages)), threadSubagents),
-    [threadSubagents, visibleMessages],
+    () => resolveConversationEntryAgentNames(groupConversationMessages(
+      orderConversationTurns(visibleMessages), executing ? currentTurnId : undefined,
+    ), threadSubagents),
+    [threadSubagents, visibleMessages, executing, currentTurnId],
   );
   const anchoredEntryEnd = useMemo(() => frozenEntryEnd?.key
     ? conversationEntries.findIndex(entry => conversationEntryKey(entry) === frozenEntryEnd.key) + 1 : 0,
@@ -819,6 +832,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
             )}
             {renderedWindow.entries.map((entry) => entry.type === 'message' ? (
               <MessageBubble key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName} agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
+            ) : entry.messages.length === 0 ? (
+              <div key={entry.id} className="process-label" data-active>{processLabel(entry, currentTurnId, thread.state)}</div>
             ) : (
               <details
                 className={`tool-call-group${entry.type === 'process' ? ' turn-process' : ''}${entry.messages.some((message) => message.status === 'streaming') ? ' is-streaming' : ''}`}

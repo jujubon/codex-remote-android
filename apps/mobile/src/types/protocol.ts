@@ -31,6 +31,8 @@ export interface ThreadSummary {
   assistant?: Assistant;
   projectless?: boolean;
   projectLabel?: string;
+  projectId?: string;
+  projectRoot?: string;
   mobileManaged?: boolean;
   model?: string | null;
   effort?: string | null;
@@ -261,6 +263,8 @@ export interface RemoteThread {
   assistant?: Assistant;
   projectless?: boolean;
   projectLabel?: string;
+  projectId?: string;
+  projectRoot?: string;
   mobileManaged?: boolean;
   mobileRuntimeActive?: boolean;
   mobileSendOnly?: boolean;

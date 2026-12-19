@@ -1,6 +1,6 @@
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { type RemoteAttachment, type RemoteMessage } from '../types/protocol';
-import { describeAsyncAnswer } from '../lib/asyncQuestions';
+import { delegatedAsyncAnswer, describeAsyncAnswer } from '../lib/asyncQuestions';
 import { heartbeatTrigger } from '../lib/heartbeat';
 import { parsedTimestamp, record, stringValue, type UnknownRecord } from './remote-values';
 import { isContextCompactionItem } from './remote-thread-state';
@@ -206,7 +206,11 @@ export function itemToMessage(itemValue: unknown, threadId: string, turnId: stri
   let toolName: string | undefined;
   let collapsible = false;
 
-  if (normalizedType.includes('user')) {
+  const delegated = delegatedAsyncAnswer(item, threadId);
+  if (delegated) {
+    role = 'user';
+    content = delegated.text;
+  } else if (normalizedType.includes('user')) {
     role = 'user';
     content = canonicalUserText(item, restoreMessage);
   } else if (normalizedType.includes('agentmessage') || normalizedType.includes('assistant')) {
@@ -288,7 +292,7 @@ export function itemToMessage(itemValue: unknown, threadId: string, turnId: stri
     ? `发送了 ${attachments.length} 张图片`
     : `发送了 ${attachments.length} 个附件`;
   const statusText = String(item.status ?? '').toLowerCase();
-  const asyncAnswer = role === 'user' ? describeAsyncAnswer(content) : undefined;
+  const asyncAnswer = delegated ?? (role === 'user' ? describeAsyncAnswer(content) : undefined);
   const itemCreatedAt = parsedTimestamp(item.createdAt ?? item.created_at ?? restoreMessage?.createdAt);
   return {
     id,

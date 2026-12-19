@@ -1,3 +1,4 @@
+import { desktopProjects, standaloneWorkspace } from "../src/desktop-projects.js";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
@@ -545,6 +546,24 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  it("matches unassigned roots without overriding explicit projects or guessing shared paths", () => {
+    const projects = desktopProjects({
+      "local-projects": {
+        p: { name: "One", rootPaths: ["D:/main", "E:/data", "E:/shared"] },
+        q: { name: "Two", rootPaths: ["E:/data/sub", "E:/shared"] },
+      },
+      "thread-project-assignments": { moved: { projectKind: "local", projectId: "p" } },
+    });
+    const resolve = (cwd: string, id = "new") => projects.resolve({ cwd, id });
+    expect(resolve("\\\\?\\e:\\DATA\\work")).toEqual({ projectId: "p", projectRoot: "D:/main", projectLabel: "One" });
+    expect(resolve("E:/data/sub/app")?.projectId).toBe("q");
+    expect(resolve("E:/data/sub/app", "moved")?.projectId).toBe("p");
+    expect(resolve("E:/shared")).toBeUndefined();
+    expect(resolve("E:/dataset")).toBeUndefined();
+    expect(standaloneWorkspace("C:\\Users\\me\\Documents\\Codex\\2026-12-18\\check")).toBe(true);
+    expect(standaloneWorkspace("D:/work/Codex/2026-12-18/check")).toBe(false);
+  });
+
   it("publishes project membership on the first list and pushes changes without opening the thread", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cmr-project-membership-"));
     closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
@@ -578,7 +597,7 @@ describe("MobileGateway", () => {
     await waitFor(() => changesFor("new-thread").length > 0 && changesFor("thread-1").length > 0, 2200);
     expect(changesFor("new-thread")[0]?.projectless).toBe(true);
     expect(changesFor("new-thread")[0]?.projectLabel).toBeUndefined();
-    expect(changesFor("thread-1").at(-1)).toMatchObject({ projectless: false, projectLabel: "随行台" });
+    expect(changesFor("thread-1").at(-1)).toMatchObject({ projectless: false, projectLabel: "随行台", projectId: "alpha", projectRoot: directory });
     await writeFile(stateFile, state("桌面改名", ["new-thread"]));
     await waitFor(() => changesFor("thread-1").at(-1)?.projectLabel === "桌面改名", 2200);
     await writeFile(stateFile, state("", ["new-thread"]));

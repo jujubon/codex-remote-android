@@ -34,6 +34,17 @@ export function describeAsyncAnswer(text: string): { text: string; ids: string[]
   } catch { return; }
 }
 
+// Desktop embeds a same-thread answer in the result of its delegation tool.
+export function delegatedAsyncAnswer(item: Record<string, unknown>, threadId: string) {
+  if (item.type !== 'functionCallOutput' || item.namespace !== 'codex_app'
+    || item.name !== 'send_message_to_thread' || typeof item.output !== 'string') return;
+  const envelope = /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]*?)<\/input>\s*<\/codex_delegation>$/.exec(item.output.trim());
+  if (!threadId || envelope?.[1] !== threadId || !envelope[2]) return;
+  const input = envelope[2].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'").replaceAll('&amp;', '&');
+  return describeAsyncAnswer(input);
+}
+
 export function asyncQuestionDetail(message: RemoteMessage | undefined) {
   if (message?.role !== 'assistant') return;
   const item = message.detail as { id?: unknown; questions?: unknown } | undefined;

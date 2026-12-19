@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { matchPendingUsers } from '../src/hooks/remote-message-sync';
 import { normalizeApproval } from '../src/hooks/remote-approval-state';
 import { heartbeatTrigger } from '../src/lib/heartbeat';
 import { applyPendingMessageDeltas, canonicalProjectedItems, compactionStatusFromThreadPayload, consumeThreadActivationIntent, contextCompactionItemIdsFromThreadPayload, createSelectedMessagesSelector, dedupeMessages, eventThreadId, isActiveTurnStatus, normalizeThreadPayload, optimisticAttachmentsFromUploads, permissionModeLabel, reconcileMessages, reconcileThreadSnapshot, shouldApplyPermissionModeSnapshot, shouldNotifyThreadCompletion, staleApprovalWireIds, stateFromStatus, turnIdsAfterSnapshot, visibleUserText } from '../src/hooks/useRemote';
@@ -9,6 +10,26 @@ import { describeAsyncAnswer, encodeAsyncAnswer, encodeAsyncAnswers, isAsyncQues
 function user(id: string, content: string, createdAt: number): RemoteMessage {
   return { id, threadId: 'thread', role: 'user', content, createdAt, status: 'complete' };
 }
+
+it('places same-thread delegated answers in wire order and matches only their own card', () => {
+  const content = 'A & <B>';
+  const encoded = encodeAsyncAnswer({ id: 'card', title: 'Choice', options: [] }, content)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const item = { type: 'functionCallOutput', name: 'send_message_to_thread', namespace: 'codex_app', id: 'canonical',
+    output: `<codex_delegation>\n<source_thread_id>thread</source_thread_id>\n<input>${encoded}</input>\n</codex_delegation>` };
+  const read = (id: string, namespace: string) => normalizeThreadPayload({ id, turns: [{ id: 't', items: [
+    { type: 'commandExecution', id: 'before', command: 'first' }, { ...item, namespace },
+    { type: 'commandExecution', id: 'after', command: 'next' },
+  ] }] }).messages;
+  const incoming = read('thread', 'codex_app');
+  expect(incoming[1]).toMatchObject({ role: 'user', content, asyncAnswerIds: ['card'] });
+  const local = { ...user('local_choice', content, 1), asyncAnswerIds: ['card'] };
+  expect(orderConversationTurns(reconcileThreadSnapshot([local], incoming)).map(m => m.id))
+    .toEqual(['before', 'canonical', 'after']);
+  expect(matchPendingUsers([{ ...local, asyncAnswerIds: ['different'] }], incoming)[0]?.id).toBe(local.id);
+  expect(read('other', 'codex_app')[1]?.role).toBe('tool');
+  expect(read('thread', 'other')[1]?.role).toBe('tool');
+});
 
 it('keeps both plain text and structured choices in blocking user input requests', () => {
   const request = normalizeApproval({

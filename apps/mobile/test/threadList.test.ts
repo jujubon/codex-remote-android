@@ -55,6 +55,20 @@ class MemoryStorage {
 }
 
 describe('ThreadList project grouping', () => {
+  it('groups desktop roots by project identity while retaining the real working directories', () => {
+    const project = { projectId: 'p', projectLabel: 'Shared', projectRoot: '/work/a' };
+    const first = { ...thread('a', '/work/old', 2), ...project };
+    const second = { ...thread('b', '/work/b', 3), ...project };
+    const other = { ...thread('c', '/work/c', 1), ...project, projectId: 'q', projectRoot: '/work/c' };
+    expect(groupThreadsByCwd([first, second, other])).toEqual([
+      { cwd: '/work/a', items: [second, first] }, { cwd: '/work/c', items: [other] },
+    ]);
+    expect(groupThreadsByCwd([first, second], path => path === '/work/a')).toEqual([
+      { cwd: '无项目对话', items: [second, first] },
+    ]);
+    expect(second.cwd).toBe('/work/b');
+  });
+
   it('keeps directory and task counts intact while sorting groups and tasks by recency', () => {
     const groups = groupThreadsByCwd([
       thread('a-old', '/work/a', 10),

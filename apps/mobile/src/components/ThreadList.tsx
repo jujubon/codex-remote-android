@@ -87,16 +87,27 @@ export function writeProjectCollapsePreferences(
   }
 }
 
+function projectDirectory(thread: RemoteThread, isRemoved: (path: string) => boolean) {
+  const root = thread.projectRoot || thread.cwd;
+  return thread.projectless || !root || isRemoved(root) || (thread.cwd && root !== thread.cwd && isRemoved(thread.cwd))
+    ? NO_PROJECT : root;
+}
+
+function projectKey(cwd: string, thread?: RemoteThread) {
+  return cwd !== NO_PROJECT && thread?.projectId ? `desktop:${thread.projectId}` : cwd;
+}
+
 export function groupThreadsByCwd(threads: RemoteThread[], isRemoved: (path: string) => boolean = () => false): ProjectThreadGroup[] {
-  const byCwd = new Map<string, RemoteThread[]>();
+  const groups = new Map<string, ProjectThreadGroup>();
   for (const thread of threads) {
-    const cwd = thread.projectless || !thread.cwd || isRemoved(thread.cwd) ? NO_PROJECT : thread.cwd;
-    const list = byCwd.get(cwd) ?? [];
-    list.push(thread);
-    byCwd.set(cwd, list);
+    const cwd = projectDirectory(thread, isRemoved);
+    const key = projectKey(cwd, thread);
+    const group = groups.get(key) ?? { cwd, items: [] };
+    group.items.push(thread);
+    groups.set(key, group);
   }
-  return [...byCwd.entries()]
-    .map(([cwd, items]) => ({ cwd, items: [...items].sort((a, b) => b.updatedAt - a.updatedAt) }))
+  return [...groups.values()]
+    .map(({ cwd, items }) => ({ cwd, items: items.sort((a, b) => b.updatedAt - a.updatedAt) }))
     .sort((a, b) => Number(a.cwd === NO_PROJECT) - Number(b.cwd === NO_PROJECT) || (b.items[0]?.updatedAt ?? 0) - (a.items[0]?.updatedAt ?? 0));
 }
 
@@ -428,17 +439,17 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
   };
 
   const labels = useMemo(() => projectCatalog(threads.flatMap(thread => !thread.projectless && thread.projectLabel
-    ? [{ path: thread.cwd, name: thread.projectLabel }] : [])), [threads]);
+    ? [{ path: thread.projectRoot || thread.cwd, name: thread.projectLabel }] : [])), [threads]);
   const projectName = (path: string) => labels.get(projectPathKey(path)) || directoryName(path);
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return threads.filter(thread => {
       if (!visibleInHistory(thread, visibility)) return false;
       if (hiddenThreads.isHidden(thread.id)) return false;
-      if (!thread.projectless && thread.cwd && hidden.isHidden(thread.cwd)) return false;
+      if (!thread.projectless && (hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
       if (filter === '进行中' && thread.state !== 'running') return false;
       if (filter === '待处理' && !attention[thread.id]) return false;
-      return !term || [thread.title, thread.projectLabel, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
+      return !term || [thread.title, thread.projectLabel, thread.projectRoot, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
     });
   }, [threads, query, filter, hidden, hiddenThreads, visibility, attention]);
   const groups = useMemo(() => groupThreadsByCwd(filtered, removed.isHidden), [filtered, removed]);
@@ -551,7 +562,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
         ) : !filtered.length ? (
           <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); }}>查看全部项目</button></div>
         ) : flatList ? recent.map(thread => (
-          <div key={thread.id} className="recent-thread"><small>{(thread.projectless || !thread.cwd || removed.isHidden(thread.cwd)) ? NO_PROJECT : thread.projectLabel || projectName(thread.cwd)}</small>
+          <div key={thread.id} className="recent-thread"><small>{projectDirectory(thread, removed.isHidden) === NO_PROJECT ? NO_PROJECT : thread.projectLabel || projectName(thread.projectRoot || thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
               childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
           </div>
@@ -565,22 +576,24 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
             childrenByParent.set(thread.parentThreadId, list);
           }
           const roots = items.filter((thread) => !thread.parentThreadId || !ids.has(thread.parentThreadId));
-          const collapsed = collapsedFor(cwd, items, projectCollapsePreferences);
-          const id = `project:${cwd}`;
+          const key = projectKey(cwd, items[0]);
+          const title = cwd === NO_PROJECT ? NO_PROJECT : items[0]?.projectLabel || projectName(cwd);
+          const collapsed = collapsedFor(key, items, projectCollapsePreferences);
+          const id = `project:${key}`;
           const group = (
             <section className={`project-group ${collapsed ? 'project-group-collapsed' : ''}`}>
               <header className="project-heading">
                 <button
                   className="project-heading-button"
                   type="button"
-                  onClick={() => toggleProject(cwd, items)}
+                  onClick={() => toggleProject(key, items)}
                   aria-expanded={!collapsed}
                   aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft' : undefined}
-                  aria-label={`${projectName(cwd)}，${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
+                  aria-label={`${title}，${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
                 >
                   <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : <FolderIcon />}</span>
                   <span className="project-heading-copy">
-                    <strong>{projectName(cwd)}</strong>
+                    <strong>{title}</strong>
                     {assistant !== 'copilot' && cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
                   </span>
                   <span className="project-heading-meta">
@@ -588,8 +601,8 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
                     <ChevronDownIcon className="project-chevron" />
                   </span>
                 </button>
-                <button className="project-new nav-icon-button" type="button" aria-label={`在 ${projectName(cwd)} 新建对话`} disabled={!canCreate} onClick={() => onCreate(cwd === NO_PROJECT ? undefined : cwd)}><PlusIcon /></button>
-                {cwd !== NO_PROJECT && <button className="project-hide nav-icon-button" type="button" data-swipe-toggle aria-label={`${projectName(cwd)} 的项目菜单`} aria-expanded={swipe === id} onClick={() => setSwipe(swipe === id ? null : id)}><MoreIcon /></button>}
+                <button className="project-new nav-icon-button" type="button" aria-label={`在 ${title} 新建对话`} disabled={!canCreate} onClick={() => onCreate(cwd === NO_PROJECT ? undefined : cwd)}><PlusIcon /></button>
+                {cwd !== NO_PROJECT && <button className="project-hide nav-icon-button" type="button" data-swipe-toggle aria-label={`${title} 的项目菜单`} aria-expanded={swipe === id} onClick={() => setSwipe(swipe === id ? null : id)}><MoreIcon /></button>}
               </header>
               <ProjectThreads collapsed={collapsed} count={items.length}>
                 {roots.map((thread) => (

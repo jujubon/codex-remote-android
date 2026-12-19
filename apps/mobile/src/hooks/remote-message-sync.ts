@@ -339,6 +339,11 @@ export function matchPendingUsers(current: RemoteMessage[], incoming: RemoteMess
     const keys = messageCorrelationIds(canonical);
     const index = result.findIndex(local => {
       if (!pendingUser(local) || local.deliveryState === 'uploading') return false;
+      if (local.asyncAnswerIds?.length || canonical.asyncAnswerIds?.length) {
+        return local.threadId === canonical.threadId && local.content === canonical.content
+          && local.asyncAnswerIds?.length === canonical.asyncAnswerIds?.length
+          && local.asyncAnswerIds?.every((id, index) => id === canonical.asyncAnswerIds?.[index]);
+      }
       const localKeys = messageCorrelationIds(local);
       if (keys.length && localKeys.length) return localKeys.some(key => keys.includes(key));
       const text = local.content.trim().replace(/\s+/g, ' ');

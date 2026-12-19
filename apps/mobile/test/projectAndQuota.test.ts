@@ -8,9 +8,12 @@ import type { ThreadSummary } from '../src/types/protocol';
 describe('desktop project labels', () => {
   it('keeps the real folder and clears a cached name on removal', () => {
     const summary = { id: '1', cwd: 'D:/code/example', name: '对话', preview: '', updatedAt: 1 } as ThreadSummary;
-    const first = mergeThreadSummaries([], [{ ...summary, projectLabel: '随行台' }], true);
-    expect(first[0]).toMatchObject({ cwd: summary.cwd, projectLabel: '随行台' });
-    expect(mergeThreadSummaries(first, [summary], false)[0]?.projectLabel).toBeUndefined();
+    const first = mergeThreadSummaries([], [{ ...summary, projectLabel: '随行台', projectId: 'p', projectRoot: 'D:/primary' }], true);
+    expect(first[0]).toMatchObject({ cwd: summary.cwd, projectLabel: '随行台', projectId: 'p', projectRoot: 'D:/primary' });
+    const cleared = mergeThreadSummaries(first, [summary], false)[0];
+    expect(cleared?.projectLabel).toBeUndefined();
+    expect(cleared?.projectId).toBeUndefined();
+    expect(cleared?.projectRoot).toBeUndefined();
   });
 
   it('matches Windows paths on older hosts without guessing shared roots', () => {

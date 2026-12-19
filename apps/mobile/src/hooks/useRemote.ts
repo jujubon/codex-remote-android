@@ -1809,7 +1809,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       const localMessage: RemoteMessage = {
         id: localId,
         threadId,
-        turnId: expectedTurnId,
+        turnId: expectedTurnId ?? (asyncAnswer ? turnIdsRef.current[threadId] : undefined),
         itemType: deliveryMode === 'steer' ? 'steeringUserMessage' : 'userMessage',
         role: 'user',
         content: asyncAnswer?.text ?? (prompt || `请查看我上传的 ${attachmentCount} 个文件。`),
