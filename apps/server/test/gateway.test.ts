@@ -896,6 +896,49 @@ describe("MobileGateway", () => {
     observer.close();
   });
 
+  it("recovers named Desktop chats missing from the regular list, verifies IDs and preserves existing agent metadata", async () => {
+    const desktop = new FakeDesktop();
+    desktop.owner = desktop.ready = false;
+    const { gateway, port, bridge } = await start(desktop, undefined, { desktopOnly: true });
+    const request = bridge.request.bind(bridge);
+    let recent = false;
+    const reads: string[] = [];
+    bridge.request = async (method, params) => {
+      const p = params as { useStateDbOnly?: boolean; cursor?: string; threadId: string; includeTurns?: boolean };
+      if (method === "thread/list" && p.useStateDbOnly) {
+        if (recent) return { data: [{ id: "new", updatedAt: 22, name: "New" }] };
+        if (!p.cursor) return { data: [{ id: "agent-1" }], nextCursor: "page2" };
+        return { data: ["named", "named", "other", "stale", "mismatch", "child"].map(id => ({ id })) };
+      }
+      if (method !== "thread/read") return request(method, params);
+      const id = p.threadId;
+      reads.push(id);
+      expect(p.includeTurns).toBe(false);
+      if (id === "stale") throw new Error("gone");
+      return { thread: { id: id === "mismatch" ? "wrong" : id, name: "New", cwd: "/project", updatedAt: 22,
+        threadSource: id === "other" ? "user" : "agent_created_thread", parentThreadId: id === "child" ? "agent-1" : null } };
+    };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<{type: string; threads?: {id: string}[]; upserts?: {id: string}[]}> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(m => m.type === "welcome"));
+    ws.send(JSON.stringify({ type: "threads.sync" }));
+    await waitFor(() => messages.some(m => m.type === "threads.snapshot"));
+    const snapshot = messages.find(m => m.type === "threads.snapshot")!.threads!;
+    expect(snapshot.map(t => t.id).sort()).toEqual(["agent-1", "named", "thread-1"]);
+    expect(snapshot.find(t => t.id === "agent-1")).toMatchObject({ parentThreadId: "thread-1" });
+    expect(snapshot.find(t => t.id === "named")).toMatchObject({ name: "New", cwd: "/project" });
+    recent = true;
+    const refresh = () => (gateway as unknown as { refreshRecentDesktopThreads(): Promise<void> }).refreshRecentDesktopThreads();
+    await refresh();
+    await refresh();
+    await waitFor(() => messages.some(m => m.type === "threads.delta"));
+    expect(messages.flatMap(m => m.upserts ?? []).map(t => t.id)).toEqual(["new"]);
+    expect(reads).toEqual(["named", "other", "stale", "mismatch", "child", "new"]);
+    expect(bridge.calls.some(c => c.method === "thread/resume")).toBe(false);
+    ws.close();
+  });
+
   it("checks recent Desktop changes without replacing the full index on missing IPC", async () => {
     const desktop = new FakeDesktop();
     desktop.owner = desktop.ready = false;
@@ -915,7 +958,9 @@ describe("MobileGateway", () => {
     expect(messages.filter(m => m.type === "threads.snapshot")).toHaveLength(1);
     expect(messages.filter(m => m.type === "status")).toHaveLength(0);
     expect(messages.flatMap(m => m.upserts ?? []).map(t => t.id)).toEqual(["new"]);
-    expect(bridge.calls.filter(c => c.method === "thread/list")).toHaveLength(3);
+    const lists = bridge.calls.filter(c => c.method === "thread/list");
+    expect(lists.filter(c => !(c.params as { useStateDbOnly?: boolean }).useStateDbOnly)).toHaveLength(3);
+    expect(lists.filter(c => (c.params as { useStateDbOnly?: boolean }).useStateDbOnly)).toHaveLength(3);
     ws.close();
   });
 

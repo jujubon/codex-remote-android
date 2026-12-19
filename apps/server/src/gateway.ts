@@ -2175,6 +2175,44 @@ export class MobileGateway {
     }).finally(() => { this.membershipLoad = undefined; });
   }
 
+  // Desktop-created chats can have a name and preview but no first user message.
+  // The normal list skips these. Keep its richer parent/agent metadata for all
+  // existing rows, and verify each missing ID without opening or resuming it.
+  private async addDesktopChats(data: Record<string, unknown>[], recent = false) {
+    if (!this.config.desktopOnly) return;
+    const known = new Set(data.map(row => row.id));
+    const seen = new Set<string>();
+    let cursor: string | null | undefined;
+    do {
+      const page = await this.bridge.request("thread/list", {
+        useStateDbOnly: true, archived: false, sourceKinds: ["vscode", "appServer", "cli"],
+        sortKey: "updated_at", sortDirection: "desc", limit: recent ? 24 : 100, cursor: cursor ?? null,
+      }, 3000).catch(() => undefined) as ThreadListResult | undefined;
+      if (!Array.isArray(page?.data)) return; // Older hosts may not support indexed listings.
+      const missing: string[] = [];
+      for (const row of page.data) {
+        const id = row.id;
+        if (typeof id !== "string" || !id || known.has(id) || this.archivedIds.has(id)) continue;
+        known.add(id);
+        const current = recent && this.threadIndex.get(id);
+        if (current && typeof row.updatedAt === "number" && current.updatedAt >= row.updatedAt && current.name === row.name) continue;
+        missing.push(id);
+      }
+      for (let i = 0; i < missing.length; i += 8) {
+        const verified = await Promise.all(missing.slice(i, i + 8).map(async threadId => {
+          const reply = await this.bridge.request("thread/read", { threadId, includeTurns: false }, 2500).catch(() => undefined);
+          const thread = asRecord(asRecord(reply)?.thread);
+          if (thread?.id === threadId && thread.threadSource === "agent_created_thread" &&
+              !thread.parentThreadId && !thread.attachedToThreadId && !thread.archived) return thread;
+        }));
+        for (const thread of verified) if (thread) data.push(thread);
+      }
+      cursor = page.nextCursor;
+      if (recent || !cursor || seen.has(cursor)) return;
+      seen.add(cursor);
+    } while (cursor);
+  }
+
   private async ensureThreadIndex(): Promise<void> {
     await this.refreshProjectMembership();
     if (this.threadIndex.isInitialized) {
@@ -2201,6 +2239,7 @@ export class MobileGateway {
         if (cursor && seenCursors.has(cursor)) throw new Error("Codex returned a repeated thread-list cursor.");
         if (cursor) seenCursors.add(cursor);
       } while (cursor);
+      await this.addDesktopChats(data);
       // The index can omit threadSource. Resolve standalone workspaces through
       // persisted thread metadata before publishing the list, without resuming them.
       const standalone = data.filter(thread => typeof thread.id === "string" && typeof thread.cwd === "string"
@@ -2764,8 +2803,10 @@ export class MobileGateway {
     const result = await this.bridge.request("thread/list", {
       limit: 24, sortKey: "updated_at", sortDirection: "desc", sourceKinds: THREAD_SOURCE_KINDS,
     }, 5000) as ThreadListResult;
+    const data = [...(result.data ?? [])];
+    await this.addDesktopChats(data, true);
     if (epoch !== this.codexReadCheckEpoch || this.accountSwitching || this.desktopIpc?.ready || !this.transport.clients.size) return;
-    for (const thread of result.data ?? []) {
+    for (const thread of data) {
       const summary = toThreadSummary(thread);
       const current = this.threadIndex.get(summary.id);
       if (!summary.id || this.archivedIds.has(summary.id) || this.mobileThreads.has(summary.id)
