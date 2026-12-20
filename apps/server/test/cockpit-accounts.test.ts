@@ -115,6 +115,28 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(sentSwitches).toEqual([target.id]);
   });
 
+  it("does not send a switch or reopen when the shared desktop refuses to exit", async () => {
+    Object.assign(cockpit, { desktop: { prepare: async () => { throw new Error("still running"); } } });
+    await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("failed"));
+    expect(sentSwitches).toEqual([]);
+    expect(ensureDesktopOpen).not.toHaveBeenCalled();
+    expect(releaseIdle).toHaveBeenCalledWith(undefined, false);
+  });
+
+  it.each(["unconfirmed", "shared", "normal"])("requires a replacement window before reporting verified (%s)", async connection => {
+    const prepare = vi.fn(async () => { expect(sentSwitches).toEqual([]); return "old"; });
+    const confirm = vi.fn(async () => { expect(sentSwitches).toEqual([target.id]); return connection; });
+    Object.assign(cockpit, { desktop: { prepare, confirm } });
+    await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    const stage = connection === "unconfirmed" ? "unverified" : "verified";
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe(stage));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith("old", target.email);
+    expect((await cockpit.list()).operation?.stage).toBe(stage);
+    expect(ensureDesktopOpen).toHaveBeenCalledOnce();
+  });
+
   it("prevents duplicate requests and refuses to send a switch while work is active", async () => {
     const key = (await cockpit.list()).accounts[1]?.key;
     acquireIdle.mockReturnValue(false);

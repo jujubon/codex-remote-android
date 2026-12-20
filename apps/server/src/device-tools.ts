@@ -292,7 +292,7 @@ export class DeviceTools {
     return this.codexLaunch;
   }
 
-  async ensureCodexDesktopOpen(waitForLauncher = false): Promise<boolean> {
+  async ensureCodexDesktopOpen(waitForLauncher = false, desktop?: { canLaunch(): Promise<boolean> }): Promise<boolean> {
     if (waitForLauncher) {
       // Wait for the registered post-switch launcher, without issuing another
       // switch or interrupting a slow desktop. Keep the usual open as fallback.
@@ -302,6 +302,9 @@ export class DeviceTools {
         await delay(500);
       } while (Date.now() < until);
     }
+    // No visible window does not mean no process. Never start a second
+    // profile while the shared launcher or an existing instance is present.
+    if (desktop && !await desktop.canLaunch()) return (await this.codexDesktopStatus()) === "open";
     let state = await this.openCodexDesktop();
     const deadline = this.codexStartingUntil;
     while (state === "starting" && Date.now() <= deadline) {

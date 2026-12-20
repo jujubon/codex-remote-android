@@ -5,13 +5,14 @@ import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import type { AppServerBridge } from "./app-server-bridge.js";
+import type { SwitchDesktop } from "./switch-desktop.js";
 import { FileTransferError } from "./file-transfer.js";
 
 type Operation = { operation: "list"; platform: "codex" } |
   { operation: "quota"; platform: "codex"; accountId: string; refresh: boolean } |
   { operation: "switch"; platform: "codex"; accountId: string };
 type Target = { id: string; key: string; email?: string; label: string; plan?: string };
-type SwitchStatus = { id: string; stage: "switching" | "verified" | "unverified" | "failed"; desktop?: "open" | "unconfirmed"; message?: string };
+type SwitchStatus = { id: string; stage: "switching" | "verified" | "unverified" | "failed"; desktop?: "open" | "unconfirmed"; connection?: "normal" | "shared"; message?: string };
 type VerifyAccount = () => Promise<boolean>;
 
 function row(value: unknown) {
@@ -178,7 +179,7 @@ export class CockpitAccounts {
     private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
     private readonly ensureDesktopOpen: (waitForLauncher: boolean) => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
-    codexHome: string, home = homedir()) {
+    codexHome: string, home = homedir(), private readonly desktop?: SwitchDesktop) {
     this.home = home;
     this.supported = process.platform === "win32" && resolve(codexHome).toLowerCase() === resolve(home, ".codex").toLowerCase();
   }
@@ -276,7 +277,7 @@ export class CockpitAccounts {
     } finally { this.refreshing.delete(key); }
   }
 
-  async start(key: unknown) {
+  async start(key: unknown, allowTrayExit = false) {
     if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new FileTransferError("INVALID_ARGUMENT", "账号编号无效。", 400);
     if (this.accepting || this.operation?.stage === "switching") throw conflict("已有账号切换正在处理，请稍候。");
     if (this.refreshing.size) throw conflict("正在刷新账号额度，请稍候再切号。");
@@ -289,18 +290,19 @@ export class CockpitAccounts {
       const operation: SwitchStatus = { id: randomUUID(), stage: "switching" };
       this.operation = operation;
       this.pendingConfirmation = undefined;
-      void this.complete(operation, target, Boolean(target.email && accounts.filter(account => account.email === target.email).length === 1));
+      void this.complete(operation, target, Boolean(target.email && accounts.filter(account => account.email === target.email).length === 1), allowTrayExit);
       return operation;
     } finally { this.accepting = false; }
   }
 
   status() { return { operation: this.operation }; }
 
-  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean) {
+  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean) {
     const verifyUsageAccount = async () => identifiable && await this.currentEmail() === target.email;
     let quotaGuard: VerifyAccount | undefined;
     let applied = false;
     try {
+      const previous = await this.desktop?.prepare(allowTrayExit);
       const receipt = row(await automation(this.home, { operation: "switch", platform: "codex", accountId: target.id }));
       if (receipt?.accountId !== target.id || receipt.platform !== "codex") throw conflict("切换回执不完整，请在电脑上核对账号。");
       applied = true;
@@ -318,9 +320,19 @@ export class CockpitAccounts {
           if (!verified && attempt === (reloaded ? 2 : 1)) await this.bridge.restart().catch(() => undefined);
         }
       }
+      const connection = this.desktop && previous !== undefined
+        ? (opened && identifiable && target.email
+            ? await this.desktop.confirm(previous, target.email).catch(() => "unconfirmed" as const)
+            : "unconfirmed")
+        : undefined;
+      if (connection === "unconfirmed") {
+        this.operation = { id: operation.id, stage: "unverified", desktop: "unconfirmed",
+          message: "Cockpit 已应用切换，但尚未核实新窗口和登录账号。请在电脑上核对，避免重复切换。" };
+        return;
+      }
       if (verified) quotaGuard = undefined;
       if (!verified && identifiable && target.email) this.pendingConfirmation = { operationId: operation.id, email: target.email };
-      this.operation = { id: operation.id, stage: verified ? "verified" : "unverified", desktop: opened ? "open" : "unconfirmed" };
+      this.operation = { id: operation.id, stage: verified ? "verified" : "unverified", connection, desktop: opened ? "open" : "unconfirmed" };
     } catch (error) {
       this.operation = { id: operation.id, stage: "failed", message: error instanceof FileTransferError
         ? error.message : "暂未确认切换，请在电脑上核对当前账号。" };

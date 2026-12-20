@@ -18,11 +18,11 @@ function localSecret(mode: "read" | "write", file: string, payload = ""): Promis
   });
 }
 
-export async function sharedDescriptor(file: string): Promise<Endpoint> {
+export async function sharedDescriptor(file: string): Promise<Endpoint & { pid: number }> {
   const row = JSON.parse(await localSecret("read", file));
-  if (!Number.isInteger(row.port) || row.port < 1 || row.port > 65535 || typeof row.token !== "string" ||
+  if (!Number.isInteger(row.pid) || row.pid < 1 || !Number.isInteger(row.port) || row.port < 1 || row.port > 65535 || typeof row.token !== "string" ||
       !/^[0-9a-f]{64}$/.test(row.token)) throw new Error("Invalid local endpoint");
-  return { port: row.port, token: row.token };
+  return { port: row.port, token: row.token, pid: row.pid };
 }
 
 export function publishEndpoint(file: string, endpoint?: Endpoint, pid?: number) {

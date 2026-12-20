@@ -42,6 +42,15 @@ describe("Codex desktop discovery", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("does not start an ordinary copy when a process exists without a visible window", async () => {
+    const { tools } = await fixture();
+    const native = vi.fn(async () => ({ available: true, opened: false }));
+    Object.assign(tools, { supported: true, native });
+    expect(await tools.ensureCodexDesktopOpen(false, { canLaunch: async () => false })).toBe(false);
+    expect(native).toHaveBeenCalledWith({ action: "codex-status" });
+    expect(native).toHaveBeenCalledTimes(1);
+  });
+
   it("rechecks the registered package and window after startup without restarting the host", async () => {
     const { tools } = await fixture();
     let state = { available: false, opened: false };

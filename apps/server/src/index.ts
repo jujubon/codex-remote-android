@@ -18,6 +18,7 @@ import { DesktopIpcBridge } from "./desktop-ipc-bridge.js";
 import { FileTransferError, FileTransferManager } from "./file-transfer.js";
 import { FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
+import { WindowsSwitchDesktop } from "./switch-desktop.js";
 import { SharedTurnClient } from "./shared-turns.js";
 import { MobileGateway } from "./gateway.js";
 import { watchEmqx } from "./emqx.js";
@@ -176,8 +177,9 @@ const cockpitBridge = {
     loginWatch.markLoaded(identity);
   },
 };
+const switchDesktop = sharedTurns ? new WindowsSwitchDesktop(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")) : undefined;
 const cockpit = new CockpitAccounts(cockpitBridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
-  wait => device.ensureCodexDesktopOpen(wait), () => device.openCockpitTools(), config.codexHome);
+  wait => device.ensureCodexDesktopOpen(wait, switchDesktop), () => device.openCockpitTools(), config.codexHome, undefined, switchDesktop);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
 const attachmentCleanup = setInterval(() => void gateway.cleanupCompletedAttachments().catch(error => console.warn("[files] attachment cleanup", error)), 30_000);
@@ -475,9 +477,9 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/cockpit/switch") {
-    const { key, confirm } = await readJsonBody(request, 1024);
+    const { key, confirm, allowTrayExit } = await readJsonBody(request, 1024);
     if (confirm !== true) throw new FileTransferError("INVALID_ARGUMENT", "请确认切换 Codex 账号。", 400);
-    json(response, 202, await cockpit.start(key));
+    json(response, 202, await cockpit.start(key, allowTrayExit === true));
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/status") {

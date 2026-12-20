@@ -12,7 +12,7 @@ type Quota = {
   windows: { kind: 'hourly' | 'weekly'; remainingPercent: number; minutes: number | null; resetsAt: number | null }[];
 };
 type Account = { key: string; label: string; plan?: string; subscriptionUntil?: number; current: boolean; quota?: Quota };
-type Operation = { id: string; stage: 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; message?: string };
+type Operation = { id: string; stage: 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; connection?: 'shared' | 'normal'; message?: string };
 
 const subscriptionDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -88,7 +88,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setBusy(true);
     setError('');
     try {
-      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true }));
+      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true }));
     } finally { setBusy(false); }
   }
 
@@ -132,11 +132,13 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     return () => { active = false; clearTimeout(timer); };
   }, [config, job?.id, refresh, switching]);
 
-  const desktopStatus = job?.desktop === 'open' ? 'Codex 桌面已打开。'
+  const desktopStatus = job?.connection === 'shared' ? '共享桌面已连接。'
+    : job?.connection === 'normal' ? '已按普通模式打开。'
+    : job?.desktop === 'open' ? 'Codex 桌面已打开。'
     : job?.desktop === 'unconfirmed' ? '暂未确认桌面打开，可在 Codex 首页点「启动」。' : '';
-  const status = switching ? '正在切换账号并连接 Codex…'
+  const status = switching ? '正在等待旧窗口退出并切换账号…'
     : job?.stage === 'verified' ? `新账号已验证。${desktopStatus}`
-    : job?.stage === 'unverified' ? `Cockpit 已应用切换，Codex 登录状态仍待核对。${desktopStatus}可刷新账号列表重试。`
+    : job?.stage === 'unverified' ? job.message || `Cockpit 已应用切换，Codex 登录状态仍待核对。${desktopStatus}可刷新账号列表重试。`
     : job?.message;
 
   const controlsDisabled = busy || switching || Boolean(quotaReading);
@@ -177,7 +179,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     </div></DisclosurePanel>
     {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="切换账号" pendingLabel="正在请求切换…"
       disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
-      <p>切换到 <strong>{selected.label}</strong>，随后自动打开 Codex 桌面。请先结束正在运行的任务。</p>
+      <p>切换到 <strong>{selected.label}</strong>。先关闭旧窗口，再启动新账号。请先保存草稿并结束任务。若共享桌面空闲且只留在托盘，将结束该桌面进程，未保存的草稿可能丢失。</p>
     </ConfirmationDialog>}
   </section>;
 }
