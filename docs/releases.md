@@ -10,6 +10,11 @@
 4. 用该标签发布 GitHub Release，附上 APK、ZIP 和 SHA-256，说明变更、升级方式和已知限制。发布后检查 Release 页面和两个附件。
 5. 在发布说明中加上 `<!-- codex-remote:min-host=0.9.23 -->` 格式的兼容版本标记，把示例版本换成新版 App 使用全部功能所需的最低 Windows 版本。
 
+## 1.31.2
+
+- 修复 Windows 用户目录重定向时无法备份桌面图标的问题。新安装使用用户目录下的 `.codex-mobile-remote\CodexShortcut`，保留已启用的 1.31.1 入口和还原方式。快捷方式提示中注明 RoveDock。
+- 仅安装位置有变化，已有共享对话无需重启。Android 170 可覆盖更新。
+
 ## 1.31.1
 
 - 支持用原 ChatGPT 桌面图标启动共享模式。启用自动启停后，在当前 Windows 配套服务目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Set-CodexShortcut.ps1`。保留原件，可用同一命令加 `-Restore` 恢复。开始菜单和任务栏不变。

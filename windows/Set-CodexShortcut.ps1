@@ -3,11 +3,17 @@ param([switch]$Restore, [string]$ShortcutPath = (Join-Path ([Environment]::GetFo
 $ErrorActionPreference = 'Stop'
 $ShortcutPath = (Get-Item -LiteralPath $ShortcutPath -ErrorAction Stop).FullName
 if ([IO.Path]::GetExtension($ShortcutPath) -ne '.lnk') { throw 'Expected a .lnk shortcut.' }
-$folder = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote\CodexShortcut'
+# LocalAppData can be redirected through an MSIX cache and a junction to
+# another volume. Keep the backed-up link independent from that redirection.
+$folder = Join-Path $env:USERPROFILE '.codex-mobile-remote\CodexShortcut'
+$legacy = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote\CodexShortcut'
+$wsh = New-Object -ComObject WScript.Shell
+if ($wsh.CreateShortcut($ShortcutPath).TargetPath -eq (Join-Path $legacy 'CodexShortcut.exe')) {
+    $folder = $legacy
+}
 $original = Join-Path $folder 'Original.lnk'
 $target = Join-Path $folder 'CodexShortcut.exe'
 $icon = Join-Path $folder 'ChatGPT.ico'
-$wsh = New-Object -ComObject WScript.Shell
 $shell = New-Object -ComObject Shell.Application
 function Test-OriginalLink([string]$Path) {
     $dir = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
@@ -27,6 +33,7 @@ $managed = Test-ManagedLink $ShortcutPath
 if (!$managed -and !(Test-OriginalLink $ShortcutPath)) { throw 'Unrecognized shortcut. Nothing changed.' }
 if ($Restore -and !$managed) { return }
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
+if ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected folder redirection.' }
 if (!$managed -and !(Test-Path -LiteralPath $original)) { [IO.File]::Copy($ShortcutPath, $original) }
 if (!(Test-Path -LiteralPath $original) -or !(Test-OriginalLink $original)) { throw 'Original shortcut backup unavailable.' }
 if (!$managed -and (Get-FileHash -LiteralPath $original).Hash -ne $before) { throw 'The original link has changed.' }
@@ -50,9 +57,9 @@ if ($Restore) {
     $link.TargetPath = $target
     $link.WorkingDirectory = $folder
     $link.IconLocation = "$icon,0"
-    $link.Description = 'ChatGPT'
+    $link.Description = 'ChatGPT (RoveDock shared startup)'
     $link.Save()
     if (!(Test-ManagedLink $stage)) { throw 'Invalid desktop shortcut.' }
 }
 if ((Get-FileHash -LiteralPath $ShortcutPath).Hash -ne $before) { throw 'Shortcut changed during installation.' }
-[IO.File]::Replace($stage, $ShortcutPath, (Join-Path $folder ('previous-' + [guid]::NewGuid().ToString('N') + '.lnk')))
+[IO.File]::Replace($stage, $ShortcutPath, [System.Management.Automation.Language.NullString]::Value)
