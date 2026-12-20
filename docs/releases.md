@@ -10,6 +10,12 @@
 4. 用该标签发布 GitHub Release，附上 APK、ZIP 和 SHA-256，说明变更、升级方式和已知限制。发布后检查 Release 页面和两个附件。
 5. 在发布说明中加上 `<!-- codex-remote:min-host=0.9.23 -->` 格式的兼容版本标记，把示例版本换成新版 App 使用全部功能所需的最低 Windows 版本。
 
+## 1.31.1
+
+- 支持用原 ChatGPT 桌面图标启动共享模式。启用自动启停后，在当前 Windows 配套服务目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Set-CodexShortcut.ps1`。保留原件，可用同一命令加 `-Restore` 恢复。开始菜单和任务栏不变。
+- 已有窗口时只唤起它。启动前失败自动回到原入口。窗口已打开但未确认共享时，保留任务，下次完全退出后优先普通启动一次。手机断线、重连不会停止任务。
+- 使用 Windows 应用执行别名启动已安装的桌面程序。桌面快捷方式跟随配套服务版本切换，无需每次更新重新设置。Android 169 可覆盖更新。
+
 ## 1.31.0
 
 - Windows 新增可选的 `Start-SharedCodex.cmd`。等当前任务完成并正常退出桌面后，从该入口启动 Codex。手机和电脑升级到本版即可在已确认的共享轮次中使用「引导当前」和「停止」。

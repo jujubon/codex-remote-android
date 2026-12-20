@@ -44,7 +44,8 @@ export async function startExecution(bin: string, env: NodeJS.ProcessEnv) {
     { env, windowsHide: true, stdio: "ignore" });
   let failed = false;
   cli.on("error", () => { failed = true; });
-  for (let i = 0; i < 50 && !failed && cli.exitCode === null; i++) {
+  const deadline = Date.now() + 8000;
+  for (let i = 0; i < 50 && Date.now() < deadline && !failed && cli.exitCode === null; i++) {
     await wait(150);
     try {
       const monitor = await SharedRpc.open(endpoint);
@@ -108,39 +109,58 @@ export async function desktopRelay(endpoint: Endpoint,
   } };
 }
 
-export async function launchDesktop(image: string, bin: string, file: string) {
+// Report the first startup result only. A late disconnect must never relaunch
+// the desktop or affect an active task.
+export function startupReceipt(report: (ready: boolean) => void, timeout = 20000) {
+  let settled = false;
+  const timer = setTimeout(() => finish(false), timeout);
+  function finish(ready: boolean) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    report(ready);
+  }
+  return finish;
+}
+
+export async function launchDesktop(image: string, bin: string, file: string, alias: string,
+  report: (ready: boolean) => void, args: string[] = []) {
   const env = { ...process.env };
   delete env.CMR_TOKEN;
   delete env.CMR_DEVICE_ADMIN_KEY;
-  const execution = await startExecution(bin, env).catch(() => undefined);
-  if (!execution) {
-    // No desktop was started, so falling back cannot replay an action.
-    const normal = spawn(image, [], { env, stdio: "ignore" });
-    normal.unref();
-    return;
-  }
-  const { cli, endpoint, monitor } = execution;
+  const { cli, endpoint, monitor } = await startExecution(bin, env);
   let writes = Promise.resolve();
   let desktopPid = 0;
+  let connected = false;
+  const finish = startupReceipt(report);
   const publish = (ready: boolean) => {
+    connected = ready;
     writes = writes.then(() => publishEndpoint(file, ready ? endpoint : undefined, cli.pid))
-      .then(() => {}, () => console.error("Shared control unavailable. Normal desktop mode remains available."));
+      .then(() => { if (ready && connected) finish(true); }, () => finish(false));
   };
   const relay = await desktopRelay(endpoint, (local, remote) =>
     fromDesktop(desktopPid, image, remote, local), publish).catch(() => undefined);
-  if (!relay) {
+  if (!relay || !monitor.ready) {
+    relay?.close();
     monitor.close();
     cli.kill();
-    const normal = spawn(image, [], { env, stdio: "ignore" });
-    normal.unref();
+    finish(false);
     return;
   }
-  const desktop = spawn(image, [], { env: { ...env, CODEX_APP_SERVER_WS_URL: relay.url }, stdio: "ignore" });
-  desktopPid = desktop.pid ?? 0;
-  await new Promise<void>(done => { desktop.once("error", () => done()); desktop.once("exit", () => done()); });
-  relay.close();
-  publish(false);
-  await writes;
+  try {
+    // The registered alias keeps the Windows package identity. Only this
+    // instance inherits the relay URL. Never change the user's environment.
+    const desktop = spawn(alias, args, { env: { ...env, CODEX_APP_SERVER_WS_URL: relay.url }, stdio: "ignore" });
+    desktopPid = desktop.pid ?? 0;
+    await new Promise<void>(done => { desktop.once("error", () => done()); desktop.once("exit", () => done()); });
+  } catch {
+    // Creation failed synchronously. The shortcut owns the single fallback.
+  } finally {
+    finish(false);
+    relay.close();
+    publish(false);
+    await writes;
+  }
   // A network disconnect never runs this branch. Once the desktop exits,
   // retain the execution service until every loaded turn is confirmed idle.
   while (cli.exitCode === null && cli.signalCode === null) {

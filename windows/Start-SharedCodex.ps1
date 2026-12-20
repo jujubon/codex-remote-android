@@ -16,5 +16,21 @@ $runtime = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' | Where-Object { $_.Pub
 if (!$runtime) { $runtime = (Get-Command node.exe -CommandType Application).Source }
 $entry = Join-Path $PSScriptRoot 'apps\server\dist\start-shared.js'
 if (!(Test-Path -LiteralPath $entry)) { throw 'Shared launcher missing. Extract the full Windows package.' }
+$aliasPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\OpenAI.Codex_2p2nqsd0c76g0\chatgpt-desktop.exe'
+if (!(Test-Path -LiteralPath $aliasPath -PathType Leaf)) { throw 'Codex application alias is unavailable.' }
 $file = Join-Path $state 'shared-endpoint.dpapi'
-Start-Process -FilePath $runtime -ArgumentList @('"' + $entry + '" "' + $image + '" "' + $bin + '" "' + $file + '"') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.FileName = $runtime
+$start.Arguments = '"' + $entry + '" "' + $image + '" "' + $bin + '" "' + $file + '" "' + $aliasPath + '"'
+$start.WorkingDirectory = $PSScriptRoot
+$start.CreateNoWindow = $true
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+if (Get-Process -Name ChatGPT -ErrorAction SilentlyContinue) { exit 1 }
+$process = [Diagnostics.Process]::Start($start)
+try {
+    # This is a single acknowledgement. Node owns the relay for the desktop lifetime.
+    $result = $process.StandardOutput.ReadLine()
+    if ($result -ceq 'ready') { exit 0 }
+    exit 1
+} finally { $process.Dispose() }
