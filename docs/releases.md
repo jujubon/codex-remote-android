@@ -10,6 +10,12 @@
 4. 用该标签发布 GitHub Release，附上 APK、ZIP 和 SHA-256，说明变更、升级方式和已知限制。发布后检查 Release 页面和两个附件。
 5. 在发布说明中加上 `<!-- codex-remote:min-host=0.9.23 -->` 格式的兼容版本标记，把示例版本换成新版 App 使用全部功能所需的最低 Windows 版本。
 
+## 1.31.3
+
+- 新增 Cockpit Tools 默认桌面实例切号联动。启用共享桌面图标后可运行 `Set-CockpitShared.ps1` 设置，支持 `-Restore`。重新加载 Cockpit 设置后，「切换」自动走共享启动并保留失败回退。「切换并启动」保留 Cockpit 的原生启动。
+- 手机发起切号时等待配套启动器拉起桌面，超时才尝试原入口。旧窗口延迟退出不会清除新账号的共享连接。自动切号偏好不变，手动切号仍可能由 Cockpit 关闭旧窗口。
+- Android 171 同签名覆盖更新。请同时更新 Windows 配套服务。
+
 ## 1.31.2
 
 - 修复 Windows 用户目录重定向时无法备份桌面图标的问题。新安装使用用户目录下的 `.codex-mobile-remote\CodexShortcut`，保留已启用的 1.31.1 入口和还原方式。快捷方式提示中注明 RoveDock。

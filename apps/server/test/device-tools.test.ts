@@ -1,8 +1,13 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeviceTools, findAntigravityDesktop, readChatAttachmentFolder, storeDrop } from "../src/device-tools.js";
+
+// Fake timers control the desktop polling delay as well as the deadline.
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (ms: number) => new Promise(resolve => setTimeout(resolve, ms)),
+}));
 
 const temporary: string[] = [];
 
@@ -19,6 +24,24 @@ async function fixture() {
 }
 
 describe("Codex desktop discovery", () => {
+  it.each([true, false])("does not race the Cockpit window and opens normally only on timeout (%s)", async launched => {
+    const { tools } = await fixture();
+    const actions: string[] = [];
+    Object.assign(tools, { supported: true, native: async ({ action }: { action: string }) => {
+      actions.push(action);
+      return { ok: true, available: true, opened: (launched && actions.length >= 3) || action === "codex-open" };
+    } });
+    vi.useFakeTimers();
+    try {
+      const opened = tools.ensureCodexDesktopOpen(true);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(actions).not.toContain("codex-open");
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(await opened).toBe(true);
+      expect(actions.filter(action => action === "codex-open")).toHaveLength(launched ? 0 : 1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("rechecks the registered package and window after startup without restarting the host", async () => {
     const { tools } = await fixture();
     let state = { available: false, opened: false };

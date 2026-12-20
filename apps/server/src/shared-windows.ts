@@ -26,5 +26,6 @@ export async function sharedDescriptor(file: string): Promise<Endpoint> {
 }
 
 export function publishEndpoint(file: string, endpoint?: Endpoint, pid?: number) {
-  return localSecret("write", file, endpoint ? JSON.stringify({ ...endpoint, pid }) : "");
+  if (!pid) return Promise.reject(new Error("Missing execution service identity"));
+  return localSecret("write", file, JSON.stringify({ ...endpoint, pid }));
 }

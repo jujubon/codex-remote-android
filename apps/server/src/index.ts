@@ -177,7 +177,7 @@ const cockpitBridge = {
   },
 };
 const cockpit = new CockpitAccounts(cockpitBridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
-  () => device.ensureCodexDesktopOpen(), () => device.openCockpitTools(), config.codexHome);
+  wait => device.ensureCodexDesktopOpen(wait), () => device.openCockpitTools(), config.codexHome);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
 const attachmentCleanup = setInterval(() => void gateway.cleanupCompletedAttachments().catch(error => console.warn("[files] attachment cleanup", error)), 30_000);

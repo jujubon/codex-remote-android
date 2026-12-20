@@ -292,7 +292,16 @@ export class DeviceTools {
     return this.codexLaunch;
   }
 
-  async ensureCodexDesktopOpen(): Promise<boolean> {
+  async ensureCodexDesktopOpen(waitForLauncher = false): Promise<boolean> {
+    if (waitForLauncher) {
+      // Wait for the registered post-switch launcher, without issuing another
+      // switch or interrupting a slow desktop. Keep the usual open as fallback.
+      const until = Date.now() + 16_000;
+      do {
+        if (await this.codexDesktopStatus() === "open") return true;
+        await delay(500);
+      } while (Date.now() < until);
+    }
     let state = await this.openCodexDesktop();
     const deadline = this.codexStartingUntil;
     while (state === "starting" && Date.now() <= deadline) {

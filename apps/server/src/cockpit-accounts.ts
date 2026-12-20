@@ -73,6 +73,19 @@ async function cockpitDirectory(home: string) {
   return typeof preference === "string" ? preference : undefined;
 }
 
+// Cockpit dispatches the specified app before acknowledging a switch, but
+// the shared launcher's window can take several seconds to appear.
+async function usesSharedLauncher(home: string): Promise<boolean> {
+  try {
+    const directory = await cockpitDirectory(home) ?? join(home, ".cockpit_tools");
+    const config = row(await readJson(join(directory, "config.json"), 1024 * 1024));
+    const expected = join(home, ".codex-mobile-remote", "CodexShortcut", "CodexShortcut.exe");
+    return config?.codex_restart_specified_app_on_switch === true &&
+      typeof config.codex_specified_app_path === "string" &&
+      config.codex_specified_app_path.toLowerCase() === expected.toLowerCase();
+  } catch { return false; }
+}
+
 async function localStatus(home: string) {
   const preference = await cockpitDirectory(home);
   const directory = preference ?? join(home, ".cockpit_tools");
@@ -163,7 +176,7 @@ export class CockpitAccounts {
 
   constructor(private readonly bridge: Pick<AppServerBridge, "request" | "restart">,
     private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
-    private readonly ensureDesktopOpen: () => Promise<boolean>,
+    private readonly ensureDesktopOpen: (waitForLauncher: boolean) => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
     codexHome: string, home = homedir()) {
     this.home = home;
@@ -294,7 +307,7 @@ export class CockpitAccounts {
       quotaGuard = verifyUsageAccount;
       const [reloaded, opened] = await Promise.all([
         this.bridge.restart().then(() => true, () => false),
-        this.ensureDesktopOpen().catch(() => false),
+        usesSharedLauncher(this.home).then(wait => this.ensureDesktopOpen(wait)).catch(() => false),
       ]);
       let verified = false;
       if (identifiable) {

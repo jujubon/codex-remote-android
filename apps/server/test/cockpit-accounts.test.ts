@@ -105,6 +105,16 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect((await cockpit.list()).accounts[1]?.current).toBe(true);
   });
 
+  it.each([true, false])("waits only for the installed shared launcher after a switch (%s)", async shared => {
+    await writeFile(join(home, ".cockpit_tools", "config.json"), JSON.stringify({
+      codex_restart_specified_app_on_switch: true,
+      codex_specified_app_path: shared ? join(home, ".codex-mobile-remote", "CodexShortcut", "CodexShortcut.exe") : "other.exe",
+    }));
+    await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    await vi.waitFor(() => expect(ensureDesktopOpen).toHaveBeenCalledWith(shared));
+    expect(sentSwitches).toEqual([target.id]);
+  });
+
   it("prevents duplicate requests and refuses to send a switch while work is active", async () => {
     const key = (await cockpit.list()).accounts[1]?.key;
     acquireIdle.mockReturnValue(false);
