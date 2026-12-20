@@ -936,6 +936,8 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </label>}
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
+          {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !readOnly &&
+            <p className="session-settings-note">已连接桌面当前轮次。可引导或手动停止，断线不会停止任务。</p>}
           {thread.mobileManaged && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
           {thread.mobileManaged && onHandoff && !readOnly && !selectedAgentId && <>
             <button type="button" className="secondary-button" disabled={handingOff || running || phase !== 'connected'}
@@ -1014,7 +1016,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           {questions.map(group => (
             <div key={group[0]!.id} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
               <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected'}
-                onAnswer={answers => onSend(encodeAsyncAnswers(group, answers), undefined, running && canSteer && currentTurnId ? 'steer' : 'auto', true)} />
+                onAnswer={answers => onSend(encodeAsyncAnswers(group, answers), undefined, running && canSteer && currentTurnId && !thread.sharedTurnId ? 'steer' : 'auto', true)} />
             </div>
           ))}
         </section>

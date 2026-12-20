@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
+import type { SharedTurns } from "./shared-turns.js";
 import { desktopProjects, standaloneWorkspace } from "./desktop-projects.js";
 import { GatewayTransport } from "./gateway-transport.js";
 import { GatewayAppServerTurns } from "./gateway-app-server-turns.js";
@@ -223,6 +224,7 @@ export class MobileGateway {
     private readonly completions?: CompletionJournal,
     private cliVersion?: string,
     private readonly devices?: PairedDevices,
+    private readonly shared?: SharedTurns,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
     this.transport = new GatewayTransport(config, devices);
@@ -600,6 +602,7 @@ export class MobileGateway {
     this.antigravity?.close();
     if (this.config.desktopOnly) unwatchFile(this.projectMembershipPath, this.onProjectMembershipChange);
     this.desktopSync.close();
+    this.shared?.close();
     this.nativeDesktopTurns.clear();
     this.transport.close();
   }
@@ -1143,7 +1146,11 @@ export class MobileGateway {
             throw new Error("无效的消息发送方式。");
           const mobile = await this.isMobileThread(threadId);
           const desktopFallback = this.config.desktopOnly && !this.desktopIpc?.ready;
-          if (this.config.desktopOnly && !mobile && (desktopFallback || message.deliveryMode === "queue")) {
+          const shared = message.sharedControl === true;
+          if (shared && (!this.shared || !desktopFallback || mobile || !this.socketThreads.get(socket)?.has(threadId)
+              || message.deliveryMode !== "steer" || !message.expectedTurnId || !message.clientUserMessageId))
+            throw new GatewayRequestError("no_active_turn", "共享轮次未确认，请重新打开对话。");
+          if (this.config.desktopOnly && !mobile && !shared && (desktopFallback || message.deliveryMode === "queue")) {
             if (message.deliveryMode === "steer") {
               throw new GatewayRequestError("desktop_steer_unavailable", "当前桌面连接无法确认并引导指定轮次。可选择排队下一轮。");
             }
@@ -1161,7 +1168,7 @@ export class MobileGateway {
             }
             break;
           }
-          if (!mobile) await this.ensureDesktopOwner(threadId);
+          if (!mobile && !shared) await this.ensureDesktopOwner(threadId);
           const input: Array<Record<string, unknown>> = [];
           const queuedUploadIds: string[] = [];
           const queuedFileNames: string[] = [];
@@ -1253,7 +1260,18 @@ export class MobileGateway {
             this.scheduleQueueDrain(threadId);
             break;
           }
-          const result = await this.submitPreparedTurn(threadId, turnParams, deliveryMode);
+          let result: unknown;
+          if (shared && this.shared) {
+            const service = this.shared;
+            const clientId = requiredString(clientUserMessageId, "clientUserMessageId");
+            const turnId = requiredString(turnParams.expectedTurnId, "expectedTurnId");
+            result = await this.turnSubmissions.submit(threadId, clientId, JSON.stringify(turnParams), async () => {
+              await service.control(threadId, turnId, { input, clientUserMessageId: clientId });
+              return { turnId };
+            });
+          } else {
+            result = await this.submitPreparedTurn(threadId, turnParams, deliveryMode);
+          }
           const turnId = attachmentTurnId(result, turnParams.expectedTurnId);
           await Promise.all(queuedUploadIds.map((uploadId) => this.files?.commitUpload(uploadId, threadId, turnId)));
           const turnResult = asRecord(result);
@@ -1268,6 +1286,13 @@ export class MobileGateway {
         case "turn.interrupt": {
           const threadId = requiredString(message.threadId, "threadId");
           const turnId = requiredString(message.turnId, "turnId");
+          if (message.sharedControl === true) {
+            if (!this.config.desktopOnly || !this.shared || this.desktopIpc?.ready || isAntigravityThread(threadId)
+                || !this.socketThreads.get(socket)?.has(threadId) || await this.isMobileThread(threadId))
+              throw new GatewayRequestError("no_active_turn", "共享轮次未确认，未停止任务。");
+            await this.shared.control(threadId, turnId);
+            break;
+          }
           if (isAntigravityThread(threadId)) {
             this.antigravitySessionStore().stop(threadId, turnId);
             break;
@@ -1835,6 +1860,10 @@ export class MobileGateway {
   }
 
   private async readDesktopSnapshot(threadId: string) {
+    if (this.shared && !this.desktopIpc?.ready && !this.mobileThreads.has(threadId)) {
+      const shared = await this.shared.read(threadId).catch(() => undefined);
+      if (shared) return shared;
+    }
     const result = await this.runDesktopAction({ action: "native-read", threadId });
     return nativeSnapshot(threadId, result.snapshot);
   }

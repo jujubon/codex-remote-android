@@ -1,3 +1,4 @@
+import type { SharedTurns } from "../src/shared-turns.js";
 import { desktopProjects, standaloneWorkspace } from "../src/desktop-projects.js";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -170,9 +171,9 @@ const closers: Array<() => Promise<void>> = [];
 afterEach(async () => { while (closers.length) await closers.pop()?.(); });
 
 async function start(desktop?: FakeDesktop, promptQueue?: PromptQueueStore, overrides?: Partial<ServerConfig>,
-                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal, devices?: PairedDevices) {
+                     runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal, devices?: PairedDevices, shared?: SharedTurns) {
   const bridge = new FakeBridge();
-  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions, undefined, devices);
+  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions, undefined, devices, shared);
   const server = createServer();
   server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -192,6 +193,49 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+it("reconnecting to shared Desktop only reads, and controls never fall through to the independent bridge", async () => {
+  const actions: string[] = [];
+  const shared: SharedTurns = {
+    read: async id => ({ source: "native",
+      thread: { id, cwd: "/tmp", status: { type: "active" }, sharedTurnId: "live" },
+      turns: [{ id: "live", status: "inProgress", items: [] }] }),
+    async control(id, turnId, guide) {
+      if (id !== "thread-1" || turnId !== "live") throw new Error("stale");
+      actions.push(guide ? "steer" : "interrupt");
+    },
+    close() {},
+  };
+  const { port, bridge } = await start(undefined, undefined, { desktopOnly: true },
+    async () => { throw new Error("offline"); }, undefined, undefined, undefined, shared);
+  async function connect() {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const inbox: Array<{ type: string; requestId?: string; thread?: { thread?: { sharedTurnId?: string } } }> = [];
+    socket.on("message", raw => inbox.push(JSON.parse(raw.toString())));
+    await waitFor(() => inbox.some(row => row.type === "welcome"));
+    const send = (message: object) => socket.send(JSON.stringify({ threadId: "thread-1", ...message }));
+    send({ type: "thread.open", requestId: "open" });
+    await waitFor(() => inbox.some(row => row.thread?.thread?.sharedTurnId === "live"));
+    return { socket, inbox, send };
+  }
+  const first = await connect();
+  first.socket.close();
+  const second = await connect();
+  expect(actions).toEqual([]);
+  const guide = { type: "turn.start", deliveryMode: "steer", sharedControl: true, text: "now",
+    clientUserMessageId: "manual", expectedTurnId: "live" };
+  second.send({ ...guide, requestId: "a" });
+  second.send({ ...guide, requestId: "b" });
+  await waitFor(() => second.inbox.filter(row => row.type === "turn.started").length === 2);
+  second.send({ type: "turn.interrupt", sharedControl: true, turnId: "past", requestId: "expired" });
+  await waitFor(() => second.inbox.some(row => row.type === "error" && row.requestId === "expired"));
+  expect(actions).toEqual(["steer"]);
+  second.send({ type: "turn.interrupt", sharedControl: true, turnId: "live", requestId: "manual-stop" });
+  await waitFor(() => actions.length === 2);
+  expect(actions).toEqual(["steer", "interrupt"]);
+  expect(bridge.calls.some(c => c.method === "turn/start" || c.method === "turn/steer" || c.method === "turn/interrupt")).toBe(false);
+  second.socket.close();
+});
 
 it("limits read-only WebSockets, filters sensitive notifications and closes a revoked device immediately", async () => {
   const root = await mkdtemp(join(tmpdir(), "cmr-gateway-device-"));

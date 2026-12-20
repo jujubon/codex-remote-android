@@ -107,7 +107,8 @@ export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot
   const historyByThread = Object.fromEntries(
     Object.entries(sanitized.historyByThread).filter(([threadId]) => allowed.has(threadId)),
   );
-  return { ...sanitized, messagesByThread, historyByThread };
+  const threads = sanitized.threads.map(({ sharedTurnId: _transient, ...thread }) => thread);
+  return { ...sanitized, threads, messagesByThread, historyByThread };
 }
 
 export async function loadRemoteCache(scope: string): Promise<RemoteCacheSnapshot | null> {

@@ -198,6 +198,7 @@ export type ClientMessage =
   | { type: "thread.diff.get"; requestId?: string; threadId: string }
   | {
       type: "turn.start";
+      sharedControl?: boolean;
       requestId?: string;
       threadId: string;
       text: string;
@@ -212,7 +213,7 @@ export type ClientMessage =
       collaborationMode?: unknown;
       attachments?: MessageAttachment[];
     }
-  | { type: "turn.interrupt"; requestId?: string; threadId: string; turnId: string }
+  | { type: "turn.interrupt"; sharedControl?: boolean; requestId?: string; threadId: string; turnId: string }
   | { type: "approval.resolve"; requestId?: string; approvalRequestId: number | string; decision: ApprovalDecision };
 
 export type EmqxTraffic = { month: string; day: number; bytes: number; today: number };

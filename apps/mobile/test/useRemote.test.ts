@@ -11,6 +11,16 @@ function user(id: string, content: string, createdAt: number): RemoteMessage {
   return { id, threadId: 'thread', role: 'user', content, createdAt, status: 'complete' };
 }
 
+it('accepts desktop controls only for the matching active turn and clears stale capabilities', () => {
+  const read = (sharedTurnId?: string, status = 'inProgress') => normalizeThreadPayload({
+    id: 'thread', sharedTurnId, turns: [{ id: 'current', status, items: [] }],
+  }).thread;
+  expect(read('current')?.sharedTurnId).toBe('current');
+  expect(read('old')?.sharedTurnId).toBeUndefined();
+  expect(read('current', 'interrupted')?.sharedTurnId).toBeUndefined();
+  expect({ ...read('current'), ...read() }.sharedTurnId).toBeUndefined();
+});
+
 it('places same-thread delegated answers in wire order and matches only their own card', () => {
   const content = 'A & <B>';
   const encoded = encodeAsyncAnswer({ id: 'card', title: 'Choice', options: [] }, content)

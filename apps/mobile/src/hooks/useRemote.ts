@@ -1545,6 +1545,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setArchiveSupported(false);
             for (const request of archiveRequests.current.values()) request.reject(new Error('连接已断开，请重连后查看已归档列表核对。'));
             setCodexReady(false);
+            setThreads(current => current.some(t => t.sharedTurnId)
+              ? current.map(t => t.sharedTurnId ? { ...t, sharedTurnId: undefined } : t) : current);
             modelRequest.current = null;
             setModelPending(false);
             if (nextPhase === 'offline' || detail === REVOKED_CONNECTION) {
@@ -1674,6 +1676,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       return false;
     }
     const expectedTurnId = deliveryMode === 'steer' ? turnIdsRef.current[threadId] : undefined;
+    const sharedControl = expectedTurnId && threadsRef.current.find(t => t.id === threadId)?.sharedTurnId === expectedTurnId;
 
     const appendLocalSystemMessage = (title: string, body: string) => {
       const localMessage: RemoteMessage = {
@@ -1846,6 +1849,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       clientUserMessageId,
       deliveryMode,
       ...(expectedTurnId ? { expectedTurnId } : {}),
+      ...(sharedControl ? { sharedControl: true } : {}),
       ...(!antigravity && !desktopOnly && selectedModel ? { model: selectedModel } : {}),
       ...(!antigravity && !desktopOnly && selectedEffort ? { effort: selectedEffort } : {}),
       ...(skill ? { skill: { name: skill.name, path: skill.path } } : {}),
@@ -1914,6 +1918,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const sent = socketRef.current?.send({
       type: 'turn.interrupt',
       requestId: createRequestId('interrupt'),
+      ...(threadsRef.current.find(t => t.id === threadId)?.sharedTurnId === turnId ? { sharedControl: true } : {}),
       threadId,
       turnId,
     });
@@ -2149,7 +2154,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const running = selectedThread?.state === 'running' || selectedThread?.state === 'waiting_input' || selectedThread?.state === 'waiting_approval';
   const isAntigravity = selectedThread?.assistant === 'antigravity';
   const canSteer = isAntigravity ? false : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady
-    : !(desktopOnly && desktopIpcReady === false);
+    : !(desktopOnly && desktopIpcReady === false) || Boolean(phase === 'connected' && selectedThread?.sharedTurnId
+      && selectedThread.sharedTurnId === turnIds[selectedThread.id]);
   const canInterrupt = (canSteer || isAntigravity) && Boolean(selectedThreadId && turnIds[selectedThreadId]);
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {

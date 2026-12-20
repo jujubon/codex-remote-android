@@ -1,0 +1,159 @@
+import { createHash, randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { setTimeout as wait } from "node:timers/promises";
+import { WebSocket, WebSocketServer } from "ws";
+import { SharedRpc, type Endpoint } from "./shared-turns.js";
+import { publishEndpoint } from "./shared-windows.js";
+import { asRecord } from "./gateway-values.js";
+
+async function localPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const bound = server.address();
+  await new Promise<void>(resolve => server.close(() => resolve()));
+  if (!bound || typeof bound === "string") throw new Error("Local port unavailable");
+  return bound.port;
+}
+
+// The local desktop transport cannot supply an Authorization header. Only
+// accept sockets owned by the exact installed image we launched or its children.
+export async function fromDesktop(pid: number, image: string, source: number, dest: number) {
+  const ps = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const check = [
+    "$ErrorActionPreference='Stop'",
+    "$c=Get-NetTCPConnection -LocalAddress 127.0.0.1 -RemoteAddress 127.0.0.1 -State Established -LocalPort " + source + " -RemotePort " + dest,
+    "$id=$c.OwningProcess",
+    "for($i=0;$i -lt 6 -and $id;$i++) { $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$id); if($p.ExecutablePath -ne $env:ROVE_IMAGE){break}; if($id -eq " + pid + "){exit 0}; $id=$p.ParentProcessId }",
+    "exit 1",
+  ].join("; ");
+  return promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-Command", check],
+    { timeout: 6500, windowsHide: true, env: { ...process.env, PSModulePath: undefined, ROVE_IMAGE: image } }).then(() => true, () => false);
+}
+
+export async function startExecution(bin: string, env: NodeJS.ProcessEnv) {
+  const endpoint = { port: await localPort(), token: randomBytes(32).toString("hex") };
+  const digest = createHash("sha256").update(endpoint.token).digest("hex");
+  const cli = spawn(bin, ["app-server", "--listen", "ws://127.0.0.1:" + endpoint.port,
+    "--ws-auth", "capability-token", "--ws-token-sha256", digest],
+    { env, windowsHide: true, stdio: "ignore" });
+  let failed = false;
+  cli.on("error", () => { failed = true; });
+  for (let i = 0; i < 50 && !failed && cli.exitCode === null; i++) {
+    await wait(150);
+    try {
+      const monitor = await SharedRpc.open(endpoint);
+      return { cli, endpoint, monitor };
+    } catch { /* Only the initial read-only handshake may retry. */ }
+  }
+  if (cli.pid && cli.exitCode === null) cli.kill();
+  throw new Error("Failed to start the shared execution service");
+}
+
+export async function desktopRelay(endpoint: Endpoint,
+  verify: (local: number, remote: number) => Promise<boolean>, onReady: (ready: boolean) => void) {
+  const clients = new Set<WebSocket>();
+  const relay = new WebSocketServer({
+    host: "127.0.0.1", port: 0, perMessageDeflate: false,
+    verifyClient: ({ req }, done) => {
+      const { localPort, remotePort } = req.socket;
+      if (req.url !== "/" || req.headers.origin || !localPort || !remotePort) return done(false);
+      void verify(localPort, remotePort).then(ok => done(ok), () => done(false));
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    relay.once("error", reject);
+    relay.once("listening", resolve);
+  });
+  relay.on("connection", desktop => {
+    desktop.pause();
+    const server = new WebSocket("ws://127.0.0.1:" + endpoint.port, {
+      headers: { Authorization: "Bearer " + endpoint.token }, handshakeTimeout: 5000, perMessageDeflate: false,
+    });
+    const close = () => {
+      if (clients.delete(desktop) && !clients.size) onReady(false);
+      if (desktop.readyState !== WebSocket.CLOSED) desktop.terminate();
+      if (server.readyState !== WebSocket.CLOSED) server.terminate();
+    };
+    for (const ws of [desktop, server]) { ws.once("close", close); ws.on("error", close); }
+    server.on("open", () => desktop.resume());
+    let init: string | number | undefined;
+    desktop.on("message", data => {
+      if (init === undefined) {
+        try { const m = JSON.parse(data.toString()); if (m.method === "initialize") init = m.id; }
+        catch { return close(); }
+      }
+      if (server.readyState === WebSocket.OPEN) server.send(data, { binary: false });
+    });
+    server.on("message", data => {
+      if (init != null && !clients.has(desktop)) {
+        try {
+          const m = JSON.parse(data.toString());
+          if (m.id === init && m.result) { clients.add(desktop); if (clients.size === 1) onReady(true); }
+        } catch { return close(); }
+      }
+      if (desktop.readyState === WebSocket.OPEN) desktop.send(data, { binary: false });
+    });
+  });
+  const address = relay.address();
+  if (!address || typeof address === "string") throw new Error("Relay unavailable");
+  return { url: "ws://127.0.0.1:" + address.port, close() {
+    for (const socket of relay.clients) socket.terminate();
+    relay.close();
+  } };
+}
+
+export async function launchDesktop(image: string, bin: string, file: string) {
+  const env = { ...process.env };
+  delete env.CMR_TOKEN;
+  delete env.CMR_DEVICE_ADMIN_KEY;
+  const execution = await startExecution(bin, env).catch(() => undefined);
+  if (!execution) {
+    // No desktop was started, so falling back cannot replay an action.
+    const normal = spawn(image, [], { env, stdio: "ignore" });
+    normal.unref();
+    return;
+  }
+  const { cli, endpoint, monitor } = execution;
+  let writes = Promise.resolve();
+  let desktopPid = 0;
+  const publish = (ready: boolean) => {
+    writes = writes.then(() => publishEndpoint(file, ready ? endpoint : undefined, cli.pid))
+      .then(() => {}, () => console.error("Shared control unavailable. Normal desktop mode remains available."));
+  };
+  const relay = await desktopRelay(endpoint, (local, remote) =>
+    fromDesktop(desktopPid, image, remote, local), publish).catch(() => undefined);
+  if (!relay) {
+    monitor.close();
+    cli.kill();
+    const normal = spawn(image, [], { env, stdio: "ignore" });
+    normal.unref();
+    return;
+  }
+  const desktop = spawn(image, [], { env: { ...env, CODEX_APP_SERVER_WS_URL: relay.url }, stdio: "ignore" });
+  desktopPid = desktop.pid ?? 0;
+  await new Promise<void>(done => { desktop.once("error", () => done()); desktop.once("exit", () => done()); });
+  relay.close();
+  publish(false);
+  await writes;
+  // A network disconnect never runs this branch. Once the desktop exits,
+  // retain the execution service until every loaded turn is confirmed idle.
+  while (cli.exitCode === null && cli.signalCode === null) {
+    try {
+      const list = asRecord(await monitor.request("thread/loaded/list", { limit: 1000 }));
+      if (!Array.isArray(list?.data) || list.nextCursor) throw new Error("Incomplete list");
+      let active = false;
+      for (const threadId of list.data) {
+        const result = asRecord(await monitor.request("thread/read", { threadId, includeTurns: false }));
+        if (asRecord(asRecord(result?.thread)?.status)?.type !== "idle") { active = true; break; }
+      }
+      if (!active) { monitor.close(); cli.kill(); break; }
+    } catch { /* Never assume an unconfirmed turn ended. */ }
+    await wait(5000);
+  }
+}

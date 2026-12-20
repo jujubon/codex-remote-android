@@ -42,7 +42,7 @@ function finished(turn: Row) {
 }
 
 function fingerprint(data: DesktopSnapshot) {
-  return createHash("sha256").update(JSON.stringify([data.source, data.thread.title, data.thread.updatedAt,
+  return createHash("sha256").update(JSON.stringify([data.source, data.thread.sharedTurnId, data.thread.title, data.thread.updatedAt,
     data.thread.model, data.thread.reasoningEffort, nativeSnapshotStatus(data.thread, data.turns), data.turns])).digest("hex");
 }
 

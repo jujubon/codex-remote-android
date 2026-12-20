@@ -200,6 +200,8 @@ export function normalizeThreadPayload(payload: unknown): NormalizedThreadPayloa
       agentNickname: stringValue(threadData.agentNickname) ?? subagentMetadataFromSource(threadData.source).agentNickname ?? null,
       agentRole: stringValue(threadData.agentRole) ?? subagentMetadataFromSource(threadData.source).agentRole ?? null,
       ...(threadData.mobileManaged === true || ['codex-remote-mobile', 'codex-remote-mobile-projectless'].includes(String(threadData.threadSource)) ? { mobileManaged: true } : {}),
+      sharedTurnId: currentTurnId && currentTurnId === threadData.sharedTurnId && currentTurnId === record(lastOwnedTurn)?.id
+        && isActiveTurnStatus(record(lastOwnedTurn)?.status) ? currentTurnId : undefined,
       ...(typeof threadData.mobileRuntimeActive === 'boolean' ? { mobileRuntimeActive: threadData.mobileRuntimeActive } : {}),
       ...(typeof threadData.projectless === 'boolean' ? { projectless: threadData.projectless }
         : threadData.threadSource === 'codex-remote-mobile-projectless' ? { projectless: true } : {}),

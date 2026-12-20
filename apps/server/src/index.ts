@@ -18,6 +18,7 @@ import { DesktopIpcBridge } from "./desktop-ipc-bridge.js";
 import { FileTransferError, FileTransferManager } from "./file-transfer.js";
 import { FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
+import { SharedTurnClient } from "./shared-turns.js";
 import { MobileGateway } from "./gateway.js";
 import { watchEmqx } from "./emqx.js";
 import { PromptQueueStore } from "./prompt-queue.js";
@@ -98,7 +99,9 @@ const pairedDevices = adminKey && adminKey.length >= 32
   ? await PairedDevices.open(join(dirname(config.promptQueueFile), "paired-devices.json"))
     .catch(() => { console.warn("[devices] Could not load paired devices. Existing owner access is still available."); return undefined; })
   : undefined;
-const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices);
+const sharedTurns = config.desktopOnly && process.platform === "win32"
+  ? new SharedTurnClient(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")) : undefined;
+const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices, sharedTurns);
 const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(dirname(config.promptQueueFile), "copilot"))
   .catch(() => { console.warn("[copilot] could not open the local conversation store"); return undefined; }) : undefined;
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
