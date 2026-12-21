@@ -66,10 +66,10 @@ public static class RoveWindows {
             return ($ids -contains $app.ProcessId) -and [RoveWindows]::Hidden([uint32[]]$ids)
         }
         if (!(Test-Hidden)) { Result 'pending'; return }
-        [Console]::Out.WriteLine('check-idle')
+        [Console]::Out.WriteLine('check-exit')
         [Console]::Out.Flush()
         # Only the caller with a live read-only RPC can approve this step.
-        if ([Console]::In.ReadLine() -cne 'idle' -or !(Test-Hidden)) { Result 'pending'; return }
+        if ([Console]::In.ReadLine() -cne 'approved' -or !(Test-Hidden)) { Result 'pending'; return }
         if (!$process.HasExited) {
             $process.Kill()
             if (!$process.WaitForExit(4000)) { Result 'pending'; return }

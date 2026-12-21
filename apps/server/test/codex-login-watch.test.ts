@@ -21,6 +21,30 @@ describe("desktop Codex account changes", () => {
     } finally { await rm(auth, { force: true }); await rmdir(home); }
   });
 
+  it("limits a deferred manual reload to the requested identity", async () => {
+    let identity = "first";
+    const acquire = vi.fn((_deferred: boolean) => false);
+    const restart = vi.fn(async () => undefined);
+    const watch = new CodexLoginWatch(async () => identity, acquire, restart, vi.fn());
+    await watch.start();
+    watch.stop();
+    identity = "second";
+    watch.deferReload(identity);
+    await watch.check();
+    await watch.check();
+    expect(acquire).toHaveBeenLastCalledWith(true);
+    expect(restart).not.toHaveBeenCalled();
+    identity = "third";
+    await watch.check();
+    await watch.check();
+    expect(acquire).toHaveBeenLastCalledWith(false);
+    watch.deferReload(identity);
+    acquire.mockReturnValue(true);
+    await watch.check();
+    await watch.check();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
   it("waits for idle and ignores transient reads or already managed switches", async () => {
     let identity: string | undefined = "first";
     let idle = false;

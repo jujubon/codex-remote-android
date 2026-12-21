@@ -21,7 +21,7 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
   let accounts: typeof source[];
   let acquireIdle: ReturnType<typeof vi.fn<() => boolean>>;
   let releaseIdle: ReturnType<typeof vi.fn<() => void>>;
-  let restart: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  let restart: ReturnType<typeof vi.fn<() => Promise<void | "deferred">>>;
   let ensureDesktopOpen: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
   let openCockpitTools: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
   let cockpit: CockpitAccounts;
@@ -72,7 +72,7 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     }));
     acquireIdle = vi.fn(() => true);
     releaseIdle = vi.fn();
-    restart = vi.fn(async () => { activeEmail = reloadEmail; });
+    restart = vi.fn(async (): Promise<void | "deferred"> => { activeEmail = reloadEmail; });
     ensureDesktopOpen = vi.fn(async () => {
       expect(sentSwitches).toEqual([target.id]);
       return true;
@@ -131,10 +131,28 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     await cockpit.start((await cockpit.list()).accounts[1]?.key);
     const stage = connection === "unconfirmed" ? "unverified" : "verified";
     await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe(stage));
-    expect(prepare).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledWith(false, false);
     expect(confirm).toHaveBeenCalledWith("old", target.email);
     expect((await cockpit.list()).operation?.stage).toBe(stage);
     expect(ensureDesktopOpen).toHaveBeenCalledOnce();
+  });
+
+  it("passes manual priority once and verifies the new desktop while a mobile worker drains", async () => {
+    const prepare = vi.fn(async () => "old");
+    const confirm = vi.fn(async () => "shared");
+    Object.assign(cockpit, { desktop: { prepare, confirm } });
+    restart.mockResolvedValueOnce("deferred");
+    await cockpit.start((await cockpit.list()).accounts[1]?.key, true, true);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("unverified"));
+    expect(acquireIdle).toHaveBeenCalledWith(true);
+    expect(prepare).toHaveBeenCalledWith(true, true);
+    expect(sentSwitches).toEqual([target.id]);
+    expect(restart).toHaveBeenCalledOnce();
+    expect((await cockpit.list()).accounts.map(item => item.current)).toEqual([false, true]);
+    expect(cockpit.status().operation?.message).toContain("手机托管任务");
+    activeEmail = target.email;
+    expect((await cockpit.list()).operation?.stage).toBe("verified");
+    expect(cockpit.status().operation?.message).toBeUndefined();
   });
 
   it("prevents duplicate requests and refuses to send a switch while work is active", async () => {

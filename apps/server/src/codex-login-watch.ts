@@ -28,10 +28,11 @@ export class CodexLoginWatch {
   private checking = false;
   private candidate?: string;
   private loaded?: string;
+  private deferred?: string;
   private retryAfter = 0;
 
   constructor(private readonly read: () => Promise<string | undefined>,
-    private readonly acquire: () => boolean, private readonly restart: () => Promise<void>,
+    private readonly acquire: (deferred: boolean) => boolean, private readonly restart: () => Promise<void>,
     private readonly release: (applied: boolean) => void) {}
 
   async start() {
@@ -47,13 +48,14 @@ export class CodexLoginWatch {
     this.checking = true;
     try {
       const current = await this.read();
+      if (current && current !== this.deferred) this.deferred = undefined;
       if (!current || current === this.loaded) { this.candidate = undefined; return; }
       if (this.candidate !== current) { this.candidate = current; return; }
-      if (Date.now() < this.retryAfter || !this.acquire()) return;
+      if (Date.now() < this.retryAfter || !this.acquire(current === this.deferred)) return;
       let reloaded = false;
       try {
         await this.restart();
-        this.loaded = current;
+        this.markLoaded(current);
         reloaded = true;
       } catch {
         this.retryAfter = Date.now() + 15_000;
@@ -61,7 +63,12 @@ export class CodexLoginWatch {
     } finally { this.checking = false; }
   }
 
+  deferReload(identity: string | undefined) {
+    this.deferred = identity === this.loaded ? undefined : identity;
+  }
+
   markLoaded(identity: string | undefined) {
+    this.deferred = undefined;
     if (identity) this.loaded = identity;
   }
 }

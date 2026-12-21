@@ -345,6 +345,23 @@ it("reports a revoked Codex login and reloads quota after the account is usable 
   await expect(gateway.readAccountUsage()).resolves.toMatchObject({ windows: [{ remainingPercent: 79 }] });
 });
 
+it("allows only a manual priority switch during work and keeps the mobile worker busy", async () => {
+  const { bridge, gateway } = await start();
+  bridge.emit("notification", { method: "turn/started", params: { threadId: "thread-1", turn: { id: "running" } } });
+  expect(gateway.pauseForAccountSwitch()).toBe(false);
+  expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+  expect(gateway.canReloadCodexBridge()).toBe(false);
+  expect(gateway.pauseForAccountSwitch(true)).toBe(false);
+  expect(gateway.pauseForHostUpdate()).toBe(false);
+  gateway.resumeAfterAccountSwitch(undefined, true);
+  expect(gateway.canReloadCodexBridge()).toBe(false);
+  bridge.emit("notification", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "running", status: "completed" } } });
+  expect(gateway.canReloadCodexBridge()).toBe(true);
+  expect(gateway.pauseForHostUpdate()).toBe(true);
+  expect(gateway.pauseForAccountSwitch(true)).toBe(false);
+  gateway.resumeAfterHostUpdate();
+});
+
 it("drops an old quota response across an account switch and waits for account verification", async () => {
   const { bridge, gateway } = await start();
   let resolveOld!: (value: unknown) => void;

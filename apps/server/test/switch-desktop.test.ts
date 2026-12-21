@@ -5,9 +5,9 @@ type State = Awaited<ReturnType<typeof inspectDesktop>>;
 function snapshot(kind: State["kind"], identity = ""): State { return { kind, identity, server: 123 }; }
 const old = snapshot("shared", "old");
 function fixture(states: State[], status = "idle", email = "target@example.test") {
-  const inspect = vi.fn(async (_expected?: string, checkIdle?: () => Promise<boolean>) => {
+  const inspect = vi.fn(async (_expected?: string, checkExit?: () => Promise<boolean>) => {
     const state = states.shift() ?? snapshot("unknown");
-    if (checkIdle && state.kind === "closed" && !await checkIdle()) return snapshot("pending");
+    if (checkExit && state.kind === "closed" && !await checkExit()) return snapshot("pending");
     return state;
   });
   const rpc = {
@@ -62,6 +62,28 @@ describe("shared desktop replacement", () => {
     const { desktop, inspect } = fixture([old], status);
     await expect(desktop.prepare()).rejects.toThrow("空闲");
     expect(inspect.mock.calls).toEqual([[]]);
+  });
+  it("honors manual priority without sending a turn interrupt or waiting for idle", async () => {
+    const { desktop, connect, rpc } = fixture([old, snapshot("pending"), snapshot("closed"), snapshot("absent")], "active");
+    expect(await desktop.prepare(true, true)).toBe("old");
+    expect(connect.mock.calls).toEqual([[123], [123]]);
+    expect(rpc.request).not.toHaveBeenCalled();
+    expect(rpc.close).toHaveBeenCalledTimes(2);
+  });
+  it("keeps independent tray consent mandatory even in priority mode", async () => {
+    const { desktop, inspect } = fixture([old, snapshot("pending")], "active");
+    await expect(desktop.prepare(false, true)).rejects.toThrow("未切号");
+    expect(inspect.mock.calls).toEqual([[], ["old"]]);
+  });
+  it("rejects a lost endpoint before touching the old desktop even in priority mode", async () => {
+    const { desktop, inspect, connect } = fixture([old], "active");
+    connect.mockRejectedValueOnce(new Error("endpoint changed"));
+    await expect(desktop.prepare(true, true)).rejects.toThrow("未切号");
+    expect(inspect.mock.calls).toEqual([[]]);
+  });
+  it.each(["changed", "pending"] as const)("priority respects changed identity or a visible dialog (%s)", async kind => {
+    const { desktop } = fixture([old, snapshot("pending"), snapshot(kind)], "active");
+    await expect(desktop.prepare(true, true)).rejects.toThrow("未切号");
   });
   it("leaves an ordinary desktop for Cockpit", async () => {
     const { desktop, inspect } = fixture([snapshot("normal","ordinary")]);

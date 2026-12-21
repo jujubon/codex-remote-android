@@ -1352,17 +1352,31 @@ export class MobileGateway {
     }
   }
 
+  // This process owns mobile turns, independently of the shared desktop.
+  // Restarting its bridge mid-turn would terminate the worker.
+  canReloadCodexBridge(): boolean {
+    return !this.taskRequests && !this.queueDrains.size && !this.mobileOperations.size && !this.renamingThreads.size &&
+      !this.appServerTurns.hasCurrentTurns && !this.compactingMobileThreads.size &&
+      ![...this.approvals.values()].some(request => request.params?._desktopOrigin !== true);
+  }
+
   pauseForHostUpdate(): boolean {
-    if (this.hostUpdating || this.taskRequests || this.queueDrains.size || this.mobileOperations.size || this.renamingThreads.size ||
-        this.appServerTurns.hasCurrentTurns || this.antigravity?.hasActiveTurns) return false;
+    if (this.hostUpdating || !this.canReloadCodexBridge() || this.antigravity?.hasActiveTurns) return false;
     this.hostUpdating = true;
     return true;
   }
 
-  pauseForAccountSwitch(): boolean {
-    if (this.nativeDesktopTurns.size || this.desktopSync.activeIds().length || this.approvals.size ||
-      [...this.desktopThreads.values()].some(conversationIsActive)) return false;
-    if (!this.pauseForHostUpdate()) return false;
+  pauseForAccountSwitch(switchDuringTasks = false): boolean {
+    if (switchDuringTasks) {
+      // A confirmed manual switch takes precedence over work, never another
+      // switch or an installation. Pause new submissions until the receipt.
+      if (this.hostUpdating || this.accountSwitching) return false;
+      this.hostUpdating = true;
+    } else {
+      if (this.nativeDesktopTurns.size || this.desktopSync.activeIds().length || this.approvals.size ||
+        [...this.desktopThreads.values()].some(conversationIsActive)) return false;
+      if (!this.pauseForHostUpdate()) return false;
+    }
     this.accountSwitching = true;
     this.pendingUsage = undefined;
     this.announceAccountSwitch(true);

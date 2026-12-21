@@ -88,7 +88,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setBusy(true);
     setError('');
     try {
-      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true }));
+      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true, switchDuringTasks: true }));
     } finally { setBusy(false); }
   }
 
@@ -136,7 +136,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     : job?.connection === 'normal' ? '已按普通模式打开。'
     : job?.desktop === 'open' ? 'Codex 桌面已打开。'
     : job?.desktop === 'unconfirmed' ? '暂未确认桌面打开，可在 Codex 首页点「启动」。' : '';
-  const status = switching ? '正在等待旧窗口退出并切换账号…'
+  const status = switching ? '正在关闭旧窗口并切换账号…'
     : job?.stage === 'verified' ? `新账号已验证。${desktopStatus}`
     : job?.stage === 'unverified' ? job.message || `Cockpit 已应用切换，Codex 登录状态仍待核对。${desktopStatus}可刷新账号列表重试。`
     : job?.message;
@@ -177,9 +177,10 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
         </li>)}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'
           : busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
     </div></DisclosurePanel>
-    {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="切换账号" pendingLabel="正在请求切换…"
+    {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="立即切换" pendingLabel="正在请求切换…"
       disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
-      <p>切换到 <strong>{selected.label}</strong>。先关闭旧窗口，再启动新账号。请先保存草稿并结束任务。若共享桌面空闲且只留在托盘，将结束该桌面进程，未保存的草稿可能丢失。</p>
+      <p>切换到 <strong>{selected.label}</strong>，有任务也会立即切换。请先保存草稿。</p>
+      <p>旧窗口关闭后若仅驻留托盘，将结束旧桌面主进程。独立执行服务会保留，但任务可能中断或暂时无法控制，未保存的草稿可能丢失。</p>
     </ConfirmationDialog>}
   </section>;
 }

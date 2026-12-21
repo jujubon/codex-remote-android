@@ -175,8 +175,8 @@ export class CockpitAccounts {
   private readonly refreshing = new Set<string>();
   private readonly home: string;
 
-  constructor(private readonly bridge: Pick<AppServerBridge, "request" | "restart">,
-    private readonly acquireIdle: () => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
+  constructor(private readonly bridge: Pick<AppServerBridge, "request"> & { restart(): Promise<void | "deferred"> },
+    private readonly acquireSwitch: (switchDuringTasks: boolean) => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
     private readonly ensureDesktopOpen: (waitForLauncher: boolean) => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
     codexHome: string, home = homedir(), private readonly desktop?: SwitchDesktop) {
@@ -240,11 +240,15 @@ export class CockpitAccounts {
     const email = operation?.stage === "switching" ? undefined : await this.currentEmail();
     if (operation?.stage === "unverified" && operation === this.operation &&
       this.pendingConfirmation?.operationId === operation.id && this.pendingConfirmation.email === email) {
-      this.operation = { ...operation, stage: "verified" };
+      this.operation = { ...operation, stage: "verified", message: undefined };
       this.pendingConfirmation = undefined;
     }
     const [quotas, dates] = await Promise.all([savedQuotas, subscriptionDates(this.home).catch(() => undefined)]);
-    const matches = email ? accounts.filter(account => account.email === email) : [];
+    // While mobile work drains, the bridge can still report the old login.
+    // Only a verified replacement shared desktop may override that value.
+    const displayedEmail = operation?.stage === "unverified" && operation.connection === "shared" &&
+      this.pendingConfirmation?.operationId === operation.id ? this.pendingConfirmation.email : email;
+    const matches = displayedEmail ? accounts.filter(account => account.email === displayedEmail) : [];
     return { accounts: accounts.map(({ id, key, label, plan }) => ({
       key, label: `${label} · ${key.slice(0, 4)}`, plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
       current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
@@ -277,7 +281,7 @@ export class CockpitAccounts {
     } finally { this.refreshing.delete(key); }
   }
 
-  async start(key: unknown, allowTrayExit = false) {
+  async start(key: unknown, allowTrayExit = false, switchDuringTasks = false) {
     if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new FileTransferError("INVALID_ARGUMENT", "账号编号无效。", 400);
     if (this.accepting || this.operation?.stage === "switching") throw conflict("已有账号切换正在处理，请稍候。");
     if (this.refreshing.size) throw conflict("正在刷新账号额度，请稍候再切号。");
@@ -286,33 +290,34 @@ export class CockpitAccounts {
       const accounts = await this.targets(true);
       const target = accounts.find(account => account.key === key);
       if (!target) throw conflict("账号列表已变化，请刷新后再选择。");
-      if (!this.acquireIdle()) throw conflict("电脑仍在处理任务或更新，请等当前操作结束再切号。");
+      if (!this.acquireSwitch(switchDuringTasks)) throw conflict(switchDuringTasks
+        ? "电脑正在更新或切换账号，请稍后再试。" : "电脑仍在处理任务或更新，请等当前操作结束再切号。");
       const operation: SwitchStatus = { id: randomUUID(), stage: "switching" };
       this.operation = operation;
       this.pendingConfirmation = undefined;
-      void this.complete(operation, target, Boolean(target.email && accounts.filter(account => account.email === target.email).length === 1), allowTrayExit);
+      void this.complete(operation, target, Boolean(target.email && accounts.filter(account => account.email === target.email).length === 1), allowTrayExit, switchDuringTasks);
       return operation;
     } finally { this.accepting = false; }
   }
 
   status() { return { operation: this.operation }; }
 
-  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean) {
+  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean, switchDuringTasks: boolean) {
     const verifyUsageAccount = async () => identifiable && await this.currentEmail() === target.email;
     let quotaGuard: VerifyAccount | undefined;
     let applied = false;
     try {
-      const previous = await this.desktop?.prepare(allowTrayExit);
+      const previous = await this.desktop?.prepare(allowTrayExit, switchDuringTasks);
       const receipt = row(await automation(this.home, { operation: "switch", platform: "codex", accountId: target.id }));
       if (receipt?.accountId !== target.id || receipt.platform !== "codex") throw conflict("切换回执不完整，请在电脑上核对账号。");
       applied = true;
       quotaGuard = verifyUsageAccount;
       const [reloaded, opened] = await Promise.all([
-        this.bridge.restart().then(() => true, () => false),
+        this.bridge.restart().then(result => result === "deferred" ? "deferred" as const : true, () => false),
         usesSharedLauncher(this.home).then(wait => this.ensureDesktopOpen(wait)).catch(() => false),
       ]);
       let verified = false;
-      if (identifiable) {
+      if (identifiable && reloaded !== "deferred") {
         for (let attempt = 0; attempt < 6 && !verified; attempt++) {
           if (attempt > 0) await delay(600);
           verified = await verifyUsageAccount();
@@ -332,7 +337,10 @@ export class CockpitAccounts {
       }
       if (verified) quotaGuard = undefined;
       if (!verified && identifiable && target.email) this.pendingConfirmation = { operationId: operation.id, email: target.email };
-      this.operation = { id: operation.id, stage: verified ? "verified" : "unverified", connection, desktop: opened ? "open" : "unconfirmed" };
+      const message = reloaded === "deferred" && connection === "shared"
+        ? "新共享桌面已切换。手机托管任务结束后将同步登录状态和额度。" : undefined;
+      this.operation = { id: operation.id, stage: verified ? "verified" : "unverified", connection, message,
+        desktop: opened ? "open" : "unconfirmed" };
     } catch (error) {
       this.operation = { id: operation.id, stage: "failed", message: error instanceof FileTransferError
         ? error.message : "暂未确认切换，请在电脑上核对当前账号。" };

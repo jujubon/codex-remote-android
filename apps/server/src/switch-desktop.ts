@@ -11,33 +11,33 @@ type Snapshot = { kind: "absent" | "starting" | "multiple" | "unknown" | "normal
   identity: string; server: number };
 export type DesktopReceipt = "normal" | "shared" | "unconfirmed";
 export interface SwitchDesktop {
-  prepare(allowTrayExit?: boolean): Promise<string>;
+  prepare(allowTrayExit?: boolean, switchDuringTasks?: boolean): Promise<string>;
   canLaunch(): Promise<boolean>;
   confirm(previous: string, email: string): Promise<DesktopReceipt>;
 }
 
-export async function inspectDesktop(expected?: string, checkIdle?: () => Promise<boolean>): Promise<Snapshot> {
+export async function inspectDesktop(expected?: string, checkExit?: () => Promise<boolean>): Promise<Snapshot> {
   const ps = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const script = fileURLToPath(new URL("../windows/Switch-Desktop.ps1", import.meta.url));
   return new Promise((resolve, reject) => {
     const child = execFile(ps, [
       "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...(expected ? [expected] : []),
-      ...(checkIdle ? ["-Tray"] : []),
+      ...(checkExit ? ["-Tray"] : []),
     ], { env: { ...process.env, PSModulePath: undefined }, windowsHide: true, timeout: expected ? 20000 : 5000 },
     (error, stdout) => {
       if (error) return reject(new Error("Desktop check failed"));
-      try { resolve(JSON.parse(stdout.replace(/^check-idle\r?\n/, ""))); }
+      try { resolve(JSON.parse(stdout.replace(/^check-exit\r?\n/, ""))); }
       catch { reject(new Error("Invalid desktop status")); }
     });
     child.stdin?.on("error", () => {});
-    if (checkIdle) {
+    if (checkExit) {
       let output = "";
       let asked = false;
       child.stdout?.on("data", chunk => {
         output += chunk;
-        if (asked || output.trim() !== "check-idle") return;
+        if (asked || output.trim() !== "check-exit") return;
         asked = true;
-        void checkIdle().then(ok => child.stdin?.end(ok ? "idle\n" : "cancel\n"), () => child.stdin?.end());
+        void checkExit().then(ok => child.stdin?.end(ok ? "approved\n" : "cancel\n"), () => child.stdin?.end());
       });
     } else child.stdin?.end();
   });
@@ -53,7 +53,7 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
       return SharedRpc.open(endpoint);
     }) {}
 
-  async prepare(allowTrayExit = false) {
+  async prepare(allowTrayExit = false, switchDuringTasks = false) {
     const old = await this.inspect().catch(() => undefined);
     if (old?.kind === "absent") return "";
     if (old?.kind === "multiple") throw blocked("检测到多个 Codex 实例，请在电脑上确认并退出多余实例后再切号。");
@@ -61,11 +61,12 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     if (old?.kind === "normal" && old.identity) return old.identity;
     if (old?.kind !== "shared" || !old.identity || !old.server)
       throw blocked("无法确认旧窗口归属，未切号。请先在电脑上正常退出 Codex。");
-    const idle = await this.idle(old.server).catch(() => false);
-    if (!idle) throw blocked("共享桌面仍有任务或未确认空闲，未切号。请稍后再试。");
+    const ready = await this.canClose(old.server, switchDuringTasks).catch(() => false);
+    if (!ready) throw blocked(switchDuringTasks ? "无法核实共享桌面连接，未切号。请在电脑上检查连接。" :
+      "共享桌面仍有任务或未确认空闲，未切号。请稍后再试。");
     let closed = await this.inspect(old.identity).catch(() => undefined);
     if (closed?.kind === "pending" && allowTrayExit) {
-      closed = await this.inspect(old.identity, () => this.idle(old.server)).catch(() => undefined);
+      closed = await this.inspect(old.identity, () => this.canClose(old.server, switchDuringTasks)).catch(() => undefined);
     }
     // Electron helpers may outlive the main process briefly.
     if (closed?.kind === "closed") {
@@ -79,9 +80,12 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     throw blocked("旧窗口尚未退出或桌面已变化，未切号。请在电脑上确认退出后重试。");
   }
 
-  private async idle(pid: number) {
+  private async canClose(pid: number, switchDuringTasks: boolean) {
     const rpc = await this.connect(pid);
     try {
+      // Opening this RPC has already matched the protected endpoint to the
+      // launcher's child PID and completed its authenticated handshake.
+      if (switchDuringTasks) return true;
       const list = asRecord(await rpc.request("thread/loaded/list", { limit: 1000 }));
       if (!Array.isArray(list?.data) || list.nextCursor) return false;
       const deadline = Date.now() + 6000;

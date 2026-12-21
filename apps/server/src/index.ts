@@ -167,18 +167,25 @@ function handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
   });
 }
 const readCodexLogin = () => codexLoginIdentity(config.codexHome);
-const loginWatch = new CodexLoginWatch(readCodexLogin, () => gateway.pauseForAccountSwitch(), () => bridge.restart(),
+const loginWatch = new CodexLoginWatch(readCodexLogin, deferred =>
+  deferred ? gateway.canReloadCodexBridge() && gateway.pauseForAccountSwitch(true) : gateway.pauseForAccountSwitch(),
+  () => bridge.restart(),
   applied => gateway.resumeAfterAccountSwitch(undefined, applied));
 const cockpitBridge = {
   request: bridge.request.bind(bridge),
   async restart() {
     const identity = await readCodexLogin();
+    // Let the existing login watcher reload once mobile-owned work finishes.
+    if (!gateway.canReloadCodexBridge()) {
+      loginWatch.deferReload(identity);
+      return "deferred" as const;
+    }
     await bridge.restart();
     loginWatch.markLoaded(identity);
   },
 };
 const switchDesktop = sharedTurns ? new WindowsSwitchDesktop(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")) : undefined;
-const cockpit = new CockpitAccounts(cockpitBridge, () => gateway.pauseForAccountSwitch(), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
+const cockpit = new CockpitAccounts(cockpitBridge, priority => gateway.pauseForAccountSwitch(priority), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
   wait => device.ensureCodexDesktopOpen(wait, switchDesktop), () => device.openCockpitTools(), config.codexHome, undefined, switchDesktop);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
@@ -477,9 +484,9 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/cockpit/switch") {
-    const { key, confirm, allowTrayExit } = await readJsonBody(request, 1024);
+    const { key, confirm, allowTrayExit, switchDuringTasks } = await readJsonBody(request, 1024);
     if (confirm !== true) throw new FileTransferError("INVALID_ARGUMENT", "请确认切换 Codex 账号。", 400);
-    json(response, 202, await cockpit.start(key, allowTrayExit === true));
+    json(response, 202, await cockpit.start(key, allowTrayExit === true, actor.kind === "owner" && switchDuringTasks === true));
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/status") {
