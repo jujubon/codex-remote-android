@@ -3,7 +3,7 @@
 param([string]$Expected = '', [switch]$Tray)
 $ErrorActionPreference = 'Stop'
 $session = (Get-Process -Id $PID).SessionId
-$filter = "SessionId=$session AND (Name='ChatGPT.exe' OR Name='node.exe' OR Name='codex.exe' OR Name='CodexShortcut.exe')"
+$filter = "SessionId=$session AND (Name='ChatGPT.exe' OR Name='node.exe' OR Name='codex.exe' OR Name='CockpitCodexCli.exe' OR Name='CodexShortcut.exe')"
 $rows = @(Get-CimInstance Win32_Process -Filter $filter)
 $main = @($rows | Where-Object { $_.Name -eq 'ChatGPT.exe' -and $_.CommandLine -notmatch '(?:^|\s)--type=' })
 function Result($kind, $identity = '', $server = 0) {
@@ -22,6 +22,23 @@ $owner = $rows | Where-Object { $_.ProcessId -eq $app.ParentProcessId -and $_.Na
     $_.CreationDate -le $app.CreationDate -and $_.CommandLine -match '\\apps\\server\\dist\\start-shared\.js(?:"|\s|$)' }
 if (!$owner) {
     if ($app.CommandLine -match 'chatgpt-desktop\.exe') { Result 'unknown'; return }
+    # A native Cockpit window owns the adapter, not the other way around.
+    # Recognize its shared connection but never authorize a tray kill here.
+    $utility = @($rows | Where-Object { $_.ParentProcessId -eq $app.ProcessId -and
+        $_.ExecutablePath -eq $app.ExecutablePath -and $_.CreationDate -ge $app.CreationDate })
+    $parents = @($app.ProcessId) + @($utility.ProcessId)
+    $path = Join-Path $env:USERPROFILE '.codex-mobile-remote\CodexShortcut\CockpitCodexCli.exe'
+    $adapter = @($rows | Where-Object { $_.ParentProcessId -in $parents -and $_.ExecutablePath -eq $path -and
+        $_.CreationDate -ge $app.CreationDate -and $_.CommandLine -match '\bapp-server\b' -and $_.CommandLine -notmatch '--startup-oauth' })
+    if ($adapter.Count) {
+        $nodes = @($rows | Where-Object { $_.Name -eq 'node.exe' -and $_.ParentProcessId -in $adapter.ProcessId -and
+            $_.CommandLine -match '\\apps\\server\\dist\\start-cockpit\.js(?:"|\s|$)' })
+        $cli = Join-Path (Split-Path -Parent $app.ExecutablePath) 'resources\codex.exe'
+        $servers = @($rows | Where-Object { $_.ParentProcessId -in $nodes.ProcessId -and $_.ExecutablePath -eq $cli -and
+            $_.CommandLine -match 'app-server --listen ws://127\.0\.0\.1:' })
+        if ($servers.Count -eq 1) { Result 'cockpit' $identity $servers[0].ProcessId; return }
+        if ($servers.Count -gt 1) { Result 'unknown'; return }
+    }
     Result 'normal' $identity
     return
 }

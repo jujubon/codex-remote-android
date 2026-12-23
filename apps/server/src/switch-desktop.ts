@@ -7,7 +7,7 @@ import { asRecord } from "./gateway-values.js";
 import { SharedRpc } from "./shared-turns.js";
 import { sharedDescriptor } from "./shared-windows.js";
 
-type Snapshot = { kind: "absent" | "starting" | "multiple" | "unknown" | "normal" | "shared" | "closed" | "pending" | "changed";
+type Snapshot = { kind: "absent" | "starting" | "multiple" | "unknown" | "normal" | "cockpit" | "shared" | "closed" | "pending" | "changed";
   identity: string; server: number };
 export type DesktopReceipt = "normal" | "shared" | "unconfirmed";
 export interface SwitchDesktop {
@@ -58,7 +58,7 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     if (old?.kind === "absent") return "";
     if (old?.kind === "multiple") throw blocked("检测到多个 Codex 实例，请在电脑上确认并退出多余实例后再切号。");
     // Ordinary desktop shutdown belongs to Cockpit. Never close an unrelated profile.
-    if (old?.kind === "normal" && old.identity) return old.identity;
+    if ((old?.kind === "normal" || old?.kind === "cockpit") && old.identity) return old.identity;
     if (old?.kind !== "shared" || !old.identity || !old.server)
       throw blocked("无法确认旧窗口归属，未切号。请先在电脑上正常退出 Codex。");
     const ready = await this.canClose(old.server, switchDuringTasks).catch(() => false);
@@ -108,14 +108,16 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
       const state = await this.inspect();
       if (!state.identity || state.identity === previous) return "unconfirmed";
       if (state.kind === "normal") return "normal";
-      if (state.kind !== "shared" || !state.server) return "unconfirmed";
+      if ((state.kind !== "shared" && state.kind !== "cockpit") || !state.server) return "unconfirmed";
       // The desktop can show its window before publishing the shared endpoint.
       const rpc = await this.connect(state.server).catch(() => undefined);
       if (rpc) {
         try {
           const account = asRecord(asRecord(await rpc.request("account/read", { refreshToken: false }))?.account);
-          if (typeof account?.email === "string" && account.email.toLowerCase() === email &&
-              (await this.inspect()).identity === state.identity) return "shared";
+          if (typeof account?.email === "string" && account.email.toLowerCase() === email) {
+            const current = await this.inspect();
+            if (current.identity === state.identity && current.kind === state.kind && current.server === state.server) return "shared";
+          }
         } finally { rpc.close(); }
       }
       await delay(500);

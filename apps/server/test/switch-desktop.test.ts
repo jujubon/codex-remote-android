@@ -85,6 +85,20 @@ describe("shared desktop replacement", () => {
     const { desktop } = fixture([old, snapshot("pending"), snapshot(kind)], "active");
     await expect(desktop.prepare(true, true)).rejects.toThrow("未切号");
   });
+  it("confirms native Cockpit sharing without closing a Cockpit-owned desktop", async () => {
+    const app = snapshot("cockpit", "native");
+    const { desktop, inspect, rpc } = fixture([app, app, app]);
+    expect(await desktop.prepare(true, true)).toBe("native");
+    expect(inspect.mock.calls).toEqual([[]]);
+    expect(await desktop.confirm("prior", "target@example.test")).toBe("shared");
+    expect(rpc.request).toHaveBeenCalledWith("account/read", { refreshToken: false });
+    expect(inspect.mock.calls).toEqual([[], [], []]);
+  });
+  it("rejects a replaced Cockpit worker even if the window did not change", async () => {
+    const app = snapshot("cockpit", "native");
+    const { desktop } = fixture([app, { ...app, server: 321 }, snapshot("unknown")]);
+    expect(await desktop.confirm("prior", "target@example.test")).toBe("unconfirmed");
+  });
   it("leaves an ordinary desktop for Cockpit", async () => {
     const { desktop, inspect } = fixture([snapshot("normal","ordinary")]);
     expect(await desktop.prepare()).toBe("ordinary");

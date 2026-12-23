@@ -16,6 +16,29 @@ $runtime = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' | Where-Object { $_.Pub
 if (!$runtime) { $runtime = (Get-Command node.exe -CommandType Application).Source }
 $entry = Join-Path $PSScriptRoot 'apps\server\dist\start-shared.js'
 if (!(Test-Path -LiteralPath $entry)) { throw 'Shared launcher missing. Extract the full Windows package.' }
+# Only the switch-only hook takes this path. Do not change an ordinary
+# shortcut's profile or drop a process-specific proxy environment.
+$adapter = Join-Path $env:USERPROFILE '.codex-mobile-remote\CodexShortcut\CockpitCodexCli.exe'
+if ($env:COCKPIT_CODEX_DESKTOP_CLI_PATH -eq $adapter -and (Test-Path -LiteralPath $adapter -PathType Leaf) -and
+    !$env:HTTP_PROXY -and !$env:HTTPS_PROXY -and !$env:ALL_PROXY) {
+    $me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+    $shortcut = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"
+    if ($shortcut.Name -eq 'CodexShortcut.exe' -and $shortcut.CreationDate -le $me.CreationDate) {
+        $caller = Get-CimInstance Win32_Process -Filter "ProcessId=$($shortcut.ParentProcessId)"
+        if ($caller.Name -eq 'cockpit-tools.exe' -and $caller.CreationDate -le $shortcut.CreationDate) {
+            try {
+                Invoke-CommandInDesktopPackage -PackageFamilyName $desktop.PackageFamilyName -AppId App -PreventBreakaway -Command $adapter -Args '--rove-shared'
+                for ($i=0; $i -lt 40; $i++) {
+                    if (Get-Process -Name ChatGPT -ErrorAction SilentlyContinue) { exit 0 }
+                    Start-Sleep -Milliseconds 250
+                }
+            } catch { }
+            # Only fall back when no desktop appeared. The shortcut owns the retry.
+            if (Get-Process -Name ChatGPT -ErrorAction SilentlyContinue) { exit 0 }
+            exit 1
+        }
+    }
+}
 $aliasPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\OpenAI.Codex_2p2nqsd0c76g0\chatgpt-desktop.exe'
 if (!(Test-Path -LiteralPath $aliasPath -PathType Leaf)) { throw 'Codex application alias is unavailable.' }
 $file = Join-Path $state 'shared-endpoint.dpapi'

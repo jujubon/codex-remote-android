@@ -36,11 +36,11 @@ export async function fromDesktop(pid: number, image: string, source: number, de
     { timeout: 6500, windowsHide: true, env: { ...process.env, PSModulePath: undefined, ROVE_IMAGE: image } }).then(() => true, () => false);
 }
 
-export async function startExecution(bin: string, env: NodeJS.ProcessEnv) {
+export async function startExecution(bin: string, env: NodeJS.ProcessEnv, args: string[] = [], prefix: string[] = []) {
   const endpoint = { port: await localPort(), token: randomBytes(32).toString("hex") };
   const digest = createHash("sha256").update(endpoint.token).digest("hex");
-  const cli = spawn(bin, ["app-server", "--listen", "ws://127.0.0.1:" + endpoint.port,
-    "--ws-auth", "capability-token", "--ws-token-sha256", digest],
+  const cli = spawn(bin, [...prefix, "app-server", "--listen", "ws://127.0.0.1:" + endpoint.port,
+    "--ws-auth", "capability-token", "--ws-token-sha256", digest, ...args],
     { env, windowsHide: true, stdio: "ignore" });
   let failed = false;
   cli.on("error", () => { failed = true; });
@@ -161,6 +161,10 @@ export async function launchDesktop(image: string, bin: string, file: string, al
     publish(false);
     await writes;
   }
+  await releaseWhenIdle(cli, monitor);
+}
+
+export async function releaseWhenIdle(cli: import("node:child_process").ChildProcess, monitor: SharedRpc) {
   // A network disconnect never runs this branch. Once the desktop exits,
   // retain the execution service until every loaded turn is confirmed idle.
   while (cli.exitCode === null && cli.signalCode === null) {
