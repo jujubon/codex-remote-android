@@ -172,6 +172,8 @@ export class MobileGateway {
   private readonly approvals = new Map<number | string, RpcEnvelope>();
   private readonly desktopApprovalKeys = new Set<number | string>();
   private readonly archivedIds = new Set<string>();
+  private archiveScan?: Promise<void>;
+  private archiveRevision = 0;
   private readonly changingArchive = new Set<string>();
   private readonly renamingThreads = new Set<string>();
   private readonly turnDiffs = new Map<string, string>();
@@ -505,7 +507,7 @@ export class MobileGateway {
     });
     desktopIpc?.on("threadUnarchived", (params: Record<string, unknown>) => {
       const id = params.conversationId ?? params.threadId;
-      if (typeof id === "string") this.archivedIds.delete(id);
+      if (typeof id === "string") this.markUnarchived(id);
       void this.refreshThreadIndexBroadcast().catch((error) =>
         console.warn("[desktop-ipc] failed to refresh unarchived thread", error),
       );
@@ -678,6 +680,7 @@ export class MobileGateway {
 
   startHeartbeat(): NodeJS.Timeout {
     const timer = setInterval(() => {
+      if (this.transport.clients.size) void this.reconcileDesktopArchives();
       if (this.transport.clients.size && this.config.desktopOnly && !this.desktopIpc?.ready) {
         void this.checkStandbyReader();
         void this.refreshRecentDesktopThreads().catch(() => { /* Retry on the next heartbeat. */ });
@@ -819,7 +822,7 @@ export class MobileGateway {
               const result = await this.setArchiveState(id, message.archived);
               if (message.archived) this.markArchived(id);
               else {
-                this.archivedIds.delete(id);
+                this.markUnarchived(id);
                 const thread = asRecord(asRecord(result)?.thread);
                 if (thread) this.upsertThreadSummary(toThreadSummary(thread));
               }
@@ -2151,7 +2154,77 @@ export class MobileGateway {
     if (this.promptQueue) this.broadcast({ type: "prompt.queue.updated", threadId, items: this.promptQueue.list(threadId) });
   }
 
+  // Desktop IPC can miss either transition. A missing row on a recent page is
+  // never evidence of an archive. Only accept a matching persisted session path.
+  private async persistedThreads(archived: boolean, deadline: number) {
+    const rows = new Map<string, Record<string, unknown>>();
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      const page = await this.bridge.request("thread/list", {
+        useStateDbOnly: true, archived, sourceKinds: THREAD_SOURCE_KINDS,
+        sortKey: "updated_at", sortDirection: "desc", limit: 100, cursor,
+      }, remaining) as ThreadListResult;
+      if (!Array.isArray(page?.data)) return;
+      for (const row of page.data) {
+        if (typeof row.id !== "string" || !row.id || typeof row.path !== "string") continue;
+        const path = row.path.replaceAll("\\", "/");
+        const archivedPath = /\/archived_sessions\/[^/]+$/.test(path);
+        if (archived ? archivedPath : !archivedPath && path.includes("/sessions/")) {
+          rows.set(row.id, row);
+        }
+      }
+      cursor = page.nextCursor ?? null;
+      if (cursor && (typeof cursor !== "string" || seen.has(cursor))) return;
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return rows;
+  }
+
+  private async reconcileDesktopArchives(): Promise<void> {
+    if (!this.config.desktopOnly || !this.bridge.ready || !this.threadIndex.isInitialized || this.accountSwitching) return;
+    return this.archiveScan ??= (async () => {
+      const epoch = this.codexReadCheckEpoch;
+      const revision = this.archiveRevision;
+      const deadline = Date.now() + 4000;
+      const archived = await this.persistedThreads(true, deadline);
+      if (!archived) return;
+      const missing = [...this.archivedIds].filter(id => !archived.has(id));
+      // Verify a restore independently before releasing the archive guard.
+      const restored = missing.length ? await this.persistedThreads(false, deadline) : undefined;
+      if (epoch !== this.codexReadCheckEpoch || revision !== this.archiveRevision || this.accountSwitching) return;
+
+      for (const id of archived.keys()) {
+        if (this.archivedIds.has(id) || this.changingArchive.has(id) || isAntigravityThread(id)
+            || this.mobileOperations.has(id) || this.isThreadActive(id) || this.mobileThreadBusy(id)
+            || this.desktopSync.hasPending(id) || statusType(this.threadIndex.get(id)?.status) === "active"
+            || this.nativeDesktopTurns.has(id) || this.desktopQueuedFollowUps.get(id)
+            || this.promptQueue?.list(id).some(item => ["queued", "sending", "paused", "uncertain"].includes(item.status))) continue;
+        if (this.threadIndex.get(id) || this.desktopThreads.has(id)) this.markArchived(id);
+        else this.archivedIds.add(id);
+      }
+      for (const id of missing) {
+        const row = restored?.get(id);
+        if (!row || this.changingArchive.has(id)) continue;
+        this.markUnarchived(id);
+        this.rememberThreadSource(row);
+        const summary = toThreadSummary(row);
+        this.upsertThreadSummary({ ...summary, status: this.mergedThreadStatus(id, summary.status) });
+      }
+    })().catch(() => {
+      // A failed optional check must not break list sync. Retry on the next heartbeat.
+    }).finally(() => { this.archiveScan = undefined; });
+  }
+
+  private markUnarchived(threadId: string): void {
+    this.archiveRevision++;
+    this.archivedIds.delete(threadId);
+  }
+
   private markArchived(threadId: string): void {
+    this.archiveRevision++;
     this.desktopSync.forget(threadId);
     this.archivedIds.add(threadId);
     for (const socket of this.transport.clients) this.socketThreads.get(socket)?.delete(threadId);
@@ -2312,6 +2385,7 @@ export class MobileGateway {
 
   private async syncThreads(socket: WebSocket, requestId?: string, knownVersion?: number): Promise<void> {
     await this.ensureThreadIndex();
+    await this.reconcileDesktopArchives();
     if (typeof knownVersion === "number") {
       const delta = this.threadIndex.deltaAfter(knownVersion);
       if (delta) {
@@ -2340,6 +2414,7 @@ export class MobileGateway {
     requestedLimit?: number,
   ): Promise<void> {
     await this.ensureThreadIndex();
+    await this.reconcileDesktopArchives();
     const limit = requestedLimit == null ? undefined : Math.max(requestedLimit, 1);
     this.send(socket, {
       type: "threads",
@@ -2409,8 +2484,11 @@ export class MobileGateway {
       return;
     }
     if (method === "thread/unarchived") {
-      this.archivedIds.delete(threadId);
+      this.markUnarchived(threadId);
       this.threadIndexLoadedAt = 0;
+      if (!this.changingArchive.has(threadId) && this.transport.clients.size) {
+        void this.refreshThreadIndexBroadcast().catch(() => { /* Retry on the next list sync. */ });
+      }
       return;
     }
     if (method === "thread/deleted") {

@@ -93,6 +93,7 @@ class FakeBridge extends EventEmitter {
   async request(method: string, params: unknown): Promise<unknown> {
     this.calls.push({ method, params });
     if (method === "thread/list") {
+      if ((params as { archived?: boolean }).archived) return { data: [], nextCursor: null };
       return { data: this.threadListData, nextCursor: null };
     }
     if (method === "thread/resume") {
@@ -984,7 +985,8 @@ describe("MobileGateway", () => {
     let recent = false;
     const reads: string[] = [];
     bridge.request = async (method, params) => {
-      const p = params as { useStateDbOnly?: boolean; cursor?: string; threadId: string; includeTurns?: boolean };
+      const p = params as { useStateDbOnly?: boolean; archived?: boolean; cursor?: string; threadId: string; includeTurns?: boolean };
+      if (method === "thread/list" && p.archived) return { data: [] };
       if (method === "thread/list" && p.useStateDbOnly) {
         if (recent) return { data: [{ id: "new", updatedAt: 22, name: "New" }] };
         if (!p.cursor) return { data: [{ id: "agent-1" }], nextCursor: "page2" };
@@ -1019,6 +1021,110 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  async function archiveFixture() {
+    const desktop = new FakeDesktop();
+    desktop.owner = desktop.ready = false;
+    const { gateway, port, bridge } = await start(desktop, undefined, { desktopOnly: true });
+    const request = bridge.request.bind(bridge);
+    const rows = bridge.threadListData.map(row => ({ ...row, path: "C:\\codex\\sessions\\2026\\12\\24\\t.jsonl" }));
+    bridge.threadListData = rows;
+    const archived = { id: "thread-1", path: "C:\\codex\\archived_sessions\\t.jsonl" };
+    let page: (cursor?: string) => unknown = () => ({ data: [] });
+    bridge.request = async (method, params) => {
+      const p = params as { archived?: boolean; cursor?: string };
+      if (method === "thread/list" && p.archived) return page(p.cursor);
+      return request(method, params);
+    };
+    async function connect() {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+      const messages: Array<{ type: string; requestId?: string; version?: number;
+        threads?: { id: string }[]; upserts?: { id: string }[]; removedIds?: string[] }> = [];
+      ws.on("message", data => messages.push(JSON.parse(data.toString())));
+      await waitFor(() => messages.some(m => m.type === "welcome"));
+      async function sync(requestId: string, knownVersion?: number) {
+        ws.send(JSON.stringify({ type: "threads.sync", requestId, knownVersion }));
+        await waitFor(() => messages.some(m => m.requestId === requestId));
+        return messages.find(m => m.requestId === requestId)!;
+      }
+      return { ws, messages, sync };
+    }
+    const client = await connect();
+    const initial = await client.sync("initial");
+    expect(initial.threads?.some(t => t.id === archived.id)).toBe(true);
+    const scan = () => (gateway as unknown as { reconcileDesktopArchives(): Promise<void> }).reconcileDesktopArchives();
+    return { ...client, bridge, desktop, connect, initial, scan, archived, rows,
+      pages: (next: typeof page) => { page = next; } };
+  }
+
+  it("removes a Desktop archive on reconnect within the index TTL and restores it without IPC", async () => {
+    const f = await archiveFixture();
+    f.ws.close();
+    f.bridge.threadListData = f.rows.slice(1);
+    f.pages(cursor => cursor ? { data: [f.archived] } : { data: [], nextCursor: "page2" });
+    const client = await f.connect();
+    expect(await client.sync("reconnect", f.initial.version)).toMatchObject({ removedIds: ["thread-1"] });
+    expect((await client.sync("snapshot")).threads?.map(t => t.id)).toEqual(["agent-1"]);
+    f.pages(() => ({ data: [] }));
+    await f.scan(); // Not seeing the archive alone is insufficient to restore it.
+    expect((await client.sync("still-hidden")).threads?.map(t => t.id)).toEqual(["agent-1"]);
+    f.bridge.threadListData = f.rows;
+    await f.scan();
+    await waitFor(() => client.messages.some(m => m.upserts?.some(t => t.id === "thread-1")));
+    expect((await client.sync("restored")).threads?.map(t => t.id)).toContain("thread-1");
+    expect(f.bridge.calls.some(c => c.method === "thread/resume")).toBe(false);
+    client.ws.close();
+  });
+
+  it("broadcasts only confirmed archives, ignoring partial scans, unsupported filters and running turns", async () => {
+    const f = await archiveFixture();
+    f.pages(() => ({ data: [f.archived], nextCursor: "loop" }));
+    await f.scan();
+    f.pages(() => { throw new Error("offline"); });
+    expect((await f.sync("offline")).threads).toHaveLength(2);
+    f.pages(() => ({ data: f.rows }));
+    await f.scan();
+    f.bridge.emit("notification", { method: "turn/started", params: { threadId: "agent-1", turn: { id: "busy" } } });
+    f.pages(() => ({ data: [f.archived, { ...f.archived, id: "agent-1" }] }));
+    await f.scan();
+    await waitFor(() => f.messages.some(m => m.removedIds?.length));
+    expect(f.messages.flatMap(m => m.removedIds ?? [])).toEqual(["thread-1"]);
+    expect((await f.sync("busy")).threads?.map(t => t.id)).toEqual(["agent-1"]);
+    expect(f.bridge.calls.some(c => ["turn/interrupt", "thread/archive", "thread/unarchive"].includes(c.method))).toBe(false);
+    f.ws.close();
+  });
+
+  it("keeps an archive out of a full refresh and honors a live restore from app-server", async () => {
+    const f = await archiveFixture();
+    f.bridge.threadListData = f.rows.slice(1);
+    f.pages(() => ({ data: [f.archived] }));
+    f.bridge.emit("ready"); // Expire the index so replace() sees an omitted cached row.
+    expect((await f.sync("full")).threads?.map(t => t.id)).toEqual(["agent-1"]);
+    f.pages(() => ({ data: [] }));
+    f.bridge.threadListData = f.rows;
+    f.bridge.emit("notification", { method: "thread/unarchived", params: { threadId: "thread-1" } });
+    await waitFor(() => f.messages.some(m => m.type === "threads.snapshot" && !m.requestId
+      && m.threads?.some(t => t.id === "thread-1")));
+    f.ws.close();
+  });
+
+  it("coalesces archive scans and lets a concurrent desktop restore win", async () => {
+    const f = await archiveFixture();
+    let finish!: (page: unknown) => void;
+    let scans = 0;
+    f.pages(() => { scans++; return new Promise(resolve => { finish = resolve; }); });
+    const first = f.scan();
+    const second = f.scan();
+    f.desktop.emit("threadUnarchived", { conversationId: "thread-1" });
+    finish({ data: [f.archived] });
+    await Promise.all([first, second]);
+    expect(scans).toBe(1);
+    f.pages(() => ({ data: [] }));
+    expect((await f.sync("after-race")).threads?.map(t => t.id)).toContain("thread-1");
+    f.desktop.emit("threadArchived", { conversationId: "thread-1" });
+    await waitFor(() => f.messages.some(m => m.removedIds?.includes("thread-1")));
+    f.ws.close();
+  });
+
   it("checks recent Desktop changes without replacing the full index on missing IPC", async () => {
     const desktop = new FakeDesktop();
     desktop.owner = desktop.ready = false;
@@ -1038,7 +1144,7 @@ describe("MobileGateway", () => {
     expect(messages.filter(m => m.type === "threads.snapshot")).toHaveLength(1);
     expect(messages.filter(m => m.type === "status")).toHaveLength(0);
     expect(messages.flatMap(m => m.upserts ?? []).map(t => t.id)).toEqual(["new"]);
-    const lists = bridge.calls.filter(c => c.method === "thread/list");
+    const lists = bridge.calls.filter(c => c.method === "thread/list" && !(c.params as { archived?: boolean }).archived);
     expect(lists.filter(c => !(c.params as { useStateDbOnly?: boolean }).useStateDbOnly)).toHaveLength(3);
     expect(lists.filter(c => (c.params as { useStateDbOnly?: boolean }).useStateDbOnly)).toHaveLength(3);
     ws.close();
