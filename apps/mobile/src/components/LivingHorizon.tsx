@@ -1,11 +1,27 @@
 import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import { useAppearance, useDisplayMode, visualsFor } from '../lib/appearance';
 import { interactionFeedback } from '../lib/interactionFeedback';
-import { activeTime, drift, season, touchScenery, type Panorama } from '../lib/horizon';
+import { activeTime, drift, locateEffect, season, type Panorama, type SceneryHit } from '../lib/horizon';
+import { LakeSurprise } from './LakeSurprise';
+import { ForestSurprise } from './ForestSurprise';
 import './horizon.css';
 
 type Level = keyof typeof activeTime;
-type Burst = { x: number; y: number; key: number; beacon?: boolean };
+type Burst = { x: number; y: number; key: number; kind: SceneryHit | 'arrival' };
+
+function SceneResponse({ effect }: { effect: Burst }) {
+  const { kind, x, y } = effect;
+  if (kind === 'sail' || kind === 'birds') return <LakeSurprise kind={kind} x={x} y={y} />;
+  if (kind === 'fish' || kind === 'leaves') return <ForestSurprise kind={kind} x={x} y={y} />;
+  const point = { left: x * 100 + '%', top: y * 100 + '%' };
+  if (kind === 'meteor') return <span className="star-flight" style={point}>
+    <span className="star-trail" /><span className="star-trail companion" />
+  </span>;
+  return <>
+    {kind !== 'water' && <><span className="arrival-light" /><span className="arrival-glow" /></>}
+    <span className="echo-ring" style={point}><span className="echo-drop" /></span>
+  </>;
+}
 
 // All the transparent layers share the coordinates of the original 1254 × 414 painting.
 // Use small isolated sprites for the moving parts, without filtering the whole scene.
@@ -52,15 +68,21 @@ export const LivingHorizon = memo(function LivingHorizon({ scroll, connected }: 
   const [burst, setBurst] = useState<Burst>();
   const sequence = useRef(0);
   const arrival = useRef<() => void>(() => {});
+  // An interactive burst can outlive ambient weather. It never restarts the ambient budget.
+  // A second tap replaces the first one, including its single expiry timer.
+  useEffect(() => {
+    if (!burst) return;
+    const end = window.setTimeout(() => setBurst(current => current === burst ? undefined : current), 2400);
+    return () => window.clearTimeout(end);
+  }, [burst]);
   useEffect(() => {
     const frame = root.current;
     const area = scroll.current;
     const painting = frame?.querySelector('i');
     const water = painting?.querySelector<HTMLElement>('.shore-depth');
-    const overview = frame?.parentElement;
     setLevel(undefined);
     setBurst(undefined);
-    if (!frame || !area || !painting || !overview || !view.opacity || scene === 'classic' ||
+    if (!frame || !area || !painting || !view.opacity || scene === 'classic' ||
         typeof IntersectionObserver === 'undefined') return;
     const html = document.documentElement;
     let visible = false;
@@ -105,30 +127,40 @@ export const LivingHorizon = memo(function LivingHorizon({ scroll, connected }: 
     motion.observe(html, { attributes: true, attributeFilter: ['data-effects'] });
     const dialogs = new MutationObserver(update);
     dialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
-    function ripple(x: number, y: number, beacon = false) {
-      if (!awake || !builtIn) return;
-      setBurst({ x, y, beacon, key: ++sequence.current });
+    function play(kind: Burst['kind'], x: number, y: number) {
+      if (!awake || !builtIn || document.hidden || html.dataset.motion !== 'on') return;
+      setBurst({ kind, x, y, key: ++sequence.current });
     }
     function greet() {
-      if (scene === 'night') ripple(.74, .86, true);
-      if (scene === 'lake') ripple(.408, .86, true);
-      if (scene === 'forest') ripple(.22, .77, true);
+      if (scene === 'night') play('arrival', .74, .86);
+      if (scene === 'lake') play('arrival', .408, .86);
+      if (scene === 'forest') play('arrival', .22, .77);
     }
     arrival.current = greet;
-    function tap(e: MouseEvent) {
-      if (!awake || !builtIn || e.target !== overview) return;
-      const box = painting!.querySelector('.scene-plane')?.getBoundingClientRect();
-      if (!box?.width || !box.height) return;
-      const x = (e.clientX - box.left) / box.width;
-      const y = (e.clientY - box.top) / box.height;
-      const target = touchScenery(scene as Panorama, x, y);
-      if (target === 'water') ripple(x, y);
-      if (target === 'beacon') greet();
+    // Keep a separate target underneath the real buttons. Otherwise WebView may
+    // redirect a tap next to a button to that button's expanded touch rectangle.
+    let down: { x: number; y: number } | undefined;
+    function begin(e: PointerEvent) {
+      down = awake && e.isPrimary ? { x: e.clientX, y: e.clientY } : undefined;
     }
-    function pull() { ripple(scene === 'forest' ? .36 : .56, .88); }
+    function cancel() { down = undefined; }
+    function tap(e: MouseEvent) {
+      const start = down;
+      cancel();
+      if (!awake || !builtIn || e.defaultPrevented || e.button !== 0) return;
+      if (e.detail && (!start || Math.hypot(start.x - e.clientX, start.y - e.clientY) > 10)) return;
+      const box = painting!.querySelector('.scene-plane')?.getBoundingClientRect();
+      if (!box) return;
+      const hit = locateEffect(scene as Panorama, e.clientX, e.clientY, box, frame!.getBoundingClientRect());
+      if (hit?.kind === 'beacon') play('beacon', .74, .86);
+      else if (hit) play(hit.kind, hit.x, hit.y);
+    }
+    function pull() { play('water', scene === 'forest' ? .36 : .56, .88); }
     area.addEventListener('scroll', shift, { passive: true });
     area.addEventListener('dock-pull', pull);
-    overview.addEventListener('click', tap);
+    frame.addEventListener('pointerdown', begin, { passive: true });
+    frame.addEventListener('pointercancel', cancel);
+    frame.addEventListener('click', tap);
     document.addEventListener('visibilitychange', update);
     return () => {
       window.clearTimeout(timer);
@@ -139,7 +171,9 @@ export const LivingHorizon = memo(function LivingHorizon({ scroll, connected }: 
       dialogs.disconnect();
       area.removeEventListener('scroll', shift);
       area.removeEventListener('dock-pull', pull);
-      overview.removeEventListener('click', tap);
+      frame.removeEventListener('pointerdown', begin);
+      frame.removeEventListener('pointercancel', cancel);
+      frame.removeEventListener('click', tap);
       document.removeEventListener('visibilitychange', update);
       arrival.current = () => {};
     };
@@ -153,17 +187,13 @@ export const LivingHorizon = memo(function LivingHorizon({ scroll, connected }: 
     wasConnected.current = connected;
   }, [connected, prefs.haptics]);
 
-  return <div aria-hidden="true" className="dock-horizon" ref={root}>
+  return <div aria-hidden="true" className="dock-horizon" ref={root} data-interactive={builtIn && view.opacity > 0 || undefined}>
     <i data-clear={!view.blur && view.brightness === 100 || undefined}>
-      {builtIn && <span className="scene-plane">
+      {builtIn && <span className="scene-plane" data-burst={burst?.kind}>
         {scene === 'night' && <span className="beacon-shadow" />}
         {level && <Weather name={scene} level={level} />}
         <span className="shore-depth" />
-        {burst && <span key={burst.key} className="lake-event">
-          {burst.beacon && <><span className="arrival-light" /><span className="arrival-glow" /></>}
-          <span className="echo-ring" style={{ left: burst.x * 100 + '%', top: burst.y * 100 + '%' }}
-            onAnimationEnd={() => setBurst(current => current?.key === burst.key ? undefined : current)} />
-        </span>}
+        {burst && <span key={burst.key} className="lake-event"><SceneResponse effect={burst} /></span>}
       </span>}
     </i>
   </div>;

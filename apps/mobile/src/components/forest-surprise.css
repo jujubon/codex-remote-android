@@ -1,0 +1,109 @@
+/* The anchor stays on the painting. Counter-scale only the small foreground sprites. */
+.forest-surprise {
+  pointer-events: none;
+  width: clamp(24px, 7.3%, 38px);
+  aspect-ratio: 2;
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--scene-zoom, 1)));
+}
+.forest-surprise.forest-leaves { width: clamp(17px, 5.1%, 24px); aspect-ratio: 5 / 3; }
+.forest-surprise svg:not(.forest-trout) { height:auto; }
+.forest-drifter {
+  stroke: none;
+  width: 100%;
+  left: -50%;
+  top: -40%;
+  opacity: 0;
+  --land: -455%;
+  --fall: 464%;
+  animation: forest-gust 1.82s linear;
+}
+.forest-drifter:nth-child(2) {
+  left: 54%; top: -90%; scale: .86; animation-delay: .24s; --land: -238%; --fall: 593%;
+}
+.forest-drifter:nth-child(3) {
+  left: -158%; top: 35%; scale: .79; animation-delay: .08s; --land: -574%; --fall: 372%;
+}
+.forest-drifter:nth-child(4) {
+  left: -82%; top: -98%; scale: 1.06; animation-delay: .42s; --land: -315%; --fall: 520%;
+}
+.forest-drifter:nth-child(5) {
+  left: -25%; top: 40%; scale: -.8 .8; animation-delay: .33s; --land: -126%; --fall: 479%;
+}
+@keyframes forest-gust {
+  0% { opacity: 0; transform: translate(0,0) rotate(-32deg) scaleY(.3); }
+  12% { opacity: 1; transform: translate(-64%,-29%) rotate(22deg) scaleY(1); }
+  31% { transform: translate(calc(var(--land) * .42),81%) rotate(61deg) scaleY(.54); }
+  48% { transform: translate(calc(var(--land) * .33),169%) rotate(17deg) scaleY(1); }
+  64% { transform: translate(calc(var(--land) * .59),232%) rotate(-37deg) scaleY(.49); }
+  78% { opacity: .98; transform: translate(calc(var(--land) * .86),calc(var(--fall) * .74)) rotate(-9deg) scaleY(1); }
+  100% { opacity: 0; transform: translate(var(--land),var(--fall)) rotate(69deg) scaleY(.42); }
+}
+
+/* Clip just the airborne fish at y=0. Horizontal speed is constant and the
+   vertical ease is quadratic, with the body angle following the tangent. */
+.forest-waterline { width: 500%; height: 500%; left: -400%; top: -500%; overflow: hidden; }
+.forest-crossing {
+  width: 20%; height: 20%; left: 70%; bottom: -10%;
+  opacity: 0;
+  animation: forest-cross 1s 70ms linear;
+}
+.forest-arc { inset: 0; animation: forest-arc 1s 70ms linear; }
+.forest-facing { inset: 0; animation: forest-turn 1s 70ms linear; }
+.forest-trout, .forest-tail { inset: 0; width: 100%; height: 100%; stroke:#253330; stroke-width:2.4; }
+.forest-tail { transform-origin: 26% 52%; animation: forest-flick 1s 70ms ease-in-out; }
+@keyframes forest-cross {
+  0% { opacity: 0; transform: translateX(-226%); }
+  5%,95% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(0); }
+}
+@keyframes forest-arc {
+  0% { transform: translateY(85%); animation-timing-function: cubic-bezier(.333,.667,.667,1); }
+  50% { transform: translateY(-217%); animation-timing-function: cubic-bezier(.333,0,.667,.333); }
+  100% { transform: translateY(85%); }
+}
+@keyframes forest-turn {
+  0% { transform: rotate(-69deg); }
+  25% { transform: rotate(-52deg); }
+  40% { transform: rotate(-28deg); }
+  60% { transform: rotate(28deg); }
+  75% { transform: rotate(52deg); }
+  100% { transform: rotate(69deg); }
+}
+@keyframes forest-flick {
+  0%,55%,100% { transform: rotate(0); }
+  14%,73% { transform: rotate(-18deg); }
+  33%,86% { transform: rotate(19deg); }
+}
+.forest-splash {
+  width: 100%; height: 100%; top: 0; left: 0;
+  --hit: 963ms;
+}
+.forest-splash.launch { left: -226%; scale: .65; transform-origin: 0 0; --hit: 70ms; }
+.forest-ring {
+  left: -170%; top: -66%; width: 340%; opacity: 0;
+  animation: forest-spread 1.32s var(--hit) cubic-bezier(.19,.65,.35,1);
+}
+.forest-spray, .forest-drops {
+  left: -79%; width: 158%; bottom: 93%; opacity: 0; transform-origin: bottom;
+  stroke: #526b68; stroke-width: 1.3;
+  animation: forest-break .63s var(--hit) ease-out;
+}
+.forest-drops { animation-name: forest-spray-out; }
+@keyframes forest-spread {
+  0% { opacity: 0; transform: scale(.14); }
+  21% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes forest-break {
+  0% { opacity: 0; transform: scale(.28,.1); }
+  29% { opacity: 1; transform: scale(.83,1); }
+  53% { opacity: 1; transform: scale(1,.81); }
+  100% { opacity: 0; transform: scale(1.2,.04); }
+}
+@keyframes forest-spray-out {
+  0% { opacity: 0; transform: scale(.24,.08); }
+  30% { opacity: 1; transform: scale(.69,.9); }
+  52% { opacity: 1; transform: scale(.95,1.12); }
+  100% { opacity: 0; transform: scale(1.28,.07); }
+}

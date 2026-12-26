@@ -9,6 +9,11 @@ import { PlusIcon } from './Icons';
 import './theme-studio.css';
 
 const tones = { violet: '#6240bd', ink: '#086477', blue: '#2464c7', teal: '#06746a' };
+const sceneHints = {
+  lake: '轻点帆船让帆鼓起，点天空看飞鸟。',
+  forest: '轻点树林看落叶，点栈桥看鱼跃出水面。',
+  night: '轻点灯塔看光束扫过湖面，点夜空看流星。',
+};
 const schedules = [['clock','自动昼夜'],['system','跟随系统'],['light','固定白天'],['dark','固定夜晚']] as const;
 const effects = [
   ['quiet', '静谧', '关闭装饰动效，节省电量。'],
@@ -189,6 +194,8 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
             <i aria-hidden="true" style={{ backgroundImage: artUrl(id) }} />{sceneNames[id]}
           </button>)}
       </div>
+      {!chat && !limit && level !== 'quiet' && view.opacity > 0 && view.name !== 'classic' && view.name !== 'custom' &&
+        <small>应用后，在工作台{sceneHints[view.name]}点水面可泛起涟漪。</small>}
       <input ref={pick} type="file" hidden accept="image/*" aria-label="选择壁纸文件"
         onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; void readPhoto(file); }} />
       <div className="studio-file">

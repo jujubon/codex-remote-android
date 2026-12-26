@@ -1,0 +1,58 @@
+.scene-plane :is(.lake-gust,.lake-flight) { pointer-events:none; }
+.scene-plane :is(.lake-gust,.lake-flight) svg { inset:0; width:100%; height:100%; stroke:none; }
+.scene-plane .lake-flight { width:4.4657%; aspect-ratio:56 / 36; translate:-50% -50%; fill:#59274f; }
+.lake-flight span { inset:0; }
+.scene-plane .lake-gust { width:19.1388%; aspect-ratio:240 / 175; left:28.7081%; top:56.0386%; }
+.scene-plane .lake-gust .lake-glint { width:10.8333%; height:auto; translate:-50% -50%; }
+.lake-gust,.lake-wake,.lake-glint,.lake-swift { opacity:0; }
+/* Pivot points in the shared 240 × 175 frame, not the individual path bounds. */
+.lake-cloth { transform-origin:65% 29%; }
+.lake-pennant { transform-origin:65.42% 13.7%; }
+.lake-jib { transform-origin:67.5% 40.7%; }
+.lake-wake { transform-origin:67% 68%; }
+
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion=off]) .lake-gust { animation:lake-breeze 2.26s ease-in-out; }
+  html:not([data-motion=off]) .lake-cloth { animation:lake-billow 2.2s ease-in-out; }
+  html:not([data-motion=off]) .lake-jib { animation:lake-billow 2.01s .13s ease-in-out; }
+  html:not([data-motion=off]) .lake-pennant { animation:lake-flutter 1.96s ease-in-out; }
+  html:not([data-motion=off]) .lake-wake { animation:lake-trail 1.93s .2s ease-out; }
+  html:not([data-motion=off]) .lake-glint { animation:lake-flash .65s ease-in-out; }
+  html:not([data-motion=off]) .lake-swift { animation:lake-rise 2.08s var(--lag) ease-out; }
+  html:not([data-motion=off]) .lake-wings { animation:lake-flap 2.08s var(--lag) ease-in-out; }
+}
+@keyframes lake-breeze {
+  0%,100% { opacity:0; }
+  12%,76% { opacity:1; }
+}
+@keyframes lake-billow {
+  0%,100% { transform:scaleX(1); }
+  20% { transform:scaleX(1.38) skewY(-6deg); }
+  44% { transform:scaleX(1.07) skewY(2deg); }
+  68% { transform:scaleX(1.24) skewY(-4deg); }
+}
+@keyframes lake-flutter {
+  0%,33%,79%,100% { transform:scaleX(.82) rotate(-6deg); }
+  15%,58%,90% { transform:scaleX(1.14) rotate(14deg); }
+}
+@keyframes lake-trail {
+  from { opacity:0; transform:scale(.28,.5); }
+  28% { opacity:.92; }
+  to { opacity:0; transform:translate(-4.17%,3.43%) scale(1.18,1.5); }
+}
+@keyframes lake-flash {
+  0%,100% { opacity:0; transform:scale(.12); }
+  38% { opacity:1; transform:scale(1); }
+}
+@keyframes lake-rise {
+  0% { opacity:0; transform:scale(.32); }
+  12% { opacity:1; }
+  38% { transform:translate(calc(var(--fly-x) * .52),calc(var(--fly-y) * .66)) scale(1.08); }
+  73% { opacity:.9; }
+  100% { opacity:0; transform:translate(var(--fly-x),var(--fly-y)) scale(.52); }
+}
+@keyframes lake-flap {
+  0%,17%,37%,60%,86% { transform:scaleY(1.06); }
+  8%,26%,48%,73% { transform:scaleY(-.65); }
+  100% { transform:scaleY(.58); }
+}
