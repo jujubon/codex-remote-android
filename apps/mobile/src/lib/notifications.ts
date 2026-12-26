@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { notificationId, type RecordNotice } from './notificationCenter';
 import { CodexBackground } from './background';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { PromptQueueItem, WireApprovalRequest } from '../types/protocol';
@@ -12,13 +13,6 @@ const COMPLETION_SOUND = 'codex_completion.wav';
 const APPROVAL_SOUND = 'codex_approval.wav';
 const INPUT_SOUND = 'codex_input.wav';
 let initializationPromise: Promise<boolean> | null = null;
-
-function notificationId(value: string): number {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
-  if (hash === -2147483648) return 1;
-  return Math.abs(hash || 1);
-}
 
 export async function initializeNotifications(): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) return false;
@@ -85,14 +79,16 @@ export async function notifyTurnFinished(options: {
   status: string;
   durationMs?: number;
   eventId?: string;
-}): Promise<boolean> {
-  if (!(await initializeNotifications())) return false;
+}, record?: RecordNotice): Promise<boolean> {
   const status = options.status.toLowerCase();
   const needsAttention = status === 'quota_limited' || status === 'failed';
   const title = status === 'quota_limited' ? 'Codex 额度达到上限'
     : status === 'failed' ? 'Codex 执行失败' : status === 'interrupted' ? 'Codex 已中断' : 'Codex 已完成';
   const duration = options.durationMs != null ? ` · ${formatDuration(options.durationMs)}` : '';
   const id = notificationId(`turn:${options.threadId}:${options.eventId ?? 'latest'}`);
+  if (record && !(await record(options.threadId, id, status === 'quota_limited' ? 'quota' : status === 'failed' ? 'failed'
+    : status === 'interrupted' ? 'interrupted' : 'completed'))) return true;
+  if (!(await initializeNotifications())) return false;
   if (Capacitor.isNativePlatform()) {
     try {
       await CodexBackground.notifyCompletion({
@@ -129,7 +125,8 @@ export async function notifyCompactionFailed(options: {
   threadId: string;
   threadTitle: string;
   message: string;
-}): Promise<boolean> {
+}, record?: RecordNotice): Promise<boolean> {
+  if (record && !(await record(options.threadId, notificationId(`compaction:${options.threadId}`), 'compaction'))) return true;
   if (!(await initializeNotifications())) return false;
   const title = 'Codex 上下文压缩失败';
   const body = `${options.threadTitle} · ${options.message}`;
@@ -165,8 +162,7 @@ export async function notifyCompactionFailed(options: {
   }
 }
 
-export async function notifyApprovalRequested(approval: WireApprovalRequest): Promise<boolean> {
-  if (!(await initializeNotifications())) return false;
+export async function notifyApprovalRequested(approval: WireApprovalRequest, record?: RecordNotice): Promise<boolean> {
   const title = approval.method === 'antigravity/permission' ? 'Antigravity 等待审批'
     : approval.method === 'item/tool/requestUserInput' ? 'Codex 等你回答' : approval.method.includes('mcpServer/elicitation')
     ? 'Codex 等待 Computer Use 确认'
@@ -178,6 +174,8 @@ export async function notifyApprovalRequested(approval: WireApprovalRequest): Pr
   const body = approval.command || approval.reason || approval.detail || '打开 App 查看详情并确认。';
   const id = notificationId(`approval:${approvalKey(approval.requestId)}`);
   const target = approvalAttention(approval.method, approvalKey(approval.requestId));
+  if (record && !(await record(approval.threadId || 'global', id, target.kind === 'input' ? 'input' : 'approval'))) return true;
+  if (!(await initializeNotifications())) return false;
   const action = attentionAction(target);
   if (Capacitor.isNativePlatform()) {
     try {
@@ -216,9 +214,10 @@ export async function notifyThreadAttention(options: {
   threadId: string;
   threadTitle: string;
   kind: 'approval' | 'input';
-}): Promise<boolean> {
-  if (!(await initializeNotifications())) return false;
+}, record?: RecordNotice): Promise<boolean> {
   const id = notificationId(`attention:${options.kind}:${options.threadId}`);
+  if (record && !(await record(options.threadId, id, options.kind))) return true;
+  if (!(await initializeNotifications())) return false;
   const title = options.kind === 'input' ? 'Codex 等待你的输入' : 'Codex 等待审批';
   const body = `${options.threadTitle} · 打开 App 继续处理。`;
   const action = attentionAction({ kind: options.kind });
@@ -254,9 +253,10 @@ export async function notifyThreadAttention(options: {
   }
 }
 
-export async function notifyQueueProblem(item: PromptQueueItem, threadTitle: string): Promise<void> {
-  if (!(await initializeNotifications())) return;
+export async function notifyQueueProblem(item: PromptQueueItem, threadTitle: string, record?: RecordNotice): Promise<void> {
   const notificationIdValue = notificationId(`queue:${item.id}`);
+  if (record && !(await record(item.threadId, notificationIdValue, 'queue'))) return;
+  if (!(await initializeNotifications())) return;
   const title = item.status === 'uncertain' ? 'Codex 队列结果待确认' : item.status === 'paused' ? 'Codex 队列已暂停' : 'Codex 队列投递失败';
   const action = attentionAction({ kind: 'queue', id: item.id });
   try {

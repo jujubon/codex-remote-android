@@ -101,6 +101,18 @@ describe('Android notification initialization', () => {
 });
 
 describe('Android task and attention alerts', () => {
+  it('records only anonymous routing metadata before permission checks, and never bypasses a muted choice', async () => {
+    const record = vi.fn(async () => false);
+    await expect(notifyTurnFinished({
+      threadId: 'thread', threadTitle: 'Private title', status: 'failed', eventId: 'turn',
+    }, record)).resolves.toBe(true);
+    await expect(notifyThreadAttention({ threadId: 'thread', threadTitle: 'Secret', kind: 'input' }, record)).resolves.toBe(true);
+    expect(record.mock.calls).toEqual([['thread', expect.any(Number), 'failed'], ['thread', expect.any(Number), 'input']]);
+    expect(mocks.checkPermissions).not.toHaveBeenCalled();
+    expect(mocks.notifyCompletion).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
   it('posts successful completion quietly through the native bridge', async () => {
     await expect(notifyTurnFinished({
       threadId: 'thread-1', threadTitle: 'Build Android', status: 'completed', durationMs: 61_000,

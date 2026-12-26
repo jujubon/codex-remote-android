@@ -1,0 +1,119 @@
+.conversation-screen .message-more-button { width: 44px; min-height: 44px; }
+.message-more-button .message-saved-icon { color: var(--accent); width: 17px; height: 17px; }
+.message-stream [data-located] {
+  content-visibility: visible !important;
+  scroll-margin-top: 8px;
+  background: color-mix(in srgb, var(--accent-soft) 46%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+  border-radius: 8px;
+  padding-inline: 8px;
+}
+.message-location,
+.message-find-scope,
+.message-find-missing > div,
+.message-find-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.message-location {
+  background: var(--accent-soft);
+  padding-inline: max(8px, var(--app-safe-left)) max(8px, var(--app-safe-right));
+  font-size: .8125rem;
+  color: var(--accent);
+}
+:is(.message-location, .message-tools, .message-find-sheet) button {
+  user-select: none;
+  touch-action: manipulation;
+  min-height: 44px;
+}
+:is(.message-location, .message-find-sheet) button:not(.nav-icon-button, .secondary-button) {
+  border: none;
+  color: var(--accent);
+  background: transparent;
+  font: inherit;
+  min-width: 44px;
+  padding: 4px;
+}
+.message-location button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.message-location button svg, .message-find-list button > svg { flex: none; width: 17px; height: 17px; }
+.message-find-sheet .assistant-sheet-body {
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 0;
+  gap: 4px;
+}
+.message-find-controls {
+  position: sticky;
+  top: 0;
+  padding-top: 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+/* A short keyboard viewport needs room to reach the results below the filters. */
+@media (max-height: 560px) {
+  .message-find-controls { position: static; }
+}
+.message-find-controls [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 6px;
+  font-size: .8125rem;
+}
+.message-find-controls [role="group"] button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  border-radius: 10px;
+}
+.message-find-sheet .message-find-controls [role="group"] button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+.message-find-scope, .message-find-missing, .message-find-empty, .message-tools p {
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.55;
+  margin: 0;
+}
+.message-find-scope { min-height: 36px; }
+.message-find-scope button { flex: none; }
+.message-find-missing summary { padding-block: 12px; min-height: 44px; }
+.message-find-empty { padding: 20px 0; text-align: center; }
+.message-find-sheet .message-find-list button {
+  width: 100%;
+  padding: 12px 4px;
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+  font-size: .9375rem;
+}
+.message-find-list button > span { min-width: 0; }
+.message-find-list small { display: block; color: var(--muted); margin-bottom: 4px; }
+.message-find-list mark { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.message-tools, .message-tools label { display: grid; min-width: 0; gap: 10px; }
+.message-tools label { font-size: .875rem; gap: 5px; }
+.message-tools :is(input, textarea, select), .message-find-controls input[type="search"] {
+  font-size: max(16px, 1rem);
+}
+.message-tools :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  min-height: 46px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-radius: 12px;
+  line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.message-tools textarea { overscroll-behavior: contain; }
+.message-review-pick { display: flex; gap: 8px; }
+.message-review-pick button { flex: 1; }
+.message-tools p[role="status"] { color: var(--accent); }
+:is(.message-location, .message-find-sheet, .message-tools) button:not(:disabled):active { opacity: .7; }

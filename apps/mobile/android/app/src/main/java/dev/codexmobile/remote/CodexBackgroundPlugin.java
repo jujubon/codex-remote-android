@@ -34,8 +34,25 @@ public class CodexBackgroundPlugin extends Plugin {
     static final String NOTIFICATIONS = "notifications";
     private static final String EVENT_NOTIFICATION_ACTION = "notificationAction";
 
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener centerListener =
+            (preferences, key) -> notifyListeners("threadNotificationsChanged", new JSObject());
+
+    @Override protected void handleOnDestroy() {
+        ThreadNotificationCenter.preferences(getContext()).unregisterOnSharedPreferenceChangeListener(centerListener);
+        super.handleOnDestroy();
+    }
+
+    @PluginMethod public void threadNotifications(PluginCall call) {
+        try {
+            call.resolve(ThreadNotificationCenter.apply(getContext(), call.getData(), System.currentTimeMillis()));
+        } catch (org.json.JSONException | RuntimeException error) {
+            call.reject("无法更新本机通知记录。");
+        }
+    }
+
     @Override
     public void load() {
+        ThreadNotificationCenter.preferences(getContext()).registerOnSharedPreferenceChangeListener(centerListener);
         super.load();
         CodexNotificationChannels.ensureCreated(getContext());
         captureNotificationIntent(getActivity() == null ? null : getActivity().getIntent(), false);
@@ -220,10 +237,11 @@ public class CodexBackgroundPlugin extends Plugin {
             }
             CodexNotificationLedger ledger = new CodexNotificationLedger(context);
             ledger.clear();
+            boolean centerCleared = ThreadNotificationCenter.clear(context);
             boolean claimsCleared = ledger.clearCompletionClaims();
             boolean cursorCleared = new CodexCompletionCursor(context).clear();
             boolean actionsCleared = NotificationActionStore.clear(context);
-            if (!cursorCleared || !actionsCleared || !claimsCleared) {
+            if (!cursorCleared || !actionsCleared || !claimsCleared || !centerCleared) {
                 call.reject("无法清除全部通知记录。");
                 return;
             }

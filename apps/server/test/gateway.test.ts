@@ -39,6 +39,29 @@ it("maps account limits without duplicate buckets or inventing missing windows",
   expect(accountUsage({}).windows).toEqual([]);
 });
 
+it("uses the primary weekly Codex window for Pro while keeping separate model quotas", () => {
+  const result = accountUsage({
+    rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10080 }, secondary: { usedPercent: 0 } },
+    rateLimitsByLimitId: {
+      codex: { planType: "pro_5x", primary: { usedPercent: 30, windowDurationMins: 300 },
+        secondary: { usedPercent: 80, windowDurationMins: 10080 } },
+      model: { limitName: "Another", primary: { usedPercent: 10, windowDurationMins: 300 } },
+    },
+  });
+  expect(result.plan).toBe("pro_5x");
+  expect(result.windows).toEqual([
+    { group: "codex", minutes: 10080, remainingPercent: 0, resetsAt: null },
+    { group: "Another", limitId: "model", minutes: 300, remainingPercent: 90, resetsAt: null },
+  ]);
+});
+
+it("preserves a missing primary bucket's short window from the same Codex limit for Plus", () => {
+  const result = accountUsage({ rateLimits: { planType: "plus", primary: { usedPercent: 31, windowDurationMins: 10080 } },
+    rateLimitsByLimitId: { codex: { limitName: "General", secondary: { usedPercent: 77, windowDurationMins: 300 } } } });
+  expect(result.windows).toMatchObject([{ minutes: 10080, remainingPercent: 69 },
+    { limitId: "codex", group: "General", minutes: 300, remainingPercent: 23 }]);
+});
+
 describe("Desktop live turn projection", () => {
   it("uses the newer Desktop ordering when both projections contain the same item IDs", () => {
     const early = { id: "first", type: "agentMessage", phase: "commentary" };
@@ -344,6 +367,40 @@ it("reports a revoked Codex login and reloads quota after the account is usable 
   });
   signedIn = true;
   await expect(gateway.readAccountUsage()).resolves.toMatchObject({ windows: [{ remainingPercent: 79 }] });
+});
+
+it("uses only the plan from the same account when the rate response lacks a subscription", async () => {
+  const { gateway, bridge } = await start();
+  const request = bridge.request.bind(bridge);
+  bridge.request = async (method, params) => {
+    if (method === "account/rateLimits/read") return { rateLimits: { planType: "unknown",
+      primary: { usedPercent: 15, windowDurationMins: 10080 }, secondary: { usedPercent: 50, windowDurationMins: 300 } } };
+    if (method === "account/read") {
+      expect(params).toEqual({ refreshToken: false });
+      return { account: { planType: "pro_lite", email: "private@example.test" } };
+    }
+    return request(method, params);
+  };
+  const usage = await gateway.readAccountUsage();
+  expect(usage).toMatchObject({ plan: "pro_lite", windows: [{ minutes: 10080, remainingPercent: 85 }] });
+  expect(JSON.stringify(usage)).not.toContain("private@example.test");
+});
+
+it("drops the subscription fallback when a switch starts during the account lookup", async () => {
+  const { gateway, bridge } = await start();
+  const request = bridge.request.bind(bridge);
+  let finish: ((value: unknown) => void) | undefined;
+  bridge.request = async (method, params) => {
+    if (method === "account/rateLimits/read") return { rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300 } } };
+    if (method === "account/read") return new Promise(resolve => { finish = resolve; });
+    return request(method, params);
+  };
+  const pending = gateway.readAccountUsage();
+  await waitFor(() => Boolean(finish));
+  expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+  finish!({ account: { planType: "pro" } });
+  await expect(pending).rejects.toMatchObject({ code: "account_switching" });
+  gateway.resumeAfterAccountSwitch();
 });
 
 it("allows only a manual priority switch during work and keeps the mobile worker busy", async () => {

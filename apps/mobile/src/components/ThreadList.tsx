@@ -542,7 +542,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
           </div>}
           <div className="project-list-actions">
             {desktopAction}
-            {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 5 小时' : '5 小时')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
+            {quota && <button type="button" className="nav-icon-button quota-button" title={quotaLabel ?? quotaTitle} aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 周额度' : '5 小时额度')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '暂不可用' : `剩余 ${quotaPercent}%`}`}
               aria-haspopup="dialog" onClick={() => { setQuotaOpen(true); quotaRef.current?.showModal(); onOpenQuota?.(); }}>
               <span className="quota-ring" data-known={quotaPercent !== undefined} aria-hidden="true" style={{ '--quota-fill': `${quotaPercent ?? 0}%` } as CSSProperties}>
                 <span>{quotaUnlimited ? '∞' : quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>

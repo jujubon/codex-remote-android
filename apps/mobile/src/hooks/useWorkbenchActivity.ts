@@ -1,18 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { CopilotOverview } from '../components/CopilotScreen';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
-import { readThreadVisibility } from '../lib/hiddenProjects';
 import { cacheScope } from '../lib/remoteCache';
+import { copilotVisibilityScope, readThreadVisibility } from '../lib/hiddenProjects';
 
 type MailSummary = { configured: boolean; recent: number; pending: number };
 type CopilotThreads = NonNullable<CopilotOverview['threads']>;
 
-export function useWorkbenchActivity(config: RemoteConfig | null | undefined, scope: string, mailRevision: number, copilotAvailable: boolean) {
+export function useWorkbenchActivity(config: RemoteConfig | null | undefined, scope: string, mailRevision: number, copilotAvailable: boolean,
+  targetConfig?: RemoteConfig | null, todoSources = false) {
   const [mail, setMail] = useState<{ scope: string; summary?: MailSummary; tasks?: MailTodo[] }>();
-  const [copilot, setCopilot] = useState<{ scope: string; threads: CopilotThreads }>();
-  const [usage, setUsage] = useState<{ scope: string; login?: string; checkedAt?: number; quotas?: CopilotOverview['quotas']; status: string }>();
+  const [copilot, setCopilot] = useState<{ session: object; login?: string; threads?: CopilotThreads }>();
+  const [usage, setUsage] = useState<{ session: object; login?: string; checkedAt?: number; quotas?: CopilotOverview['quotas']; status: string }>();
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -28,49 +29,68 @@ export function useWorkbenchActivity(config: RemoteConfig | null | undefined, sc
     return () => { active = false; };
   }, [config, scope, mailRevision]);
 
+  // Returning from a conversation, reconnecting, or changing routes requires a fresh account check.
+  const session = useMemo(() => ({ device: config ?? targetConfig, loadUsage: !!config, loadThreads: !!config || todoSources }),
+    [config, targetConfig, todoSources, scope, copilotAvailable, revision]);
   useEffect(() => {
-    if (!config || !copilotAvailable) return;
+    const device = session.device;
+    if (!device || !copilotAvailable) return;
     let active = true;
     let poll = 0;
-    const refreshOnReturn = () => { if (!document.hidden) setRevision(value => value + 1); };
-    document.addEventListener('visibilitychange', refreshOnReturn);
+    const refresh = () => { if (active && !document.hidden) setRevision(value => value + 1); };
+    document.addEventListener('visibilitychange', refresh);
     const unavailable = '额度暂不可用，可点击刷新重试。';
-    setUsage(old => ({ ...(old?.scope === scope ? old : {}), scope, status: '正在读取额度…' }));
-    void deviceRequest<CopilotOverview['account']>(config, 'copilot/status').then(account => {
+    const status = () => deviceRequest<CopilotOverview['account']>(device, 'copilot/status');
+    const failed = () => {
       if (!active) return;
-      if (account.state !== 'connected') {
-        setCopilot({ scope, threads: [] });
-        setUsage({ scope, status: account.state === 'unconfigured' ? '请先在电脑配置 Copilot。' : '请在助手页连接 GitHub Copilot。' });
+      setCopilot({ session, threads: [] });
+      setUsage({ session, status: unavailable });
+      window.clearTimeout(poll);
+      poll = window.setTimeout(refresh, 20_000);
+    };
+    const load = async (includeUsage: boolean) => {
+      if (!active || document.hidden) return;
+      const account = await status();
+      if (!active) return;
+      const login = account.login;
+      if (account.state !== 'connected' || !login) {
+        setCopilot({ session, threads: [] });
+        setUsage({ session, status: account.state === 'unconfigured' ? '请先在电脑配置 Copilot。' : '请在助手页连接 GitHub Copilot。' });
         return;
       }
-      const login = account.login;
-      setUsage(old => old?.scope === scope && old.login === login ? old : { scope, login, status: '正在读取额度…' });
-      void deviceRequest<{ quotas: NonNullable<CopilotOverview['quotas']> }>(config, 'copilot/usage').then(({ quotas }) => {
-        if (active) setUsage({ scope, login, checkedAt: Date.now(), quotas, status: quotas.length ? '' : 'GitHub 暂未提供额度数据。' });
-      }).catch(() => { if (active) setUsage(old => ({ ...(old?.login === login && old?.scope === scope ? old : {}), scope, login, status: unavailable })); });
-      const refreshThreads = () => {
-          if (!active) return;
-          if (document.hidden) { poll = window.setTimeout(refreshThreads, 10_000); return; }
-          void deviceRequest<{ threads: CopilotThreads }>(config, 'copilot/threads').then(({ threads }) => {
-          if (!active) return;
-          const visibility = readThreadVisibility(`copilot:${cacheScope(config.serverUrl, config.pairingToken)}:${login ?? ''}`);
-          setCopilot({ scope, threads: threads.filter(thread => visibility('copilot:' + thread.id, thread.project)) });
-          if (threads.some(t => t.state === 'running')) poll = window.setTimeout(refreshThreads, 6000);
-        }).catch(() => { if (active) poll = window.setTimeout(refreshThreads, 20_000); });
-      };
-      refreshThreads();
-    }).catch(() => {
+      setCopilot(old => old?.session === session && old.login === login ? old : { session, login });
+      if (!session.loadThreads) return;
+      setUsage(old => old?.session === session && old.login === login ? old : { session, login, status: '正在读取额度…' });
+      const loadUsage = includeUsage && session.loadUsage;
+      const [listed, quota] = await Promise.allSettled([
+        deviceRequest<{ threads: CopilotThreads }>(device, 'copilot/threads'),
+        loadUsage ? deviceRequest<{ quotas: NonNullable<CopilotOverview['quotas']> }>(device, 'copilot/usage') : undefined,
+      ]);
       if (!active) return;
-      setCopilot({ scope, threads: [] });
-      setUsage({ scope, status: unavailable });
-    });
-    return () => { active = false; window.clearTimeout(poll); document.removeEventListener('visibilitychange', refreshOnReturn); };
-  }, [config, scope, copilotAvailable, revision]);
+      const check = await status();
+      if (!active) return;
+      if (check.state !== 'connected' || check.login !== login) { refresh(); return; }
+      if (loadUsage) {
+        const quotas = quota.status === 'fulfilled' ? quota.value?.quotas : undefined;
+        setUsage({ session, login, checkedAt: quotas ? Date.now() : undefined, quotas,
+          status: !quotas ? unavailable : quotas.length ? '' : 'GitHub 暂未提供额度数据。' });
+      }
+      const visibility = readThreadVisibility(copilotVisibilityScope(scope, cacheScope(device.serverUrl, device.pairingToken), login));
+      const threads = listed.status === 'fulfilled' ? listed.value.threads : [];
+      setCopilot({ session, login, threads: threads.filter(t => visibility('copilot:' + t.id, t.project)) });
+      if (listed.status === 'rejected' || threads.some(t => t.state === 'running')) {
+        poll = window.setTimeout(() => { void load(false).catch(failed); }, listed.status === 'rejected' ? 20_000 : 6000);
+      }
+    };
+    void load(true).catch(failed);
+    return () => { active = false; window.clearTimeout(poll); document.removeEventListener('visibilitychange', refresh); };
+  }, [session, scope, copilotAvailable]);
 
   return {
     mail: mail?.scope === scope ? mail : undefined,
-    copilotUsage: config && copilotAvailable && usage?.scope === scope ? usage : undefined,
+    copilotLogin: copilot?.session === session ? copilot.login : undefined,
+    copilotUsage: usage?.session === session ? usage : undefined,
     refreshCopilot: () => setRevision(value => value + 1),
-    copilotThreads: copilotAvailable && copilot?.scope === scope ? copilot.threads : undefined,
+    copilotThreads: copilot?.session === session ? copilot.threads : undefined,
   };
 }

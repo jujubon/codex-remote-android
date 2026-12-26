@@ -1,0 +1,28 @@
+.thread-notifications .assistant-sheet-body { overscroll-behavior: contain; padding-bottom: calc(var(--app-safe-bottom) + 12px); }
+.thread-notifications .assistant-sheet-body button {
+  min-height: 46px; touch-action: manipulation; user-select: none; border: 0; border-radius: 12px;
+  display: flex; align-items: center; gap: 8px; background: transparent; padding: 8px 10px; text-align: left;
+}
+.thread-notifications .assistant-sheet-body button:active:not(:disabled) { background: var(--surface-pressed); }
+.thread-notifications .notice-link { font-size: .86rem; color: var(--blue); font-weight: 600; }
+.notice-summary, .notice-group li, .notice-actions { display: flex; align-items: center; justify-content: space-between; }
+.notice-summary { padding-left: 10px; font-size: .92rem; }
+.notice-group { border-top: 1px solid var(--line); padding-block: 3px; }
+.notice-heading, .notice-modes button { width: 100%; }
+.notice-heading span, .notice-modes span { display: grid; flex: 1; gap: 4px; min-width: 0; font-size: .94rem; }
+.notice-heading strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice-heading small, .notice-group time, .notice-modes small, .notice-hint, .notice-empty span {
+  color: var(--muted); font-size: .8rem; line-height: 1.55; font-weight: 400;
+}
+.notice-heading b { background: var(--blue); color: white; text-align: center; border-radius: 12px; min-width: 22px; padding: 3px 6px; font-size: .75rem; }
+.notice-heading[aria-expanded=true] svg { transform: rotate(180deg); }
+.notice-group ol { margin: 0; padding: 0 10px 8px; list-style: none; }
+.notice-group li { gap: 8px; padding-block: 7px; font-size: .86rem; color: var(--muted); }
+.notice-group li[data-unread] span { color: var(--text); font-weight: 600; }
+.notice-actions { flex-wrap: wrap; }
+.notice-thread { font-size: 1rem; margin: 8px 10px 12px; overflow-wrap: anywhere; }
+.thread-notifications .notice-modes button { padding-block: 12px; }
+.thread-notifications .notice-modes button[aria-pressed=true] { background: var(--surface-pressed); }
+.notice-hint { margin: 16px 10px 0; }
+.notice-empty { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 24px 18px; }
+.notice-empty svg { width: 30px; height: 30px; color: var(--muted); }

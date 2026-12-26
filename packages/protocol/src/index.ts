@@ -4,6 +4,7 @@ export type {
   TrainingReviewPeriod, TrainingReviewSet, TrainingReviewText, TrainingReviewTotals, TrainingReviewWorkSet,
 } from "./training-review.js";
 export { readTrainingReviewText, trainingAnalysisSnapshot, trainingVerdict } from "./training-review.js";
+export { isCodexPro, cockpitWindows, type CockpitQuotaWindow } from "./codex-quota.js";
 
 export type MailTodo = {
   id: string;
@@ -32,7 +33,7 @@ export type ApprovalDecision =
 export interface AccountUsage {
   plan: string | null;
   checkedAt: number;
-  windows: { group: string; minutes: number | null; remainingPercent: number; resetsAt: number | null }[];
+  windows: { group: string; limitId?: string; minutes: number | null; remainingPercent: number; resetsAt: number | null }[];
   resetCredits?: { availableCount: number; cards: UsageResetCard[] };
 }
 

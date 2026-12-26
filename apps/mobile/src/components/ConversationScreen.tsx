@@ -9,7 +9,7 @@ import { SheetGrip } from './SheetGrip';
 import { Composer } from './Composer';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ConversationContextPanel, isContextMessage, latestReasoning } from './ConversationContextPanel';
-import { ArchiveIcon, ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, ShieldIcon, CloseIcon, MonitorIcon, MoreIcon } from './Icons';
+import { ArchiveIcon, ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon, ShieldIcon, CloseIcon, MonitorIcon, MoreIcon } from './Icons';
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { MessageBubble } from './MessageBubble';
@@ -22,8 +22,11 @@ import { afterDialogClose, closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { MessageActionsSheet, MessageLocation, MessageSearchSheet, type MessageToolOptions, type SearchOptions } from './MessageTools';
+import { readMessageBookmarks, setMessageBookmark } from '../lib/messageBookmarks';
 
-interface ConversationScreenProps {
+interface ConversationScreenProps extends MessageToolOptions {
+  onNotificationSettings?: (threadId: string) => void;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
@@ -425,7 +428,7 @@ export function visibleConversationContentKey(
 // Store row IDs and offsets for this session only.
 const readingPositions = new Map<string, { key: string; offset: number }>();
 
-export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const readingKey = JSON.stringify([draftKey, selectedAgentId]);
   const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
@@ -461,6 +464,22 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
 
   const antigravity = thread.assistant === 'antigravity';
   const assistantName = antigravity ? 'Antigravity' : 'Codex';
+  const assistant = antigravity ? 'antigravity' : 'codex';
+  const [bookmarks, setBookmarks] = useState(() => readMessageBookmarks(messageScope));
+  const threadBookmarks = useMemo(() => bookmarks.filter(item => item.threadId === thread.id && item.assistant === assistant),
+    [bookmarks, thread.id, assistant]);
+  const saved = useMemo(() => new Set(threadBookmarks.map(item => item.messageId)), [threadBookmarks]);
+  const [actionMessage, setActionMessage] = useState<RemoteMessage>();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOptions, setSearchOptions] = useState<SearchOptions>({ filter: 'all', query: '' });
+  const [jump, setJump] = useState<{ id: string; found: boolean }>();
+  const original = useRef<{ key?: string; offset: number; top: number; innerTop?: number; groups: Set<string> } | null>(null);
+  const returning = useRef(false);
+  const historyLookups = useRef(0);
+  function bookmark(messageId: string, save: boolean) {
+    setBookmarks(setMessageBookmark(messageScope, { assistant, threadId: thread.id, messageId }, save));
+  }
+  const focusedId = jump?.found ? jump.id : undefined;
   const questions = useMemo(() => !antigravity && !selectedAgentId ? questionGroups(messages) : [],
     [antigravity, selectedAgentId, messages]);
   const questionIds = useMemo(() => new Set(questions.flatMap(group => group.map(item => item.id))), [questions]);
@@ -625,7 +644,7 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
     }
   }
 
-  function loadOlder() {
+  function loadOlder(fromSearch = false) {
     const stream = streamRef.current;
     if (!stream || historyAnchorRef.current || historyLoading || (renderedWindow.hiddenCount === 0 && !historyHasMore)) return;
     pauseFollowing();
@@ -634,7 +653,7 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
       child.matches('.message-row, .tool-call-group') && child.getBoundingClientRect().bottom > streamTop);
     historyAnchorRef.current = { height: stream.scrollHeight, top: stream.scrollTop, row,
       offset: row ? row.getBoundingClientRect().top - streamTop : undefined };
-    if (renderedWindow.hiddenCount > 0) setRenderedEntryLimit(current => current + RENDERED_ENTRY_CHUNK);
+    if (!fromSearch && renderedWindow.hiddenCount > 0) setRenderedEntryLimit(current => current + RENDERED_ENTRY_CHUNK);
     else if (!onLoadOlderHistory()) historyAnchorRef.current = null;
   }
 
@@ -747,6 +766,87 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
     return () => window.cancelAnimationFrame(frame);
   }, [attention, approvals, questions, promptQueue, needsDesktop]);
 
+  function locateMessage(id: string) {
+    historyLookups.current = 0;
+    setJump({ id, found: false });
+    setSearchOpen(false);
+  }
+
+  useEffect(() => {
+    if (focusMessageId && !attention) locateMessage(focusMessageId);
+  }, [focusMessageId]);
+
+  useLayoutEffect(() => {
+    if (!jump || jump.found) return;
+    const stream = streamRef.current;
+    const content = contentRef.current;
+    if (!stream || !content) return;
+    const index = conversationEntries.findIndex(entry => entry.type === 'message'
+      ? entry.message.id === jump.id : entry.messages.some(item => item.id === jump.id));
+    if (index < 0) return;
+    if (!original.current) {
+      const top = stream.getBoundingClientRect().top;
+      const row = Array.from(content.children).find(item => item.hasAttribute('data-reading-key') && item.getBoundingClientRect().bottom > top);
+      original.current = { key: row?.getAttribute('data-reading-key') ?? undefined, offset: row ? row.getBoundingClientRect().top - top : 0,
+        top: stream.scrollTop, innerTop: row?.querySelector('.process-scroll')?.scrollTop, groups: expandedToolGroupIds };
+    }
+    scrollIntentRef.current = null;
+    historyAnchorRef.current = null;
+    pauseFollowing();
+    const entry = conversationEntries[index];
+    const expand = entry.type !== 'message' && !expandedToolGroupIds.has(entry.id);
+    suppressNextContentNotificationRef.current = expand || index < renderedWindow.start;
+    if (index < renderedWindow.start) setRenderedEntryLimit(current => Math.max(current, conversationEntries.length - index + 2));
+    if (expand) setExpandedToolGroupIds(prev => new Set([...prev, entry.id]));
+    setJump({ id: jump.id, found: true });
+  }, [jump, conversationEntries, renderedWindow.start, expandedToolGroupIds]);
+
+  // A saved location can predate this page. Bound automatic lookups and stop if the oldest ID didn't change.
+  const oldestId = conversationEntries[0] && conversationEntryKey(conversationEntries[0]);
+  useEffect(() => {
+    if (!jump || jump.found || historyLoading || !historyHasMore || !oldestId || phase !== 'connected' || historyLookups.current >= 3) return;
+    if (conversationEntries.some(entry => entry.type === 'message' ? entry.message.id === jump.id : entry.messages.some(item => item.id === jump.id))) return;
+    historyLookups.current++;
+    loadOlder(true);
+  }, [jump, oldestId, phase, historyHasMore]);
+
+  useLayoutEffect(() => {
+    if (!focusedId) return;
+    const target = Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+      .find(node => node.dataset.messageId === focusedId);
+    if (!target) return;
+    const align = () => target.scrollIntoView({ block: 'start', inline: 'nearest' });
+    align();
+    // WebView may initially position an off-screen row using its intrinsic placeholder height.
+    const frame = window.requestAnimationFrame(align);
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusedId]);
+
+  function returnToReading() {
+    if (original.current) {
+      returning.current = true;
+      pauseFollowing();
+      scrollIntentRef.current = null;
+      historyAnchorRef.current = null;
+      setExpandedToolGroupIds(original.current.groups);
+    }
+    setJump(undefined);
+  }
+
+  useLayoutEffect(() => {
+    const stream = streamRef.current;
+    const anchor = original.current;
+    if (!returning.current || !stream || !anchor) return;
+    returning.current = false;
+    original.current = null;
+    const row = Array.from(contentRef.current?.children ?? []).find(item => item.getAttribute('data-reading-key') === anchor.key);
+    const inner = row?.querySelector('.process-scroll');
+    if (inner && anchor.innerTop !== undefined) inner.scrollTop = anchor.innerTop;
+    stream.scrollTop = row ? stream.scrollTop + row.getBoundingClientRect().top - stream.getBoundingClientRect().top - anchor.offset : anchor.top;
+    scrollTopRef.current = stream.scrollTop;
+    if (nearBottom(stream)) resumeFollowing();
+  }, [jump]);
+
   return (
     <main ref={screenRef} className="app-screen conversation-screen">
       <header className="top-bar conversation-top-bar">
@@ -766,8 +866,8 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
         </div>
         <div className="conversation-actions">
           <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
-          {(onArchive || running) && <button className="nav-icon-button conversation-more" type="button"
-            aria-label="对话操作" aria-haspopup="dialog" onClick={() => actionsRef.current?.showModal()}><MoreIcon /></button>}
+          <button className="nav-icon-button conversation-more" type="button"
+            aria-label="对话操作" aria-haspopup="dialog" onClick={() => actionsRef.current?.showModal()}><MoreIcon /></button>
         </div>
       </header>
 
@@ -799,6 +899,16 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
         </nav>
       )}
 
+      {jump && <MessageLocation found={jump.found} hasMore={historyHasMore} loading={historyLoading}
+        onMore={phase === 'connected' ? () => loadOlder(true) : undefined} onSearch={() => setSearchOpen(true)}
+        onReturn={returnToReading} onClose={() => { original.current = null; setJump(undefined); }} />}
+      {searchOpen && <MessageSearchSheet messages={visibleMessages} bookmarks={threadBookmarks}
+        options={searchOptions} onChange={setSearchOptions} hasMore={historyHasMore} loading={historyLoading}
+        onSelect={locateMessage} onMore={phase === 'connected' ? () => loadOlder(true) : undefined}
+        onRemove={id => bookmark(id, false)} onClose={() => setSearchOpen(false)} />}
+      {actionMessage && <MessageActionsSheet message={actionMessage} assistant={assistant} messageScope={messageScope}
+        onReviewDraft={!readOnly ? onReviewDraft : undefined} reviewTargets={reviewTargets}
+        bookmarked={saved.has(actionMessage.id)} onBookmark={bookmark} onClose={() => setActionMessage(undefined)} />}
       <div className="conversation-body">
         <section
           ref={streamRef}
@@ -860,7 +970,7 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
               <button
                 className="history-load-button"
                 type="button"
-                onClick={loadOlder}
+                onClick={() => loadOlder()}
               >
                 显示更早的已载入记录（{Math.min(RENDERED_ENTRY_CHUNK, renderedWindow.hiddenCount)} 条）
               </button>
@@ -870,7 +980,7 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
                 className="history-load-button"
                 type="button"
                 disabled={historyLoading || phase !== 'connected'}
-                onClick={loadOlder}
+                onClick={() => loadOlder()}
               >
                 {historyLoading ? '正在载入更早记录…' : '载入更早记录'}
               </button>
@@ -883,7 +993,9 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
               </div>
             )}
             {renderedWindow.entries.map((entry) => entry.type === 'message' ? (
-              <MessageBubble readingKey={conversationEntryKey(entry)} key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName} agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
+              <MessageBubble readingKey={conversationEntryKey(entry)} key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName}
+                onMessageActions={setActionMessage} focused={focusedId === entry.message.id} bookmarked={saved.has(entry.message.id)}
+                agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
             ) : entry.messages.length === 0 ? (
               <div key={entry.id} data-reading-key={conversationEntryKey(entry)} className="process-label" data-active>{processLabel(entry, currentTurnId, thread.state)}</div>
             ) : (
@@ -928,8 +1040,10 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
                     role={entry.type === 'process' ? 'region' : undefined}
                     aria-label={entry.type === 'process' ? '本轮执行过程' : undefined}>
                     {entry.messages.map((message) => isContextCompactionItem({ type: message.itemType })
-                      ? <p className="process-compaction" key={message.id}>{message.content}</p>
-                      : <MessageBubble key={message.id} message={message} agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
+                      ? <p className="process-compaction" key={message.id} data-message-id={message.id} data-located={focusedId === message.id || undefined}>{message.content}</p>
+                      : <MessageBubble key={message.id} message={message} assistantName={assistantName}
+                        onMessageActions={setActionMessage} focused={focusedId === message.id} bookmarked={saved.has(message.id)}
+                        agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
                   </div>
                 )}
               </details>
@@ -939,7 +1053,7 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
           </div>
         </section>
         {(hasNewContent || frozenEntryEnd != null) && (
-          <button className="new-content-button" type="button" onClick={scrollToBottom}>
+          <button className="new-content-button" type="button" onClick={() => { original.current = null; setJump(undefined); scrollToBottom(); }}>
             <ChevronDownIcon aria-hidden="true" />
             <strong>{hasNewContent ? '查看新内容' : '回到最新'}</strong>
           </button>
@@ -1028,6 +1142,22 @@ export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInbo
             <button className="icon-button nav-icon-button" type="button" aria-label="关闭对话操作" onClick={() => actionsRef.current?.close()}><CloseIcon /></button>
           </header>
           <div className="conversation-action-list">
+            <button className="conversation-action-row" type="button" onClick={() => {
+              closeDialogForHandoff(actionsRef.current);
+              setSearchOpen(true);
+            }}>
+              <span className="management-icon" aria-hidden="true"><SearchIcon /></span>
+              <span><strong>查找消息与收藏</strong><small>按发言人、文件或失败状态查找 · {saved.size} 条收藏</small></span>
+              <ChevronRightIcon aria-hidden="true" />
+            </button>
+            {onNotificationSettings && <button className="conversation-action-row" type="button" onClick={() => {
+              closeDialogForHandoff(actionsRef.current);
+              onNotificationSettings(thread.id);
+            }}>
+              <span className="management-icon" aria-hidden="true"><BellIcon /></span>
+              <span><strong>此对话通知</strong><small>选择需要提醒的事件</small></span>
+              <ChevronRightIcon aria-hidden="true" />
+            </button>}
             {running && onTaskPower && <button className="conversation-action-row" type="button" disabled={phase !== 'connected'} onClick={() => {
               closeDialogForHandoff(actionsRef.current);
               onTaskPower();

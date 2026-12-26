@@ -24,7 +24,9 @@ function dateInputValue(at?: number) {
   return new Date(at - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filter, onFilter, onBack, onOpenMail }: {
+export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filter, onFilter, onBack, onOpenMail, onOpenSource, canOpenSource }: {
+  onOpenSource?: (source: NonNullable<PersonalTodo['source']>) => void;
+  canOpenSource?: (source: NonNullable<PersonalTodo['source']>) => boolean;
   mailConfig?: RemoteConfig; canLoadMail: boolean; mailRevision: number; target?: number;
   filter: MailTodo['state']; onFilter: (filter: MailTodo['state']) => void;
   onBack: () => void; onOpenMail: (id: string) => void;
@@ -285,6 +287,11 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
               </span><ChevronRightIcon aria-hidden="true" />
             </button>
               </div>
+              {todo.source && <button type="button" className="dock-link todo-source-link"
+                disabled={!canOpenSource?.(todo.source)}
+                onClick={() => todo.source && onOpenSource?.(todo.source)}>
+                {canOpenSource?.(todo.source) ? '回到对话原文' : '原对话暂不可用'}
+              </button>}
               {times?.length ? <div className="todo-daily-checks" role="group" aria-label={`${todo.title}今天的提醒`}>
                 {times.map(time => {
                   const checked = completed.includes(time);

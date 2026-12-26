@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { REVOKED_CONNECTION } from '../lib/RemoteSocket';
 import { deltaAction, ThreadReconnect } from './thread-reconnect';
+import { useNotificationCenter } from './useNotificationCenter';
+import { clearWebNotificationCenter } from '../lib/notificationCenter';
 import { useRemoteConnection } from './useRemoteConnection';
 import { RemoteReceipts } from '../lib/remoteReceipts';
 import { describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
@@ -186,12 +188,15 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const permissionModeStatusTimerRef = useRef<number | null>(null);
   const pendingPermissionSettingsRef = useRef<Map<string, { threadId: string; mode: PermissionMode; previous: PermissionMode }>>(new Map());
   const permissionModeOverridesRef = useRef<Record<string, { requestId: string; mode: PermissionMode; expiresAt: number }>>({});
+  const [hydratedConfig, setHydratedConfig] = useState<RemoteConfig | null>(null);
   const [threads, setThreads] = useState<RemoteThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [messagesByThread, setMessagesByThread] = useState<Record<string, RemoteMessage[]>>({});
   const [todoByThread, setTodoByThread] = useState<Record<string, RemoteMessage>>({});
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [turnIds, setTurnIds] = useState<Record<string, string>>({});
+  const notificationCenter = useNotificationCenter(config, turnIds);
+  const { store: notificationStore } = notificationCenter;
   const [lastError, setLastError] = useState('');
   const [compactionsByThread, setCompactionsByThread] = useState<Record<string, CompactionStatus>>({});
   const [promptQueueByThread, setPromptQueueByThread] = useState<Record<string, PromptQueueItem[]>>({});
@@ -201,14 +206,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     for (const item of next.values()) {
       if (notifiedQueueItems.current.has(item.id)) continue;
       notifiedQueueItems.current.set(item.id, item.threadId);
-      void notifyQueueProblem(item, threadsRef.current.find(thread => thread.id === item.threadId)?.title || '打开任务查看队列');
+      void notifyQueueProblem(item, threadsRef.current.find(thread => thread.id === item.threadId)?.title || '打开任务查看队列', notificationStore.record);
     }
     for (const id of notifiedQueueItems.current.keys()) {
       if (next.has(id)) continue;
       notifiedQueueItems.current.delete(id);
       void cancelQueueNotification(id);
     }
-  }, [promptQueueByThread]);
+  }, [notificationStore, promptQueueByThread]);
   const [gitDiffByThread, setGitDiffByThread] = useState<Record<string, GitDiffSnapshot>>({});
   const compactionsRef = useRef<Record<string, CompactionStatus>>({});
   const compactionTurnIdsRef = useRef<Record<string, Set<string>>>({});
@@ -327,8 +332,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     if (notifiedCompactionFailuresRef.current.has(key)) return;
     notifiedCompactionFailuresRef.current.add(key);
     const threadTitle = threadsRef.current.find((thread) => thread.id === threadId)?.title ?? 'Codex 任务';
-    void notifyCompactionFailed({ threadId, threadTitle, message: normalizedMessage });
-  }, [updateCompactionStatus]);
+    void notifyCompactionFailed({ threadId, threadTitle, message: normalizedMessage }, notificationStore.record);
+  }, [notificationStore, updateCompactionStatus]);
 
   const observeCompactionSnapshot = useCallback((payload: unknown, threadId: string) => {
     const items = contextCompactionItemsFromThreadPayload(payload);
@@ -465,7 +470,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         ticket,
         queue: notificationQueueRef.current,
         operationKey: `attention:${kind}:${threadId}`,
-        schedule: () => notifyThreadAttention({ threadId, threadTitle, kind }),
+        schedule: () => notifyThreadAttention({ threadId, threadTitle, kind }, notificationStore.record),
         isRelevant: () => attentionStateByThreadRef.current[threadId] === state
           && !(kind === 'approval' && approvalsRef.current.some((approval) => approval.threadId === threadId)),
         cancel: () => cancelThreadAttentionNotification(threadId, kind),
@@ -489,7 +494,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     } else {
       showNotification();
     }
-  }, [clearThreadAttentionNotification, queueAttentionCancellation]);
+  }, [clearThreadAttentionNotification, notificationStore, queueAttentionCancellation]);
 
   const replaceThreadsAndSyncAttention = useCallback((nextThreads: RemoteThread[]) => {
     const nextIds = new Set(nextThreads.map((thread) => thread.id));
@@ -738,7 +743,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
               status: quotaLimited ? 'quota_limited' : String(turn?.status ?? (failed ? 'failed' : 'completed')),
               durationMs,
               eventId: turnId ?? String(turn?.completedAt ?? turn?.startedAt ?? 'latest'),
-            }).then((shown) => {
+            }, notificationStore.record).then((shown) => {
               if (!shown) {
                 notifiedTurnIdsRef.current.delete(notificationKey);
                 if (!quotaLimited && Capacitor.isNativePlatform()) setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
@@ -915,7 +920,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         appendDelta(threadId, turnId, itemId, textFromContent(params?.delta), 'tool', '命令输出');
       }
     },
-    [indexSync, appendDelta, applyThreadSnapshot, clearThreadAttentionNotification, flushPendingMessageDeltas, observeCompactionSnapshot, reportCompactionFailure, setCurrentTurn, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [notificationStore, indexSync, appendDelta, applyThreadSnapshot, clearThreadAttentionNotification, flushPendingMessageDeltas, observeCompactionSnapshot, reportCompactionFailure, setCurrentTurn, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
 
   const releaseSelection = useCallback((threadId: string) => {
@@ -1328,7 +1333,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
               ticket,
               queue: notificationQueueRef.current,
               operationKey: `approval:${notificationKey}`,
-              schedule: () => notifyApprovalRequested(message.approval),
+              schedule: () => notifyApprovalRequested(message.approval, notificationStore.record),
               isRelevant: () => approvalsRef.current.some((approval) => approval.id === normalized.id),
               cancel: () => cancelApprovalNotification(normalized.wireId),
             }).then((result) => {
@@ -1446,12 +1451,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       if (typeof message.syncCursor === 'number') syncCursorRef.current = Math.max(syncCursorRef.current, message.syncCursor);
     },
-    [indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [notificationStore, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
   handleMessageRef.current = handleMessage;
 
   useEffect(() => {
     if (!config) {
+      setHydratedConfig(null);
       setPhase('idle');
       return;
     }
@@ -1538,6 +1544,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       olderHistoryRequests.current.clear();
       setHistoryLoadingByThread({});
       markCacheHydrated();
+      setHydratedConfig(config);
 
       closeSession = openSession(config, {
         onMessage: (message) => handleMessageRef.current(message),
@@ -2144,6 +2151,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const discardLocalRemoteData = useCallback(async () => {
     socketRef.current?.disconnect();
+    notificationStore.dispose();
     const pendingWrites = flushLocalCacheWrites();
     resetRemoteCacheState();
     selectedThreadRef.current = null;
@@ -2152,7 +2160,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     setDeviceAccess(undefined);
     await pendingWrites;
     await clearRemoteCache();
-  }, [flushLocalCacheWrites, resetRemoteCacheState]);
+    clearWebNotificationCenter();
+  }, [notificationStore, flushLocalCacheWrites, resetRemoteCacheState]);
 
   const fullRefresh = useCallback(async () => {
     await flushLocalCacheWrites();
@@ -2206,14 +2215,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     return target ? [[thread.id, target]] : [];
   })), [threads, approvals, promptQueueByThread, messagesByThread, desktopOnly, desktopIpcReady]);
 
+  const ready = config != null && hydratedConfig === config;
   return {
-    phase,
+    ready,
+    phase: ready ? phase : 'idle' as const,
     phaseDetail,
     mailRevision,
-    connectionUrl, usingEmqx, lastConnectedAt, routeStats, optimize,
-    hostVersion: phase === 'connected' ? hostVersion : '',
+    connectionUrl: ready ? connectionUrl : undefined, usingEmqx, lastConnectedAt, routeStats, optimize,
+    hostVersion: ready && phase === 'connected' ? hostVersion : '',
     checkConversationSync,
-    threadAttention,
+    threadAttention, messagesByThread, notificationCenter,
     codexReady,
     compatibility,
     deviceAccess,

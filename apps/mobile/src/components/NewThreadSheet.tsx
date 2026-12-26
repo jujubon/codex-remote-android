@@ -14,6 +14,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 
 interface NewThreadSheetProps {
   initialDirectory?: string;
+  initialPrompt?: string;
   desktopOnly: boolean;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
@@ -30,9 +31,9 @@ interface NewThreadSheetProps {
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const usingAntigravity = assistant === 'antigravity';
   const projectMenus = !usingAntigravity && codexProjectMenus;
   const hasProjectModes = projectMenus || usingAntigravity;
@@ -62,7 +63,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
       return;
     }
     const attachments = useAttachments ? files : [];
-    if ((desktopOnly || usingAntigravity) && !prompt.trim() && !attachments.length) { setError('请输入首条消息或添加附件'); return; }
+    if ((desktopOnly || usingAntigravity || initialPrompt) && !prompt.trim() && !attachments.length) { setError('请输入首条消息或添加附件'); return; }
     if (mode === 'newProject' && !projectName.trim()) { setError('请输入项目名称'); return; }
     sendingRef.current = true;
     setSending(true);
@@ -100,10 +101,10 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
             setError('');
             onChangeAssistant(next);
           }}>
-            <option value="codex">Codex</option>
+            <option value="codex" disabled={!!initialPrompt && !desktopOnly}>Codex</option>
             <option value="antigravity" disabled={!canUseAntigravity}>Antigravity</option>
           </AssistantSelect></label>
-          {(desktopOnly || usingAntigravity) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
+          {(desktopOnly || usingAntigravity || initialPrompt) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
           {useAttachments && <div className="new-thread-attachments">
             <AttachmentPicker disabled={sending} onFiles={added => {
                 const selected = [...files, ...added];
@@ -167,7 +168,7 @@ export function NewThreadSheet({ initialDirectory, desktopOnly, antigravityAttac
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="sheet-actions balanced-sheet-actions">
             <button className="secondary-button" type="button" onClick={() => dialog.current?.close()}>取消</button>
-            <button className="primary-button" type="submit" disabled={sending}>{sending ? '正在创建…' : '开始聊天'}</button>
+            <button className="primary-button" type="submit" disabled={sending}>{sending ? '正在创建…' : initialPrompt ? '确认发送给 ' + (usingAntigravity ? 'Antigravity' : 'Codex') : '开始聊天'}</button>
           </div>
         </form>
       </div>

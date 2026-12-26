@@ -8,12 +8,14 @@ import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DisclosurePanel } from './DisclosurePanel';
-import { ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import type { AssistantPage } from './AssistantSwitcher';
+import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
+import { BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
 const Backup = lazy(() => import('./PersonalBackupSheet').then(m => ({ default: m.PersonalBackupSheet })));
 
-type Quota = { checkedAt?: number; percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
+type Quota = { pro?: boolean; checkedAt?: number; percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
 const assistants = { codex: 'Codex', antigravity: 'Antigravity', copilot: 'Copilot' };
@@ -27,7 +29,7 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
 }
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
-  onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
+  preferred = 'codex', choices = ['codex'], onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
   codexReady: boolean;
   detail: string;
@@ -41,7 +43,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   scrollPosition: RefObject<number>;
   onSettings: () => void;
   onReconnect: () => void;
-  onNew: () => void;
+  preferred?: AssistantPage;
+  choices?: AssistantPage[];
+  onNotifications?: () => void;
+  unread?: number;
+  onNew: (assistant: AssistantPage) => void;
   onThread: (id: string, target?: AttentionTarget) => void;
   onCopilot: (id: string) => void;
   onAssistant: () => void;
@@ -51,6 +57,8 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onNotes?: () => void;
   onConnection?: () => void;
 }) {
+  const [choice, setChoice] = useState<AssistantPage>(preferred);
+  const assistant = choices.includes(choice) ? choice : choices[0] ?? 'codex';
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
   const [backup, setBackup] = useState(false);
@@ -96,9 +104,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 
   const { pending, recent } = useMemo(() => {
     const ordered = threads.filter(thread => !thread.parentThreadId || attention[thread.id])
-      .sort((left, right) => right.updatedAt - left.updatedAt);
+      .sort((left, right) => epochMs(right.updatedAt) - epochMs(left.updatedAt));
     const needsAttention = (thread: RemoteThread) => attention[thread.id] || ['error', 'quota_limited', 'waiting_input', 'waiting_approval'].includes(thread.state);
-    const pending = ordered.filter(needsAttention);
+    const pending = ordered.filter(needsAttention)
+      .sort((a, b) => attentionRank(a, attention[a.id]) - attentionRank(b, attention[b.id]));
     const recent = ordered.filter(thread => !needsAttention(thread));
     return { pending, recent };
   }, [threads, attention]);
@@ -127,11 +136,12 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     if (!quota) return null;
     const unavailable = phase !== 'connected' || (assistant === 'codex' && !codexReady);
     const percent = unavailable ? undefined : weekly ? quota.weeklyPercent : quota.percent;
-    const unlimited = !unavailable && quota.unlimited;
-    const value = unlimited ? '不限额' : percent === undefined ? '—' : `${percent}%`;
+    const noShortWindow = !unavailable && assistant === 'codex' && quota.pro && !weekly;
+    const unlimited = !unavailable && (quota.unlimited || noShortWindow);
+    const value = noShortWindow ? '不限' : unlimited ? '不限额' : percent === undefined ? '—' : `${percent}%`;
     const label = unavailable ? '暂时无法读取' : assistant === 'copilot' ? quota.label ?? '查看详情'
       : assistant === 'antigravity' ? 'Gemini · 周额度' : weekly ? '周额度' : '5 小时';
-    const summary = unlimited ? value : percent === undefined ? '额度暂不可用' : '剩余 ' + value;
+    const summary = noShortWindow ? 'Pro 无五小时限制' : unlimited ? value : percent === undefined ? '额度暂不可用' : '剩余 ' + value;
     return <button type="button" className="dock-quota-button" aria-haspopup="dialog"
       aria-label={`${assistants[assistant]}，${unavailable ? label : label + '，' + summary}`}
       onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh?.(); }}>
@@ -143,14 +153,16 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 
   function taskRow(thread: RemoteThread) {
     const target = attention[thread.id];
+    const progress = thread.state === 'running' && !target ? runSummary(thread, now.getTime(), phase === 'connected') : undefined;
     const status = target?.kind === 'input' ? '待回复' : target?.kind === 'approval' ? '待审批' : target?.kind === 'queue' ? '队列待处理'
       : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'waiting_input' ? '待回复'
-      : thread.state === 'waiting_approval' ? '待审批' : thread.state === 'running' ? phase === 'connected' ? '进行中' : '上次运行中' : '';
+      : thread.state === 'waiting_approval' ? '待审批' : progress?.control ?? '';
     const project = !thread.projectless && (thread.projectLabel || thread.cwd.split(/[/\\]/).filter(Boolean).at(-1));
     return <button key={thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onThread(thread.id, target)}>
       <span className="dock-row-icon">{target ? <AlertIcon /> : <ChatIcon />}</span>
       <span className="dock-row-copy"><strong>{taskTitle(thread)}</strong>
         <small>{assistants[thread.assistant ?? 'codex']}{project ? ` · ${project}` : ''}{target?.handling === 'desktop' ? ' · 到电脑处理' : ''}</small>
+        {progress?.label && <small>{progress.label}</small>}
       </span>
       {status ? <span className="dock-task-status" data-attention={Boolean(target || thread.state === 'error' || thread.state === 'quota_limited')}>{status}</span> : <ChevronRightIcon />}
     </button>;
@@ -160,25 +172,29 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   function copilotRow(thread: CopilotItem) {
     return <button key={'copilot:' + thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
       <span className="dock-row-icon"><ChatIcon /></span>
-      <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot</small></span>
+      <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot{thread.project && ' · ' + thread.project}</small>
+        {thread.state === 'running' && thread.updatedAt > 0 && <small>{now.getTime() - epochMs(thread.updatedAt) < 60000
+          ? '刚刚更新' : elapsed(thread.updatedAt, now.getTime()) + '前更新'}</small>}</span>
       {thread.state === 'failed' ? <span className="dock-task-status" data-attention="true">回复失败</span>
         : thread.state === 'running' ? <span className="dock-task-status">回复中</span> : <ChevronRightIcon />}
     </button>;
   }
 
   const pendingRows = [
-    ...(copilotThreads ?? []).filter(t => t.state === 'failed').map(copilotRow),
-    ...pending.map(taskRow),
+    ...pending.filter(t => attentionRank(t, attention[t.id]) <= 1).map(taskRow),
     ...dueTodos.map(({ todo, due }) => <button key={'todo:' + todo.id} className="dock-list-row dock-task-row" type="button" onClick={() => onTodos(todo.id)}>
       <span className="dock-row-icon"><ClipboardIcon /></span>
       <span className="dock-row-copy"><strong>{todo.title}</strong><small>个人待办 · {due}</small></span>
       <span className="dock-task-status" data-attention="true">已到点</span>
     </button>),
+    ...pending.filter(t => attentionRank(t, attention[t.id]) === 2).map(taskRow),
     ...actionableMail.map(item => <button key={'mail:' + item.id} className="dock-list-row dock-task-row" type="button" onClick={() => onMail?.(item.id)}>
       <span className="dock-row-icon"><MailIcon /></span>
       <span className="dock-row-copy"><strong>{item.title}</strong><small>{item.mailbox === 'qq' ? 'QQ 邮箱' : '学校邮箱'}{item.deadline ? ' · ' + item.deadline : ''}</small></span>
       <span className="dock-task-status" data-attention="true">{item.state === 'review' ? '待审核' : '需处理'}</span>
     </button>),
+    ...pending.filter(t => attentionRank(t, attention[t.id]) === 3).map(taskRow),
+    ...(copilotThreads ?? []).filter(t => t.state === 'failed').map(copilotRow),
   ];
   const activity = [
     ...recent.map(t => ({ running: t.state === 'running', at: t.updatedAt < 1e12 ? t.updatedAt * 1000 : t.updatedAt, item: t, copilot: false as const })),
@@ -196,7 +212,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   return <main className="app-screen dock-screen">
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
-      <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
+      <div className="dock-header-actions">
+        {onNotifications && <button type="button" className="nav-icon-button dock-bell" onClick={onNotifications}
+          aria-label={'通知中心' + (unread ? '，' + unread + ' 条未读' : '')}>
+          <BellIcon />{unread > 0 && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+        </button>}
+        <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
+      </div>
     </header>
     <div className="dock-scroll" ref={scroll} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; }}>
       <div className="dock-overview">
@@ -210,7 +232,15 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
             <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
             {onConnection && <button className="dock-link" type="button" onClick={onConnection}>连接自检 <ChevronRightIcon /></button>}
           </div>}
-        <button className="primary-button dock-new" type="button" onClick={onNew} disabled={!canCreate}><PlusIcon />新对话</button>
+        <div className="dock-new-pair">
+          <button className="primary-button dock-new" type="button" onClick={() => onNew(assistant)}
+            aria-label={'新建 ' + assistants[assistant] + ' 对话'} disabled={!canCreate}><PlusIcon />{assistants[assistant]}</button>
+          {choices.length > 1 && <label className="dock-assistant-picker"><ChevronDownIcon />
+            <select value={assistant} aria-label="新对话使用的助手" onChange={e => setChoice(e.target.value as AssistantPage)}>
+              {choices.map(id => <option key={id} value={id}>{assistants[id]}</option>)}
+            </select>
+          </label>}
+        </div>
       </div>
 
       {pendingRows.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
@@ -239,7 +269,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       </section>}
       <section className="dock-group" aria-labelledby="dock-continue">
         <div className="dock-section-heading"><h2 id="dock-continue">继续任务</h2>
-          {recentRows.length > 0 && <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>}
+          <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>
         </div>
         {recentRows.length ? <div className="dock-list">{recentRows}</div>
           : running.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>}

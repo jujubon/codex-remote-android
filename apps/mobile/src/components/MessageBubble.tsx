@@ -5,6 +5,7 @@ import { Markdown, stripDesktopDirectives } from './Markdown';
 import { MessageCopyButton } from './MessageCopyButton';
 import { heartbeatSummary } from '../lib/heartbeat';
 import { ChevronRightIcon } from './Icons';
+import { MessageMenuButton } from './MessageTools';
 import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
 import { HostAttachmentUnavailableError } from '../hooks/useRemote';
 
@@ -130,6 +131,9 @@ function AttachmentGallery({ message, onLoad, onDownload }: {
 }
 
 interface MessageBubbleProps {
+  bookmarked?: boolean;
+  focused?: boolean;
+  onMessageActions?: (message: RemoteMessage) => void;
   readingKey?: string;
   assistantName?: string;
   onDiscardLocalMessage?: (threadId: string, messageId: string) => void;
@@ -172,6 +176,8 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
     && sameAttachments(left.attachments, right.attachments)
   );
   return messageEqual && sameAgentTargets(previous.agentTargets, next.agentTargets)
+    && previous.readingKey === next.readingKey && previous.bookmarked === next.bookmarked
+    && previous.focused === next.focused && previous.onMessageActions === next.onMessageActions
     && previous.assistantName === next.assistantName
     && left.deliveryAcknowledged === right.deliveryAcknowledged
     && left.deliveryState === right.deliveryState
@@ -181,8 +187,9 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
     && previous.onDownloadAttachment === next.onDownloadAttachment;
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, readingKey, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
-  const [detailsOpen, setDetailsOpen] = useState(false);
+export const MessageBubble = memo(function MessageBubble({ message, readingKey, bookmarked, focused, onMessageActions, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(focused));
+  useEffect(() => { if (focused) setDetailsOpen(true); }, [focused]);
   const renderLocalImage = useCallback((path: string, label: string) => <AttachmentView key={path}
     attachment={{ type: 'image', path, name: label }} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} loadOnRequest />,
   [onLoadAttachment, onDownloadAttachment]);
@@ -210,6 +217,8 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
   const eventPreview = isSubagent
     ? (agentTargets.length > 0 ? '' : '查看 Subagent 活动')
     : ((isFileChange ? filePreview(rawPreview) : rawPreview) || '查看详情');
+  const menu = onMessageActions && !message.deliveryState && !message.id.startsWith('local_') && message.status !== 'streaming'
+    ? <MessageMenuButton bookmarked={bookmarked} onClick={() => onMessageActions(message)} /> : null;
   const body = () => <>
     {heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
       <header>
@@ -231,7 +240,7 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
 
   return (
     <article data-reading-key={readingKey} className={`message-row role-${message.role} ${isProgress ? 'is-progress' : ''} ${isSubagent ? 'is-subagent' : ''} ${message.status === 'failed' ? 'is-failed' : ''}`}
-      data-sending={sending || undefined}>
+      data-message-id={message.id} data-located={focused || undefined} data-sending={sending || undefined}>
       <div className="message-column">
         {inspectable ? (
           <details
@@ -273,6 +282,7 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
               </span>
             </summary>
             {detailsOpen && <div className="message-detail-content">{body()}</div>}
+            {detailsOpen && menu && <MessageCopyButton text={message.content}>{menu}</MessageCopyButton>}
             {detailsOpen && message.detail != null && <RawEventDetails detail={message.detail} />}
             {message.status === 'streaming' && <span className="typing-caret" />}
           </details>
@@ -291,8 +301,8 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
               {body()}
               {message.status === 'streaming' && <span className="typing-caret" />}
             </div>
-            {(isUser || message.role === 'assistant') &&
-              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(heartbeat?.text ?? message.content)} />}
+            {(isUser || message.role === 'assistant' || menu) &&
+              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(heartbeat?.text ?? message.content)}>{menu}</MessageCopyButton>}
             {!sending && onDiscardLocalMessage && canDiscardLocalMessage(message) &&
               <button type="button" className="secondary-button message-delete-local"
                 onClick={() => onDiscardLocalMessage(message.threadId, message.id)}>删除本地消息</button>}

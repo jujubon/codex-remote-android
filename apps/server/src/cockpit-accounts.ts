@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
+import { cockpitWindows } from "@codex-mobile/protocol";
+import { codexPlan } from "./gateway-model-options.js";
 import type { AppServerBridge } from "./app-server-bridge.js";
 import type { SwitchDesktop } from "./switch-desktop.js";
 import type { PendingLogin } from "./mobile-dispatch.js";
@@ -34,7 +36,7 @@ function timestamp(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value < 10_000_000_000 ? value * 1000 : null;
 }
 
-function quotaSnapshot(reply: unknown, accountId: string) {
+function quotaSnapshot(reply: unknown, accountId: string, accountPlan?: string, refreshed = false) {
   const data = row(reply);
   if (data?.platform !== "codex" || data.accountId !== accountId) throw conflict("Cockpit Tools 未确认目标账号的额度。");
   const quota = row(data.quota);
@@ -43,6 +45,10 @@ function quotaSnapshot(reply: unknown, accountId: string) {
     throw conflict("Cockpit Tools 未返回有效的额度快照。");
   }
   const fields = row(quota?.data);
+  const snapshotPlan = codexPlan(fields?.planType) ?? codexPlan(fields?.plan) ?? codexPlan(quota?.planType);
+  // Cached data may predate a plan change. Only prefer a snapshot's own
+  // plan after a successful explicit refresh for this same account.
+  const plan = refreshed && status === "available" ? snapshotPlan ?? accountPlan : accountPlan ?? snapshotPlan;
   const windows = (["hourly", "weekly"] as const).flatMap(kind => {
     const window = row(fields?.[kind]);
     const percent = window?.remainingPercent;
@@ -51,7 +57,7 @@ function quotaSnapshot(reply: unknown, accountId: string) {
     return [{ kind, remainingPercent: percent, minutes: typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null,
       resetsAt: timestamp(window?.resetAt) }];
   });
-  return { status, checkedAt: timestamp(quota?.updatedAt), windows };
+  return { status, plan, checkedAt: timestamp(quota?.updatedAt), windows: cockpitWindows(windows, plan) };
 }
 
 async function readJson(path: string, limit = 8192): Promise<unknown> {
@@ -224,7 +230,7 @@ export class CockpitAccounts {
         ? data.email.toLowerCase() : undefined;
       const [local, domain] = email?.split("@") ?? [];
       const label = local ? `${local.slice(0, Math.max(0, Math.min(3, local.length - 1)))}•••@${domain}` : "Codex 账号";
-      const plan = typeof data.plan === "string" && /^[a-z0-9 _-]{1,24}$/i.test(data.plan) ? data.plan : undefined;
+      const plan = codexPlan(data.plan) ?? codexPlan(data.planType);
       return [{ id: data.id, key, email, label, plan }];
     });
   }
@@ -252,7 +258,7 @@ export class CockpitAccounts {
       this.pendingConfirmation?.operationId === operation.id ? this.pendingConfirmation.email : email;
     const matches = displayedEmail ? accounts.filter(account => account.email === displayedEmail) : [];
     return { accounts: accounts.map(({ id, key, label, plan }) => ({
-      key, label: `${label} · ${key.slice(0, 4)}`, plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
+      key, label: `${label} · ${key.slice(0, 4)}`, plan: quotas.get(key)?.plan ?? plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
       current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
     })), operation: this.operation };
   }
@@ -263,7 +269,7 @@ export class CockpitAccounts {
     for (let offset = 0; offset < accounts.length && Date.now() < deadline; offset += 6) {
       await Promise.all(accounts.slice(offset, offset + 6).map(async target => {
         const reply = await automation(this.home, { operation: "quota", platform: "codex", accountId: target.id, refresh: false },
-          Math.max(1, deadline - Date.now())).then(value => quotaSnapshot(value, target.id)).catch(() => undefined);
+          Math.max(1, deadline - Date.now())).then(value => quotaSnapshot(value, target.id, target.plan)).catch(() => undefined);
         if (reply) quotas.set(target.key, reply);
       }));
     }
@@ -279,7 +285,7 @@ export class CockpitAccounts {
       const target = (await this.targets()).find(account => account.key === key);
       if (!target) throw conflict("账号列表已变化，请刷新后重试。");
       const reply = await automation(this.home, { operation: "quota", platform: "codex", accountId: target.id, refresh: true });
-      return quotaSnapshot(reply, target.id);
+      return quotaSnapshot(reply, target.id, target.plan, true);
     } finally { this.refreshing.delete(key); }
   }
 

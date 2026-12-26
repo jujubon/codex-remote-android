@@ -11,6 +11,9 @@ import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { projectCatalog } from './lib/hostPath';
+import { emptyHub, type HubResult } from './lib/conversationHub';
+import { clearMessageBookmarks, copilotBookmarkScope } from './lib/messageBookmarks';
+import type { TodoSource } from './lib/personalTodos';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { NewThreadSheet } from './components/NewThreadSheet';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
@@ -43,7 +46,7 @@ import type { AttentionTarget } from './lib/attention';
 import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updateBackgroundThread } from './lib/background';
 import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
-import { assistantQuotaPercent, codexWeeklyPercent, homeQuotaPercent } from './lib/usageDisplay';
+import { assistantQuotaLabel, assistantQuotaPercent, codexWeeklyPercent, homeQuotaPercent, isCodexPro } from './lib/usageDisplay';
 import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
@@ -54,6 +57,8 @@ const TodoScreen = lazy(() => import('./components/TodoScreen').then(module => (
 const ConversationScreen = lazy(() => import('./components/ConversationScreen').then(module => ({ default: module.ConversationScreen })));
 const NotesScreen = lazy(() => import('./components/NotesScreen').then(module => ({ default: module.NotesScreen })));
 const ComputerScreen = lazy(() => import('./components/ComputerScreen').then(module => ({ default: module.ComputerScreen })));
+const ConversationHub = lazy(() => import('./components/ConversationHub').then(m => ({ default: m.ConversationHub })));
+const NotificationCenterSheet = lazy(() => import('./components/NotificationCenterSheet').then(m => ({ default: m.NotificationCenterSheet })));
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
 function savedAssistantPage(): AssistantPage {
   try {
@@ -80,6 +85,13 @@ export function App() {
   const [homeRoute, setHomeRoute] = useState<WorkbenchRoute>({ page: 'workbench' });
   const { page: homePage, computerSection, mail: mailRoute, todoId: todoTarget } = homeRoute;
   const workbenchScroll = useRef(0);
+  const hubPosition = useRef(emptyHub());
+  const returnToHub = useRef(false);
+  const [hubOpen, setHubOpen] = useState(false);
+  const [messageFocus, setMessageFocus] = useState<TodoSource>();
+  const [notificationTarget, setNotificationTarget] = useState<{ id?: string }>();
+  const [reviewPrompt, setReviewPrompt] = useState<string>();
+  const [copilotReview, setCopilotReview] = useState<{ login: string; text: string; id: string }>();
   const notesOrigin = useRef<'workbench' | 'training'>('workbench');
   const [startTrainingInAnalysis, setStartTrainingInAnalysis] = useState(false);
   const [trainingPhotoEvidence, setTrainingPhotoEvidence] = useState<{ scope: string; evidence: TrainingPhotoEvidence }>();
@@ -122,8 +134,11 @@ export function App() {
   const activityConfig = !pairedDevice && remote.phase === 'connected' && visiblePage === 'workbench' && !remote.selectedThreadId ? deviceConfig : undefined;
   const copilotSupported = !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0;
   const workbenchActivity = useWorkbenchActivity(activityConfig, config ? cacheScope(config.serverUrl, config.pairingToken) : '',
-    remote.mailRevision, copilotSupported);
-  const { copilotUsage, refreshCopilot } = workbenchActivity;
+    remote.mailRevision, copilotSupported, !pairedDevice && remote.phase === 'connected'
+      && (visiblePage === 'todos' || remote.selectedThreadId) ? deviceConfig : undefined, visiblePage === 'todos');
+  const { copilotUsage, refreshCopilot, copilotLogin } = workbenchActivity;
+  const messageScope = config ? cacheScope(config.serverUrl, config.pairingToken) : '';
+  const providerScope = copilotBookmarkScope(messageScope, copilotLogin);
 
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
@@ -163,11 +178,15 @@ export function App() {
     const excluded = (path: string) => hidden.isHiddenForHost(path, scope) || removed.isHiddenForHost(path, scope);
     return !hiddenThreads.isHidden(thread.id) && !excluded(thread.cwd) && !(thread.projectRoot && excluded(thread.projectRoot));
   }), [displayThreads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
-  const showDirectory = (path: string) => Boolean(path) && !hidden.isHidden(path) && !removed.isHidden(path);
+  const showDirectory = (path: string, scope: string) => Boolean(path) && !hidden.isHiddenForHost(path, scope) && !removed.isHiddenForHost(path, scope);
 
   const goToPage = useCallback((page: HomePage) => {
     setReturningToList(false);
     setReturningToComputer(false);
+    setHubOpen(false);
+    setMessageFocus(undefined);
+    setNotificationTarget(undefined);
+    setCopilotReview(undefined);
     setHomeRoute(route => selectHomePage(route, page));
     setUpdatesExpanded(false);
     setStartTrainingInAnalysis(false);
@@ -207,7 +226,10 @@ export function App() {
   }, [goToPage]);
 
   const closeCopilot = useCallback(() => {
-    if (copilotFromWorkbench.current) goToPage('workbench');
+    if (copilotFromWorkbench.current) {
+      goToPage('workbench');
+      if (returnToHub.current) { returnToHub.current = false; setHubOpen(true); }
+    }
     else setCopilotConversation(undefined);
   }, [goToPage]);
 
@@ -218,6 +240,7 @@ export function App() {
 
   const openRootThread = useCallback((threadId: string, target?: AttentionTarget, fromWorkbench = false) => {
     threadBackStackRef.current = [];
+    returnToHub.current = false;
     returnToWorkbench.current = fromWorkbench;
     goToPage(threadId.startsWith('antigravity:') ? 'antigravity' : 'codex');
     setTaskPowerThreadId(null);
@@ -254,6 +277,7 @@ export function App() {
     if (returnToWorkbench.current) {
       returnToWorkbench.current = false;
       goToPage('workbench');
+      if (returnToHub.current) { returnToHub.current = false; setHubOpen(true); }
     } else setReturningToList(true);
     remote.selectThread(null);
   }, [goToPage, remote.selectThread, remote.selectedThreadId, selectedAgentByThread]);
@@ -360,6 +384,9 @@ export function App() {
     setInboxSelection(undefined);
     setAttention(undefined);
     workbenchScroll.current = 0;
+    hubPosition.current = emptyHub();
+    returnToHub.current = false;
+    setReviewPrompt(undefined);
     goToPage('workbench');
   }
 
@@ -374,6 +401,7 @@ export function App() {
     if (config) {
       const scope = cacheScope(config.serverUrl, config.pairingToken);
       forgetComposerDrafts(scope);
+      clearMessageBookmarks(scope);
       await forgetAttachmentDrafts(composerDraftKey(scope, '')).catch(() => undefined);
     }
     resetConnectionView();
@@ -389,6 +417,7 @@ export function App() {
         stopCrossNetworkReader(),
         forgetAttachmentDrafts(),
         Promise.resolve().then(() => forgetComposerDrafts()),
+        Promise.resolve().then(() => clearMessageBookmarks()),
         saveAttachmentCleanupPreference(false),
       ]);
       if (credentialResult.status === 'rejected') throw new Error('无法移除连接配置，请重试。');
@@ -415,7 +444,7 @@ export function App() {
     return () => { current = false; };
   }, [trainingScope, localNotes, homePage, pairedDevice]);
 
-  if (config === undefined) {
+  if (config === undefined || (config && !remote.ready && !showSettings)) {
     return (
       <main className="loading-screen">
         <img src="/logo.svg?v=5" alt="" className="brand-mark" />
@@ -428,7 +457,7 @@ export function App() {
       resetConfig: config && !pairedDevice ? { ...config, serverUrl: remote.connectionUrl || config.serverUrl } : undefined,
       onReset: () => remote.refreshUsage(true) };
   const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
-  const accountPanel = <AccountUsagePanel {...activeUsage} />;
+  const accountPanel = <AccountUsagePanel {...activeUsage} assistant={activeAssistant} />;
   const quotaPercent = assistantQuotaPercent(activeUsage.usage, activeAssistant);
   const photoEvidence = trainingPhotoEvidence?.scope === trainingScope ? trainingPhotoEvidence?.evidence : undefined;
   const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
@@ -468,7 +497,19 @@ export function App() {
             setTrainingPhotoEvidence(undefined);
             void stopCrossNetworkReader();
             setCopilotOverview(undefined);
+            setCopilotConversation(undefined);
+            setShowNewThread(false);
+            setNewDirectory(undefined);
+            threadBackStackRef.current = [];
+            setSelectedAgentByThread({});
             setInboxSelection(undefined);
+            hubPosition.current = emptyHub();
+            returnToHub.current = false;
+            setHubOpen(false);
+            setNotificationTarget(undefined);
+            setMessageFocus(undefined);
+            setReviewPrompt(undefined);
+            setCopilotReview(undefined);
             setAttention(undefined);
           }
           setConfig(saved);
@@ -516,7 +557,48 @@ export function App() {
   const draftKey = composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), remote.selectedThread?.id ?? '');
   const connected = remote.phase === 'connected';
   const canCreate = canWriteChat && connected;
+  const choices: AssistantPage[] = ['codex'];
+  if (remote.antigravityAvailable) choices.push('antigravity');
+  if (copilotSupported) choices.push('copilot');
+  const reviewTargets = canCreate ? choices.filter(a => a === 'copilot' ? !!copilotLogin : a !== 'codex' || remote.desktopOnly) : [];
+
+  function openCopilot(id: string, fromHub = false) {
+    goToPage('copilot');
+    copilotFromWorkbench.current = true;
+    returnToHub.current = fromHub;
+    setCopilotConversation(id);
+  }
+
+  function openResult({ id, assistant, messageId }: Pick<HubResult, 'id' | 'assistant' | 'messageId'>, fromHub = false) {
+    if (assistant === 'copilot') openCopilot(id, fromHub);
+    else {
+      openRootThread(id, undefined, true);
+      returnToHub.current = fromHub;
+    }
+    if (messageId) setMessageFocus({ threadId: id, assistant, messageId, scope: assistant === 'copilot' ? providerScope : messageScope });
+  }
+
+  function canOpenSource(source: TodoSource) {
+    if (source.assistant === 'copilot') return Boolean(connected && providerScope && source.scope === providerScope &&
+      workbenchActivity.copilotThreads?.some(t => t.id === source.threadId));
+    return source.scope === messageScope && workbenchThreads.some(t => t.id === source.threadId && (t.assistant ?? 'codex') === source.assistant);
+  }
+
+  function beginReview(assistant: AssistantPage, text: string) {
+    if (!reviewTargets.includes(assistant) || !text.trim()) return;
+    if (assistant === 'copilot') {
+      if (!copilotLogin) return;
+      remote.selectThread(null);
+      openCopilot('new');
+      setCopilotReview({ text, login: copilotLogin, id: crypto.randomUUID() });
+    } else {
+      openNewThread(assistant);
+      setReviewPrompt(text);
+    }
+  }
+
   function openNewThread(assistant: Assistant, directory?: string) {
+    setReviewPrompt(undefined);
     setNewDirectory(directory);
     setNewAssistant(assistant);
     setShowNewThread(true);
@@ -529,6 +611,10 @@ export function App() {
         <Suspense fallback={screenLoading}><ConversationScreen
           key={draftKey}
           draftKey={draftKey}
+          messageScope={messageScope}
+          focusMessageId={messageFocus?.scope === messageScope && messageFocus.threadId === remote.selectedThread.id ? messageFocus.messageId : undefined}
+          reviewTargets={reviewTargets} onReviewDraft={beginReview}
+          onNotificationSettings={id => setNotificationTarget({ id })}
           loginPending={remote.compatibility?.diagnostics?.loginPending}
           readOnly={!canWriteChat}
           canTransfer={canTransfer}
@@ -603,29 +689,26 @@ export function App() {
                 panel: <CopilotUsage login={copilotUsage?.login} quotas={copilotUsage?.quotas} canChat={connected}
                   status={connected ? copilotUsage?.status ?? '正在读取额度…' : '请先连接电脑。'} refresh={refreshCopilot} />,
               } : undefined,
-              codex: { checkedAt: codexUsage.usage?.checkedAt, percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
-                panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
+              codex: { pro: isCodexPro(codexUsage.usage?.plan), checkedAt: codexUsage.usage?.checkedAt, percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
+                panel: <AccountUsagePanel {...codexUsage} assistant="codex" />, refresh: codexUsage.refresh },
               antigravity: { checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
-                panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
+                panel: <AccountUsagePanel {...antigravityUsage} assistant="antigravity" />, refresh: antigravityUsage.refresh },
             }}
             canCreate={canCreate} mail={connected ? workbenchActivity.mail?.summary : undefined}
             mailTasks={connected && !pairedDevice ? workbenchActivity.mail?.tasks : undefined}
             copilotThreads={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
             scrollPosition={workbenchScroll}
             onSettings={() => setShowSettings(true)}
-            onNew={() => {
-              if (lastAssistantPage.current === 'copilot') {
-                goToPage('copilot');
-                setCopilotConversation('new');
-              } else openNewThread(activeAssistant === 'antigravity' && !remote.antigravityAvailable ? 'codex' : activeAssistant);
+            preferred={lastAssistantPage.current} choices={choices}
+            onNotifications={() => setNotificationTarget({})} unread={remote.notificationCenter.unread}
+            onNew={assistant => {
+              if (assistant !== 'copilot') openNewThread(assistant);
+              else if (copilotLogin) openCopilot('new');
+              else goToPage('copilot');
             }}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
-            onCopilot={id => {
-              goToPage('copilot');
-              copilotFromWorkbench.current = true;
-              setCopilotConversation(id);
-            }}
-            onAssistant={() => goToPage(lastAssistantPage.current)} onTraining={() => goToPage('training')}
+            onCopilot={id => openCopilot(id)}
+            onAssistant={() => { hubPosition.current = emptyHub(); setHubOpen(true); }} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : id => openMail(id)}
             onTodos={openPersonalTodo}
             onNotes={localNotes ? () => openNotes('workbench') : undefined}
@@ -646,6 +729,8 @@ export function App() {
           <TodoScreen mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}
             mailRevision={remote.mailRevision} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
             onBack={() => goToPage('workbench')}
+            canOpenSource={canOpenSource}
+            onOpenSource={source => { if (canOpenSource(source)) openResult({ id: source.threadId, assistant: source.assistant, messageId: source.messageId }); }}
             onOpenMail={id => openMail(id, 'todos')} />
         ) : visiblePage === 'mail' ? (
           <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
@@ -696,9 +781,13 @@ export function App() {
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
             allowAttachments={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.30.0') ?? -1) >= 0}
             manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
+            focusScope={messageFocus?.scope}
+            focusMessageId={messageFocus?.assistant === 'copilot' && messageFocus.threadId === copilotConversation
+              ? messageFocus.messageId : undefined}
+            reviewTargets={reviewTargets} onReviewDraft={beginReview} reviewDraft={copilotReview}
             initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
-            projects={[...new Set([...remote.desktopProjects.map(project => project.path),
-              ...remote.threads.filter(thread => !thread.projectless).map(thread => thread.cwd)]
+            projects={[...new Set([...remote.desktopProjects.map(project => project.path).filter(path => showDirectory(path, listHost)),
+              ...workbenchThreads.filter(thread => !thread.projectless && !thread.parentThreadId).map(thread => thread.cwd)]
               .filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))]}
             conversationId={copilotConversation} onConversation={id => id === undefined ? closeCopilot() : setCopilotConversation(id)} />
         ) : (
@@ -715,6 +804,7 @@ export function App() {
             onArchives={visiblePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}
             quota={accountPanel}
             quotaPercent={quotaPercent}
+            quotaLabel={assistantQuotaLabel(activeUsage.usage, activeAssistant)}
             onOpenQuota={activeUsage.refresh}
             onArchive={canWriteChat && visiblePage === 'codex' && remote.archiveSupported ? thread => setArchiveTarget({ id: thread.id, title: thread.title }) : undefined}
             onRename={canWriteChat && (compareReleaseVersions(remote.hostVersion, '1.0.8') ?? -1) >= 0 ? setRenameTarget : undefined}
@@ -737,7 +827,18 @@ export function App() {
           onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />}
       </div>}
 
-      {startupUpdate && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
+      {hubOpen && visiblePage === 'workbench' && !remote.selectedThreadId && <Suspense fallback={null}>
+        <ConversationHub scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
+          messages={remote.messagesByThread} connected={connected} position={hubPosition}
+          login={copilotLogin} copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
+          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />
+      </Suspense>}
+      {notificationTarget && <Suspense fallback={null}>
+        <NotificationCenterSheet center={remote.notificationCenter} threads={workbenchThreads} attention={remote.threadAttention}
+          initialThreadId={notificationTarget.id} onClose={() => setNotificationTarget(undefined)}
+          onOpenThread={(id, target) => openRootThread(id, target, true)} />
+      </Suspense>}
+      {startupUpdate && !hubOpen && !notificationTarget && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
         <StartupUpdateDialog update={startupUpdate} onLater={() => setStartupUpdateHandled(true)} onUpdate={update => {
           setStartupUpdateHandled(true);
           setRequestedUpdate(update);
@@ -760,7 +861,7 @@ export function App() {
         }}
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
-        <NewThreadSheet initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
+        <NewThreadSheet initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
           assistant={newAssistant}
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
@@ -772,8 +873,8 @@ export function App() {
             ...remote.desktopProjects.map(project => project.path),
             ...(newAssistant === 'antigravity' || !remote.desktopProjectMenus
               ? remote.threads.filter(thread => !thread.projectless && (thread.assistant ?? 'codex') === newAssistant).map(thread => thread.cwd) : []),
-          ].filter(showDirectory))]}
-          models={remote.models} defaultModel={remote.selectedModel} onClose={() => setShowNewThread(false)} onStart={async (...args) => {
+          ].filter(path => showDirectory(path, newAssistant === 'antigravity' ? 'antigravity:' + listHost : listHost)))]}
+          models={remote.models} defaultModel={remote.selectedModel} onClose={() => { setShowNewThread(false); setReviewPrompt(undefined); }} onStart={async (...args) => {
             const fromWorkbench = homePage === 'workbench';
             const started = await remote.startThread(...args);
             if (started) { returnToWorkbench.current = fromWorkbench; goToPage(newAssistant); }

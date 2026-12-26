@@ -123,7 +123,13 @@ export class MobileGateway {
         throw error;
       }
       if (this.pendingUsage !== request) throw new GatewayRequestError("account_switching", "当前账号已变化，请刷新额度。");
-      return accountUsage(raw);
+      const usage = accountUsage(raw);
+      if (usage.plan) return usage;
+      // Some app-server versions only expose the tier on account/read. Never
+      // refresh credentials or combine a response from a different login.
+      const info = await this.bridge.request("account/read", { refreshToken: false }, 2500).catch(() => undefined);
+      if (this.pendingUsage !== request) throw new GatewayRequestError("account_switching", "当前账号已变化，请刷新额度。");
+      return accountUsage(raw, asRecord(asRecord(info)?.account)?.planType);
     }).finally(() => { if (this.pendingUsage === request) this.pendingUsage = undefined; });
     this.pendingUsage = request;
     return request;

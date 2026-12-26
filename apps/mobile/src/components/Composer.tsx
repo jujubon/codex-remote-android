@@ -27,6 +27,10 @@ interface CommandOption {
   group: '命令' | '模型' | '技能';
 }
 
+// A review is an explicit one-off handoff. Keep edits across a connection
+// check without reading or overwriting ordinary drafts on this device.
+export type ReviewDraftMemory = { current: { text: string; attachments?: typeof emptyAttachmentDraft } };
+
 interface ComposerProps {
   assistantName?: string;
   waitForIdle?: boolean;
@@ -34,6 +38,7 @@ interface ComposerProps {
   allowAttachments?: boolean;
   allowDisconnectedDraft?: boolean;
   draftKey: string;
+  reviewMemory?: ReviewDraftMemory;
   connected: boolean;
   running: boolean;
   canInterrupt: boolean;
@@ -47,10 +52,10 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
-  const [content, setContent] = useState(() => readComposerDraft(draftKey));
-  const [attachmentDraft, setAttachmentDraft] = useState(emptyAttachmentDraft);
-  const [draftReady, setDraftReady] = useState(false);
+export function Composer({ draftKey, reviewMemory, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
+  const [content, setContent] = useState(() => reviewMemory ? reviewMemory.current.text : readComposerDraft(draftKey));
+  const [attachmentDraft, setAttachmentDraft] = useState(() => reviewMemory?.current.attachments ?? emptyAttachmentDraft);
+  const [draftReady, setDraftReady] = useState(Boolean(reviewMemory));
   const [upload, setUpload] = useState<AttachmentProgress>();
   const [draftError, setDraftError] = useState('');
   const { files, inbox: inboxFile } = attachmentDraft;
@@ -58,15 +63,18 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   const hasAttachments = files.length > 0 || Boolean(inboxFile);
   const subscribeToSend = useCallback((update: () => void) => onComposerSendChange(draftKey, update), [draftKey]);
   const readSending = useCallback(() => composerDraftSending(draftKey), [draftKey]);
-  const sending = useSyncExternalStore(subscribeToSend, readSending);
+  const sending = useSyncExternalStore(subscribeToSend, readSending, readSending);
   const displayedContent = sending ? '' : content;
   const [selectedDeliveryMode, setSelectedDeliveryMode] = useState<DeliveryMode>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const measureRef = useRef<HTMLTextAreaElement>(null);
   const fitFrame = useRef<number | null>(null);
   const [multiline, setMultiline] = useState(false);
-  useEffect(() => onComposerDraftSent(draftKey, () => setContent(readComposerDraft(draftKey))), [draftKey]);
   useEffect(() => {
+    if (!reviewMemory) return onComposerDraftSent(draftKey, () => setContent(readComposerDraft(draftKey)));
+  }, [draftKey, reviewMemory]);
+  useEffect(() => {
+    if (reviewMemory) return;
     let active = true;
     setUpload(undefined);
     const stop = onAttachmentDraftChange(draftKey, setAttachmentDraft);
@@ -74,7 +82,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
       .catch(() => { if (active) setDraftError('暂时无法读取附件草稿。'); })
       .finally(() => { if (active) setDraftReady(true); });
     return () => { active = false; stop(); };
-  }, [draftKey]);
+  }, [draftKey, reviewMemory]);
   useEffect(() => {
     if (!draftReady || !selectedInboxFile) return;
     if (selectedInboxFile.id !== inboxFile?.id) updateAttachments({ files, inbox: selectedInboxFile });
@@ -84,6 +92,11 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   function updateAttachments(draft: typeof attachmentDraft) {
     setDraftError('');
     setUpload(undefined);
+    if (reviewMemory) {
+      reviewMemory.current.attachments = draft;
+      setAttachmentDraft(draft);
+      return;
+    }
     void saveAttachmentDraft(draftKey, draft).catch(() => setDraftError('附件暂时只能保留在本次打开的 App 里。'));
   }
 
@@ -158,7 +171,8 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
 
   function changeContent(value: string) {
     setContent(value);
-    saveComposerDraft(draftKey, value);
+    if (reviewMemory) reviewMemory.current.text = value;
+    else saveComposerDraft(draftKey, value);
   }
 
   async function submit(event?: FormEvent) {
@@ -169,10 +183,13 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
     setUpload(undefined);
     try {
       if (await onSend(content, files, deliveryMode, true, inboxFile?.id, setUpload)) {
-        clearSentComposerDraft(draftKey, content);
+        if (reviewMemory) {
+          if (reviewMemory.current.text === content) reviewMemory.current.text = '';
+        } else clearSentComposerDraft(draftKey, content);
         setContent(current => current === content ? '' : current);
         if (hasAttachments) {
-          const latest = await readAttachmentDraft(draftKey).catch(() => attachmentDraft);
+          const latest = reviewMemory ? reviewMemory.current.attachments ?? attachmentDraft
+            : await readAttachmentDraft(draftKey).catch(() => attachmentDraft);
           updateAttachments({
             files: latest.files.filter(file => !files.includes(file)),
             inbox: latest.inbox?.id === inboxFile?.id ? undefined : latest.inbox,

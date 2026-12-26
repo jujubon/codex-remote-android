@@ -1,4 +1,7 @@
 import type { AccountUsage, Assistant } from '../types/protocol';
+import { isCodexPro } from '../../../../packages/protocol/src/codex-quota';
+
+export { isCodexPro };
 
 const quotaDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -13,23 +16,45 @@ export function codexUsageFailure(message?: string, code?: string) {
 }
 
 export function homeQuotaPercent(usage: AccountUsage | null, assistant: Assistant) {
+  if (assistant === 'codex' && isCodexPro(usage?.plan)) return undefined;
   return quotaPercent(usage, assistant, assistant === 'antigravity' ? 10080 : 300);
 }
 
+function summaryMinutes(usage: AccountUsage | null, assistant: Assistant) {
+  if (assistant === 'codex') return isCodexPro(usage?.plan) ? 10080 : 300;
+  return quotaPercent(usage, assistant, 300) === undefined ? 10080 : 300;
+}
+
 export function assistantQuotaPercent(usage: AccountUsage | null, assistant: Assistant) {
-  return quotaPercent(usage, assistant, 300) ?? homeQuotaPercent(usage, assistant);
+  return quotaPercent(usage, assistant, summaryMinutes(usage, assistant));
+}
+
+export function assistantQuotaLabel(usage: AccountUsage | null, assistant: Assistant) {
+  const name = assistant === 'codex' ? 'Codex' : 'Gemini';
+  return name + (summaryMinutes(usage, assistant) === 10080 ? ' 周额度' : ' 5 小时额度');
 }
 
 export function codexWeeklyPercent(usage: AccountUsage | null) {
   return quotaPercent(usage, 'codex', 10080);
 }
 
+function codexBucket(window: AccountUsage['windows'][number]) {
+  return /^codex$/i.test((window.limitId || window.group).trim());
+}
+
+export function visibleQuotaWindows(usage: AccountUsage, assistant: Assistant) {
+  if (assistant !== 'codex' || !isCodexPro(usage.plan)) return usage.windows;
+  // Older desktop versions may still supply a cached 5h record or an
+  // empty slot. Keep independent model limits intact.
+  const identified = usage.windows.some(w => w.limitId || codexBucket(w));
+  return usage.windows.filter(w => (identified && !codexBucket(w)) || (w.minutes && w.minutes !== 300));
+}
+
 function quotaPercent(usage: AccountUsage | null, assistant: Assistant, minutes: number) {
-  const windows = usage?.windows.filter(window => window.minutes === minutes && Number.isFinite(window.remainingPercent));
-  const window = assistant === 'antigravity'
-    ? windows?.find(window => /^gemini\b/i.test(window.group.trim()))
-    : usage?.windows.some(window => /^codex$/i.test(window.group.trim()))
-      ? windows?.find(window => /^codex$/i.test(window.group.trim())) : windows?.[0];
+  const windows = usage?.windows ?? [];
+  const identified = windows.some(w => w.limitId || codexBucket(w));
+  const window = windows.find(w => w.minutes === minutes && Number.isFinite(w.remainingPercent) &&
+    (assistant === 'antigravity' ? /^gemini\b/i.test(w.group.trim()) : !identified || codexBucket(w)));
   return window ? Math.round(Math.min(100, Math.max(0, window.remainingPercent))) : undefined;
 }
 

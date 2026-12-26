@@ -1,4 +1,4 @@
-import { type AccountUsage, type ModelOption, type SkillOption } from '@codex-mobile/protocol';
+import { isCodexPro, type AccountUsage, type ModelOption, type SkillOption } from '@codex-mobile/protocol';
 import { availableUsageResets } from './usage-resets.js';
 import { asRecord, isAbsoluteHostPath } from './gateway-values.js';
 
@@ -113,25 +113,46 @@ export function permissionSettings(
   };
 }
 
-export function accountUsage(raw: unknown): AccountUsage {
+export function codexPlan(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const plan = value.trim();
+  if (/^[a-z][a-z0-9_. +()$×\-]{0,47}$/i.test(plan) && !/^unknown$/i.test(plan)) return plan;
+}
+
+export function accountUsage(raw: unknown, accountPlan?: unknown): AccountUsage {
   const reply = asRecord(raw);
   const primary = asRecord(reply?.rateLimits);
-  const buckets = new Map(Object.entries(asRecord(reply?.rateLimitsByLimitId) ?? {}));
-  if (primary) buckets.set(typeof primary.limitId === "string" ? primary.limitId : "codex", primary);
+  const byId = Object.entries(asRecord(reply?.rateLimitsByLimitId) ?? {});
+  const buckets = primary ? [["codex", primary] as const, ...byId] : byId;
+  const codex = byId.find(([id]) => id.toLowerCase() === "codex");
+  const plan = codexPlan(primary?.planType) ?? codexPlan(asRecord(codex?.[1])?.planType)
+    ?? codexPlan(reply?.planType) ?? codexPlan(accountPlan) ?? null;
+  const pro = isCodexPro(plan);
   const windows: AccountUsage["windows"] = [];
-  for (const [id, entry] of buckets) {
+  const seen = new Set<string>();
+  for (const [fallback, entry] of buckets) {
     const bucket = asRecord(entry);
+    const id = (typeof bucket?.limitId === "string" && bucket.limitId.trim() || fallback).toLowerCase();
+    const group = typeof bucket?.limitName === "string" && bucket.limitName.trim() || id;
     for (const key of ["primary", "secondary"]) {
       const window = asRecord(bucket?.[key]);
       if (typeof window?.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) continue;
+      const mins = window.windowDurationMins;
+      const minutes = typeof mins === "number" && Number.isSafeInteger(mins) && mins > 0 ? mins : null;
+      const resetsAt = typeof window.resetsAt === "number" && Number.isSafeInteger(window.resetsAt)
+        && window.resetsAt > 0 && window.resetsAt < 10_000_000_000 ? window.resetsAt * 1000 : null;
+      if (id === "codex" && pro && (minutes === 300 || !minutes)) continue;
+      if (!minutes && !resetsAt && window.usedPercent === 0) continue;
+      const identity = id + ":" + (minutes ?? key);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
       windows.push({
-        group: typeof bucket?.limitName === "string" ? bucket.limitName : id,
-        minutes: typeof window.windowDurationMins === "number" ? window.windowDurationMins : null,
+        group, ...(id !== "codex" || group.toLowerCase() !== id ? { limitId: id } : {}), minutes,
         remainingPercent: Math.max(0, Math.min(100, 100 - window.usedPercent)),
-        resetsAt: typeof window.resetsAt === "number" && window.resetsAt > 0 ? window.resetsAt * 1000 : null,
+        resetsAt,
       });
     }
   }
   const resetCredits = availableUsageResets(raw);
-  return { plan: typeof primary?.planType === "string" ? primary.planType : null, checkedAt: Date.now(), windows, ...(resetCredits ? { resetCredits } : {}) };
+  return { plan, checkedAt: Date.now(), windows, ...(resetCredits ? { resetCredits } : {}) };
 }

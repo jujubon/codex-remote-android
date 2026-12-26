@@ -15,7 +15,7 @@ export type ApprovalDecision =
 export interface AccountUsage {
   plan: string | null;
   checkedAt: number;
-  windows: { group: string; minutes: number | null; remainingPercent: number; resetsAt: number | null }[];
+  windows: { group: string; limitId?: string; minutes: number | null; remainingPercent: number; resetsAt: number | null }[];
   resetCredits?: { availableCount: number; cards: UsageResetCard[] };
 }
 

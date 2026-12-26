@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { CenterCommand, NotificationSnapshot } from './notificationCenter';
 import type { RemoteConfig } from './configStore';
 
 export interface BackgroundAction {
@@ -18,6 +19,8 @@ interface CodexBackgroundPluginApi {
   update(options: { title?: string; text?: string; threadId?: string; action?: string }): Promise<{ running: boolean }>;
   stop(): Promise<{ running: boolean }>;
   clearRemoteData(): Promise<void>;
+  threadNotifications(command: CenterCommand & { scope: string }): Promise<NotificationSnapshot & { notify: boolean }>;
+  addListener(eventName: 'threadNotificationsChanged', listener: () => void): Promise<PluginListenerHandle>;
   notifyApproval(options: { threadId: string; title?: string; text?: string; action?: string; alertKind?: 'approval' | 'input'; notificationId?: number }): Promise<void>;
   notifyCompletion(options: { threadId: string; title?: string; text?: string; action?: string; notificationId?: number; needsAttention: boolean }): Promise<void>;
   cancelNotification(options: { notificationId?: number; kind?: string; threadId?: string }): Promise<void>;

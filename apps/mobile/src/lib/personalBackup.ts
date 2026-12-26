@@ -23,6 +23,8 @@ export function parsePersonalPart(input: unknown): Part {
   if (part.todos !== undefined) {
     check(Array.isArray(part.todos) && part.todos.length <= 10000);
     for (const todo of part.todos) {
+      // Source links are specific to a pairing. Never restore a link supplied by a file.
+      if (todo && typeof todo === 'object') delete todo.source;
       check(todo && Number.isInteger(todo.id) && todo.id <= -1_000_000_000 && todo.id > -2_000_000_000
         && typeof todo.title === 'string' && todo.title.length <= 1000 && typeof todo.done === 'boolean'
         && (todo.remindAt === undefined || timestamp(todo.remindAt) && todo.remindAt > 0));
@@ -62,7 +64,7 @@ export async function* personalParts(selection: Categories, password: string) {
   const createdAt = Date.now();
   let part: Part = { createdAt, entries: [] };
   if (selection.training) part.training = await readTrainingBackup();
-  if (selection.todos) part.todos = await loadPersonalTodos();
+  if (selection.todos) part.todos = (await loadPersonalTodos()).map(({ source: _source, ...item }) => item);
   const encode = (item: Part) => encryptBackup(parsePersonalPart(item), password, format);
   const bytes = (item: unknown) => new TextEncoder().encode(JSON.stringify(item)).length;
   const chunkLimit = maxBackupBytes * .73;

@@ -3,7 +3,8 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
 import { refreshTodayWidget } from './todayWidget';
 
-export type PersonalTodo = { id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[];
+export type TodoSource = { scope: string; assistant: 'codex' | 'antigravity' | 'copilot'; threadId: string; messageId: string };
+export type PersonalTodo = { source?: TodoSource; id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[];
   dailyCompletion?: { day: string; times: string[] } };
 
 const storageKey = 'codex.remote.personal-todos';
@@ -107,7 +108,7 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
       } while (todos.some(item => item.id === id));
     }
     const completion = previous?.dailyCompletion;
-    const todo = { ...change, id, dailyCompletion: completion && change.dailyTimes?.length ? {
+    const todo = { ...change, source: previous?.source ?? change.source, id, dailyCompletion: completion && change.dailyTimes?.length ? {
       day: completion.day, times: completion.times.filter(time => change.dailyTimes?.includes(time)),
     } : undefined };
     const next = remove ? todos.filter(item => item.id !== id)
