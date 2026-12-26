@@ -51,6 +51,12 @@ function changeTitle(change: Change) {
   return (change.enabled ? '开启' : '关闭') + (change.type === 'system' ? '系统代理' : 'TUN');
 }
 
+export function filterClashNodes(nodes: string[], query: string, delays: ReadonlyMap<string, number | null>, fastest: boolean) {
+  const term = query.trim().toLowerCase();
+  const result = nodes.filter(name => name.toLowerCase().includes(term));
+  return fastest ? result.sort((a, b) => (delays.get(a) ?? Infinity) - (delays.get(b) ?? Infinity)) : result;
+}
+
 export function ClashControlsPanel({ config, connected }: { config: RemoteConfig; connected: boolean }) {
   const [status, setStatus] = useState<Snapshot>();
   const [busy, setBusy] = useState<'refresh' | 'open' | 'measure' | 'change'>();
@@ -58,7 +64,9 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
   const [message, setMessage] = useState('');
   const [groupName, setGroupName] = useState('');
   const [nodeName, setNodeName] = useState('');
-  const [latency, setLatency] = useState<{ group: string; node: string; ms: number | null }>();
+  const [query, setQuery] = useState('');
+  const [fastest, setFastest] = useState(false);
+  const [measured, setMeasured] = useState(new Map<string, Map<string, number | null>>());
   const [target, setTarget] = useState<Change>();
   const scope = useRef<AbortController | null>(null);
   const changing = busy === 'change';
@@ -95,7 +103,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
     try {
       if (action === 'measure' && group && node) {
         const { delay } = await deviceRequest<{ delay: number | null }>(route.current, 'clash/measure', { group: group.name, node });
-        setLatency({ group: group.name, node, ms: delay });
+        setMeasured(previous => new Map(previous).set(groupKey, new Map(previous.get(groupKey)).set(node, delay)));
       } else {
         setStatus(await deviceRequest<Snapshot>(route.current, action === 'open' ? 'clash/open' : 'clash/status', action === 'open' ? {} : undefined));
       }
@@ -132,7 +140,8 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
         if (values.type === 'node' || values.type === 'profile') setNodeName('');
         if (values.type === 'profile') {
           setGroupName('');
-          setLatency(undefined);
+          setQuery('');
+          setMeasured(new Map());
         }
         setBusy(undefined);
       }
@@ -143,8 +152,11 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
   const activeProfile = status?.profiles?.find(item => item.active);
   const defaultGroup = status?.groups.find(item => status.mode === 'rule' ? item.name !== 'GLOBAL' : item.name === 'GLOBAL');
   const group = status?.groups.find(item => item.name === groupName) ?? defaultGroup ?? status?.groups[0];
-  const node = group?.nodes.includes(nodeName) ? nodeName : group?.selected;
-  const ms = group && latency?.group === group.name && latency?.node === node ? latency.ms : undefined;
+  const groupKey = JSON.stringify([activeProfile?.id, group?.name]);
+  const delays = measured.get(groupKey) ?? new Map<string, number | null>();
+  const filtered = filterClashNodes(group?.nodes ?? [], query, delays, fastest);
+  const node = filtered.includes(nodeName) ? nodeName : filtered.find(name => name === group?.selected) ?? filtered[0];
+  const ms = node ? delays.get(node) : undefined;
   const pendingText = status?.pending?.phase === 'restoring' ? '电脑正在恢复原设置…' : status?.pending ? '电脑正在处理上一次更改…' : '';
 
   return <>
@@ -187,13 +199,21 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
       <label className="assistant-model-field"><span>策略组</span>
         <AssistantSelect aria-label="策略组" value={group.name} disabled={disabled} onValueChange={value => {
           setGroupName(value);
+          setQuery('');
           setNodeName('');
         }}>{status?.groups.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</AssistantSelect>
       </label>
       <p className="utility-muted">{connected ? '组内当前节点' : '组内上次读取的节点'} <strong>{group.selected}</strong></p>
-      {group.selectable && <label className="assistant-model-field"><span>待切换节点</span>
+      {group.selectable && <div className="clash-node-tools">
+        <input type="search" aria-label="搜索节点" placeholder="搜索节点" value={query}
+          onChange={event => setQuery(event.target.value)} />
+        <button type="button" className="secondary-button" aria-pressed={fastest}
+          onClick={() => setFastest(value => !value)}>{fastest ? '已测优先 ↑' : '按已测延迟'}</button>
+      </div>}
+      {group.selectable && !filtered.length && <p className="utility-muted" role="status">没有匹配节点，请修改搜索词。</p>}
+      {group.selectable && filtered.length > 0 && <label className="assistant-model-field"><span>待切换节点</span>
         <AssistantSelect aria-label="选择节点" value={node ?? ''} disabled={disabled} onValueChange={setNodeName}>
-          {group.nodes.map(name => <option key={name} value={name}>{name}</option>)}
+          {filtered.map(name => <option key={name} value={name}>{name + (delays.has(name) ? delays.get(name) === null ? ' · 超时' : ' · ' + delays.get(name) + ' ms' : '')}</option>)}
         </AssistantSelect>
       </label>}
       {group.selectable && node && <div className="computer-control-grid">

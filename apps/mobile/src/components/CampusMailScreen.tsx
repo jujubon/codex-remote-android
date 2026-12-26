@@ -14,6 +14,7 @@ import { SearchField } from './SearchField';
 import { MailPersonalReminder, MailReplyDigest } from './MailFocus';
 import { mailRows, type MailFilter } from '../lib/mailPriority';
 import { MailReplyDraft } from './MailReplyDraft';
+import { canDismissSheet } from '../lib/sheetClose';
 
 type Importance = 'important' | 'normal' | 'promotion';
 type Provider = 'antigravity' | 'copilot' | 'auto' | 'ollama' | 'off';
@@ -85,6 +86,10 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [notificationSaving, setNotificationSaving] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [senders, setSenders] = useState('');
+  const [replyDirty, setReplyDirty] = useState(false);
+  const [reminderDirty, setReminderDirty] = useState(false);
+  const pendingMail = useRef<string | undefined>(undefined);
+  const visibleMail = useRef<string | undefined>(undefined);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const request = useRef(0);
@@ -167,6 +172,8 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   }, [load, rememberMailbox]);
 
   const showMail = useCallback((id: string) => {
+    if (visibleMail.current === id && detailSheet.current?.open) return;
+    visibleMail.current = id;
     setDetail(undefined);
     setDetailError('');
     setActionError('');
@@ -178,8 +185,25 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   }, []);
 
   useEffect(() => {
-    if (target) showMail(target);
+    pendingMail.current = undefined;
+    if (!target || (visibleMail.current === target && detailSheet.current?.open)) return;
+    // A notification must not replace an editor that is still in use.
+    const current = [settingsSheet.current, detailSheet.current].find(sheet => sheet?.open);
+    if (current && !canDismissSheet(current)) {
+      pendingMail.current = target;
+      return;
+    }
+    if (settingsSheet.current?.open) settingsSheet.current.close();
+    showMail(target);
   }, [target, showMail]);
+
+  function openPending() {
+    const next = pendingMail.current;
+    if (!next || next !== target) return false;
+    pendingMail.current = undefined;
+    showMail(next);
+    return true;
+  }
 
   useEffect(() => {
     if (!selected || !connected) return;
@@ -323,8 +347,11 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         </button>
       </li>)}</ul>
     </AssistantSettingsSheet>
-    <AssistantSettingsSheet className="mail-sheet mail-reader-sheet" dialogRef={detailSheet} title="邮件详情" titleId="mail-detail-title" closeLabel="关闭邮件详情" onClosed={() => {
-      setSelected(undefined); onTargetClosed();
+    <AssistantSettingsSheet className="mail-sheet mail-reader-sheet" dialogRef={detailSheet} dirty={replyDirty || reminderDirty}
+      title="邮件详情" titleId="mail-detail-title" closeLabel="关闭邮件详情" onClosed={() => {
+      visibleMail.current = undefined;
+      setDetail(undefined);
+      if (!openPending()) { setSelected(undefined); onTargetClosed(); }
     }}>
       {detail ? <article className="mail-detail" key={detail.id}>
         <header className="mail-detail-heading">
@@ -368,8 +395,8 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
-        <MailPersonalReminder key={detail.id} mail={detail} />
-        {detail.importance !== 'promotion' && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} />}
+        <MailPersonalReminder key={detail.id} mail={detail} onDirty={setReminderDirty} />
+        {(replyDirty || detail.importance !== 'promotion') && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} onDirty={setReplyDirty} />}
         <section className="mail-body" aria-label="邮件正文">
           {detail.translation
             ? <div className="segmented-controls mail-body-tabs" data-selected={bodyVersion === 'original' ? 0 : 1} role="group" aria-label="正文语言">
@@ -399,7 +426,8 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         {actionError && <p className="computer-feedback" role="alert" data-tone="error">{actionError}</p>}
       </article> : <p className="computer-feedback" role="status">{detailError || (!connected ? '电脑未连接，等待重连。' : '正在读取邮件…')}</p>}
     </AssistantSettingsSheet>
-    <AssistantSettingsSheet className="mail-sheet" dialogRef={settingsSheet} title="邮箱设置" titleId="mail-settings-title" closeLabel="关闭邮箱设置" onClosed={() => undefined}>
+    <AssistantSettingsSheet className="mail-sheet" dialogRef={settingsSheet} title="邮箱设置" titleId="mail-settings-title"
+      closeLabel="关闭邮箱设置" dirty={sendersChanged} locked={settingsBusy || notificationSaving} onClosed={openPending}>
       <section className="mail-settings-card">
         <section className="mail-settings-panel">
           <label className="mail-importance-control"><span>手机邮件提醒</span>

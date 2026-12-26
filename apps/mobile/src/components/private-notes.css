@@ -21,10 +21,11 @@
   flex: none;
 }
 
-.private-notes-screen .private-notes-scroll { gap: 14px; padding-block-start: 12px; }
+.private-notes-screen .private-notes-scroll { grid-auto-rows: max-content; gap: 14px; padding-block-start: 12px; }
 .private-notes-scroll .search-field input { font-size: 1rem; }
 
 .private-notes-screen .notes-vault.dock-list-row {
+  flex-shrink: 0;
   min-height: 62px;
   padding: 10px 12px;
   gap: 10px;

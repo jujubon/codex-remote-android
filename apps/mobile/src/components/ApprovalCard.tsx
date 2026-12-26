@@ -41,6 +41,7 @@ export function AsyncQuestionCard({ questions, disabled, outcomes, onAnswer }: {
       {fields.map(({ question, key, answer, custom }, questionIndex) => (
         <div className="async-question-fields" key={key}>
           <h3>{questions.length > 1 && `${questionIndex + 1}. `}{question.title}</h3>
+          {question.options.length > 3 && <small className="answer-option-count">共 {question.options.length} 项，可上下滑动查看</small>}
           {question.options.map((option, index) => (
             <button key={index} type="button" className="secondary-button" aria-pressed={!custom && option === answer}
               disabled={busy} onClick={() => choose(key, option, false)}>{option}</button>
@@ -50,12 +51,14 @@ export function AsyncQuestionCard({ questions, disabled, outcomes, onAnswer }: {
             placeholder="自行撰写答复…" disabled={busy} maxLength={4000} />
         </div>
       ))}
-      {!sending && <small role="status">{checking ? '正在读取原问题，未重新提交。'
-        : checkFirst ? '暂未同步到原问题，已保留选择。请重新核对。'
-        : verified ? '原问题仍在等待回答，已保留选择。' : ''}</small>}
-      <button className="primary-button" type="submit" disabled={!complete || busy}>
-        {sending ? '正在提交' : checking ? '正在核对' : checkFirst ? '重新核对' : verified ? '重试提交' : '提交回答'}
-      </button>
+      <div className="answer-submit">
+        {!sending && <small role="status">{checking ? '正在读取原问题，未重新提交。'
+          : checkFirst ? '暂未同步到原问题，已保留选择。请重新核对。'
+          : verified ? '原问题仍在等待回答，已保留选择。' : ''}</small>}
+        <button className="primary-button" type="submit" disabled={!complete || busy}>
+          {sending ? '正在提交' : checking ? '正在核对' : checkFirst ? '重新核对' : verified ? '重试提交' : '提交回答'}
+        </button>
+      </div>
     </form>
   );
 }
@@ -68,10 +71,11 @@ export function ApprovalCard({ approval, permissionMode, onResolve }: { approval
     return <form className="approval-card new-thread-form async-question" onSubmit={event => { event.preventDefault(); onResolve(approval.id, { kind: 'answerQuestions', answers }); }}>
       <h3>{approval.title}</h3>
       {questions.map(q => <div key={q.id} className="async-question-fields">
+        {q.options.length > 3 && <small className="answer-option-count">共 {q.options.length} 项，可上下滑动查看</small>}
         <label><span>{q.question}</span><input required type={q.secret ? 'password' : 'text'} value={answers[q.id] ?? ''} onChange={event => setAnswers({ ...answers, [q.id]: event.target.value })} /></label>
         {q.options.map(option => <button className="secondary-button" type="button" key={option} aria-pressed={answers[q.id] === option} onClick={() => setAnswers({ ...answers, [q.id]: option })}>{option}</button>)}
       </div>)}
-      {questions.length ? <button className="primary-button" type="submit">提交回答</button> : <p>请在电脑端查看此问题。</p>}
+      {questions.length ? <div className="answer-submit"><button className="primary-button" type="submit">提交回答</button></div> : <p>请在电脑端查看此问题。</p>}
     </form>;
   }
   const findString = (value: string) => approval.availableDecisions.find((decision) => stringDecision(decision) === value);

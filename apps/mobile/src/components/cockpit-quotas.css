@@ -83,3 +83,9 @@
   max-height: 90dvh;
   overflow-y: auto;
 }
+
+.cockpit-filter { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; padding-inline: 12px; background: var(--surface-subtle); color: var(--ink); font-size: 1rem; }
+.cockpit-account-list li[data-current] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+.cockpit-account-list .cockpit-account-heading { flex-wrap: wrap; }
+.cockpit-account-list .cockpit-account-identity { flex: 1 1 9rem; overflow-wrap: anywhere; }
+.cockpit-account-list .cockpit-actions { margin-inline-start: auto; }

@@ -22,6 +22,7 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
   const [draft, setDraft] = useState<EditableExercise[]>(() => exercises.map(item => ({
     ...item, sets: String(item.sets), reps: item.reps === null ? '' : String(item.reps), rest: String(item.rest),
   })));
+  const [original] = useState(draft);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -64,6 +65,7 @@ export function TrainingTemplateSheet({ title, exercises, onSave, onClose }: {
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title={title}
+    dirty={draft !== original && JSON.stringify(draft) !== JSON.stringify(original)}
     closeLabel="关闭训练模板" onClosed={onClose} className="training-template-sheet" locked={saving}
     footer={<div className="training-template-actions">
       <button className="secondary-button" type="button" disabled={saving} onClick={addExercise}><PlusIcon />添加动作</button>

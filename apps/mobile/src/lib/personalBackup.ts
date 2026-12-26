@@ -4,6 +4,7 @@ import { readTrainingBackup, restoreTrainingBackup } from './trainingStore';
 import { importPersonalTodos, loadPersonalTodos, maxTodoSteps, orderedDailyTimes, type PersonalTodo } from './personalTodos';
 import { validRepeat } from './todoCalendar';
 import { privateJournal, type Note } from './privateNotes';
+import { trainingCounts } from './backupSummary';
 
 const format = 'rovedock-personal';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -125,7 +126,16 @@ export async function previewPersonal(file: File, password: string) {
   check(entries.length + existing.size <= 500);
   const todos = part.todos?.filter(t => !todoIds.has(t.id)) ?? [];
   const training = part.training && await restoreTrainingBackup(part.training, false);
-  return { entries, todos, backup: part.training, training, createdAt: part.createdAt };
+  const count = (items: Entry[], kind: Note['kind']) => items.filter(entry => entry.note.kind === kind).length;
+  const photos = (items: Entry[]) => items.reduce((sum, entry) => sum + entry.images.length, 0);
+  const counts = [
+    { label: '待办', added: todos.length, skipped: (part.todos?.length ?? 0) - todos.length },
+    { label: '备忘录', added: count(entries, 'note'), skipped: count(part.entries, 'note') - count(entries, 'note') },
+    { label: '身材记录', added: count(entries, 'body'), skipped: count(part.entries, 'body') - count(entries, 'body') },
+    { label: '照片', added: photos(entries), skipped: photos(part.entries) - photos(entries) },
+    ...(part.training && training ? trainingCounts(part.training, training) : []),
+  ];
+  return { entries, todos, backup: part.training, training, createdAt: part.createdAt, counts };
 }
 
 export async function restorePersonal(preview: Awaited<ReturnType<typeof previewPersonal>>) {

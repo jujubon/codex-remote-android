@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { ModelOption, SkillOption } from '../types/protocol';
 import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
 import { PromptSheet } from './PromptSheet';
-import { CloseIcon, SendIcon, StopIcon, ClipboardIcon } from './Icons';
+import { ChevronDownIcon, CloseIcon, SendIcon, StopIcon, ClipboardIcon } from './Icons';
 import { AttachmentPicker } from './AttachmentPicker';
 import type { AttachmentProgress } from '../lib/attachmentUpload';
 import './attachment-transfer.css';
@@ -40,6 +40,7 @@ interface ComposerProps {
   allowAttachments?: boolean;
   allowDisconnectedDraft?: boolean;
   draftKey: string;
+  answerKey?: string;
   reviewMemory?: ReviewDraftMemory;
   connected: boolean;
   running: boolean;
@@ -54,7 +55,7 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, reviewMemory, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
+export function Composer({ draftKey, answerKey, reviewMemory, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
   const [content, setContent] = useState(() => reviewMemory ? reviewMemory.current.text : readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(() => reviewMemory?.current.attachments ?? emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(Boolean(reviewMemory));
@@ -70,6 +71,14 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
   const readSending = useCallback(() => composerDraftSending(draftKey), [draftKey]);
   const sending = useSyncExternalStore(subscribeToSend, readSending, readSending);
   const [prompts, setPrompts] = useState(false);
+  const [expandedFor, setExpandedFor] = useState<string>();
+  const [editing, setEditing] = useState(false);
+  const canFold = !!answerKey && !waitForIdle && !sending && !draftError && !attachmentError && !upload &&
+    !preview && !prompts && !selectedInboxFile?.length;
+  const folded = canFold && expandedFor !== answerKey && !editing;
+  useEffect(() => {
+    if (editing || !answerKey || selectedInboxFile?.length) setExpandedFor(answerKey);
+  }, [answerKey, editing, selectedInboxFile]);
   const displayedContent = sending ? '' : content;
   const [selectedDeliveryMode, setSelectedDeliveryMode] = useState<DeliveryMode>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -117,7 +126,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
       fitFrame.current = null;
       const textarea = textareaRef.current;
       const measure = measureRef.current;
-      if (!textarea || !measure) return;
+      if (!textarea || !measure || !measure.offsetWidth) return;
       const multiple = measure.scrollHeight >= parseFloat(getComputedStyle(measure).lineHeight) * 1.5;
       if (multiple !== textarea.form?.classList.contains('composer-multiline')) {
         setMultiline(multiple);
@@ -129,7 +138,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
     });
   }, []);
 
-  useLayoutEffect(scheduleFit, [displayedContent, multiline, scheduleFit]);
+  useLayoutEffect(scheduleFit, [displayedContent, multiline, scheduleFit, folded]);
 
   useLayoutEffect(() => {
     const measure = measureRef.current;
@@ -224,10 +233,14 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
   const sendLabel = deliveryMode === 'queue' ? '排队' : deliveryMode === 'steer' ? '引导' : '发送';
 
   return (
-    <div className="composer-shell">
-      {running && !waitForIdle && (
+    <div className="composer-shell" data-answer-compact={folded || undefined}>
+      {(canFold || (running && !waitForIdle)) && (
         <div className="composer-running-controls">
-          <div className="delivery-mode-picker" role="group" aria-label="运行中消息发送方式">
+          {canFold && <button type="button" className="answer-compose-toggle" aria-expanded={!folded}
+            aria-label={folded ? undefined : '收起输入框'} onClick={() => setExpandedFor(folded ? answerKey : undefined)}>
+            {folded ? (content || hasAttachments ? '展开消息草稿' : '展开输入框') : <ChevronDownIcon aria-hidden="true" />}
+          </button>}
+          {!folded && running && <div className="delivery-mode-picker" role="group" aria-label="运行中消息发送方式">
             <button
               type="button"
               className={deliveryMode === 'steer' ? 'is-selected' : ''}
@@ -246,10 +259,10 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
             >
               <strong>排队下一轮</strong>
             </button>
-          </div>
-          <button className="interrupt-button" type="button" onClick={onInterrupt} disabled={!connected || !canInterrupt || sending}>
+          </div>}
+          {running && <button className="interrupt-button" type="button" onClick={onInterrupt} disabled={!connected || !canInterrupt || sending}>
             <StopIcon /> <span>停止</span>
-          </button>
+          </button>}
         </div>
       )}
       {upload && hasAttachments && (sending || upload.stage === 'failed') && (
@@ -325,6 +338,8 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
           className="composer-input"
           enterKeyHint="enter"
           value={displayedContent}
+          onFocus={() => setEditing(true)}
+          onBlur={() => setEditing(false)}
           onChange={(event) => changeContent(event.target.value)}
           onKeyDown={(event) => {
             if (shouldSubmitComposerShortcut({

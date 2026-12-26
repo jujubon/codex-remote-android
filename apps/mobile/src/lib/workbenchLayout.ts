@@ -94,3 +94,19 @@ export function toggleWorkbenchTool(layout: WorkbenchLayout, id: ToolId): Workbe
   const hidden = layout.hiddenTools;
   return { ...layout, hiddenTools: hidden.includes(id) ? hidden.filter(item => item !== id) : [...hidden, id] };
 }
+
+// Reuse the arrow moves so device-specific hidden slots survive drag reordering.
+export function reorderWorkbench(layout: WorkbenchLayout, kind: 'modules' | 'tools', from: number, to: number,
+  availability: ToolAvailability) {
+  const modules = kind === 'modules';
+  const tools = availableWorkbenchTools(layout, availability);
+  const size = modules ? layout.modules.length : tools.length;
+  if (![from, to].every(index => Number.isInteger(index) && index >= 0 && index < size)) return layout;
+  const step = from < to ? 1 : -1;
+  let result = layout;
+  for (let i = from; i !== to; i += step) {
+    result = modules ? moveModule(result, layout.modules[from]!.id, step)
+      : moveWorkbenchTool(result, tools[from]!, step, availability);
+  }
+  return result;
+}

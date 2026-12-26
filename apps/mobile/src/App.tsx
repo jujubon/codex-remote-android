@@ -7,6 +7,7 @@ import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './compone
 import type { ComputerSection } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { HomeNav, type HomePage } from './components/HomeNav';
+import { requestSheetClose } from './lib/sheetClose';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { chatDirectories, copilotProjectNames } from './lib/chatLocation';
@@ -110,6 +111,21 @@ export function App() {
   const [preview, setPreview] = useState(false);
   const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
+  const [tabDestination, setTabDestination] = useState<HomePage>();
+  useEffect(() => {
+    const root = document.documentElement;
+    const keyboard = (event: KeyboardEvent) => {
+      if (!event.isComposing && /^(Arrow\w+|Enter|Escape|Tab| )$/.test(event.key)) root.dataset.keyNavigation = '';
+    };
+    const pointer = () => { delete root.dataset.keyNavigation; };
+    document.addEventListener('keydown', keyboard, true);
+    document.addEventListener('pointerdown', pointer, true);
+    return () => {
+      document.removeEventListener('keydown', keyboard, true);
+      document.removeEventListener('pointerdown', pointer, true);
+      pointer();
+    };
+  }, []);
   const [todoFilter, setTodoFilter] = useState<MailTodo['state']>('pending');
   const [startupUpdateHandled, setStartupUpdateHandled] = useState(false);
   const [requestedUpdate, setRequestedUpdate] = useState<StartupUpdate>();
@@ -207,6 +223,7 @@ export function App() {
   const showDirectory = (path: string, scope: string) => Boolean(path) && !hidden.isHiddenForHost(path, scope) && !removed.isHiddenForHost(path, scope);
 
   const goToPage = useCallback((page: HomePage) => {
+    setTabDestination(undefined);
     setReturningToList(false);
     setReturningToComputer(false);
     setHubOpen(false);
@@ -258,7 +275,10 @@ export function App() {
       goToPage('workbench');
       if (returnToHub.current) { returnToHub.current = false; setHubOpen(true); }
     }
-    else setCopilotConversation(undefined);
+    else {
+      setReturningToList(true);
+      setCopilotConversation(undefined);
+    }
   }, [goToPage]);
 
   const changeComputerSection = useCallback((section?: ComputerSection) => {
@@ -345,7 +365,7 @@ export function App() {
     let disposed = false;
     void CapacitorApp.addListener('backButton', () => {
       const dialog = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog[open]')).at(-1);
-      if (dialog) { if (!dialog.hasAttribute('data-confirming')) dialog.close(); }
+      if (dialog) { if (!dialog.hasAttribute('data-confirming')) requestSheetClose(dialog); }
       else if (showNewThread) setShowNewThread(false);
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
@@ -727,7 +747,7 @@ export function App() {
           onDownloadAttachment={canTransfer ? remote.downloadHostAttachment : undefined}
           onDiscardLocalMessage={remote.discardLocalMessage}
         /></Suspense>
-      ) : <div className="home-shell">
+      ) : <div className="home-shell" data-from-tab={tabDestination === visiblePage || undefined}>
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
         <Suspense fallback={screenLoading}>
@@ -830,10 +850,10 @@ export function App() {
             reviewTargets={reviewTargets} onReviewDraft={beginReview} reviewDraft={copilotReview}
             initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
             projects={copilotProjects} initialProject={copilotProject}
-            conversationId={copilotConversation} onConversation={id => {
+            returningFromThread={returningToList} conversationId={copilotConversation} onConversation={id => {
               setCopilotProject(undefined);
               if (id === undefined) closeCopilot();
-              else setCopilotConversation(id);
+              else { setReturningToList(false); setCopilotConversation(id); }
             }} />
         ) : (
           <ThreadList
@@ -875,6 +895,7 @@ export function App() {
             else if (tab === 'todos') openPersonalTodo();
             else if (tab === 'mail') openMail();
             else goToPage(tab === 'assistant' ? lastAssistantPage.current : tab);
+            if (tab === 'notes' || tab === 'todos' || tab === 'mail') setTabDestination(tab);
           }} />}
       </div>}
 
@@ -920,7 +941,7 @@ export function App() {
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
         <Suspense fallback={null}><NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
-          assistant={newAssistant} canCreate={canCreate}
+          assistant={newAssistant} canCreate={canCreate} recentThreads={workbenchThreads}
           copilot={copilotPicker ? {
             login: copilotLogin,
             projects: copilotProjects.filter(name => visibleForCopilot?.('', name)),

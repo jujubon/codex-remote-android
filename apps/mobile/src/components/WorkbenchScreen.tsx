@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
+import { readBackupReceipt } from '../lib/backupSummary';
+import { useAppearance } from '../lib/appearance';
 import { loadTraining } from '../lib/trainingStore';
 import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
@@ -178,7 +180,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         <small>{assistants[thread.assistant ?? 'codex']}{project ? ` · ${project}` : ''}{target?.handling === 'desktop' ? ' · 到电脑处理' : ''}</small>
         {progress?.label && <small>{progress.label}</small>}
       </span>
-      {status ? <span className="dock-task-status" data-attention={Boolean(target || thread.state === 'error' || thread.state === 'quota_limited')}>{status}</span> : <ChevronRightIcon />}
+      {status ? <span key={thread.state} className="dock-task-status" data-attention={Boolean(target || thread.state === 'error' || thread.state === 'quota_limited')}>{status}</span> : <ChevronRightIcon />}
     </button>;
   }
 
@@ -216,18 +218,23 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   ].sort((a, b) => b.at - a.at);
   const activityRow = (entry: (typeof activity)[number]) => entry.copilot ? copilotRow(entry.item) : taskRow(entry.item);
   const running = activity.filter(t => t.running);
-  const recentRows = activity.filter(t => !t.running).slice(0, 3).map(activityRow);
+  const compact = useAppearance().density === 'compact';
+  const pendingLimit = compact ? 2 : 3;
+  const runningLimit = compact ? 1 : 2;
+  const recentRows = activity.filter(t => !t.running).slice(0, compact ? 1 : 3).map(activityRow);
 
   const checked = quotas[quotaAssistant]?.checkedAt;
   const stale = (Object.keys(assistants) as (keyof typeof assistants)[]).filter(key => {
     const at = quotas[key]?.checkedAt;
     return at && now.getTime() - at > 300_000;
   });
+  const lastBackup = useMemo(() => backup ? undefined : readBackupReceipt('personal'), [backup]);
   const shortcuts: Record<ToolId, { icon: ReactNode; title?: string; detail: string; open: () => void }> = {
     todos: { icon: <ClipboardIcon />, detail: todoSummary, open: () => onTodos() },
     training: { icon: <DumbbellIcon />, title: trainingTitle, detail: toolNames.training, open: onTraining },
     mail: { icon: <MailIcon />, detail: mailLabel, open: () => onMail?.() },
-    backup: { icon: <ArchiveIcon />, detail: '加密导出 · 换机导入', open: () => setBackup(true) },
+    backup: { icon: <ArchiveIcon />, detail: lastBackup
+      ? '上次导出 ' + new Date(lastBackup.at).toLocaleDateString('zh-CN') : '加密导出 · 换机导入', open: () => setBackup(true) },
     notes: { icon: <EditIcon />, detail: '笔记和密码箱', open: () => onNotes?.() },
   };
   const visibleTools = availableWorkbenchTools(layout, { mail: Boolean(onMail), notes: Boolean(onNotes) })
@@ -236,12 +243,12 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     running: {
       title: phase === 'connected' ? '正在运行' : '断线前运行',
       count: running.length,
-      action: running.length > 3 && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
+      action: running.length > runningLimit && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
             onClick={() => setShowRunning(v => !v)}>{showRunning ? '收起' : '查看全部'} <ChevronRightIcon /></button>,
       content: <div className="dock-list">
-          {running.slice(0, 3).map(activityRow)}
-          {running.length > 3 && <DisclosurePanel id={runningId} open={showRunning} className="dock-extra-tasks">
-            {running.slice(3).map(activityRow)}
+          {running.slice(0, runningLimit).map(activityRow)}
+          {running.length > runningLimit && <DisclosurePanel id={runningId} open={showRunning} className="dock-extra-tasks">
+            {running.slice(runningLimit).map(activityRow)}
           </DisclosurePanel>}
         </div>,
     },
@@ -289,13 +296,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         </button>
         {onNotifications && <button type="button" className="nav-icon-button dock-bell" onClick={onNotifications}
           aria-label={'通知中心' + (unread ? '，' + unread + ' 条未读' : '')}>
-          <BellIcon />{unread > 0 && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+          <BellIcon />{unread > 0 && <span key={unread} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
         </button>}
         <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
       </div>
     </header>
     <div className="dock-scroll" ref={scroll} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; }}>
-      <div className="dock-overview">
+      <div className="dock-overview" data-connected={phase === 'connected' || undefined}>
         {phase === 'connected' && onConnection
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
             <span className="status-dot" /><span>电脑已连接
@@ -314,12 +321,12 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       {pendingRows.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
         <h2 id="dock-attention">待你处理 <small>{pendingRows.length}</small></h2>
         <div className="dock-list">
-          {pendingRows.slice(0, 4)}
-          {pendingRows.length > 4 && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
-            {pendingRows.slice(4)}
+          {pendingRows.slice(0, pendingLimit)}
+          {pendingRows.length > pendingLimit && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
+            {pendingRows.slice(pendingLimit)}
           </DisclosurePanel>}
         </div>
-        {pendingRows.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
+        {pendingRows.length > pendingLimit && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
           onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
       {layout.modules.map(({ id, mode }) => {

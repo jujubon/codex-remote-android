@@ -12,7 +12,8 @@ export function PromptSheet({ value, onChange, onClose }: {
   const [edit, setEdit] = useState<PromptTemplate>();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
-  const existing = local.some(item => item.id === edit?.id);
+  const existing = local.find(item => item.id === edit?.id);
+  const dirty = !!edit && (edit.title !== (existing?.title ?? '') || edit.text !== (existing?.text ?? ''));
   useEffect(() => { dialog.current?.showModal(); }, []);
   function change(next?: PromptTemplate) {
     setEdit(next);
@@ -28,7 +29,7 @@ export function PromptSheet({ value, onChange, onClose }: {
     }
   }
   return <AssistantSettingsSheet titleId={useId()} title={edit ? existing ? '编辑指令' : '新建指令' : '常用指令'}
-    dialogRef={dialog} closeLabel="关闭常用指令" onClosed={onClose}>
+    dialogRef={dialog} closeLabel="关闭常用指令" dirty={dirty} onClosed={onClose}>
     <div className="prompt-library">
       {error && <p role="alert">{error}</p>}
       {edit ? <>
@@ -43,7 +44,7 @@ export function PromptSheet({ value, onChange, onClose }: {
             onClick={() => save(edit)}>保存指令</button>
         </div>
         {existing && <button type="button" className="prompt-remove"
-          onClick={() => deleting ? save(local.find(t => t.id === edit.id)!, true) : setDeleting(true)}>
+          onClick={() => deleting ? save(existing, true) : setDeleting(true)}>
           {deleting ? '确认删除这条指令' : '删除指令'}</button>}
       </> : <>
         <div className="prompt-actions">

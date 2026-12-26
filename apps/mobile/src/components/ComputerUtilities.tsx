@@ -35,8 +35,13 @@ export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phas
     return () => { active = false; void listener.then(handle => handle.remove()).catch(() => undefined); };
   }, []);
 
-  function run() {
-    setResults({});
+  const failed = checks.filter(key => results?.[key]?.error && !results[key]?.skipped);
+  const passed = checks.filter(key => results?.[key] && !results[key]?.error);
+  function run(failedOnly = false) {
+    if (running) return;
+    const remaining = failedOnly ? { ...results } : {};
+    if (failedOnly) for (const key of failed) delete remaining[key];
+    setResults(remaining);
     const operations: [() => Promise<void>, () => Promise<{ skipped: boolean; error: string } | void>] = [
       async () => { await deviceRequest<DeviceStatus>(config, 'status'); },
       async () => {
@@ -45,6 +50,7 @@ export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phas
       },
     ];
     checks.forEach((check, index) => {
+      if (failedOnly && !failed.includes(check)) return;
       const started = performance.now();
       void Promise.resolve().then(operations[index]!).then(
         result => setResults(current => ({ ...current, [check]: {
@@ -62,13 +68,18 @@ export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phas
   return <div className="connection-diagnostics" aria-busy={running}>
     <div className="computer-setting-row connection-route">
       <span><small>{phase === 'connected' ? routeLabel : '当前检测地址'}</small><strong title={endpoint}>{endpoint || '等待连接'}</strong></span>
-      <button className="connection-check-button" type="button" disabled={running} onClick={run}>
+      <button className="connection-check-button" type="button" disabled={running} onClick={() => run()}>
         <GaugeIcon aria-hidden="true" /><span>{running ? '正在自检…' : results ? '重新自检' : '连接自检'}</span>
       </button>
     </div>
     {network && <p className="utility-muted" role="status">手机网络 · {
       !network.id ? '无可用网络' : network.cellular ? '移动数据' : 'Wi-Fi 或其他网络'
     }</p>}
+    {results && !running && <div className="computer-retry">
+      <span role="status">{passed.length === checks.length ? '服务与对话通道正常' :
+        passed.length + '/' + checks.length + ' 项通过' + (failed.length ? ' · ' + failed.length + ' 项失败' : ' · 等待连接')}</span>
+      {failed.length > 0 && <button type="button" className="dock-link" onClick={() => run(true)}>重试失败项</button>}
+    </div>}
     {results && <dl className="computer-check-results computer-reveal" aria-live="polite">{checks.map(check => {
       const result = results[check];
       return <div key={check}>
@@ -201,6 +212,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const [hostUpdate, setHostUpdate] = useState<HostUpdate>();
   // A response sampled before cancellation or a retry must not resurrect the previous download.
   const hostRevision = useRef(0);
+  const [hostUnknown, setHostUnknown] = useState(false);
+  const [statusRequest, retryStatus] = useState(0);
   const phoneRevision = useRef(0);
   const [error, setError] = useState('');
   const [phoneStatus, setPhoneStatus] = useState('');
@@ -235,6 +248,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   useEffect(() => {
     if ((!open || !hostUpdateSupported) && !watchingHost) return;
     let valid = true;
+    let misses = 0;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       const revision = hostRevision.current;
@@ -245,18 +259,31 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
         return;
       }
       const update = result?.update;
+      if (watchingHost && hostUpdate && !hostUpdateRunning(update) && update?.version !== hostUpdate.version) {
+        if (connected && (compareReleaseVersions(hostVersion, hostUpdate.version) ?? -1) >= 0) {
+          setHostUpdate({ version: hostUpdate.version, stage: 'completed' });
+          setHostUnknown(false);
+        } else if (++misses >= 4) {
+          // Keep the receipt and its cancellation ID. Only poll while visible after a long interruption.
+          setHostUnknown(true);
+          if (connected && open) timer = setTimeout(() => void refresh(), 30_000);
+        } else timer = setTimeout(() => void refresh(), 2500);
+        return;
+      }
+      misses = 0;
+      setHostUnknown(!result);
       if (update) {
         if (hostUpdateRunning(update)) setDismissed(false);
         // A historical receipt is only relevant while following that update.
         setHostUpdate(previous => hostUpdateRunning(update) || previous?.version === update.version ? update : previous);
       }
-      if (hostUpdateRunning(update) || (!result && watchingHost)) {
+      if (hostUpdateRunning(update)) {
         timer = setTimeout(() => void refresh(), update?.stage === 'switching' || !result ? 2500 : 900);
       }
     }
     void refresh();
     return () => { valid = false; clearTimeout(timer); };
-  }, [config, hostUpdateSupported, watchingHost, connected, open]);
+  }, [config, hostUpdateSupported, watchingHost, connected, open, statusRequest, hostUpdate?.version, hostVersion]);
 
   async function check() {
     hostRevision.current++;
@@ -312,6 +339,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
       const started = await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version, cancellable: true });
       if (revision === hostRevision.current) {
         hostRevision.current++;
+        setHostUnknown(false);
         setHostUpdate(started);
         setPhoneStatus('');
       }
@@ -376,7 +404,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     : phoneDownloading ? cancelledHost ? '电脑更新已取消，手机仍在更新。' : '正在更新手机…'
     : hostDownloading && cancelledPhone ? '手机更新已取消，电脑仍在更新。'
     : installing === 'host' ? '正在请求电脑更新…' : undefined;
-  const message = updateProgress || (watchingHost && hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined) || error
+  const message = (hostUnknown && watchingHost ? '电脑更新状态未知，请重新核对。' : undefined) || updateProgress || (watchingHost && hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined) || error
     || (cancelledHost && cancelledPhone ? '已取消手机和电脑更新。'
       : hostUpdate?.stage === 'failed' ? (hostUpdate.failure ? failureLabels[hostUpdate.failure] : hostUpdateLabels.failed)
       : phoneStatus || (hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined))
@@ -390,9 +418,15 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const canCheck = !busy && !pending;
   return <section className="computer-update-content" aria-label="当前设备版本" aria-busy={busy || pending}>
     <dl className="computer-versions">
-      <div className="computer-setting-row"><dt>手机</dt><dd>{mobileVersion || (native ? '待读取' : '浏览器预览')}</dd></div>
-      <div className="computer-setting-row"><dt>电脑</dt><dd>{hostVersion || '待连接'}</dd></div>
+      <div className="computer-setting-row"><dt>手机</dt><dd>{mobileVersion || (native ? '待读取' : '浏览器预览')}
+        <small className="version-state">{phoneDownloading ? phoneProgress?.stage === 'verifying' ? '正在校验' : '正在更新'
+          : phoneStatus || (mobileComparison == null ? '' : phoneUpdate ? '可更新至 ' + release?.version : '已是最新')}</small></dd></div>
+      <div className="computer-setting-row"><dt>电脑</dt><dd>{hostVersion || '待连接'}
+        <small className="version-state">{hostUnknown ? '更新状态待核对' : installing === 'host' ? '正在请求更新'
+          : hostUpdate ? hostUpdateLabels[hostUpdate.stage] : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
+    {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
+      onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}
     <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>
       {busy && <span className="update-check-spinner" aria-hidden="true" />}{busy ? '正在检查…' : '检查更新'}
     </button>
@@ -404,10 +438,12 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           detail={phoneProgress?.stage === 'verifying' ? '正在校验' : phoneProgress?.stage === 'downloading' ? '下载中' : '准备下载'} />}
         {hostDownloading && <DownloadProgress key={'host-' + hostAttempt} label="电脑 ZIP" bytes={hostUpdate}
           onCancel={hostAttempt ? () => cancelHost(hostAttempt) : undefined}
-          detail={hostUpdate.stage === 'pending' ? '等待电脑响应'
+          detail={hostUnknown ? '上次进度 · 等待核对' : hostUpdate.stage === 'pending' ? '等待电脑响应'
             : hostUpdate.totalBytes && hostUpdate.downloadedBytes === hostUpdate.totalBytes ? '正在校验和解压' : '下载中'} />}
       </> : undefined}>
-      {(showActions || tone === 'error') && <>
+      {hostUnknown && watchingHost ? <button type="button" className="secondary-button"
+        onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>
+        : (showActions || tone === 'error') && <>
         {showActions && phoneUpdate && (native && release?.androidSha256
           ? <button className="primary-button" type="button" onClick={() => void updatePhone()}>更新手机</button>
           : release?.android && <a className="primary-button" href={release.android} target="_blank" rel="noreferrer">下载 APK</a>)}

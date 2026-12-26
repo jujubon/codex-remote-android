@@ -23,7 +23,22 @@
   background: var(--accent-soft);
   font-weight: 650;
 }
-.todo-checklist { margin: 0 12px 6px 44px; font-size: .8125rem; }
+.todo-checklist { margin: 0 12px 0 44px; padding-bottom: 6px; font-size: .8125rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .todo-list > [data-finishing] { animation: todo-finish 240ms ease-out both; pointer-events: none; }
+  .todo-list > [data-finishing] :is(.todo-check, .todo-daily-check[aria-pressed=true]) svg {
+    animation: todo-tick 160ms ease-out both;
+  }
+}
+@keyframes todo-finish {
+  0%, 50% { opacity: 1; }
+  to { opacity: 0; transform: translateY(-3px); }
+}
+@keyframes todo-tick {
+  from { transform: scale(.65); opacity: .35; }
+  70% { transform: scale(1.1); }
+  to { transform: none; opacity: 1; }
+}
 .todo-checklist summary { cursor: pointer; line-height: 44px; color: var(--accent); }
 .todo-checklist label, .todo-step-editor > div {
   display: flex;

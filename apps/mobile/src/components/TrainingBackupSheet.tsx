@@ -6,6 +6,8 @@ import { trainingDateKey } from '../lib/training';
 import { decryptTrainingBackup, encryptTrainingBackup, maxTrainingBackupBytes, type TrainingBackup } from '../lib/trainingBackup';
 import { readTrainingBackup, restoreTrainingBackup } from '../lib/trainingStore';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { BackupSummary, RestoreSummary } from './BackupSummary';
+import { readBackupReceipt, recordBackupReceipt, trainingCounts } from '../lib/backupSummary';
 
 async function saveFile(data: string) {
   const name = `RoveDock-Training-${trainingDateKey(new Date())}.json`;
@@ -26,6 +28,8 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const running = useRef(false);
+  const [receipt, setReceipt] = useState(() => readBackupReceipt('training'));
+  const counts = preview ? trainingCounts(preview.backup, preview.changes) : [];
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   function reset() {
@@ -37,7 +41,7 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
   }
 
   async function run() {
-    if (running.current) return;
+    if (running.current || (preview && !counts.some(item => item.added > 0))) return;
     running.current = true;
     setBusy(true);
     setStatus('');
@@ -56,6 +60,8 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
           if (!result.saved) throw new Error('电脑未确认备份成功。');
           setStatus('加密备份已保存到电脑。');
         } else if (await saveFile(data)) setStatus('加密备份文件已导出。');
+        else { setPassword(''); setRepeat(''); setStatus('已取消导出。'); return; }
+        setReceipt(recordBackupReceipt('training', 1, ['健身', source === 'computer' ? '配对电脑' : '文件']));
         setPassword('');
         setRepeat('');
       } else {
@@ -80,13 +86,11 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
         <button type="button" aria-pressed={mode === 'open'} disabled={busy} onClick={() => { if (mode !== 'open') { reset(); setMode('open'); } }}>恢复</button>
       </div>
       <p className="utility-muted">包含已完成训练、模板、档案和身体测量。照片和进行中的训练使用各自的本机记录。</p>
-      {preview ? <section className="training-card training-backup-preview">
-        <h3>恢复预览</h3>
-        <p>新增 {preview.changes.workouts} 次训练、{preview.changes.measurements} 天身体测量。重复记录会跳过。</p>
-        {(preview.changes.templates || preview.changes.profile) && <p>同时补齐本机未设置的{[
-          preview.changes.templates ? '训练模板' : '', preview.changes.profile ? '训练档案' : '',
-        ].filter(Boolean).join('和')}。</p>}
-      </section> : <form className="training-personal-form" id={titleId + '-form'} onSubmit={event => { event.preventDefault(); void run(); }}>
+      {mode === 'save' && <BackupSummary receipt={receipt} />}
+      {preview ? <>
+        <RestoreSummary at={preview.backup.createdAt} counts={counts} />
+        <button type="button" disabled={busy} className="secondary-button" onClick={reset}>重新选择备份</button>
+      </> : <form className="training-personal-form" id={titleId + '-form'} onSubmit={event => { event.preventDefault(); void run(); }}>
         {(computer || source === 'computer') && <div className="segmented-controls" data-selected={source === 'file' ? 0 : 1} role="group" aria-label="备份位置">
           <button type="button" aria-pressed={source === 'file'} disabled={busy} onClick={() => { reset(); setSource('file'); }}>备份文件</button>
           <button type="button" aria-pressed={source === 'computer'} disabled={busy || !computer} onClick={() => { reset(); setSource('computer'); }}>配对电脑</button>
@@ -102,7 +106,7 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
       </form>}
       {status && <p className="computer-feedback" role="status">{status}</p>}
       <div className="training-template-actions">
-        {preview ? <button type="button" className="primary-button" disabled={busy} onClick={() => void run()}>
+        {preview ? <button type="button" className="primary-button" disabled={busy || !counts.some(item => item.added > 0)} onClick={() => void run()}>
           {busy ? '正在导入…' : '确认导入'}</button>
           : <button type="submit" className="primary-button" form={titleId + '-form'} disabled={busy}>
             {busy ? '正在处理…' : mode === 'save' ? source === 'computer' ? '保存到电脑' : '导出加密文件' : '解密并预览'}</button>}

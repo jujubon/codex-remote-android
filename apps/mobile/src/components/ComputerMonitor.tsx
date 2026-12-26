@@ -19,18 +19,18 @@ export function ComputerMonitor({ config, connected }: { config: RemoteConfig; c
     </ComputerCardHeading>
     <div id={panel}>
       {!connected ? <p role="status">电脑已离线，连接恢复后可查看本机状态。</p>
-        : open ? <MonitorSession key={cacheScope(config.serverUrl, config.pairingToken)} config={config} />
-        : <p>查看这台电脑的资源占用和科研进程。仅展开时采样。</p>}
+        : <MonitorSession key={cacheScope(config.serverUrl, config.pairingToken)} config={config} open={open} />}
     </div>
   </section>;
 }
 
-function MonitorSession({ config: { serverUrl, pairingToken } }: { config: RemoteConfig }) {
+function MonitorSession({ config: { serverUrl, pairingToken }, open }: { config: RemoteConfig; open: boolean }) {
   const [samples, setSamples] = useState<MonitorSample[]>([]);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const refresh = useRef<() => void>(undefined);
   useEffect(() => {
+    if (!open) return;
     let active = true;
     let pending = false;
     let failures = 0;
@@ -78,9 +78,10 @@ function MonitorSession({ config: { serverUrl, pairingToken } }: { config: Remot
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [serverUrl, pairingToken]);
+  }, [serverUrl, pairingToken, open]);
 
   const latest = samples.at(-1);
+  if (!open) return latest ? <MonitorSummary samples={samples} /> : <p>查看这台电脑的资源占用和科研进程。仅展开时采样。</p>;
   return <div className="monitor-session">
     <div className="monitor-toolbar">
       <div><strong>本机 · 只读</strong>
@@ -99,11 +100,37 @@ function MonitorSession({ config: { serverUrl, pairingToken } }: { config: Remot
 const percent = (value: number | null) => value == null ? '—' : `${Math.round(value)}%`;
 const rate = (value?: number | null) => value == null ? '—' : monitorBytes(value) + '/s';
 
+function trend(values: (number | null)[]) {
+  const [before, current] = values.slice(-2);
+  if (before == null || current == null) return '';
+  const delta = Math.round(current) - Math.round(before);
+  return delta === 0 ? ' →' : delta > 0 ? ' ↑' : ' ↓';
+}
+
+export function MonitorSummary({ samples }: { samples: MonitorSample[] }) {
+  const latest = samples.at(-1);
+  if (!latest) return null;
+  const metrics = [
+    { label: 'CPU', values: samples.map(sample => sample.cpuPercent) },
+    { label: '内存', values: samples.map(sample => capacityPercent(sample.memory)) },
+    { label: 'GPU 峰值', values: samples.map(sample => {
+      const values = sample.gpus?.flatMap(gpu => gpu.usagePercent == null ? [] : [gpu.usagePercent]);
+      return values?.length ? Math.max(...values) : null;
+    }) },
+  ];
+  return <>
+    <div className="monitor-summary">{metrics.map(({ label, values }) => <span key={label}>{label}
+      <strong>{percent(values.at(-1) ?? null)}{trend(values)}</strong></span>)}</div>
+    <p>上次采样 {new Date(latest.sampledAt).toLocaleTimeString('zh-CN', { hour12: false })}
+      {latest.processCount != null && ' · 科研进程 ' + latest.processCount} · 已暂停采样</p>
+  </>;
+}
+
 function Metric({ name, values, memory }: { name: string; values: (number | null)[]; memory?: MonitorSample['memory'] }) {
   const value = values.at(-1) ?? null;
   const previous = values.filter(n => n != null);
   return <div className="monitor-metric">
-    <div><span>{name}</span><strong>{percent(value)}</strong></div>
+    <div><span>{name}</span><strong>{percent(value)}{trend(values)}</strong></div>
     <svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
       {values.map((n, index) => n == null ? null : <rect key={index} x={100 - (values.length - index) * 5}
         y={23 - n * .22} width={3.7} height={1 + n * .22} rx={1} />)}

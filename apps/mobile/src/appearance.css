@@ -182,7 +182,7 @@ html[data-theme="dark"] :is(.agent-state-stopped, .agent-state-waiting) small { 
 html[data-theme="dark"] .agent-state-failed small { color: var(--red); }
 html[data-theme="dark"] .agent-detail-state { box-shadow: 0 0 0 3px var(--surface-pressed); }
 html[data-theme="dark"] .command-palette { background: var(--surface); }
-html[data-theme="dark"] .command-palette button:is(:active, :hover),
+html[data-theme="dark"] .command-palette button:active,
 html[data-theme="dark"] .subagent-toggle:active { background: var(--surface-pressed); }
 
 /* Messages, code, attachments and approval controls. */
@@ -228,8 +228,13 @@ html[data-theme="dark"] .event-summary > strong,
 html[data-theme="dark"] .context-heading strong,
 html[data-theme="dark"] .tool-call-group > summary strong,
 html[data-theme="dark"] .compaction-copy strong { color: var(--ink); }
-html[data-theme="dark"] .message-detail-card > summary:hover,
-html[data-theme="dark"] .context-toggle:is(:active, :hover) { background: var(--surface-pressed); }
+html[data-theme="dark"] .message-detail-card > summary:active,
+html[data-theme="dark"] .context-toggle:active { background: var(--surface-pressed); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="dark"] .command-palette button:hover,
+  html[data-theme="dark"] .message-detail-card > summary:hover,
+  html[data-theme="dark"] .context-toggle:hover { background: var(--surface-pressed); }
+}
 html[data-theme="dark"] .diff-hunk,
 html[data-theme="dark"] .is-subagent .event-kind,
 html[data-theme="dark"] .message-agent-button,

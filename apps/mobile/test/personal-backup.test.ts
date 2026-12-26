@@ -48,6 +48,9 @@ it('previews personal backups without writes and restores missing records withou
   store.value = '[]';
   const preview = await previewPersonal(file, key);
   expect(preview.todos).toEqual([todo]);
+  expect(preview.counts).toEqual(expect.arrayContaining([
+    { label: '待办', added: 1, skipped: 0 }, { label: '备忘录', added: 1, skipped: 0 },
+  ]));
   expect(privateJournal.save).not.toHaveBeenCalled();
   expect(await loadPersonalTodos()).toEqual([]);
   await importPersonalTodos([{ ...todo, title: 'newer' }]);
@@ -55,7 +58,10 @@ it('previews personal backups without writes and restores missing records withou
   expect(privateJournal.save).toHaveBeenCalledWith({ note, images: [], insertOnly: true });
   expect(await loadPersonalTodos()).toEqual([{ ...todo, title: 'newer' }]);
   vi.mocked(privateJournal.list).mockResolvedValueOnce({ notes: [note] });
-  expect(await previewPersonal(file, key)).toMatchObject({ entries: [], todos: [] });
+  const duplicate = await previewPersonal(file, key);
+  expect(duplicate).toMatchObject({ entries: [], todos: [] });
+  expect(duplicate.counts.every(item => item.added === 0)).toBe(true);
+  expect(duplicate.counts.reduce((n, item) => n + item.skipped, 0)).toBe(2);
 }, 15000);
 
 it('rejects duplicates, invalid time slots, invalid photo references and unrelated reminder IDs', () => {

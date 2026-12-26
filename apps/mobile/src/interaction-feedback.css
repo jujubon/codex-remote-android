@@ -7,8 +7,7 @@
   @keyframes rove-reveal { from { opacity: .35; } to { opacity: 1; } }
 
   @media (prefers-reduced-motion: no-preference) {
-    /* The current nav pill already glides on its own; only the newly active symbol changes. */
-    .home-nav button[aria-current=page] > svg,
+    /* The main navigation already has one interruptible sliding indicator. */
     .message-copy-button[data-copied] > svg {
       transform-origin: center;
       animation: rove-confirm 155ms var(--ease-out, ease-out) backwards;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
+import { canDismissSheet } from '../lib/sheetClose';
 
 type Drag = {
   id: number;
@@ -118,7 +119,7 @@ export function useSheetDrag(dialogRef: RefObject<HTMLDialogElement | null>, loc
     const velocity = recent && !canceled ? gesture.velocity : 0;
     const threshold = Math.max(48, Math.min(112, gesture.height * .32));
     const dismiss = !locked && !canceled && gesture.vertical &&
-      (gesture.offset >= threshold || (gesture.offset >= 28 && velocity > .58));
+      (gesture.offset >= threshold || (gesture.offset >= 28 && velocity > .58)) && canDismissSheet(dialog);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || typeof dialog.animate !== 'function') {
       clearTransform(dialog);
       if (dismiss) dialog.close();
@@ -137,7 +138,7 @@ export function useSheetDrag(dialogRef: RefObject<HTMLDialogElement | null>, loc
     void animation.finished.then(() => {
       if (settling.current !== animation) return;
       settling.current = undefined;
-      if (dismiss && dialog.open && !dialog.hasAttribute('data-confirming')) closeDialogForHandoff(dialog);
+      if (dismiss && canDismissSheet(dialog)) closeDialogForHandoff(dialog);
       clearTransform(dialog);
       animation.cancel();
     }, () => undefined);

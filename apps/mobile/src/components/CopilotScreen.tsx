@@ -69,7 +69,8 @@ export function copilotProjectChoice(current: ProjectChoice | null | undefined, 
 }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft }: {
+  returningFromThread, initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft }: {
+  returningFromThread?: boolean;
   initialProject?: ProjectTarget;
   focusScope?: string;
   focusMessageId?: string;
@@ -522,16 +523,16 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       <header className="top-bar conversation-top-bar copilot-top">
         <button type="button" className="back-button nav-icon-button" aria-label="返回 Copilot 对话列表"
           onClick={() => { setError(''); onConversation(); }}><ArrowLeftIcon /></button>
-        <div className="conversation-title"><h1>{selected?.title ?? '新建 Copilot 对话'}</h1>
-          <div className="session-controls"><span className="session-project">{selected?.project || 'GitHub Copilot'}</span>
-            <button type="button" className="session-summary" aria-label="Copilot 模型与额度" aria-haspopup="dialog"
-              onClick={() => { modelSheet.current?.showModal(); void loadModels(); if (!quotas) void refreshQuotas(); }}>
-              <b>{modelLabel}</b><ChevronDownIcon className="session-chevron" /></button></div></div>
+        <div className="conversation-title"><h1 title={selected?.title}>{selected?.title ?? '新建 Copilot 对话'}</h1></div>
         <div className="conversation-actions">
           <ConnectionStatus phase={phase} compact onReconnect={onReconnect} />
           {selected && <button type="button" className="nav-icon-button conversation-more" aria-label="对话操作"
             aria-haspopup="dialog" onClick={() => actionSheet.current?.showModal()}><MoreIcon /></button>}
         </div>
+        <div className="session-controls"><span className="session-project">{selected?.project || 'GitHub Copilot'}</span>
+          <button type="button" className="session-summary" aria-label="Copilot 模型与额度" aria-haspopup="dialog"
+            onClick={() => { modelSheet.current?.showModal(); void loadModels(); if (!quotas) void refreshQuotas(); }}>
+            <b>{modelLabel}</b><ChevronDownIcon className="session-chevron" /></button></div>
       </header>
       {selected ? <CopilotMessages key={JSON.stringify([scope, selected.id])} messageScope={scope}
         threadId={selected.id} turns={selected.turns} before={selected.beforeTurnId} loading={loadingEarlier}
@@ -629,7 +630,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const issue = error || statusError || account?.message;
   return <>
     <ThreadList accountKey={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
-      canCreate={canChat} onCreate={cwd => openChat('new', cwd)}
+      returningFromThread={returningFromThread} canCreate={canChat} onCreate={cwd => openChat('new', cwd)}
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}
       position={position} threads={threads?.map(listThread) ?? []} attention={emptyAttention} phase={phase} phaseDetail={phaseDetail}
       hidden={hidden} hiddenThreads={hiddenThreads} removed={removed}

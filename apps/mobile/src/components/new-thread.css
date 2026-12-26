@@ -5,7 +5,7 @@
 }
 .new-thread-assistants[data-count="1"] { --segments: 1; }
 .new-thread-assistants[data-count="3"] { --segments: 3; }
-.new-thread-assistants > button { overflow-wrap: anywhere; }
+.new-thread-assistants > button { min-width: 0; overflow-wrap: anywhere; }
 .chat-location, .new-thread-message { min-width: 0; display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); }
 .chat-location-heading, .new-thread-message > div {
   min-height: 44px;
@@ -14,7 +14,7 @@
   align-items: center;
   justify-content: space-between;
 }
-.chat-location-heading > label { display: flex; align-items: center; gap: 6px; }
+.new-thread-form .chat-location-heading > label { display: flex; align-items: center; gap: 6px; }
 .chat-location-heading > label svg { width: 17px; height: 17px; color: var(--accent); }
 .chat-location-heading .nav-icon-button svg { width: 17px; height: 17px; }
 .chat-location small { color: var(--muted); font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
@@ -27,3 +27,11 @@
 }
 .new-thread-message textarea { min-width: 0; width: 100%; }
 .new-thread-message .template-entry { min-height: 44px; font-size: .8125rem; padding-right: 0; }
+
+.recent-directories { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.recent-directories button {
+  color: var(--accent); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); padding: 6px 10px; max-width: 100%; font-size: .8125rem;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 44px;
+}
+.recent-directories button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }

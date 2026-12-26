@@ -127,7 +127,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const [favorites, setFavorites] = useState(() => readFolders(scope));
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
-  const downloads = useFileBatch<InboxFile>(file => downloadInboxFile(config, file));
+  const downloads = useFileBatch<InboxFile>(file => downloadInboxFile(config, file), undefined, connected ? config.serverUrl : '');
   const result = findInbox(files ?? [], query, source, folder, favorites);
   const selected = chosen.flatMap(id => result.find(file => file.id === id) ?? []);
   const folders = new Map<string, string>();
@@ -145,7 +145,12 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
     try { saveFolders(scope, next); setFavorites(next); setError(''); }
     catch { setError('手机存储暂不可用，未能更新收藏。'); }
   }
-  useEffect(() => { if (revision && open) void refresh(); }, [revision]);
+  useEffect(() => {
+    // Keep the user's selection while ignoring late results from a former route.
+    refreshId.current++;
+    setLoading(false);
+    if (open && connected) void refresh();
+  }, [revision, config.serverUrl, connected]);
 
   async function disableAttachmentCleanup() {
     setPendingSetting(true);

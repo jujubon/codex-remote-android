@@ -1,12 +1,14 @@
 import { AssistantSelect } from './AssistantSelect';
 import { DisclosurePanel } from './DisclosurePanel';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { Assistant, ModelOption } from '../types/protocol';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { ConfirmationDialog } from './ConfirmationDialog';
+import { guardSheetClose, requestSheetClose, canDismissSheet } from '../lib/sheetClose';
+import type { Assistant, ModelOption, RemoteThread } from '../types/protocol';
 import type { AssistantPage } from './AssistantSwitcher';
 import type { ProjectList } from '../lib/projectListRequests';
-import { chatLocation, selectedProject, type ChatLocation, type Directory } from '../lib/chatLocation';
+import { chatLocation, recentDirectories, selectedProject, type ChatLocation, type Directory } from '../lib/chatLocation';
 import { isAbsoluteHostPath } from '../lib/hostPath';
-import { ChevronDownIcon, ClipboardIcon, CloseIcon, FolderIcon, UpdateIcon } from './Icons';
+import { ChevronDownIcon, ClipboardIcon, CloseIcon, TrashIcon, FolderIcon, UpdateIcon } from './Icons';
 import { AttachmentDraftPreview } from './AttachmentDraftPreview';
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
@@ -17,6 +19,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 import './new-thread.css';
 
 interface NewThreadSheetProps {
+  recentThreads?: RemoteThread[];
   initialDirectory?: string;
   initialPrompt?: string;
   initialPhoto?: File;
@@ -40,7 +43,7 @@ interface NewThreadSheetProps {
 }
 
 export function NewThreadSheet({
-  initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels,
+  recentThreads = [], initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels,
   assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories,
   projectListState, onRefresh, canCreate, copilot, models, defaultModel, onClose, onStart,
 }: NewThreadSheetProps) {
@@ -59,6 +62,7 @@ export function NewThreadSheet({
   const loading = projectListState === 'loading' || projectListState === 'idle';
   const verified = !projectMenus || projectListState === 'ready';
   const missing = location.kind === 'project' && (!verified || !project);
+  const recent = verified && assistant !== 'copilot' ? recentDirectories(directories, recentThreads, assistant) : [];
   const choices: AssistantPage[] = ['codex'];
   if (canUseAntigravity || usingAntigravity) choices.push('antigravity');
   if (copilot || assistant === 'copilot') choices.push('copilot');
@@ -71,6 +75,12 @@ export function NewThreadSheet({
   const [preview, setPreview] = useState<File>();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const dirty = prompt !== (initialPrompt ?? '') || !!(projectName || manual || modelProvider)
+    || files.length !== (initialPhoto ? 1 : 0) || files[0] !== initialPhoto;
+  useLayoutEffect(() => {
+    if (dirty && dialog.current) return guardSheetClose(dialog.current, () => { setConfirming(true); return false; });
+  }, [dirty]);
   const useAttachments = usingAntigravity && antigravityAttachments === true;
 
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
@@ -142,13 +152,13 @@ export function NewThreadSheet({
   return <>
     <dialog className="session-dialog new-thread-dialog" ref={dialog} aria-labelledby="new-thread-title" onClose={event => afterDialogClose(event, onClose)}
       data-draggable-sheet data-confirming={sending || undefined}
-      onCancel={event => { if (sendingRef.current) event.preventDefault(); }}
-      onClick={event => { if (event.target === event.currentTarget && !sendingRef.current) dialog.current?.close(); }}>
+      onCancel={event => { if (event.target === event.currentTarget && (sendingRef.current || !canDismissSheet(event.currentTarget))) event.preventDefault(); }}
+      onClick={event => { if (event.target === event.currentTarget && !sendingRef.current) requestSheetClose(event.currentTarget); }}>
       <SheetGrip dialogRef={dialog} locked={sending} />
       <div className="session-sheet">
         <div className="sheet-title-row">
           <h2 id="new-thread-title">新对话</h2>
-          <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
+          <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
           <div role="group" aria-label="选择助手" className="segmented-controls new-thread-assistants"
@@ -186,6 +196,14 @@ export function NewThreadSheet({
                   {row.ambiguous ? '多个项目共用此目录' : row.name || row.path}
                 </option>)}
               </AssistantSelect>
+              {!!recent.length && !missing && location.kind !== 'newProject' && location.kind !== 'manual' &&
+                <div className="recent-directories" role="group" aria-label="最近使用的项目">
+                  <small>最近</small>
+                  {recent.map(row => <button key={row.path} type="button" aria-pressed={project === row}
+                    disabled={sending || !canCreate} title={row.path} onClick={() => chooseLocation(row.path)}>
+                    {row.name || row.path.split(/[/\\]/).filter(Boolean).at(-1) || row.path}
+                  </button>)}
+                </div>}
               {projectMenus && (projectStatus || (verified && !directories.length)) &&
                 <small role="status">{projectStatus || '没有可选的电脑项目'}</small>}
               {missing && verified && <small role="alert">原项目已变更或目录有冲突，请重新选择。</small>}
@@ -244,7 +262,7 @@ export function NewThreadSheet({
           {!canCreate && <div className="form-error" role="status">请检查电脑连接和对话权限，草稿已保留。</div>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="sheet-actions balanced-sheet-actions">
-            <button className="secondary-button" type="button" disabled={sending} onClick={() => dialog.current?.close()}>取消</button>
+            <button className="secondary-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)}>取消</button>
             <button className="primary-button" type="submit" disabled={sending || !canCreate || (assistant === 'copilot'
               ? !copilot || !categoryValid : missing || (usingAntigravity && !canUseAntigravity))}>
               {assistant === 'copilot' ? copilot?.login ? '下一步' : '前往 Copilot'
@@ -255,6 +273,11 @@ export function NewThreadSheet({
       </div>
       {prompts && !sending && <PromptSheet value={prompt} onChange={setPrompt} onClose={() => setPrompts(false)} />}
     </dialog>
+    {confirming && <ConfirmationDialog title="放弃新对话草稿？" icon={<TrashIcon />} tone="danger"
+      confirmLabel="放弃草稿" pendingLabel="正在关闭…" disabled={sending}
+      onClose={() => setConfirming(false)} onConfirm={() => dialog.current?.close()}>
+      <p>关闭后本次输入和附件选择会丢失。选择取消可继续编辑。</p>
+    </ConfirmationDialog>}
     {preview && <AttachmentDraftPreview draft={{ name: preview.name, size: preview.size, file: preview }} onClose={() => setPreview(undefined)} />}
   </>;
 }

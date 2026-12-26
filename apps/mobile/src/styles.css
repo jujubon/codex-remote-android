@@ -84,7 +84,7 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .connection-status small { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 9px; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: #8e8e88; flex: 0 0 auto; }
 .connection-connected .status-dot { background: var(--green); }
-.connection-connecting .status-dot, .connection-reconnecting .status-dot { background: var(--amber); animation: pulse 1.3s infinite; }
+.connection-connecting .status-dot, .connection-reconnecting .status-dot { background: var(--amber); }
 .connection-error .status-dot, .connection-offline .status-dot { background: var(--red); }
 @keyframes pulse { 50% { opacity: .35; } }
 .thread-count { white-space: nowrap; }
@@ -103,7 +103,10 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .thread-card:active { background: var(--surface-subtle); }
 .thread-state { width: 18px; height: 18px; margin-top: 1px; display: grid; place-items: center; flex: 0 0 auto; }
 .thread-state span { width: 6px; height: 6px; border-radius: 50%; background: #b2b2ac; }
-.state-running span { background: var(--green); animation: pulse 1.3s infinite; }
+.state-running span { background: var(--green); }
+@media (prefers-reduced-motion: no-preference) {
+  .connection-connecting .status-dot, .connection-reconnecting .status-dot { animation: pulse 1.3s infinite; }
+}
 .state-waiting_approval span { background: var(--amber); }
 .state-error span { background: var(--red); }
 .thread-main { flex: 1; min-width: 0; display: block; }
@@ -267,7 +270,7 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .run-indicator { grid-column: 1 / -1; min-height: 22px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 9px; }
 .run-indicator > span { width: 6px; height: 6px; border-radius: 50%; background: #aaa9a3; }
 .run-indicator.is-running { color: #23623a; }
-.run-indicator.is-running > span { background: #2f8a4b; box-shadow: 0 0 0 3px rgba(47,138,75,.12); animation: status-pulse 1.5s ease-in-out infinite; }
+.run-indicator.is-running > span { background: #2f8a4b; box-shadow: 0 0 0 3px rgba(47,138,75,.12); }
 
 .command-palette { position: absolute; z-index: 8; left: 12px; right: 12px; bottom: calc(100% - 4px); max-height: min(42dvh, 330px); overflow-y: auto; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(255,255,253,.98); box-shadow: 0 14px 34px rgba(0,0,0,.13); backdrop-filter: blur(12px); }
 .command-palette button { width: 100%; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; }

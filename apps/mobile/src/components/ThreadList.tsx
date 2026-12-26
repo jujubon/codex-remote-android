@@ -5,7 +5,7 @@ import type { ConnectionPhase, RemoteThread } from '../types/protocol';
 import { AssistantSwitcher, type AssistantPage } from './AssistantSwitcher';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ElapsedTime } from './ElapsedTime';
-import { ArchiveIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, EyeIcon, FolderIcon, MoreIcon, PlusIcon, TrashIcon } from './Icons';
+import { ArchiveIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, EyeIcon, FolderIcon, MoreIcon, PlusIcon, SearchIcon, TrashIcon } from './Icons';
 import { SearchField } from './SearchField';
 import { SwipeActions } from './SwipeActions';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
@@ -156,6 +156,7 @@ export interface ThreadListPosition {
   query: string;
   filter: string;
   scrollTop: number;
+  compact?: boolean;
   expandedParents: Set<string>;
 }
 
@@ -378,6 +379,13 @@ const historyFilters: { value: HistoryVisibility; label: string; hint: string }[
 ];
 const projectFilters = ['全部项目', '最近', '进行中', '待处理'];
 
+// The expanded and compact thresholds must stay farther apart than the header
+// height change. Otherwise a short list clamped to its new end toggles forever.
+export function compactThreadTools(compact: boolean, top: number, range: number, searching: boolean) {
+  if (searching || top <= 16) return false;
+  return compact || (top >= 112 && range >= 192);
+}
+
 export function ThreadList(props: ThreadListProps) {
   const { assistant, onChangeAssistant, returningFromThread, canCreate, onCreate, phase, phaseDetail, onReconnect } = props;
   const [swipe, setSwipe] = useState<string | null>(null);
@@ -412,6 +420,13 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
 }) {
   const [visibility, setVisibility] = useState(readHistoryVisibility);
   const listRef = useRef<HTMLElement>(null);
+  const searchTools = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(() => !!position.current.compact && !position.current.query);
+  const revealTools = (focus = false) => {
+    position.current.compact = false;
+    setCompact(false);
+    if (focus) requestAnimationFrame(() => searchTools.current?.querySelector('input')?.focus({ preventScroll: true }));
+  };
   const manageRef = useRef<HTMLDialogElement>(null);
   const filtersRef = useRef<HTMLDialogElement>(null);
   const scope = assistant === 'codex' ? accountKey : undefined;
@@ -444,6 +459,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
   }, [position]);
 
   const updateQuery = (next: string) => {
+    revealTools();
     setSwipe(null);
     position.current.query = next;
     setQuery(next);
@@ -452,6 +468,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
   };
 
   const updateFilter = (next: string) => {
+    revealTools();
     setSwipe(null);
     if (failed && (next === '进行中' || next === '待处理')) setPreferences(prev => ({ ...prev, failed: false }));
     position.current.filter = next;
@@ -535,8 +552,8 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
 
   return (
     <>
-      <div className="thread-browser">
-        <div className="project-search-row">
+      <div className="thread-browser" data-compact={compact || undefined}>
+        <div className="project-search-row" ref={searchTools} hidden={compact}>
           <SearchField label="搜索项目或对话" placeholder="搜索项目、对话或消息" value={query} onChange={updateQuery} />
           {assistant === 'codex' && <button type="button" className="nav-icon-button project-management-button codex-filter-open"
             data-active={narrowed} aria-label={narrowed ? `筛选对话，${summary}` : '筛选对话'} aria-haspopup="dialog"
@@ -561,6 +578,8 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
             <span>{filtered.length} 个对话</span>
           </div>}
           <div className="project-list-actions">
+            {compact && <button type="button" className="nav-icon-button show-thread-tools" aria-label="展开搜索与管理"
+              onClick={() => revealTools(true)}><SearchIcon /></button>}
             {desktopAction}
             {quota && <button type="button" className="nav-icon-button quota-button" title={quotaLabel ?? quotaTitle} aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 周额度' : '5 小时额度')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '暂不可用' : `剩余 ${quotaPercent}%`}`}
               aria-haspopup="dialog" onClick={() => { setQuotaOpen(true); quotaRef.current?.showModal(); onOpenQuota?.(); }}>
@@ -646,7 +665,16 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
       </ConfirmationDialog>}
 
       <section ref={listRef} className="thread-list" aria-label="任务列表"
-        onScroll={event => { position.current.scrollTop = event.currentTarget.scrollTop; }}>
+        onScroll={event => {
+          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+          position.current.scrollTop = scrollTop;
+          const next = compactThreadTools(compact, scrollTop, scrollHeight - clientHeight,
+            Boolean(query || searchTools.current?.contains(document.activeElement)));
+          if (next !== compact) {
+            position.current.compact = next;
+            setCompact(next);
+          }
+        }}>
         {threads.length === 0 ? listEmpty ?? (
           <div className="empty-state">
             <div className="empty-glyph" aria-hidden="true"><span /></div>

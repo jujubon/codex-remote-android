@@ -78,6 +78,7 @@ export function AccountQuota({ account, error, loading, now = Date.now() }: { ac
 export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVerified, switchThreads, switchAttention }:
   { config: RemoteConfig; onVerified: () => void } & SwitchActivity) {
   const config = useMemo(() => ({ serverUrl, pairingToken }), [serverUrl, pairingToken]);
+  const [accountFilter, filterAccounts] = useState('');
   const [expanded, setExpanded] = useState(true);
   const panelId = useId();
   const [accounts, setAccounts] = useState<Account[]>();
@@ -194,6 +195,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     return () => { active = false; clearTimeout(timer); };
   }, [config, job?.id, refresh, switching]);
 
+  const search = accountFilter.trim().toLowerCase();
+  const matches = search ? ordered?.filter(account =>
+    [account.label, account.plan, account.quota?.plan, account.current ? '当前' : ''].some(value => value?.toLowerCase().includes(search))) : ordered;
   const desktopStatus = job?.connection === 'shared' ? '共享桌面已连接。'
     : job?.connection === 'normal' ? '已按普通模式打开。'
     : job?.desktop === 'open' ? 'Codex 桌面已打开。'
@@ -209,7 +213,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       <div className="cockpit-heading"><h3>Codex 账号</h3><small>Cockpit Tools</small></div>
       <div className="cockpit-actions">
         {expanded && <button className="nav-icon-button usage-icon-button" type="button" aria-label="刷新账号列表"
-          disabled={controlsDisabled} onClick={() => void refresh(true)}><UpdateIcon aria-hidden="true" /></button>}
+          disabled={controlsDisabled} onClick={() => void refresh()}><UpdateIcon aria-hidden="true" /></button>}
         <button className="nav-icon-button usage-icon-button cockpit-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}
           aria-label={expanded ? '收起 Codex 账号' : '展开 Codex 账号'} onClick={() => setExpanded(value => !value)}>
           <ChevronDownIcon aria-hidden="true" />
@@ -220,6 +224,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       {(error || status) && <p className="computer-feedback" data-tone={error || job?.stage === 'failed' ? 'error' : undefined} role="status">{error || status}</p>}
       {error && !accounts && <button type="button" className="secondary-button" disabled={controlsDisabled}
         onClick={() => void refresh(true)}>启动 Cockpit 并读取账号</button>}
+        {ordered && (ordered.length > 3 || accountFilter) && <input className="cockpit-filter"
+          type="search" aria-label="查找账号或套餐" autoComplete="off" placeholder="查找账号或套餐"
+          value={accountFilter} onChange={event => filterAccounts(event.target.value)} />}
         {ordered && ordered.length > 1 && <label className="cockpit-quota-sort">
           账号排序
           <select value={sort} onChange={event => setSort(event.target.value as QuotaSort)}>
@@ -228,11 +235,13 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
         </label>}
         {ordered && ordered.length > 1 && !recommendation && !controlsDisabled &&
           <p className="usage-note">暂无推荐。请刷新额度，确认订阅有效且近 1 小时内各项剩余均高于 {lowQuota}%。</p>}
-        {ordered?.length ? <ul className="cockpit-account-list">{ordered.map(account => {
+        {ordered?.length && !matches?.length ? <button type="button" className="secondary-button"
+          onClick={() => filterAccounts('')}>没有匹配账号，清除筛选</button> :
+          matches?.length ? <ul className="cockpit-account-list">{matches.map(account => {
           const subscription = subscriptionInfo(account, now);
           const plan = account.plan ?? account.quota?.plan;
           const recommended = !controlsDisabled && recommendation && recommendation.key === account.key;
-          return <li key={account.key} data-recommended={recommended || undefined}>
+          return <li key={account.key} data-current={account.current || undefined} data-recommended={recommended || undefined}>
             <div className="cockpit-account-heading">
               <div className="cockpit-account-identity"><strong>{account.label}</strong>
                 <small>{plan && plan.toLowerCase() !== 'free' && plan.toUpperCase() + ' · '}

@@ -5,6 +5,7 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { PhoneReader } from './CrossNetworkReader';
 import { isPairedDeviceToken } from '../lib/devicePairing';
+import './computer-sections.css';
 import { ComputerMonitor } from './ComputerMonitor';
 import type { RoutePoint } from '../lib/sessionTools';
 import { RouteTimeline } from './SessionTools';
@@ -73,7 +74,9 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
     try { if (normalizeLocalUrl(address)) return '局域网直连'; } catch { /* Non-LAN address. */ }
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
   }, [active, config.backupUrl, usingEmqx]);
-  const { status, updateStatus } = useDeviceStatus(deviceConfig, connected, section === 'reader');
+  const transferTitle = canControl && canTransfer ? '文件中心与剪贴板' : canTransfer ? '文件中心' : '剪贴板';
+  const restricted = section === 'transfer' ? !canControl && !canTransfer : (section === 'reader' || section === 'clash') && !canControl;
+  const { status, updateStatus, failed, retry } = useDeviceStatus(deviceConfig, connected, section === 'reader');
   const updatesId = useId();
   useEffect(() => {
     if (!updatesExpanded || section) return;
@@ -94,9 +97,14 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
     <header className={section ? 'top-bar computer-top-bar' : 'top-bar main-top-bar computer-top-bar'}>
       {section ? <button className="nav-icon-button" type="button" aria-label={backLabel} onClick={() => onSection()}><ArrowLeftIcon /></button>
         : <span className="project-symbol"><MonitorIcon /></span>}
-      <h1>{section ? computerSections[section] : '电脑'}</h1>
+      <h1>{section === 'transfer' ? transferTitle : section ? computerSections[section] : '电脑'}</h1>
     </header>
-    <div className="computer-scroll">
+    <div className="computer-scroll computer-sections">
+      {restricted && <p className="computer-feedback" role="status">当前设备没有此项权限。请返回电脑页，在连接详情中核对授权。</p>}
+      {connected && failed && !restricted && (canControl || canTransfer) && <div className="computer-retry">
+        <span role="status">{status ? '电脑状态更新失败，正在显示上次记录。' : '暂时无法读取电脑状态。'}</span>
+        <button type="button" className="secondary-button" onClick={retry}>重试</button>
+      </div>}
       {!section && <>
         <div className="computer-utility computer-summary">
           <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
@@ -110,12 +118,14 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           <p className="utility-muted" role="status">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
           {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
         </div>
+        {canControl && <h2 className="computer-section-label">状态与控制</h2>}
         {canControl && !isPairedDeviceToken(config.pairingToken) &&
           <ComputerMonitor config={deviceConfig} connected={connected} />}
         {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
+        <h2 className="computer-section-label">{canControl || canTransfer ? '工具与更新' : '版本管理'}</h2>
         <div className="dock-list">
           {(canControl || canTransfer) && <button type="button" className="dock-list-row" onClick={() => onSection('transfer')}>
-            <span className="dock-row-icon"><FolderIcon /></span><span className="dock-row-copy"><strong>{canTransfer ? '文件中心与剪贴板' : '剪贴板'}</strong>
+            <span className="dock-row-icon"><FolderIcon /></span><span className="dock-row-copy"><strong>{transferTitle}</strong>
               <small>{canControl && canTransfer ? '发送文件、收件箱与剪贴板' : canTransfer ? '发送文件与手机收件箱' : '互传剪贴板文字'}</small></span><ChevronRightIcon />
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
@@ -160,11 +170,11 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
       {section === 'clash' && canControl && (status?.clashControl === false
         ? <p className="session-settings-note" role="status">当前电脑未启用代理控制，请检查 Windows 配套服务。</p>
-        : <ClashControlsPanel config={deviceConfig} connected={connected} />)}
-      {section === 'transfer' && (canControl || canTransfer) && <DeviceTools config={deviceConfig} status={status}
+        : <ClashControlsPanel key={scope} config={deviceConfig} connected={connected} />)}
+      {section === 'transfer' && (canControl || canTransfer) && <DeviceTools key={'tools-' + scope} transferScope={scope} config={deviceConfig} status={status}
         updateStatus={updateStatus} connected={connected} section="transfer" canClipboard={canControl} canShare={canTransfer}
         onUploaded={() => setInboxRevision(value => value + 1)} />}
-      {section === 'transfer' && canTransfer && <InboxPanel key={scope + active} config={deviceConfig} onUse={onUseInbox}
+      {section === 'transfer' && canTransfer && <InboxPanel key={'inbox-' + scope} config={deviceConfig} onUse={onUseInbox}
         scope={scope} revision={inboxRevision} connected={connected} ticketSupported={(compareReleaseVersions(hostVersion, '1.38.0') ?? -1) >= 0}
         deleteAfterTurn={deleteAttachmentsAfterTurn} onChangeAttachmentCleanup={onChangeAttachmentCleanup} />}
     </div>

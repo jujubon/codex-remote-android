@@ -61,8 +61,8 @@
   .conversation-action-row, .computer-control-button, .new-thread-attachments > label, button.connection-status, .secret-input button,
   .approval-actions button, .queue-actions button, .queue-paused-banner button, .agent-open-thread,
   .training-set-check, .training-text-button, .setup-pairing-button):active:not(:disabled):not([aria-disabled=true]) {
-  scale: .955;
-  transition: scale 90ms var(--ease-out);
+  scale: .97;
+  transition: scale 100ms var(--ease-out);
 }
 :where(.thread-card, .mail-row, .inbox-image-entry, .management-row, .advanced-toggle, .subagent-toggle, .prompt-queue-summary,
   .context-toggle, .computer-disclosure-trigger, .tool-call-group > summary, .turn-process > summary):active:not(:disabled) {
@@ -115,6 +115,15 @@
   background: var(--bg);
 }
 .thread-provider-bar { padding-block-end: 0; }
+.thread-browser .project-search-row[hidden] { display: none; }
+.thread-browser[data-compact] .project-filters { margin-top: 0; }
+.thread-browser[data-compact] .project-list-toolbar { margin-top: 0; }
+.thread-browser[data-compact] .project-counts span + span { display: none; }
+.project-list-actions .show-thread-tools { width: 44px; min-height: 44px; background: var(--surface); color: var(--ink); }
+.thread-screen:has(> .thread-browser[data-compact]) .thread-top-bar {
+  min-height: calc(var(--app-safe-top) + 56px);
+  padding-block: calc(var(--app-safe-top) + 6px) 6px;
+}
 .search-field {
   display: flex;
   align-items: center;
@@ -186,6 +195,8 @@
   white-space: normal;
 }
 .segmented-controls > button[aria-pressed=true] { color: var(--accent); font-weight: 700; }
+.thread-screen .segmented-controls > button { overflow-wrap: anywhere; text-wrap: balance; }
+.thread-screen .assistant-switcher > button { padding-inline: 2px; }
 
 .thread-screen .thread-list { padding: 3px calc(var(--app-safe-right) + var(--project-gutter)) 12px calc(var(--app-safe-left) + var(--project-gutter)); background: var(--bg); overscroll-behavior-y: contain; }
 .project-group {
@@ -339,7 +350,11 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 }
 .thread-rename.nav-icon-button svg { width: 15px; height: 15px; }
 
-.conversation-top-bar { grid-template-columns: 44px minmax(0,1fr) auto; gap: 8px; }
+.conversation-screen .conversation-top-bar {
+  grid-template-columns: 44px minmax(0,1fr) auto;
+  gap: 2px 8px;
+  padding-block: calc(var(--app-safe-top) + 4px) 6px;
+}
 .conversation-top-bar .nav-icon-button {
   width: 44px;
   height: 44px;
@@ -348,7 +363,32 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   background: var(--surface-subtle);
   color: var(--ink);
 }
-.conversation-title h1 { color: var(--ink); font-size: 16px; font-weight: 720; }
+.conversation-title h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 720;
+}
+.conversation-top-bar > .session-controls {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  padding-inline: 5px;
+}
+.session-controls .session-project[data-control] {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.session-controls .session-project[data-control] + .session-summary { flex-shrink: 1; max-width: 46%; }
+@media (max-height: 480px) {
+  .conversation-title h1 { -webkit-line-clamp: 1; }
+}
 .session-summary { position: relative; min-height: 36px; min-width: 44px; padding: 3px 7px; border-radius: 9px; background: var(--surface-subtle); }
 .session-summary::after { content: ''; position: absolute; inset: -4px 0; }
 .session-summary b { color: var(--accent); font-weight: 650; }
@@ -460,6 +500,20 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .new-content-button svg { width: 15px; height: 15px; }
 .new-content-button strong { font-size: .75rem; }
 .composer-shell { background: #fcfbfe; }
+.composer-running-controls .interrupt-button { min-height: 44px; min-width: 64px; font-size: .8125rem; }
+.answer-compose-toggle {
+  flex: 0 0 44px; min-height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px;
+  background: var(--surface-subtle); color: var(--accent); font-weight: 600;
+}
+.answer-compose-toggle svg { width: 18px; height: 18px; }
+.composer-shell[data-answer-compact] .answer-compose-toggle { flex: 1; }
+.composer-shell[data-answer-compact] .composer-running-controls { margin-bottom: 0; }
+.composer-shell[data-answer-compact] { padding-top: 4px; padding-bottom: calc(var(--app-safe-bottom) + 4px); }
+.composer-shell[data-answer-compact] > :not(.composer-running-controls),
+.conversation-screen:has(> .composer-shell[data-answer-compact]) > :is(.activity-status-slot, .conversation-context) { display: none; }
+.conversation-screen:has(> .conversation-attention .async-question) { overflow-y: auto; overscroll-behavior: contain; }
+.conversation-screen .answer-compose-toggle + .delivery-mode-picker button { padding-inline: 2px; }
+.conversation-screen .answer-compose-toggle + .delivery-mode-picker strong { max-width: 100%; }
 .composer {
   --composer-control: 44px;
   --composer-gap: 6px;
@@ -558,17 +612,37 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .quota-status { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .quota-status .secondary-button { min-height: 44px; padding-inline: 10px; }
 .conversation-attention {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: min(32dvh, 116px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 8px;
   max-height: min(46dvh, 340px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 64px;
   padding: 8px max(16px, var(--app-safe-right)) 8px max(16px, var(--app-safe-left));
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
+.conversation-screen:has(> .composer-shell[data-answer-compact]) .conversation-attention { max-height: min(57dvh, 480px); }
+/* Size the pending answer first. The scrollback can be thousands of pixels tall. */
+.conversation-screen:has(> .conversation-attention) > .conversation-body { flex-basis: 0; }
+.conversation-attention .async-question .answer-submit {
+  position: sticky;
+  bottom: -8px;
+  display: grid;
+  gap: 5px;
+  padding-block: 7px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  z-index: 1;
+}
 .conversation-attention .approval-card { margin: 0; }
 .conversation-attention .async-question {
+  content-visibility: visible;
+  contain-intrinsic-block-size: none;
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 12px;
@@ -576,6 +650,7 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   gap: 8px;
 }
 .async-question h3 { margin: 0 0 2px; font-size: 14px; overflow-wrap: anywhere; }
+.async-question .answer-option-count { font-size: .75rem; color: var(--muted); }
 .async-question .secondary-button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .async-question .secondary-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .async-question-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -793,11 +868,6 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   from { opacity: .94; transform: translate3d(-10px, 0, 0) scale(.985); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
-@keyframes outgoing-message-enter {
-  from { opacity: .68; transform: translate3d(5px, 7px, 0) scale(.97); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-}
-@keyframes send-ready { from { scale: .93; } to { scale: 1; } }
 @keyframes composer-send-spin { to { transform: rotate(360deg); } }
 @keyframes activity-dot {
   0%, 64%, 100% { opacity: .55; transform: translateY(0); }
@@ -836,6 +906,9 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   .thread-screen[data-returning-from-thread], .computer-screen[data-computer-transition=pop] {
     animation: thread-list-return 225ms var(--ease-settle) backwards;
   }
+  :is(.thread-screen[data-returning-from-thread], .computer-screen[data-computer-transition=pop]) > .main-top-bar ~ :is(.thread-provider-bar, .thread-browser, .thread-list, .computer-scroll) {
+    animation: none;
+  }
   .conversation-screen, .computer-screen[data-computer-transition=push] {
     animation: conversation-enter 260ms var(--ease-out) backwards;
   }
@@ -844,12 +917,9 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
     content: ''; box-shadow: -5px 0 14px rgb(36 25 65 / 14%); opacity: 0;
     animation: conversation-edge 260ms var(--ease-out) backwards;
   }
-  .message-row[data-sending='true'] .message-bubble {
-    transform-origin: bottom right;
-    animation: outgoing-message-enter var(--spring-snappy-time) var(--spring-snappy) backwards;
+  .home-shell[data-from-tab] :is(.todo-screen, .private-notes-screen, .campus-mail-screen)[data-computer-transition] {
+    animation: home-tab-enter 160ms var(--ease-out) backwards;
   }
-  .send-button[data-ready] > svg { animation: send-ready var(--spring-snappy-time) var(--spring-snappy); }
-  .activity-copy { animation: shade-in 110ms ease-out backwards; }
   .attachment-strip, .new-content-button, .computer-reveal:not([hidden]), .project-disclosure[data-compact=false]:not([inert]) {
     animation: reveal-content var(--motion-fade) var(--ease-settle) backwards;
   }
@@ -890,7 +960,8 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
     }
   }
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-    details::details-content {
+    /* Keep large tool transcripts, mail and diffs out of per-frame layout. */
+    :is(.todo-checklist, .inbox-disclosure, .dock-tool-choices)::details-content {
       interpolate-size: allow-keywords;
       overflow: clip;
       block-size: 0;
@@ -898,7 +969,7 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
       transition: block-size 175ms var(--ease-out), opacity 110ms var(--ease-out),
         content-visibility 175ms allow-discrete;
     }
-    details[open]::details-content {
+    :is(.todo-checklist, .inbox-disclosure, .dock-tool-choices)[open]::details-content {
       block-size: auto;
       opacity: 1;
       transition-duration: 215ms, 155ms, 215ms;
@@ -911,17 +982,18 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 @media (prefers-reduced-motion: reduce) {
   :root { --spring-snappy-time: 0ms; --spring-glide-time: 0ms; --spring-sheet-time: 0ms; }
   html { scroll-behavior: auto; }
-  :where(button, summary, .new-thread-attachments > label):active:not(:disabled) { scale: none; transition-duration: 0ms; }
+  :where(button, summary, .new-thread-attachments > label):active:not(:disabled):not([aria-disabled=true]) { scale: none; transition-duration: 0ms; }
+  .training-screen button.training-set-number:active { scale: none; transition: none; }
   .swipe-shell > .swipe-options .swipe-action-label { scale: none !important; }
   :is(.typing-caret, .activity-wave i) { animation: none; }
   :is(.diff-file-disclosure, .inbox-disclosure svg, .advanced-toggle svg, .subagent-chevron, .project-chevron,
     .computer-disclosure-trigger svg, .setup-lan-toggle svg, .setup-maintenance > button svg,
     .mail-detail-disclosure summary svg) { transition: none; }
-  :is(.composer-send-indicator, .confirmation-spinner, .computer-control-spinner, .update-check-spinner) {
+  html :is(.composer-send-indicator, .confirmation-spinner, .computer-control-spinner, .update-check-spinner) {
     animation: none;
     border-style: dotted;
   }
-  :is(.hidden-undo-toast, .error-toast) { animation: shade-in 100ms ease-out backwards; }
+  html :is(.hidden-undo-toast, .error-toast) { animation: shade-in 100ms ease-out backwards; }
   .update-toast { transition: opacity 120ms ease-out; }
   @supports (overlay: auto) and (transition-behavior: allow-discrete) {
     :is(.session-dialog, .inbox-preview) { opacity: 0; transition: opacity 120ms ease-out, overlay 120ms allow-discrete, display 120ms allow-discrete; }
@@ -1674,7 +1746,6 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   color: var(--ink);
   box-shadow: 0 8px 24px rgb(32 22 68 / 15%);
   font-size: .875rem;
-  animation: update-toast-in var(--motion-panel) var(--ease-out) both;
 }
 .hidden-undo-toast button { min-height: 44px; padding-inline: 12px; border: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .error-toast.receipt-toast { align-items: center; border-color: #d4e4da; border-left-color: #397351; background: #f1f9f4; color: #285b3e; }
@@ -2054,6 +2125,8 @@ button.connection-status[data-explicit-reconnect] {
 .update-toast[data-leaving] { pointer-events: none; opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .update-check-spinner { animation: update-spin .8s linear infinite; }
+  .hidden-undo-toast { transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out); }
+  @starting-style { .hidden-undo-toast { opacity: 0; transform: translateY(6px); } }
   .update-toast { animation: update-toast-in 230ms var(--ease-out) both; }
   .update-toast[data-leaving] { animation: update-toast-out 150ms var(--ease-out) both; }
   .update-download-track[data-indeterminate] span { animation: update-download-slide 1.4s ease-in-out infinite; }
@@ -2094,4 +2167,17 @@ button.connection-status[data-explicit-reconnect] {
   .computer-card-icon { width: 30px; height: 30px; flex-basis: 30px; }
   .computer-utility-header { gap: 6px; }
   .computer-utility :is(.primary-button, .secondary-button) { padding-inline: 10px; }
+}
+
+/* Keep keyboard focus and the surface receiving it in the same place. */
+html[data-key-navigation] :is(.swipe-content, .swipe-action-label, .assistant-select-menu, .assistant-select > svg),
+html[data-key-navigation] :is(.segmented-controls, .home-nav)::before { transition: none; }
+html[data-key-navigation] :is(.conversation-screen, .thread-screen, .computer-screen, .assistant-select-menu),
+html[data-key-navigation] .main-top-bar ~ :is(.thread-provider-bar, .thread-browser, .thread-list, .computer-scroll, .training-scroll, .dock-scroll),
+html[data-key-navigation] .conversation-screen::before,
+html[data-key-navigation] .home-shell[data-from-tab] .computer-screen[data-computer-transition] { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  html :is(.cockpit-toggle, .computer-disclosure-trigger, .inbox-disclosure, .mail-detail-disclosure > summary) svg,
+  html :is(.event-disclosure, .tool-group-disclosure, .context-chevron, .queue-chevron, .git-diff-disclosure,
+    .subagent-chevron, .diff-file-disclosure), .update-download-track span { transition: none; }
 }

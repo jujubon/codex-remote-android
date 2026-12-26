@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from './Icons';
 import {
   availableWorkbenchTools, defaultWorkbenchLayout, moduleNames, moveModule, moveWorkbenchTool, setModuleMode,
-  toggleWorkbenchTool, toolNames, type ModuleId, type ModuleMode, type ToolId, type WorkbenchLayout,
+  toggleWorkbenchTool, toolNames, reorderWorkbench, type ModuleId, type ModuleMode, type ToolId, type WorkbenchLayout,
 } from '../lib/workbenchLayout';
 
 const modeLabels = { open: '展开', collapsed: '折叠', hidden: '隐藏' };
@@ -32,6 +32,47 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
     if (!shown && toolChoices.current) toolChoices.current.open = true;
   }, [shown]);
 
+  const [drag, setDrag] = useState<{ kind: 'modules' | 'tools'; from: number; to: number; pointer: number }>();
+  const preview = drag ? reorderWorkbench(layout, drag.kind, drag.from, drag.to, availability) : layout;
+  function grip(kind: 'modules' | 'tools', from: number) {
+    function target(event: PointerEvent<HTMLSpanElement>) {
+      const list = event.currentTarget.closest('ol')!;
+      const rows = Array.from(list.children);
+      const rect = list.getBoundingClientRect();
+      if (event.clientX < rect.left - 24 || event.clientX > rect.right + 24
+        || event.clientY < rect.top - 36 || event.clientY > rect.bottom + 36) return from;
+      const index = rows.findIndex(row => event.clientY < row.getBoundingClientRect().bottom);
+      return index < 0 ? rows.length - 1 : index;
+    }
+    return <span className="dock-grip" aria-hidden="true" onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0 || drag) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDrag({ kind, from, to: from, pointer: event.pointerId });
+    }} onPointerMove={event => {
+      if (drag?.pointer !== event.pointerId) return;
+      const to = target(event);
+      if (drag.to !== to) setDrag({ ...drag, to });
+    }} onPointerUp={event => {
+      if (drag?.pointer !== event.pointerId) return;
+      const to = target(event);
+      if (to !== from) {
+        onChange(reorderWorkbench(layout, kind, from, to, availability));
+        const label = kind === 'modules' ? moduleNames[layout.modules[from]!.id] : toolNames[tools[from]!];
+        announce(label + '已移到第 ' + (to + 1) + ' 位');
+      }
+      setDrag(undefined);
+    }} onLostPointerCapture={event => {
+      setDrag(last => last?.pointer === event.pointerId ? undefined : last);
+    }} onPointerCancel={() => setDrag(undefined)}>
+      <svg viewBox="0 0 16 20" width="16" height="20" fill="currentColor">
+        {[4, 10, 16].map(y => <g key={y}><circle cx="5" cy={y} r="1.5" /><circle cx="11" cy={y} r="1.5" /></g>)}
+      </svg>
+    </span>;
+  }
+  function dragMark(kind: 'modules' | 'tools', index: number) {
+    if (drag?.kind === kind) return index === drag.from ? 'source' : index === drag.to ? (index < drag.from ? 'before' : 'after') : undefined;
+  }
+
   function moveTool(id: ToolId, step: -1 | 1) {
     const next = moveWorkbenchTool(layout, id, step, availability);
     onChange(next);
@@ -55,9 +96,15 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
           恢复默认布局
         </button>
       </div>
-      <p>连接状态和待你处理固定在顶部。布局自动保存在本机。</p>
+      <p>拖动左侧手柄或点箭头排序，自动保存在本机。</p>
+      <div className="dock-live-layout" aria-label="工作台布局预览">
+        <span>连接与待处理</span>
+        {preview.modules.filter(item => item.mode !== 'hidden').map(item =>
+          <span key={item.id} data-collapsed={item.mode === 'collapsed'}>{moduleNames[item.id]}</span>)}
+      </div>
       <ol className="dock-layout-list">
-        {layout.modules.map(({ id, mode }, index) => <li key={id} data-hidden={mode === 'hidden'}>
+        {layout.modules.map(({ id, mode }, index) => <li key={id} data-drag={dragMark('modules', index)} data-hidden={mode === 'hidden'}>
+          {grip('modules', index)}
           <strong>{moduleNames[id]}</strong>
           <label className="dock-mode-picker">
             <span aria-hidden="true">{modeLabels[mode]}</span><ChevronDownIcon />
@@ -78,8 +125,14 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
       {failed && <p role="alert">布局暂时无法保存，重新打开工作台后可能恢复原样。</p>}
       <details className="dock-tool-choices" ref={toolChoices}>
         <summary>常用工具排序与显示<small>{shown} / {tools.length}</small><ChevronRightIcon /></summary>
+        <div className="dock-live-layout" aria-label="常用工具预览">
+          {availableWorkbenchTools(preview, availability).filter(id => !preview.hiddenTools.includes(id)).map(id =>
+            <span key={id}>{toolNames[id]}</span>)}
+          {!shown && <span>未选择工具</span>}
+        </div>
         <ol className="dock-layout-list dock-tool-order" aria-label="常用工具顺序">
-          {tools.map((id, index) => <li key={id} data-hidden={layout.hiddenTools.includes(id)}>
+          {tools.map((id, index) => <li key={id} data-drag={dragMark('tools', index)} data-hidden={layout.hiddenTools.includes(id)}>
+            {grip('tools', index)}
             <label>
               <input type="checkbox" checked={!layout.hiddenTools.includes(id)}
                 onChange={() => onChange(toggleWorkbenchTool(layout, id))} />

@@ -79,7 +79,7 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
   }
 
   async function toggle() {
-    if (!endpoint || pending) return;
+    if (pending) return;
     setPending(true);
     setFeedback('');
     try {
@@ -87,6 +87,7 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
         await reader.stop();
         setStatus({ state: 'idle' });
       } else {
+        if (!endpoint) return;
         if (endpoint.protocol === 'wss:') endpoint.protocol = 'https:';
         setFeedback('正在电脑上打开接收窗口…');
         await deviceRequest(config, 'reader/open-remote');
@@ -119,6 +120,18 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
     {native && !active && <p className="utility-muted computer-reveal" key={mode}>{mode === 'wifi'
       ? '首次使用需在 Windows 完成无线调试配对。'
       : canShare ? '支持 5G 和不同 Wi‑Fi，手机确认后开始共享。' : '请在连接设置中填写固定 HTTPS 地址。'}</p>}
+    {native && !active && <details className="reader-guide">
+      <summary>投屏步骤与隐私提示</summary>
+      {mode === 'wifi' ? <ol>
+        <li>让手机和电脑连接同一可信 Wi-Fi。</li>
+        <li>首次使用时在 Windows 按投屏窗口提示完成无线调试配对。</li>
+        <li>从下方打开投屏窗口，结束时在电脑关闭窗口。</li>
+      </ol> : <ol>
+        <li>确认固定 HTTPS 地址可用，关闭不希望共享的内容。</li>
+        <li>只观看时无需开启翻页，点击开始后在手机确认共享范围。</li>
+        <li>结束时点「停止投屏」，也可从系统共享提示中停止。</li>
+      </ol>}
+    </details>}
     {native && mode === 'remote' && canShare && !active && <div className="computer-reader-controls">
       <label className="computer-setting-row computer-switch">
         <span><strong>允许电脑翻页</strong></span>
@@ -141,8 +154,8 @@ export function PhoneReader({ config, deviceConfig = config, desktop, supported 
       </div>}
     </div>}
     {native && <button className={active ? 'secondary-button reader-action' : 'primary-button reader-action'} type="button"
-      disabled={pending || supported === false || (mode === 'wifi' ? !!localActive : !active && (!canShare || (allowControls && !canControl)))}
-      onClick={() => void (mode === 'wifi' ? openLocal() : toggle())}>
+      disabled={pending || (!active && (supported === false || (mode === 'wifi' ? !!localActive : !canShare || (allowControls && !canControl))))}
+      onClick={() => void (!active && mode === 'wifi' ? openLocal() : toggle())}>
       {active ? '停止投屏' : pending ? '正在连接电脑…' : mode === 'wifi' ? '在电脑打开 Wi-Fi 投屏' : '开始跨网投屏'}
     </button>}
     {(feedback || status.detail) && <p className="computer-feedback computer-reveal" role="status">

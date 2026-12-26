@@ -17,7 +17,7 @@ export type CockpitAccount = {
 };
 
 export const quotaSortOptions = {
-  original: '默认顺序', hourly: '短期剩余从高到低', weekly: '周剩余从高到低', reset: '最早重置在前',
+  original: '默认顺序', current: '当前账号优先', expiry: '订阅较早到期优先', hourly: '短期剩余从高到低', weekly: '周剩余从高到低', reset: '最早重置在前',
 } as const;
 export type QuotaSort = keyof typeof quotaSortOptions;
 
@@ -82,6 +82,8 @@ export function recommendCockpitAccount(accounts: CockpitAccount[], now: number)
 export function sortCockpitAccounts(accounts: CockpitAccount[], sort: QuotaSort, now = Date.now()) {
   if (sort === 'original') return accounts;
   const scored = accounts.map(account => {
+    if (sort === 'current') return { account, score: account.current ? 0 : 1 };
+    if (sort === 'expiry') return { account, score: account.subscriptionUntil || Infinity };
     const windows = accountWindows(account);
     // Unavailable values sort last. A measured zero is valid, and Pro has
     // no comparable short window, even when legacy snapshots still carry it.

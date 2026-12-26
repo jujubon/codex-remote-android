@@ -38,3 +38,17 @@ export function selectedProject(rows: Directory[], location: ChatLocation) {
 export function copilotProjectNames(paths: string[]) {
   return [...new Set(paths.filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))];
 }
+
+// Rank only current, verified entries. Never use a recent cwd to create an option.
+type RecentThread = Pick<import('../types/protocol').RemoteThread, 'assistant' | 'cwd' | 'projectRoot' | 'updatedAt' | 'projectless' | 'parentThreadId'>;
+export function recentDirectories(rows: Directory[], threads: readonly RecentThread[], assistant: 'codex' | 'antigravity') {
+  const times = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.projectless || !(thread.projectRoot || thread.cwd) || thread.parentThreadId || (thread.assistant ?? 'codex') !== assistant) continue;
+    const key = projectPathKey(thread.projectRoot || thread.cwd);
+    const at = thread.updatedAt < 1e12 ? thread.updatedAt * 1000 : thread.updatedAt;
+    if (at > (times.get(key) ?? 0)) times.set(key, at);
+  }
+  return rows.filter(item => !item.ambiguous && times.has(projectPathKey(item.path)))
+    .sort((a, b) => times.get(projectPathKey(b.path))! - times.get(projectPathKey(a.path))!).slice(0, 3);
+}

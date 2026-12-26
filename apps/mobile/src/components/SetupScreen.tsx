@@ -3,7 +3,7 @@ import { DevicePairingDialog } from './DevicePairingDialog';
 import { DisclosurePanel } from './DisclosurePanel';
 import { NotificationSettingsSheet } from './NotificationSettingsSheet';
 import { Capacitor } from '@capacitor/core';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeLocalUrl, normalizeServerUrl, saveRemoteConfig, storageDescription, toWebSocketUrl, type RemoteConfig } from '../lib/configStore';
 import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
@@ -51,11 +51,25 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const maintenanceId = useId();
   const manualHeadingId = useId();
   const tokenId = useId();
+  const address = useRef<HTMLInputElement>(null);
+  const token = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!showToken) return;
+    const conceal = () => setShowToken(false);
+    const timer = window.setTimeout(conceal, 30_000);
+    document.addEventListener('visibilitychange', conceal);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', conceal);
+    };
+  }, [showToken]);
   const lanPanel = useRef<HTMLDivElement>(null);
   const hasMaintenance = Boolean(onFullRefresh || onForget || onClearRemoteData);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
+    setShowToken(false);
     setSaving(true);
     setError('');
     try {
@@ -75,6 +89,11 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
       if (field && (android || field === 'local' || field === 'backup')) {
         setLanExpanded(true);
         requestAnimationFrame(() => lanPanel.current?.querySelector<HTMLInputElement>(`[data-backup-field="${field}"]`)?.focus());
+      } else {
+        try {
+          toWebSocketUrl(serverUrl);
+          if (reason instanceof Error && reason.message.includes('令牌')) token.current?.focus();
+        } catch { address.current?.focus(); }
       }
     } finally {
       setSaving(false);
@@ -84,7 +103,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const pairingAction = <button className={initialConfig ? 'setup-option' : 'setup-option setup-pairing-button'} type="button" aria-haspopup="dialog" aria-label="扫码配对"
     disabled={saving} onClick={() => setShowPairing(true)}>
     <span className="setup-option-icon"><QrCodeIcon /></span>
-    <span className="setup-row-copy"><strong>扫码配对</strong><small>扫描电脑显示的配对二维码</small></span>
+    <span className="setup-row-copy"><strong>扫码配对</strong><small>打开电脑「设备配对」，扫码或从相册选择</small></span>
     <ChevronRightIcon />
   </button>;
 
@@ -109,6 +128,12 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             <label>
               <span>服务器地址</span>
               <input
+                ref={address}
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); token.current?.focus(); }
+                }}
                 value={serverUrl}
                 onChange={(event) => setServerUrl(event.target.value)}
                 placeholder="https://codex.example.com"
@@ -124,6 +149,9 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
               <label htmlFor={tokenId}>配对令牌</label>
               <div className="secret-input">
                 <input
+                  ref={token}
+                  autoComplete="off"
+                  spellCheck={false}
                   id={tokenId}
                   value={pairingToken}
                   onChange={(event) => setPairingToken(event.target.value)}

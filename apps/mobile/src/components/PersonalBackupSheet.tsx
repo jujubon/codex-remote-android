@@ -5,8 +5,11 @@ import { localTodoDay } from '../lib/personalTodos';
 import { personalParts, previewPersonal, restorePersonal, type Categories } from '../lib/personalBackup';
 import { privateJournal } from '../lib/privateNotes';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { BackupSummary, RestoreSummary } from './BackupSummary';
+import { readBackupReceipt, recordBackupReceipt } from '../lib/backupSummary';
 
 const labels = { todos: '个人待办与提醒', training: '健身历史、模板及身体测量', note: '备忘录和随附照片', body: '身材记录与照片' };
+const categoriesLabel = { todos: '待办', training: '健身', note: '备忘录', body: '身材记录' };
 
 export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => void; onImported: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -19,10 +22,14 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
   const [preview, show] = useState<Awaited<ReturnType<typeof previewPersonal>>>();
   const [busy, lock] = useState(false);
   const [status, say] = useState('');
+  const [receipt, setReceipt] = useState(() => readBackupReceipt('personal'));
+  const hasAdditions = preview?.counts.some(item => item.added > 0);
+  const running = useRef(false);
   useEffect(() => { dialog.current?.showModal(); }, []);
   function reset() { change(''); confirm(''); show(undefined); choose(undefined); say(''); }
   async function run() {
-    if (busy) return;
+    if (running.current || (preview && !hasAdditions)) return;
+    running.current = true;
     lock(true);
     say('');
     let saved = 0;
@@ -48,29 +55,29 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
           }
           saved++;
         }
+        setReceipt(recordBackupReceipt('personal', saved, (Object.keys(categories) as (keyof Categories)[])
+          .filter(key => categories[key]).map(key => categoriesLabel[key])));
         reset();
         say('已导出 ' + saved + ' 份加密备份，请妥善保管文件和口令。');
       }
     } catch (error) {
       say((preview ? '部分记录可能已恢复，可重试。' : saved ? '已导出 ' + saved + ' 份，尚未完成。' : '')
         + (error instanceof Error ? error.message : '操作未完成。'));
-    } finally { lock(false); }
+    } finally { running.current = false; lock(false); }
   }
   return <AssistantSettingsSheet dialogRef={dialog} titleId={title} title="备份与恢复" closeLabel="关闭备份与恢复"
     onClosed={onClose} className="training-template-sheet" locked={busy}>
-    <form className="training-backup-content personal-backup" onSubmit={e => { e.preventDefault(); void run(); }}>
+    <form className="training-backup-content personal-backup" onSubmit={e => { e.preventDefault(); if (!preview) void run(); }}>
       <div className="segmented-controls" data-selected={opening ? 1 : 0} role="group" aria-label="备份操作">
         {['导出备份','恢复备份'].map((label, index) => <button key={label} type="button" disabled={busy}
-          aria-pressed={opening === !!index} onClick={() => { reset(); open(!!index); }}>{label}</button>)}
+          aria-pressed={opening === !!index} onClick={() => { if (opening !== !!index) { reset(); open(!!index); } }}>{label}</button>)}
       </div>
-      {preview ? <div className="training-backup-preview">
-        <h3>将补充以下记录</h3>
-        <p>{new Date(preview.createdAt).toLocaleString()}</p>
-        <p>{preview.todos.length} 条待办 · {preview.entries.length} 条笔记和身材记录 · {preview.entries.reduce((n,e) => n + e.images.length, 0)} 张照片</p>
-        {preview.training && <p>{preview.training.workouts} 次训练 · {preview.training.measurements} 天测量
-          {preview.training.profile && ' · 个人资料'}{preview.training.templates && ' · 训练模板'}</p>}
-        <p>已有记录不覆盖。新待办会重新安排提醒。</p>
-      </div> : <>
+      {!opening && <BackupSummary receipt={receipt} />}
+      {preview ? <>
+        <RestoreSummary at={preview.createdAt} counts={preview.counts} />
+        {!!preview.todos.length && <p className="utility-muted">新待办会重新安排提醒。</p>}
+        <button type="button" className="secondary-button" disabled={busy} onClick={reset}>重新选择文件</button>
+      </> : <>
         {opening ? <label>选择一份加密文件<input required disabled={busy} type="file" accept=".json,application/json"
           onChange={e => { choose(e.target.files?.[0]); say(''); }}/></label> :
           <div>{(Object.keys(labels) as (keyof Categories)[]).map(k => <label className="backup-category" key={k}>
@@ -82,7 +89,8 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
         {!opening && <label>确认口令<input type="password" required autoComplete="new-password" maxLength={200} value={repeat}
           disabled={busy} onChange={e => confirm(e.target.value)}/></label>}
       </>}
-      <button className="primary-button" disabled={busy || (!opening && !Object.values(categories).some(Boolean))}>
+      <button className="primary-button" type={preview ? 'button' : 'submit'} onClick={preview ? () => void run() : undefined}
+        disabled={busy || (!!preview && !hasAdditions) || (!opening && !Object.values(categories).some(Boolean))}>
         {busy ? '处理中…' : preview ? '确认合并' : opening ? '解密并预览' : '导出加密文件'}
       </button>
       {status && <p role="status">{status}</p>}

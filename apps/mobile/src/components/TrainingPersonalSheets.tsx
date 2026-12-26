@@ -3,6 +3,8 @@ import type { TrainingGoal } from '@codex-mobile/protocol';
 import { bodyMetrics, trainingGoals, type BodyMeasurement, type TrainingProfile } from '../lib/trainingPersonalData';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { AssistantSelect } from './AssistantSelect';
+import { ConfirmationDialog } from './ConfirmationDialog';
+import { TrashIcon } from './Icons';
 
 export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
   profile: TrainingProfile; today: string; onSave: (profile: TrainingProfile) => Promise<void>; onClose: () => void;
@@ -40,6 +42,8 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={headingId} title="训练档案" closeLabel="关闭训练档案"
+    dirty={sex !== (profile.sex ?? '') || height !== (profile.heightCm?.toString() ?? '') || startedMonth !== (profile.startedMonth ?? '')
+      || goal !== (profile.goal ?? '') || shareWithAnalysis !== profile.shareWithAnalysis || shareAllMeasurements !== Boolean(profile.shareAllMeasurements)}
     className="training-template-sheet" onClosed={onClose} locked={saving}
     footer={<div className="training-template-actions training-personal-actions">
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存档案'}</button>
@@ -89,6 +93,8 @@ export function TrainingMeasurementSheet({ today, initialDate = today, measureme
     return Object.fromEntries(bodyMetrics.map(({ key }) => [key, record?.[key]?.toString() ?? '']));
   }
   const [values, setValues] = useState(() => valuesFor(initialDate));
+  const dirty = JSON.stringify(values) !== JSON.stringify(valuesFor(date));
+  const [pendingDay, setPendingDay] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
@@ -126,6 +132,7 @@ export function TrainingMeasurementSheet({ today, initialDate = today, measureme
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={headingId} title="记录身体数据" closeLabel="关闭身体数据"
+    dirty={dirty}
     className="training-template-sheet" onClosed={onClose} locked={saving}
     footer={<div className="training-template-actions training-personal-actions">
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存记录'}</button>
@@ -133,7 +140,7 @@ export function TrainingMeasurementSheet({ today, initialDate = today, measureme
     <form className="training-personal-form" id={formId} onSubmit={event => void save(event)}>
       <div className="training-personal-fields">
         <label className="training-measurement-date">记录日期<input type="date" value={date} required max={today}
-          onChange={event => selectDate(event.target.value)} /></label>
+          onChange={event => dirty ? setPendingDay(event.target.value) : selectDate(event.target.value)} /></label>
         {bodyMetrics.map(({ key, label, unit, min, max }, index) => <label key={key}>{label}（{unit}）
           <input type="number" inputMode="decimal" min={min} max={max} step="0.1" value={values[key] ?? ''} placeholder="选填"
             enterKeyHint={index === bodyMetrics.length - 1 ? 'done' : 'next'}
@@ -142,5 +149,9 @@ export function TrainingMeasurementSheet({ today, initialDate = today, measureme
       </div>
       {error && <p className="training-review-error" role="alert">{error}</p>}
     </form>
+    {pendingDay !== undefined && <ConfirmationDialog title="放弃更改并切换日期？" icon={<TrashIcon />} tone="danger"
+      confirmLabel="放弃并切换" onClose={() => setPendingDay(undefined)} onConfirm={() => selectDate(pendingDay)}>
+      <p>当前日期尚未保存的身体数据会丢失。</p>
+    </ConfirmationDialog>}
   </AssistantSettingsSheet>;
 }

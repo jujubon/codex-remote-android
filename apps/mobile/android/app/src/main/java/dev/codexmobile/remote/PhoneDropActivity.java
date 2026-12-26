@@ -12,6 +12,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.ScrollView;
 import androidx.core.content.IntentCompat;
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,7 +67,18 @@ public class PhoneDropActivity extends Activity {
         content.setPadding(inset, inset, inset, inset);
         status = new TextView(this);
         status.setTextSize(16);
-        content.addView(status);
+        // Keep the complete link readable without pushing the confirmation off screen.
+        ScrollView preview = new ScrollView(this) {
+            @Override protected void onMeasure(int width, int height) {
+                int limit = Math.round(getResources().getDisplayMetrics().heightPixels * 0.4f);
+                if (MeasureSpec.getMode(height) != MeasureSpec.UNSPECIFIED) {
+                    limit = Math.min(limit, MeasureSpec.getSize(height));
+                }
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+            }
+        };
+        preview.addView(status);
+        content.addView(preview);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         content.addView(progress);
@@ -85,7 +97,9 @@ public class PhoneDropActivity extends Activity {
         done.setText("完成");
         done.setOnClickListener(view -> finish());
         content.addView(done);
-        setContentView(content);
+        ScrollView page = new ScrollView(this);
+        page.addView(content);
+        setContentView(page);
 
         try {
             readShare(getIntent());

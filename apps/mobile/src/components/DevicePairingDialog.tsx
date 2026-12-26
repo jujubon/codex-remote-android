@@ -8,6 +8,10 @@ import { CloseIcon, QrCodeIcon } from './Icons';
 
 type Candidate = Awaited<ReturnType<typeof preparePairing>>;
 
+export function pairingRetryDelay(failures: number) {
+  return [1500, 3000, 6000][failures - 1] ?? null;
+}
+
 export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void; onPaired: (config: RemoteConfig) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -22,6 +26,9 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [hint, setHint] = useState('');
+  const [retryable, setRetryable] = useState(false);
   const finish = useRef(onPaired);
   useEffect(() => { finish.current = onPaired; }, [onPaired]);
   useEffect(() => {
@@ -82,7 +89,7 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
 
   async function claim(event: FormEvent) {
     event.preventDefault();
-    if (!candidate || busy || !name.trim()) return;
+    if (!candidate || busy || confirmation || !name.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -98,30 +105,54 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
 
   useEffect(() => {
     if (!candidate || !confirmation) return;
-    const controller = new AbortController();
+    let disposed = false;
+    let failures = 0;
     let timer: number | undefined;
     async function check() {
-      if (!candidate || controller.signal.aborted) return;
+      if (!candidate || disposed || canceled.current) return;
+      let received = false;
       try {
-        const result = await pairingRequest(candidate.serverUrl, 'status', { token: candidate.token, signal: controller.signal });
-        if (controller.signal.aborted || canceled.current) return;
+        // Use pairingRequest's own timeout for each read. Never resubmit a claim.
+        const result = await pairingRequest(candidate.serverUrl, 'status', { token: candidate.token });
+        if (disposed || canceled.current) return;
+        received = true;
+        failures = 0;
+        setHint('');
         if (result.stage === 'approved') {
           const config = await saveRemoteConfig({ serverUrl: candidate.serverUrl, pairingToken: candidate.token });
-          if (!controller.signal.aborted && !canceled.current) finish.current(config);
+          if (!disposed && !canceled.current) finish.current(config);
         } else if (result.stage === 'pending') {
           timer = window.setTimeout(() => void check(), 2000);
-        } else throw new Error('电脑已取消配对，请重新扫码。');
+        } else {
+          setError('配对已取消或过期，请重新扫码。');
+        }
       } catch (failure) {
-        if (!controller.signal.aborted && !canceled.current) {
+        if (disposed || canceled.current) return;
+        // The pairing endpoint explicitly invalidates expired invitation tokens.
+        if (!received && failure instanceof Error && failure.message.includes('请重新扫码')) {
+          setHint('');
+          setRetryable(false);
+          setError(failure.message);
+          return;
+        }
+        const delay = received ? null : pairingRetryDelay(++failures);
+        if (delay !== null) {
+          setHint('连接暂时中断，正在重新核对（' + failures + '/3）…');
+          timer = window.setTimeout(() => void check(), delay);
+        } else {
+          setHint('');
+          setRetryable(true);
           setError(failure instanceof Error ? failure.message : '状态读取失败，请重试。');
         }
       }
     }
     timer = window.setTimeout(() => void check(), 750);
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [candidate, confirmation]);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [candidate, confirmation, retry]);
 
   function reset() {
+    setRetryable(false);
+    setHint('');
     setConfirmation('');
     setCandidate(undefined);
     setError('');
@@ -165,7 +196,10 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
       </> : confirmation ? <>
         <p>请确认电脑显示相同的核对码，然后在电脑上选择权限并批准。</p>
         <output className="pairing-code" aria-label="配对核对码">{confirmation}</output>
-        <p role="status">{error ? '配对尚未完成' : '等待电脑确认…'}</p>
+        <p role="status">{error ? '配对尚未完成' : hint || '等待电脑确认…'}</p>
+        {retryable && <button type="button" className="primary-button" onClick={() => {
+          setError(''); setRetryable(false); setRetry(n => n + 1);
+        }}>重新核对</button>}
         {error && <button type="button" className="secondary-button" onClick={reset}>重新扫码</button>}
       </> : <>
         <p className="pairing-endpoint">{candidate.serverUrl}</p>

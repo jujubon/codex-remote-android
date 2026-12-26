@@ -38,3 +38,11 @@
   .hub-layout { display: block; overflow: auto; }
   .hub-scroll { overflow: visible; }
 }
+
+.hub-row .dock-row-copy strong, .hub-row .hub-excerpt {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; line-height: 1.4; overflow-wrap: anywhere;
+}
+.hub-row .dock-row-copy > small:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-row .dock-row-copy { grid-template-columns: minmax(0, 1fr); }
+.hub-row .dock-row-copy small:last-child { font-variant-numeric: tabular-nums; }

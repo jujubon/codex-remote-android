@@ -500,8 +500,10 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     compaction,
   ), [messages, compaction, questionIds]);
   const executing = phase === 'connected' && thread.state === 'running';
+  const inputApproval = approvals.find(item => item.method === 'item/tool/requestUserInput' && item.questions?.length);
+  const answerKey = questions[0]?.[0] ? questionGroupKey(questions[0][0]) : inputApproval?.id;
   const controlHint = !antigravity && phase === 'connected' && !readOnly && !selectedAgentId
-    ? loginPending ? '正在核对新账号' : executing
+    ? loginPending ? '正在核对新账号' : running
       ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? '桌面共享' : thread.mobileManaged ? '手机托管' : '桌面运行',
           canSteer && canInterrupt ? '可引导、停止' : canSteer ? '可引导' : canInterrupt ? '可停止' : '仅查看进度'].join(' · ')
       : undefined : undefined;
@@ -867,23 +869,21 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     <main ref={screenRef} className="app-screen conversation-screen">
       <header className="top-bar conversation-top-bar">
         <button className="back-button nav-icon-button" type="button" onClick={onBack} aria-label="返回任务列表"><ArrowLeftIcon /></button>
-        <div className="conversation-title">
-          <h1>{thread.title}</h1>
-          <div className="session-controls">
-            <span className="session-project">
-              {controlHint ?? (thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1))}
-            </span>
-          <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
-              <b>{antigravity ? antigravityModelLabel : activeModel?.displayName || selectedModel || '模型未读取'}</b>
-              <ChevronDownIcon className="session-chevron" />
-              {!antigravity && selectedPermissionMode === 'full-access' && <ShieldIcon aria-label="完全访问" />}
-            </button>
-          </div>
-        </div>
+        <div className="conversation-title"><h1 title={thread.title}>{thread.title}</h1></div>
         <div className="conversation-actions">
           <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
           <button className="nav-icon-button conversation-more" type="button"
             aria-label="对话操作" aria-haspopup="dialog" onClick={() => actionsRef.current?.showModal()}><MoreIcon /></button>
+        </div>
+        <div className="session-controls">
+          <span className="session-project" data-control={!!controlHint || undefined}>
+            {controlHint ?? (thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1))}
+          </span>
+          <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
+            <b>{antigravity ? antigravityModelLabel : activeModel?.displayName || selectedModel || '模型未读取'}</b>
+            <ChevronDownIcon className="session-chevron" />
+            {!antigravity && selectedPermissionMode === 'full-access' && <ShieldIcon aria-label="完全访问" />}
+          </button>
         </div>
       </header>
 
@@ -1193,7 +1193,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
           </div>
         </div>
       </dialog>
-      {(phase !== 'connected' || (thread.state === 'waiting_input' && !candidates.length) || thread.state === 'waiting_approval' ||
+      {(phase !== 'connected' || (thread.state === 'waiting_input' && !candidates.length && !answerKey) || (thread.state === 'waiting_approval' && !approvals.length) ||
         (!running && !['idle', 'not_loaded'].includes(thread.state))) && <div className="composer-status" role="status">
         {phase !== 'connected' ? '连接中断，等待恢复' :
           thread.state === 'waiting_input' ? (questions.length || approvals.some(approval => approval.method === 'item/tool/requestUserInput') ? '等待输入' : '等待在电脑端回答') :
@@ -1225,7 +1225,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         </section>
       )}
       {readOnly ? <p className="composer-status device-read-only" role="status">此设备可查看对话。发送消息需要在电脑端授权。</p>
-        : <Composer draftKey={draftKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
+        : <Composer draftKey={draftKey} answerKey={answerKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
         allowAttachments={canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {

@@ -33,9 +33,10 @@ export function MailReplyDigest({ endpoint, snapshot, now, onOpen }: {
   </details>;
 }
 
-export function MailPersonalReminder({ mail }: { mail: { subject: string; body: string } }) {
+export function MailPersonalReminder({ mail, onDirty }: { mail: { subject: string; body: string }; onDirty?: (dirty: boolean) => void }) {
   const supported = supportsTodoReminders();
-  const [title, setTitle] = useState(() => ('处理邮件 · ' + (mail.subject.trim() || '无主题')).slice(0, 160));
+  const initialTitle = ('处理邮件 · ' + (mail.subject.trim() || '无主题')).slice(0, 160);
+  const [title, setTitle] = useState(initialTitle);
   const [time, setTime] = useState('');
   const [mode, setMode] = useState<'none' | 'tomorrow' | 'custom'>('none');
   const remind = mode !== 'none';
@@ -43,6 +44,11 @@ export function MailPersonalReminder({ mail }: { mail: { subject: string; body: 
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const saving = useRef(false);
+  const dirty = !notice && (title !== initialTitle || remind);
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
   const evidence = useMemo(() => mailDeadline(mail.body, '原文') ?? mailDeadline(mail.subject, '主题'), [mail.body, mail.subject]);
 
   async function save() {

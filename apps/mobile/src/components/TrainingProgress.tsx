@@ -3,6 +3,7 @@ import { trainingDuration, trainingPartLabel, trainingSetLabel, workStats, type 
   type TrainingTemplates, type Workout } from '../lib/training';
 import { improvements, muscleWeeks, personalBests, replacementChoices } from '../lib/workoutProgress';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { requestSheetClose } from '../lib/sheetClose';
 
 export function ReplacementSheet({ workout, item, templates, previous, onSwap, onClose }: {
   workout: Workout; item: TrainingExercise; templates: TrainingTemplates; previous: ReadonlyMap<string, TrainingExercise>;
@@ -33,9 +34,10 @@ export function ReplacementSheet({ workout, item, templates, previous, onSwap, o
     }
   }
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title="仅本次替换" closeLabel="取消替换"
+    dirty={Boolean(name.trim()) || bodyweight !== item.bodyweight}
     className="training-template-sheet" locked={pending} onClosed={onClose}
     footer={<div className="training-template-actions">
-      <button type="button" className="secondary-button" disabled={pending} onClick={() => dialog.current?.close()}>取消</button>
+      <button type="button" className="secondary-button" disabled={pending} onClick={() => requestSheetClose(dialog.current)}>取消</button>
       <button type="button" className="primary-button" disabled={pending || !query} onClick={() => void submit()}>替换剩余 {remaining} 组</button>
     </div>}>
     <div className="training-swap">

@@ -148,10 +148,8 @@
   .clash-control-card .clash-toggle-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dock-screen { animation: screen-enter var(--motion-fade) var(--ease-settle) backwards; }
   .dock-meter > span { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
-  .dock-quota-button { transition: transform var(--spring-snappy-time) var(--spring-snappy); }
-  .dock-quota-button:active { transform: scale(.975); transition-duration: 90ms; }
+  .quota-ring[data-known=true] { transition: --quota-fill 260ms var(--ease-out); }
 }
 .todo-screen .computer-top-bar { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; }
 .todo-add { min-height: 44px; white-space: nowrap; }
@@ -308,8 +306,8 @@
   margin: 0; padding: 0; background: var(--surface-subtle); border-radius: 16px;
 }
 .dock-layout-list li {
-  display: grid; grid-template-columns: minmax(0,1fr) auto 44px 44px; align-items: center;
-  padding: 4px 4px 4px 12px; min-height: 56px; font-size: .875rem;
+  display: grid; grid-template-columns: 44px minmax(0,1fr) auto 44px 44px; align-items: center;
+  padding: 4px; min-height: 56px; font-size: .875rem;
 }
 .dock-layout-list li + li, .dock-tool-order { border-top: 1px solid var(--line); }
 .dock-layout-list li[data-hidden=true] { color: var(--muted); }
@@ -333,7 +331,7 @@
 .dock-tool-choices summary svg { width: 16px; height: 16px; color: var(--muted); }
 .dock-tool-choices[open] summary svg { transform: rotate(90deg); }
 .dock-tool-order.dock-layout-list { border-radius: 0 0 16px 16px; }
-.dock-tool-order li { grid-template-columns: minmax(0, 1fr) 44px 44px; }
+.dock-tool-order li { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
 .dock-tool-order label { padding-inline: 0 4px; min-width: 0; justify-content: flex-start; overflow-wrap: anywhere; }
 .dock-tool-order input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .dock-layout-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -343,4 +341,46 @@
 @media (max-width: 350px) {
   .dock-top-bar { gap: 6px; padding-inline: calc(var(--app-safe-left) + 10px) calc(var(--app-safe-right) + 10px); }
   .dock-identity { gap: 6px; }
+}
+
+.dock-grip {
+  display: grid; width: 44px; min-height: 48px; align-self: stretch; place-items: center;
+  color: var(--muted); cursor: grab; touch-action: none; user-select: none;
+}
+.dock-layout-list li[data-drag=source] { background: var(--accent-soft); }
+.dock-layout-list li[data-drag=before] { box-shadow: inset 0 3px var(--accent); }
+.dock-layout-list li[data-drag=after] { box-shadow: inset 0 -3px var(--accent); }
+.dock-live-layout { display: flex; gap: 5px; flex-wrap: wrap; }
+.dock-live-layout span {
+  padding: 5px 8px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: .75rem;
+}
+.dock-live-layout span[data-collapsed=true] { background: var(--surface-pressed); color: var(--muted); }
+.dock-tool-choices .dock-live-layout { padding: 0 10px 10px; }
+.dock-layout-list strong { overflow-wrap: anywhere; }
+.dock-screen .dock-task-row { min-height: 54px; padding-block: 7px; }
+.dock-screen .dock-group { gap: 5px; }
+.dock-screen .dock-scroll { gap: 13px; }
+.dock-task-row .dock-row-copy { grid-template-columns: minmax(0,1fr); }
+.dock-screen .dock-task-status { max-width: min(35vw, 8rem); white-space: normal; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes dock-appear { from { opacity: .45; transform: scale(.93); } to { opacity: 1; transform: scale(1); } }
+  .dock-bell span, .dock-task-status, .dock-overview[data-connected] .status-dot { animation: dock-appear 150ms var(--ease-out); }
+  .dock-layout-list li { transition: background-color 100ms ease-out; }
+}
+@container (max-width: 20rem) {
+  .dock-layout-list:not(.dock-tool-order) li { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
+  .dock-layout-list:not(.dock-tool-order) .dock-mode-picker { grid-row: 2; grid-column: 2 / -1; justify-self: start; }
+}
+.dock-layout-group { container-type: inline-size; }
+
+@property --quota-fill { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.dock-bell span { font-size: min(.625rem, 12px); font-variant-numeric: tabular-nums; }
+.dock-scroll .dock-group .dock-list, .dock-scroll .dock-quota-card { box-shadow: none; }
+.dock-task-row .dock-task-status { padding: 3px 6px; border-radius: 8px; background: var(--accent-soft); }
+.dock-task-row .dock-task-status[data-attention=true] { background: color-mix(in srgb, currentColor 8%, transparent); }
+.dock-overview .connection-connected { font-weight: 550; }
+.dock-screen .dock-link svg, .dock-top-bar button svg, .dock-quota-button, .dock-task-status { flex-shrink: 0; }
+@media (max-width: 350px) {
+  .dock-screen .dock-task-row { column-gap: 6px; padding-inline: 8px; }
+  .dock-task-row .dock-task-status { padding-inline: 4px; }
 }

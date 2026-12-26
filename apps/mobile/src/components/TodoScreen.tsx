@@ -55,7 +55,23 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const [monthDay, setMonthDay] = useState(1);
   const [steps, setSteps] = useState<TodoStep[]>([]);
   const [editedDay, setEditedDay] = useState(day);
+  const [finishing, setFinishing] = useState<number>();
+  useEffect(() => {
+    if (finishing === undefined) return;
+    const timer = window.setTimeout(() => setFinishing(undefined), 260);
+    return () => window.clearTimeout(timer);
+  }, [finishing]);
+  function showCompletion(id: number) {
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setFinishing(id);
+  }
   const repeats = mode !== 'none' && mode !== 'once';
+  const originalMode = editing?.dailyTimes?.length ? editing.repeat?.kind ?? 'daily' : editing?.remindAt ? 'once' : 'none';
+  const dirty = title !== (editing?.title ?? '') || mode !== originalMode
+    || (mode === 'once' && reminder !== dateInputValue(editing?.remindAt))
+    || (repeats && daily.join(',') !== (editing?.dailyTimes ?? []).join(','))
+    || (mode === 'weekly' && editing?.repeat?.kind === 'weekly' && weekdays.join(',') !== editing.repeat.weekdays.join(','))
+    || (mode === 'monthly' && editing?.repeat?.kind === 'monthly' && monthDay !== editing.repeat.monthDay)
+    || JSON.stringify(steps) !== JSON.stringify(editing ? todoSteps(editing, editedDay) : []);
   const [formError, setFormError] = useState('');
   const [reminderStatus, setReminderStatus] = useState<TodoReminderStatus>();
   const editor = useRef<HTMLDialogElement>(null);
@@ -195,6 +211,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     setLocalError('');
     try {
       const result = await savePersonalTodo({ ...todo, done: !todo.done });
+      if (!todo.done) showCompletion(todo.id);
       setLocal(result.todos);
       setNotice(result.notice || (todo.done ? '已恢复待办。' : '已完成。'));
     } catch {
@@ -210,6 +227,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       const result = await setDailyTodoCompleted(todo.id, time, done, day);
       setLocal(result.todos);
       const saved = result.todos.find(item => item.id === todo.id);
+      if (done && saved && personalTodoDone(saved, day)) showCompletion(todo.id);
       setNotice(result.notice || (done ? (saved && personalTodoDone(saved, day) ? '今天的提醒已全部完成，下个提醒日会自动重置。' : `${time} 已完成。`) : `已撤销 ${time} 的完成记录。`));
     } catch (error) {
       setDay(localTodoDay());
@@ -244,7 +262,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   }
 
   function row(id: string, target: DeleteTarget | undefined, content: ReactNode) {
-    return <li key={id}>{target
+    return <li key={id} data-finishing={filter === 'pending' && target?.kind === 'personal' && target.todo.id === finishing || undefined}>{target
       ? <SwipeActions id={id} open={swiped === id} onChange={setSwiped}
         actions={[{ label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => confirmDelete(target) }]}>{content}</SwipeActions>
       : content}</li>;
@@ -265,7 +283,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     void loadMail();
   }
 
-  const personalRows = local?.filter(todo => filter === (personalTodoDone(todo, day) ? 'done' : 'pending')) ?? [];
+  const personalRows = local?.filter(todo => filter === (personalTodoDone(todo, day) ? 'done' : 'pending')
+    || (filter === 'pending' && todo.id === finishing)) ?? [];
   const groups = filter === 'pending' ? todoAgenda(personalRows, day)
     : personalRows.length ? [{ key: 'done', label: '已完成', todos: personalRows }] : [];
   const mailRows = mail?.filter(todo => todo.state === filter) ?? [];
@@ -282,7 +301,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       <div className="segmented-controls todo-filters" role="group" aria-label="筛选待办"
         data-selected={filters.findIndex(([state]) => state === filter)}>
         {filters.map(([state, label]) => <button key={state} type="button" aria-pressed={filter === state}
-          onClick={() => { onFilter(state); setSwiped(null); setNotice(''); }}>
+          onClick={() => { setFinishing(undefined); onFilter(state); setSwiped(null); setNotice(''); }}>
           {label}{state === 'review' && reviewCount > 0 && <small>{reviewCount}</small>}
         </button>)}
       </div>
@@ -382,8 +401,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       </div>}
     </div>
     <AssistantSettingsSheet dialogRef={editor} titleId={editorTitle} title={editing ? '编辑待办' : '新增待办'} closeLabel="关闭待办编辑"
-      onClosed={() => undefined} locked={busy}>
-      <form className="todo-editor" onSubmit={event => void save(event)}>
+      onClosed={() => undefined} locked={busy} dirty={dirty}>
+      <form className="todo-editor" onChange={() => setFormError('')} onSubmit={event => void save(event)}>
         <label>待办名称<input type="text" value={title} placeholder="例如：吃药" maxLength={160} required autoFocus
           enterKeyHint="done" onChange={event => setTitle(event.target.value)} /></label>
         {supportsTodoReminders() && <div className="todo-reminder-fields">

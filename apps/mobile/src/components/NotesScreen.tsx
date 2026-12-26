@@ -62,6 +62,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
   const activeTag = tags.includes(tag) ? tag : '';
   const records = (notes ?? []).filter(note => note.kind === 'body').sort(byDate);
   const query = search.trim().toLocaleLowerCase();
+  const filtering = !body && Boolean(query || activeFolder || activeTag);
   const normalNotes = entries.filter(note => noteMatches(note, query, activeFolder, activeTag))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt);
   const visible = body ? records : normalNotes;
@@ -141,8 +142,10 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
           </div>)}
         </div> : <section className="notes-empty">
           <span className="dock-row-icon">{body ? <CameraIcon /> : <ClipboardIcon />}</span>
-          <h2>{query && !body ? '没有匹配的备忘' : body ? '记录第一次对比照' : '还没有备忘录'}</h2>
-          <p>{query && !body ? '试试标题或正文里的其他关键词。' : body ? '可以分别记录正面、侧面或背面。' : '点「新建」写备忘或拍照。'}</p>
+          <h2>{filtering ? '没有匹配的备忘' : body ? '记录第一次对比照' : '还没有备忘录'}</h2>
+          {filtering ? <button type="button" className="secondary-button"
+            onClick={() => { setSearch(''); setFolder(''); setTag(''); }}>清除搜索和筛选</button>
+            : <p>{body ? '可以分别记录正面、侧面或背面。' : '点「新建」写备忘或拍照。'}</p>}
         </section> : !error && <p className="utility-muted" role="status">正在读取{body ? '身材记录' : '本机备忘录'}…</p>}
       </>}
     </div>
@@ -235,6 +238,9 @@ function NoteEditor({ note, onSave, onClose }: {
   }
 
   return <><AssistantSettingsSheet dialogRef={dialog} titleId="notes-editor-title" title={existing ? '编辑记录' : isBody ? '新建身材记录' : '新建备忘'}
+    dirty={draft.title !== note.title || draft.text !== note.text || draft.date !== note.date || draft.pinned !== note.pinned
+      || (draft.folder ?? '') !== (note.folder ?? '') || tagText !== (note.tags ?? []).join(' ')
+      || JSON.stringify(draft.photos) !== JSON.stringify(note.photos)}
     closeLabel="关闭编辑" onClosed={onClose} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
     footer={<div className="notes-sheet-footer"><button type="button" className="primary-button" disabled={busy}
       onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button></div>}>

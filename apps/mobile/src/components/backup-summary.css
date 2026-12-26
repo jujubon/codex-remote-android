@@ -1,0 +1,15 @@
+.backup-summary {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.backup-summary small, .backup-summary p, .backup-summary thead { color: var(--muted); font-size: .8125rem; }
+.backup-summary table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.backup-summary :is(td, th) { padding-block: 5px; text-align: end; }
+.backup-summary th:first-child { text-align: start; width: 40%; }
+.backup-summary tbody tr { border-top: 1px solid var(--line); }
+.backup-summary tbody th { font-weight: 500; }

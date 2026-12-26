@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { ConfirmationDialog } from './ConfirmationDialog';
@@ -11,15 +11,22 @@ const providers = {
   ollama: '电脑上的本地 Ollama',
 } as const;
 
-export function MailReplyDraft({ mail, endpoint, connected }: {
+export function MailReplyDraft({ mail, endpoint, connected, onDirty }: {
+  onDirty?: (dirty: boolean) => void;
   mail: { id: string; subject: string; body: string; provider?: keyof typeof providers | 'off' };
   endpoint: RemoteConfig; connected: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [reply, setReply] = useState<string>();
+  const [copied, setCopied] = useState<string>();
   const [status, setStatus] = useState('');
   const provider = mail.provider;
-  if (!provider || provider === 'off') return null;
+  const dirty = Boolean(reply?.trim()) && reply !== copied;
+  useLayoutEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
+  if ((!provider || provider === 'off') && reply === undefined) return null;
 
   return <section className="mail-reply-draft" aria-label="回复草稿">
     {reply === undefined ? <button className="secondary-button" type="button" disabled={!connected}
@@ -28,12 +35,13 @@ export function MailReplyDraft({ mail, endpoint, connected }: {
         <textarea rows={6} value={reply} onChange={event => { setReply(event.target.value); setStatus(''); }} />
       </label>
       <button type="button" className="primary-button" disabled={!reply.trim()} onClick={async () => {
-        try { await writePhoneClipboard(reply); setStatus('草稿已复制。'); }
-        catch { setStatus('暂时无法复制，可以选中文字手动复制。'); }
+        try { await writePhoneClipboard(reply); setCopied(reply); setStatus('草稿已复制。'); } catch {
+          setStatus('暂时无法复制，可以选中文字手动复制。');
+        }
       }}>复制草稿</button>
     </>}
     {status && <p className="utility-muted" role="status">{status}</p>}
-    {confirming && <ConfirmationDialog title="用助手起草邮件回复？" icon={<ClipboardIcon />} confirmLabel="确认生成"
+    {confirming && provider && provider !== 'off' && <ConfirmationDialog title="用助手起草邮件回复？" icon={<ClipboardIcon />} confirmLabel="确认生成"
       pendingLabel="正在起草…" disabled={!connected} onClose={() => setConfirming(false)} onConfirm={async () => {
         const result = await deviceRequest<{ reply: string }>(endpoint, `mail/${mail.id}/reply-draft`, { provider, confirmed: true });
         if (!result.reply?.trim()) throw new Error('助手没有返回草稿。');

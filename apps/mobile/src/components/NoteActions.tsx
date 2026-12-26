@@ -13,7 +13,8 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
   note: Note; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [label, setLabel] = useState((note.title || note.text.split('\n')[0] || '跟进备忘录').slice(0, 120));
+  const initialLabel = (note.title || note.text.split('\n')[0] || '跟进备忘录').slice(0, 120);
+  const [label, setLabel] = useState(initialLabel);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -35,6 +36,7 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
   }
 
   return <AssistantSettingsSheet titleId="note-actions" title="使用这条备忘" dialogRef={dialog}
+    dirty={(!saved && label !== initialLabel) || selection !== note.text}
     className="notes-sheet" closeLabel="返回备忘录" locked={busy} onClosed={onClose}>
     <div className="notes-form">
       <label>待办标题<input value={label} maxLength={120} disabled={busy || saved} onChange={e => setLabel(e.target.value)} /></label>

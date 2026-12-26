@@ -11,9 +11,11 @@ const connectionLabels = {
 export function NotificationDiagnostics({ paired }: { paired: boolean }) {
   const [status, setStatus] = useState<{
     reminder: Awaited<ReturnType<typeof todoReminderStatus>>;
-    background: Awaited<ReturnType<typeof CodexBackground.getStatus>>;
     settings: Awaited<ReturnType<typeof CodexBackground.notificationSettings>>;
   }>();
+  const [background, setBackground] = useState<Awaited<ReturnType<typeof CodexBackground.getStatus>>>();
+  const [failed, setFailed] = useState(false);
+  const [revision, retry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -23,13 +25,17 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
     let sequence = 0;
     const refresh = async () => {
       const request = ++sequence;
-      try {
-        const [reminder, background, settings] = await Promise.all([
-          todoReminderStatus(), CodexBackground.getStatus(), CodexBackground.notificationSettings(),
-        ]);
-        if (current && request === sequence) setStatus({ reminder, background, settings });
-      } catch {
-        if (current && request === sequence) setMessage('暂时无法读取 Android 通知状态。');
+      setFailed(false);
+      const [reminder, connection, settings] = await Promise.allSettled([
+        todoReminderStatus(), CodexBackground.getStatus(), CodexBackground.notificationSettings(),
+      ]);
+      if (!current || request !== sequence) return;
+      setBackground(connection.status === 'fulfilled' ? connection.value : undefined);
+      if (reminder.status === 'fulfilled' && settings.status === 'fulfilled') {
+        setStatus({ reminder: reminder.value, settings: settings.value });
+      } else {
+        setStatus(undefined);
+        setFailed(true);
       }
     };
     void refresh();
@@ -40,16 +46,14 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
       if (document.hidden) return;
       const request = sequence;
       const background = await CodexBackground.getStatus().catch(() => undefined);
-      if (!current || request !== sequence || !background) return;
-      setStatus(last => !last || (last.background.running === background.running &&
-        last.background.connection === background.connection) ? last : { ...last, background });
+      if (current && request === sequence) setBackground(background);
     }, 5000);
     return () => {
       current = false;
       window.clearInterval(timer);
       void listener.then(handle => handle.remove()).catch(() => undefined);
     };
-  }, []);
+  }, [revision]);
 
   const testAt = status?.reminder.testAt;
   const received = status?.reminder.testReceived;
@@ -78,10 +82,9 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
   }
 
   async function openSettings() {
-    if (!status) return;
     try {
-      if (status.reminder.display && !status.reminder.exact) await allowExactTodoReminders();
-      else if (status.reminder.display) await CodexBackground.openNotificationSettings({ kind: 'todo' });
+      if (status?.reminder.display && !status.reminder.exact) await allowExactTodoReminders();
+      else if (status?.reminder.display) await CodexBackground.openNotificationSettings({ kind: 'todo' });
       else await CodexBackground.openNotificationSettings({});
     } catch { setMessage('无法打开系统通知设置。'); }
   }
@@ -89,7 +92,12 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
   if (Capacitor.getPlatform() !== 'android') return null;
   return <section className="notification-diagnostics" aria-label="通知自检">
     <h3>通知自检</h3>
-    {status && <dl className="computer-check-results">
+    {(failed || !background) && <div className="computer-retry">
+      <span role="status">{failed ? '通知设置未能读取' : '正在等待后台服务回执'}</span>
+      <button type="button" className="dock-link" onClick={() => retry(n => n + 1)}>重新检测</button>
+    </div>}
+    <dl className="computer-check-results">
+      {status && <>
       <div><dt>后台限制</dt><dd>{status.reminder.restricted ? '系统已限制' : '未检测到'}</dd></div>
       {status.reminder.lastDelay != null && status.reminder.lastDelay >= 0 &&
         <div><dt>上次待办触发延迟</dt><dd>{Math.round(status.reminder.lastDelay / 1000)} 秒</dd></div>}
@@ -99,15 +107,16 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
         status.reminder.banner ? '可横幅' : '由系统设置'}</dd></div>
       <div><dt>重要邮件</dt><dd>{!status.reminder.display || status.settings.modes.mail === 'off' ? '已关闭' :
         status.settings.modes.mail === 'banner' ? '可横幅' : '由系统设置'}</dd></div>
-      {(paired || status.background.running) && <div><dt>后台通知连接</dt>
-        <dd role="status">{!status.background.running ? '服务未运行' :
-          status.background.connection ? connectionLabels[status.background.connection] : '状态未知'}</dd>
-        {!status.background.running ? <small>允许随行台在系统后台运行，再回到 App 重连。</small> :
-          status.background.connection === 'revoked' ? <small>这台手机的授权已撤销，请重新配对。</small> :
-          status.background.connection !== 'connected' &&
+      </>}
+      {background && (paired || background.running) && <div><dt>后台通知连接</dt>
+        <dd role="status">{!background.running ? '服务未运行' :
+          background.connection ? connectionLabels[background.connection] : '状态未知'}</dd>
+        {!background.running ? <small>允许随行台在系统后台运行，再回到 App 重连。</small> :
+          background.connection === 'revoked' ? <small>这台手机的授权已撤销，请重新配对。</small> :
+          background.connection !== 'connected' &&
             <small>邮件和助手提醒可能延迟。请检查手机网络和电脑服务。本机待办可独立提醒。</small>}
       </div>}
-    </dl>}
+    </dl>
     {status && <div className="utility-muted">
       <button type="button" className="dock-link" disabled={busy} onClick={async () => {
         if (!status.reminder.clockMode && !status.reminder.exact) { await openSettings(); return; }
@@ -123,7 +132,7 @@ export function NotificationDiagnostics({ paired }: { paired: boolean }) {
       {status.reminder.restricted && <p>请在手机应用管理中允许随行台后台运行。荣耀手机还需检查应用启动管理中的自启动和后台活动。</p>}
     </div>}
     <div className="computer-control-grid">
-      <button type="button" className="secondary-button" disabled={!status} onClick={() => void openSettings()}>系统通知设置</button>
+      <button type="button" className="secondary-button" onClick={() => void openSettings()}>系统通知设置</button>
       <button type="button" className="primary-button" disabled={!status || busy}
         onClick={() => void scheduleTest()}>{busy ? '正在安排…' : '20 秒锁屏测试'}</button>
     </div>

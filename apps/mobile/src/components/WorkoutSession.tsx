@@ -46,18 +46,20 @@ function WorkoutSetRow({ item, set, number, previous, sharedLoad, next, change, 
         aria-label={`${item.name} 第 ${number} 组设置`} aria-expanded={showOptions} aria-controls={optionsId}
         onClick={() => setShowOptions(value => !value)}>{index}</button>
         : <span className="training-set-number">{index}</span>}
-      <span className="training-set-previous" aria-label={last ? trainingSetLabel(last) : '无上次记录'}
+      <span className="training-set-previous" data-previous={last ? true : undefined} aria-label={last ? trainingSetLabel(last) : '无上次记录'}
         title={last ? trainingSetLabel(last) : undefined}>
         {last ? <>{last.load === 'assistance' && <small>辅助</small>}<span>{last.load === 'added' && '+'}{last.load === 'bodyweight'
           ? `${last.reps} 次` : `${last.weight} × ${last.reps}`}</span></> : '—'}
       </span>
       {set.load === 'bodyweight' ? <span className="training-bodyweight">自重</span>
-        : <input key={set.load} type="number" min="0" step="any" inputMode="decimal" enterKeyHint="next" disabled={complete}
+        : complete ? <span className="training-result-value" aria-label={loadLabels[set.load] + ' ' + set.weight + ' kg'}>{set.weight}</span>
+        : <input key={set.load} type="number" min="0" step="any" inputMode="decimal" enterKeyHint="next"
           aria-label={`${item.name} 第 ${number} 组${loadLabels[set.load]}`}
           defaultValue={set.weight ?? ''} placeholder="—" onChange={event => change({ weight: parsedNumber(event) })} />}
-      <input type="number" min="1" step="1" inputMode="numeric" enterKeyHint="done" disabled={complete}
+      {complete ? <span className="training-result-value" aria-label={set.reps + ' 次'}>{set.reps}</span>
+        : <input type="number" min="1" step="1" inputMode="numeric" enterKeyHint="done"
         aria-label={`${item.name} 第 ${number} 组次数`} defaultValue={set.reps ?? ''}
-        placeholder="—" onChange={event => change({ reps: parsedNumber(event) })} />
+        placeholder="—" onChange={event => change({ reps: parsedNumber(event) })} />}
       <button className="training-set-check" type="button"
         aria-label={`${item.name} 第 ${number} 组${complete ? '撤销完成' : '完成'}`} aria-pressed={complete}
         onClick={() => { if (!complete) setShowOptions(false); toggle(); }}>

@@ -1,0 +1,62 @@
+.computer-sections .computer-section-label {
+  margin: 4px 4px -4px;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.computer-retry, .clash-node-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
+}
+.computer-retry { color: var(--muted); font-size: .875rem; }
+.computer-retry > span { flex: 1 1 120px; overflow-wrap: anywhere; }
+.computer-retry button, .clash-node-tools button, .file-batch .transfer-retry {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  width: auto;
+  padding-inline: 8px;
+}
+.file-batch .transfer-progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); }
+.file-batch li > span:first-child { overflow-wrap: anywhere; }
+.monitor-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.monitor-summary strong { display: block; color: var(--ink); font-size: 1rem; }
+.clash-node-tools input {
+  flex: 1 1 100px;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--ink);
+  font-size: max(1rem, 16px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.clash-node-tools button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.reader-guide { color: var(--muted); font-size: .875rem; line-height: 1.5; }
+.reader-guide summary { min-height: 44px; padding-block: 11px; color: var(--accent); cursor: pointer; }
+.reader-guide ol { margin: 0; padding-inline-start: 1.4em; }
+.reader-guide li + li { margin-top: 6px; }
+.computer-versions .version-state:not(:empty) {
+  display: block;
+  max-width: 17em;
+  margin-top: 3px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: .8125rem;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

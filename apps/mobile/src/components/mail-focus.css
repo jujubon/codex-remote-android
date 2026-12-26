@@ -1,5 +1,8 @@
 .campus-mail-screen .mail-list-controls { flex-wrap: wrap; }
 .campus-mail-screen .mail-filters { --segments: 3; }
+.campus-mail-screen .mail-row-meta { flex-wrap: wrap; row-gap: 2px; }
+.campus-mail-screen .mail-row-meta > span { flex: 1 1 6rem; }
+.campus-mail-screen .mail-row-meta time { margin-inline-start: auto; }
 .mail-deadline { font-size: .79rem; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-digest, .mail-personal-reminder { padding-inline: 12px; border-radius: 14px; background: var(--surface-subtle); min-width: 0; }
 .mail-digest.mail-detail-disclosure > summary, .mail-personal-reminder .mail-detail-disclosure > summary {

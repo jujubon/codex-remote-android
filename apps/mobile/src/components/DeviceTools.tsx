@@ -18,13 +18,14 @@ import { useLocalClips } from './SessionTools';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
-export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded }: {
+export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded, transferScope }: {
   config: RemoteConfig;
   status?: DeviceStatus;
   updateStatus: (status: DeviceStatus) => void;
   runningThreadId?: string;
   connected: boolean;
   section?: 'controls' | 'transfer';
+  transferScope?: string;
   canClipboard?: boolean;
   canShare?: boolean;
   onUploaded?: () => void;
@@ -174,6 +175,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
           <p className="computer-feedback" data-tone="success">最晚保持至 {new Date(status.awakeUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
           <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={releaseHold}>停止挂机</button>
         </div>}
+        {computerControls && status?.shutdownPending && <p role="status" className="utility-muted">已提交关机请求，正在核对电脑状态。请留意 Windows 保存提示。</p>}
         {computerControls && status?.shutdownError
           ? <p className="computer-feedback" data-tone="error" role="alert">{status.shutdownError}</p>
           : feedbackFor('screen')}
@@ -190,7 +192,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
       </section>}
       {section === 'transfer' && canShare && <section className="computer-utility" aria-busy={activeTool === 'share'}>
         <ComputerCardHeading title="发送到电脑" icon={<UploadIcon />} />
-        <UploadFiles key={cacheScope(config.serverUrl, config.pairingToken)} config={config}
+        <UploadFiles key={transferScope ?? cacheScope(config.serverUrl, config.pairingToken)} config={config} connected={connected}
           disabled={disabled || !connected} onComplete={onUploaded} />
         {status?.shareError && <p className="computer-feedback" data-tone="error" role="alert">{status.shareError}</p>}
         {(status?.receiveFolder || Capacitor.isNativePlatform()) && <div className="computer-disclosure">

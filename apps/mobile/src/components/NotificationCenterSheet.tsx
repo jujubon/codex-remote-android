@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { NotificationCenter } from '../hooks/useNotificationCenter';
-import { eventLabels, type AlertEvent, type AlertMode } from '../lib/notificationCenter';
+import { noticeGroups } from '../lib/noticeGroups';
+import { eventLabels, type AlertMode } from '../lib/notificationCenter';
 import type { RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
-import { ArrowLeftIcon, BellIcon, CheckIcon, ChevronDownIcon } from './Icons';
+import { ArrowLeftIcon, BellIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from './Icons';
 import './notification-center.css';
 
 const modes = [
@@ -33,15 +34,12 @@ export function NotificationCenterSheet({ center, threads, attention, initialThr
   const [error, report] = useState('');
   const openAfterClose = useRef<string | undefined>(undefined);
   const visible = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads]);
-  const groups = useMemo(() => {
-    const events = new Map<string, AlertEvent[]>();
-    for (const entry of center.events) {
-      const list = events.get(entry.threadId) ?? [];
-      list.push(entry);
-      events.set(entry.threadId, list);
-    }
-    return [...events];
-  }, [center.events]);
+  const [unreadOnly, onlyUnread] = useState(false);
+  const groups = useMemo(() => noticeGroups(center.events, unreadOnly), [center.events, unreadOnly]);
+  function openThread(id: string) {
+    openAfterClose.current = id;
+    dialog.current?.close();
+  }
   const preference = center.preferences.find(p => p.threadId === settings);
 
   useEffect(() => {
@@ -87,26 +85,34 @@ export function NotificationCenterSheet({ center, threads, attention, initialThr
       </div>
       <p className="notice-hint">只影响此手机的系统提醒。所有事件仍会在通知中心显示。</p>
     </> : <>
-      <div className="notice-summary"><strong>{center.unread} 条未读</strong>
+      <div className="notice-summary">
+        <div role="group" aria-label="按已读状态筛选">
+          <button type="button" aria-pressed={!unreadOnly} onClick={() => onlyUnread(false)}>全部</button>
+          <button type="button" aria-pressed={unreadOnly} onClick={() => onlyUnread(true)}>{center.unread} 条未读</button>
+        </div>
         <button type="button" className="notice-link" disabled={!center.unread} onClick={() => read()}>全部标为已读</button>
       </div>
-      {!groups.length && <div className="notice-empty"><BellIcon /><strong>暂无通知</strong>
-        <span>任务结束或需要处理时，会按对话记录在这里。</span></div>}
-      {groups.map(([id, entries]) => {
+      {!groups.length && <div className="notice-empty"><BellIcon /><strong>{unreadOnly ? '未读通知已清空' : '暂无通知'}</strong>
+        {unreadOnly ? <button type="button" className="notice-link" onClick={() => onlyUnread(false)}>查看全部通知</button>
+          : <span>任务结束或需要处理时，会按对话记录在这里。</span>}</div>}
+      {groups.map(({ id, entries, day }, position) => {
         const first = entries[0]!;
         const unread = entries.filter(event => !event.read).length;
         const thread = visible.get(id);
         const active = expanded === id;
         return <section className="notice-group" key={id}>
+          {groups[position - 1]?.day !== day && <h3 className="notice-day">{day}</h3>}
+          <div className="notice-line">
           <button type="button" className="notice-heading" aria-expanded={active} onClick={() => expand(active ? undefined : id)}>
             <span><strong>{name(thread)}</strong><small>{eventLabels[first.kind]} · {stamp(first.at)}</small></span>
             {!!unread && <b aria-label={unread + ' 条未读'}>{unread}</b>}<ChevronDownIcon aria-hidden="true" />
           </button>
+          {thread && <button type="button" className="notice-open" aria-label={'打开对话 ' + name(thread)}
+            onClick={() => openThread(id)}><ChevronRightIcon aria-hidden="true" /></button>}
+          </div>
           {active && <>
             <div className="notice-actions">
-              {thread && <button type="button" className="notice-link" onClick={() => {
-                openAfterClose.current = id; dialog.current?.close();
-              }}>{attention[id] ? '查看待处理' : '打开对话'}</button>}
+              {thread && <button type="button" className="notice-link" onClick={() => openThread(id)}>{attention[id] ? '查看待处理' : '打开对话'}</button>}
               {!!unread && <button type="button" className="notice-link" onClick={() => read(id)}>标为已读</button>}
               {thread && <button type="button" className="notice-link" onClick={() => { select(id); report(''); }}>提醒设置</button>}
             </div>
