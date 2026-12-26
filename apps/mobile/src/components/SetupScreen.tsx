@@ -4,7 +4,7 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { NotificationSettingsSheet } from './NotificationSettingsSheet';
 import { Capacitor } from '@capacitor/core';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { DEFAULT_SERVER_URL, normalizeServerUrl, saveRemoteConfig, storageDescription, type RemoteConfig } from '../lib/configStore';
+import { DEFAULT_SERVER_URL, normalizeLocalUrl, normalizeServerUrl, saveRemoteConfig, storageDescription, toWebSocketUrl, type RemoteConfig } from '../lib/configStore';
 import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
 interface SetupScreenProps {
@@ -17,6 +17,17 @@ interface SetupScreenProps {
   onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
   onPreview?: () => void;
+}
+
+export function backupErrorField(reason: unknown, serverUrl: string, localUrl: string) {
+  if (!(reason instanceof Error)) return;
+  // Both inputs can produce the same native URL error. Check the main address
+  // first, in the same order as saveRemoteConfig, before opening the panel.
+  try { toWebSocketUrl(serverUrl); } catch { return; }
+  try { normalizeLocalUrl(localUrl); } catch { return 'local'; }
+  if (reason.message.startsWith('备用远程地址')) return 'backup';
+  if (reason.message.includes('rovedock-mobile 密码')) return 'password';
+  if (reason.message.includes('EMQX')) return 'emqx';
 }
 
 export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
@@ -34,7 +45,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   const [showNotifications, setShowNotifications] = useState(false);
   const android = Capacitor.getPlatform() === 'android';
   const [manualOpen, setManualOpen] = useState(Boolean(initialConfig));
-  const [lanExpanded, setLanExpanded] = useState(Boolean(initialConfig?.localUrl || initialConfig?.backupUrl || initialConfig?.emqxHost));
+  const [lanExpanded, setLanExpanded] = useState(false);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const lanId = useId();
   const maintenanceId = useId();
@@ -60,7 +71,11 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
       onSaved(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '配置保存失败');
-      if (localUrl.trim() || backupUrl.trim() || emqxHost.trim()) setLanExpanded(true);
+      const field = backupErrorField(reason, serverUrl, localUrl);
+      if (field && (android || field === 'local' || field === 'backup')) {
+        setLanExpanded(true);
+        requestAnimationFrame(() => lanPanel.current?.querySelector<HTMLInputElement>(`[data-backup-field="${field}"]`)?.focus());
+      }
     } finally {
       setSaving(false);
     }
@@ -135,26 +150,26 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
                 <div className="setup-lan-content">
                   <label>
                     <span>手动局域网地址（可选）</span>
-                    <input value={localUrl} onChange={event => setLocalUrl(event.target.value)}
+                    <input data-backup-field="local" value={localUrl} onChange={event => setLocalUrl(event.target.value)}
                       placeholder="http://192.168.0.103:18788" inputMode="url" enterKeyHint="next" autoCapitalize="none" autoCorrect="off" />
                     <small>使用固定 HTTPS 主地址时，可填写内网备用地址。</small>
                   </label>
                   <label>
                     <span>备用远程地址（可选）</span>
-                    <input value={backupUrl} onChange={event => setBackupUrl(event.target.value)}
+                    <input data-backup-field="backup" value={backupUrl} onChange={event => setBackupUrl(event.target.value)}
                       placeholder="https://computer.example.ts.net:8443" inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
                     <small>填写同一台电脑的独立 HTTPS 入口，例如 Tailscale Serve。</small>
                   </label>
                   {android && <>
                     <label>
                       <span>EMQX 备用通道（可选）</span>
-                      <input value={emqxHost} onChange={e => { setEmqxHost(e.target.value); setEmqxPassword(''); }}
+                      <input data-backup-field="emqx" value={emqxHost} onChange={e => { setEmqxHost(e.target.value); setEmqxPassword(''); }}
                         autoCapitalize="none" autoCorrect="off" inputMode="url" enterKeyHint="next" placeholder="概览页的连接域名" />
                       <small>按延迟与流量预算选路，可在电脑 → 连接详情调整。清空域名并保存即可关闭。</small>
                     </label>
                     {emqxHost.trim() && <label>
                       <span>rovedock-mobile 密码</span>
-                      <input type="password" value={emqxPassword} onChange={e => setEmqxPassword(e.target.value)}
+                      <input data-backup-field="password" type="password" value={emqxPassword} onChange={e => setEmqxPassword(e.target.value)}
                         autoComplete="off" enterKeyHint="done" placeholder={initialConfig?.emqxHost === emqxHost ? '已加密保存，留空不修改' : '请输入手机端 MQTT 密码'} />
                     </label>}
                   </>}

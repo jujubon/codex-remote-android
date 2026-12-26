@@ -1,10 +1,10 @@
-import { useEffect, useId, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from './Icons';
 import {
-  defaultWorkbenchLayout, moduleNames, moveModule, setModuleMode, toggleWorkbenchTool, toolNames, workbenchTools,
-  type ModuleId, type ModuleMode, type WorkbenchLayout,
+  availableWorkbenchTools, defaultWorkbenchLayout, moduleNames, moveModule, moveWorkbenchTool, setModuleMode,
+  toggleWorkbenchTool, toolNames, type ModuleId, type ModuleMode, type ToolId, type WorkbenchLayout,
 } from '../lib/workbenchLayout';
 
 const modeLabels = { open: '展开', collapsed: '折叠', hidden: '隐藏' };
@@ -23,7 +23,21 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, [dialog]);
-  const tools = workbenchTools.filter(id => id === 'mail' ? mail : id === 'notes' || id === 'backup' ? notes : true);
+  const availability = { mail, notes };
+  const toolChoices = useRef<HTMLDetailsElement>(null);
+  const tools = availableWorkbenchTools(layout, availability);
+  const shown = tools.filter(id => !layout.hiddenTools.includes(id)).length;
+  useEffect(() => {
+    // The empty tools section opens this sheet to let the user bring a shortcut back.
+    if (!shown && toolChoices.current) toolChoices.current.open = true;
+  }, [shown]);
+
+  function moveTool(id: ToolId, step: -1 | 1) {
+    const next = moveWorkbenchTool(layout, id, step, availability);
+    onChange(next);
+    const position = availableWorkbenchTools(next, availability).indexOf(id) + 1;
+    announce(toolNames[id] + '已移到第 ' + position + ' 位');
+  }
 
   function move(id: ModuleId, step: -1 | 1) {
     const next = moveModule(layout, id, step);
@@ -62,11 +76,21 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
       </ol>
       <span className="dock-layout-announcement" role="status">{announcement}</span>
       {failed && <p role="alert">布局暂时无法保存，重新打开工作台后可能恢复原样。</p>}
-      <details className="dock-tool-choices">
-        <summary>选择常用工具<small>{tools.filter(id => !layout.hiddenTools.includes(id)).length} / {tools.length}</small><ChevronRightIcon /></summary>
-        {tools.map(id => <label key={id}>{toolNames[id]}
-          <input type="checkbox" checked={!layout.hiddenTools.includes(id)} onChange={() => onChange(toggleWorkbenchTool(layout, id))} />
-        </label>)}
+      <details className="dock-tool-choices" ref={toolChoices}>
+        <summary>常用工具排序与显示<small>{shown} / {tools.length}</small><ChevronRightIcon /></summary>
+        <ol className="dock-layout-list dock-tool-order" aria-label="常用工具顺序">
+          {tools.map((id, index) => <li key={id} data-hidden={layout.hiddenTools.includes(id)}>
+            <label>
+              <input type="checkbox" checked={!layout.hiddenTools.includes(id)}
+                onChange={() => onChange(toggleWorkbenchTool(layout, id))} />
+              {toolNames[id]}
+            </label>
+            <button className="nav-icon-button" type="button" aria-label={'上移' + toolNames[id]}
+              disabled={index === 0} onClick={() => moveTool(id, -1)}><ChevronUpIcon /></button>
+            <button className="nav-icon-button" type="button" aria-label={'下移' + toolNames[id]}
+              disabled={index === tools.length - 1} onClick={() => moveTool(id, 1)}><ChevronDownIcon /></button>
+          </li>)}
+        </ol>
       </details>
     </section>
     <AppearanceSettings canMail={mail} canNotes={notes} />

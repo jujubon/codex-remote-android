@@ -1,12 +1,15 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  defaultWorkbenchLayout, moveModule, parseWorkbenchLayout, readWorkbenchLayout,
-  setModuleMode, toggleWorkbenchTool, workbenchModules, writeWorkbenchLayout,
+  availableWorkbenchTools, defaultWorkbenchLayout, moveModule, moveWorkbenchTool, parseWorkbenchLayout, readWorkbenchLayout,
+  setModuleMode, toggleWorkbenchTool, workbenchModules, workbenchTools, writeWorkbenchLayout,
 } from '../src/lib/workbenchLayout';
 import { WorkbenchScreen } from '../src/components/WorkbenchScreen';
 
 afterEach(() => vi.unstubAllGlobals());
+
+const full = { mail: true, notes: true };
+const limited = { mail: false, notes: false };
 
 test('repairs malformed preferences, deduplicates known modules and appends missing modules', () => {
   for (const value of [null, '{', 'false', '{"modules":null}']) {
@@ -20,6 +23,7 @@ test('repairs malformed preferences, deduplicates known modules and appends miss
   expect(repaired.modules.map(item => item.id)).toEqual(['usage', 'continue', 'running', 'shortcuts']);
   expect(repaired.modules.map(item => item.mode)).toEqual(['collapsed', 'open', 'open', 'open']);
   expect(repaired.hiddenTools).toEqual(['mail']);
+  expect(repaired.toolOrder).toEqual(workbenchTools);
 });
 
 test('moves whole modules, retains their mode, saves locally and restores defaults', () => {
@@ -31,10 +35,11 @@ test('moves whole modules, retains their mode, saves locally and restores defaul
   const moved = moveModule(setModuleMode(layout, 'usage', 'collapsed'), 'usage', -1);
   expect(moved.modules[1]).toEqual({ id: 'usage', mode: 'collapsed' });
   expect(layout.modules.map(item => item.id)).toEqual(workbenchModules);
-  const custom = toggleWorkbenchTool(moved, 'backup');
+  const sorted = moveWorkbenchTool(moved, 'notes', -1, full);
+  const custom = toggleWorkbenchTool(sorted, 'backup');
   expect(writeWorkbenchLayout(custom)).toBe(true);
   expect(readWorkbenchLayout()).toEqual(custom);
-  expect(toggleWorkbenchTool(custom, 'backup')).toEqual(moved);
+  expect(toggleWorkbenchTool(custom, 'backup')).toEqual(sorted);
   writeWorkbenchLayout(defaultWorkbenchLayout());
   expect(readWorkbenchLayout()).toEqual(layout);
 });
@@ -45,14 +50,14 @@ test('storage unavailability preserves a usable default and exposes failed write
   expect(writeWorkbenchLayout(defaultWorkbenchLayout())).toBe(false);
 });
 
-function render(layout = defaultWorkbenchLayout(), canCreate = true) {
+function render(layout = defaultWorkbenchLayout(), canCreate = true, availability = full) {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layout) });
   const noop = () => {};
   return renderToStaticMarkup(<WorkbenchScreen phase="connected" detail="" threads={[]} attention={{}}
     mailTasks={[{ id: 'fake', title: '审批样例', state: 'pending', mailbox: 'qq', receivedAt: 1 }]}
     quotas={{ codex: { panel: null }, antigravity: { panel: null } }} canCreate={canCreate} codexReady
     scrollPosition={{ current: 0 }} onConnection={noop} onNew={noop} onSettings={noop} onReconnect={noop}
-    onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={noop} onTodos={noop} onNotes={noop} />);
+    onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={availability.mail ? noop : undefined} onTodos={noop} onNotes={availability.notes ? noop : undefined} />);
 }
 
 test('even a fully hidden layout retains signposts, new conversation, actions and recovery entry', () => {
@@ -71,6 +76,46 @@ test('workbench opens the new conversation dialog from a single button and respe
   expect(buttons?.[0]).not.toContain('disabled');
   expect(html).not.toContain('新对话使用的助手');
   expect(render(defaultWorkbenchLayout(), false)).toMatch(/<button class="primary-button dock-new"[^>]*disabled/);
+});
+
+test('v1 preferences keep the original order, invalid or incomplete tool IDs are repaired', () => {
+  const v1 = { modules: [{ id: 'usage', mode: 'hidden' }], hiddenTools: ['training'] };
+  const layout = parseWorkbenchLayout(JSON.stringify(v1));
+  expect(layout.toolOrder).toEqual(['todos', 'training', 'mail', 'backup', 'notes']);
+  expect(layout.hiddenTools).toEqual(['training']);
+  expect(layout.modules[0]).toEqual({ id: 'usage', mode: 'hidden' });
+  const repaired = parseWorkbenchLayout(JSON.stringify({ ...v1, toolOrder: ['notes', null, 'notes', 'bad', 'mail', '__proto__'] }));
+  expect(repaired.toolOrder).toEqual(['notes', 'mail', 'todos', 'training', 'backup']);
+  expect(parseWorkbenchLayout(JSON.stringify({ ...v1, toolOrder: 'mail' }))).toEqual(layout);
+});
+
+test('moving a tool skips unavailable slots without losing them or exposing them on a limited device', () => {
+  const layout = parseWorkbenchLayout(JSON.stringify({ modules: [], toolOrder: ['training', 'notes', 'mail', 'todos', 'backup'] }));
+  expect(availableWorkbenchTools(layout, limited)).toEqual(['training', 'todos']);
+  expect(moveWorkbenchTool(layout, 'training', -1, limited)).toBe(layout);
+  expect(moveWorkbenchTool(layout, 'todos', 1, limited)).toBe(layout);
+  expect(moveWorkbenchTool(layout, 'notes', 1, limited)).toBe(layout);
+  const next = moveWorkbenchTool(layout, 'todos', -1, limited);
+  expect(availableWorkbenchTools(next, full)).toEqual(['todos', 'notes', 'mail', 'training', 'backup']);
+  expect(availableWorkbenchTools(next, { mail: true, notes: false })).toEqual(['todos', 'mail', 'training']);
+  expect(availableWorkbenchTools(next, { mail: false, notes: true })).toEqual(['todos', 'notes', 'training', 'backup']);
+  expect(layout.toolOrder[0]).toBe('training');
+  const html = render(next, true, limited).split('id="dock-shortcuts-content"')[1]!;
+  expect(html).not.toContain('备忘录');
+  expect(html).not.toContain('备份与恢复');
+  expect(html).not.toContain('<strong>邮件</strong>');
+});
+
+test('screen follows saved tool order and preserves hidden items in place when re-enabled', () => {
+  const custom = moveWorkbenchTool(defaultWorkbenchLayout(), 'mail', -1, full);
+  const hidden = toggleWorkbenchTool(custom, 'mail');
+  expect(render(hidden)).not.toContain('<strong>邮件</strong>');
+  const html = render(toggleWorkbenchTool(hidden, 'mail'));
+  expect(html.indexOf('<strong>邮件</strong>')).toBeGreaterThan(html.indexOf('<strong>待办</strong>'));
+  expect(html.indexOf('<strong>邮件</strong>')).toBeLessThan(html.indexOf('健身记录'));
+  const empty = toggleWorkbenchTool(toggleWorkbenchTool(custom, 'todos'), 'training');
+  expect(render(empty, true, limited)).toContain('选择常用工具');
+  expect(render(custom)).not.toContain('选择常用工具');
 });
 
 test('module order follows DOM focus order and collapsed panels become inert', () => {

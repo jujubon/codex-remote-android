@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
+import { useQuestionFeedback } from '../hooks/useQuestionFeedback';
 import { closedQuestion, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
 import { CompactionStatusBar } from './CompactionStatusBar';
 import { isContextCompactionItem } from '../hooks/remote-thread-state';
@@ -487,8 +488,9 @@ export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messag
     [antigravity, selectedAgentId, messages]);
   const questions = useMemo(() => candidates.map(group => group.filter(item =>
     !closedQuestion(questionOutcomes.get(questionKey(item))?.state))).filter(group => group.length), [candidates, questionOutcomes]);
-  const expired = candidates.flat().find(item => questionOutcomes.get(questionKey(item))?.state === 'expired');
-  const [dismissedExpiry, setDismissedExpiry] = useState<string>();
+  const { answer, showExpiry, dismissExpiry } = useQuestionFeedback(
+    !antigravity && !selectedAgentId && phase === 'connected' ? thread.id : undefined, questionOutcomes, onAnswerQuestions,
+  );
   const questionIds = useMemo(() => new Set(questions.flatMap(group => group.map(item => item.id))), [questions]);
   const visibleMessages = useMemo(() => withCompletedCompaction(
     messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
@@ -1195,9 +1197,9 @@ export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messag
           </span> : thread.state === 'error' ? '执行异常' : '等待同步'}
       </div>}
       {!settingsOpen && notice}
-      {expired && dismissedExpiry !== questionKey(expired) && <div className="composer-status question-expired" role="status">
+      {showExpiry && <div className="composer-status question-expired" role="status">
         <span>原问题已过期，请查看最新对话。</span>
-        <button type="button" className="nav-icon-button" aria-label="关闭问题过期提示" onClick={() => setDismissedExpiry(questionKey(expired))}><CloseIcon /></button>
+        <button type="button" className="nav-icon-button" aria-label="关闭问题过期提示" onClick={dismissExpiry}><CloseIcon /></button>
       </div>}
       {(questions.length > 0 || approvals.length > 0) && (
         <section className="conversation-attention" aria-label="待处理事项">
@@ -1210,7 +1212,7 @@ export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messag
           {questions.map(group => (
             <div key={questionGroupKey(group[0]!)} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
               <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected' || !!loginPending || modelPending}
-                outcomes={questionOutcomes} onAnswer={onAnswerQuestions} />
+                outcomes={questionOutcomes} onAnswer={answer} />
             </div>
           ))}
         </section>

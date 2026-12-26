@@ -8,8 +8,8 @@ import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import {
-  moduleNames, readWorkbenchLayout, setModuleMode, writeWorkbenchLayout,
-  type ModuleId, type WorkbenchLayout,
+  availableWorkbenchTools, moduleNames, readWorkbenchLayout, setModuleMode, toolNames, writeWorkbenchLayout,
+  type ModuleId, type ToolId, type WorkbenchLayout,
 } from '../lib/workbenchLayout';
 import { DisclosurePanel } from './DisclosurePanel';
 import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
@@ -223,6 +223,15 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     const at = quotas[key]?.checkedAt;
     return at && now.getTime() - at > 300_000;
   });
+  const shortcuts: Record<ToolId, { icon: ReactNode; title?: string; detail: string; open: () => void }> = {
+    todos: { icon: <ClipboardIcon />, detail: todoSummary, open: () => onTodos() },
+    training: { icon: <DumbbellIcon />, title: trainingTitle, detail: toolNames.training, open: onTraining },
+    mail: { icon: <MailIcon />, detail: mailLabel, open: () => onMail?.() },
+    backup: { icon: <ArchiveIcon />, detail: '加密导出 · 换机导入', open: () => setBackup(true) },
+    notes: { icon: <EditIcon />, detail: '笔记和密码箱', open: () => onNotes?.() },
+  };
+  const visibleTools = availableWorkbenchTools(layout, { mail: Boolean(onMail), notes: Boolean(onNotes) })
+    .filter(id => !layout.hiddenTools.includes(id));
   const modules: Record<ModuleId, { title?: string; count?: number; action?: ReactNode; content: ReactNode }> = {
     running: {
       title: phase === 'connected' ? '正在运行' : '断线前运行',
@@ -257,32 +266,16 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         </div>,
     },
     shortcuts: {
-      content: <>
-        <div className="dock-list">
-          {!layout.hiddenTools.includes('todos') && <button type="button" className="dock-list-row" onClick={() => onTodos()}>
-            <span className="dock-row-icon"><ClipboardIcon /></span>
-            <span className="dock-row-copy"><strong>待办</strong><small>{todoSummary}</small></span>
+      content: visibleTools.length ? <div className="dock-list">
+        {visibleTools.map(id => {
+          const tool = shortcuts[id];
+          return <button key={id} type="button" className="dock-list-row" onClick={tool.open}>
+            <span className="dock-row-icon">{tool.icon}</span>
+            <span className="dock-row-copy"><strong>{tool.title ?? toolNames[id]}</strong><small>{tool.detail}</small></span>
             <ChevronRightIcon />
-          </button>}
-          {!layout.hiddenTools.includes('training') && <button type="button" className="dock-list-row" onClick={onTraining}>
-            <span className="dock-row-icon"><DumbbellIcon /></span><span className="dock-row-copy"><strong>{trainingTitle}</strong><small>健身记录</small></span><ChevronRightIcon />
-          </button>}
-          {onMail && !layout.hiddenTools.includes('mail') && <button type="button" className="dock-list-row" onClick={() => onMail()}>
-            <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
-          </button>}
-          {onNotes && !layout.hiddenTools.includes('backup') && <button type="button" className="dock-list-row" onClick={() => setBackup(true)}>
-            <span className="dock-row-icon"><ArchiveIcon /></span>
-            <span className="dock-row-copy"><strong>备份与恢复</strong><small>加密导出 · 换机导入</small></span>
-            <ChevronRightIcon />
-          </button>}
-          {onNotes && !layout.hiddenTools.includes('notes') && <button type="button" className="dock-list-row" onClick={onNotes}>
-            <span className="dock-row-icon"><EditIcon /></span>
-            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记和密码箱</small></span>
-            <ChevronRightIcon />
-          </button>}
-        </div>
-        <button type="button" className="dock-link dock-empty-tools" onClick={openLayout}>选择常用工具 <ChevronRightIcon /></button>
-      </>,
+          </button>;
+        })}
+      </div> : <button type="button" className="dock-link dock-empty-tools" onClick={openLayout}>选择常用工具 <ChevronRightIcon /></button>,
     },
   };
   return <main className="app-screen dock-screen">

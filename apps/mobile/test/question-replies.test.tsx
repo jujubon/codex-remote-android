@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { useQuestionFeedback } from '../src/hooks/useQuestionFeedback';
 import { AsyncQuestionCard } from '../src/components/ApprovalCard';
 import type { RemoteMessage } from '../src/types/protocol';
 import { questionGroups, questionKey } from '../src/lib/asyncQuestions';
@@ -22,7 +23,7 @@ function setup() {
   const states = () => group.map(q => state.get(questionKey(q))?.state);
   const html = () => renderToStaticMarkup(<AsyncQuestionCard questions={group} disabled={false} outcomes={state} onAnswer={() => undefined} />);
   const latestRead = () => reload.mock.calls.at(-1)![1];
-  return { book, reload, start, states, html, latestRead, open: () => openQuestionGroups([ask], state) };
+  return { book, bookState: () => state, reload, start, states, html, latestRead, open: () => openQuestionGroups([ask], state) };
 }
 
 describe('asynchronous option answer confirmation', () => {
@@ -107,5 +108,60 @@ describe('asynchronous option answer confirmation', () => {
     const pending = questionGroups([ask, other, { ...reply, turnId: 'original' }, newer]);
     expect(pending.map(items => items.length)).toEqual([1, 2, 2]);
     expect(questionGroups([ask, { ...reply, id: 'local_pending' }])[0]).toHaveLength(2);
+  });
+
+  it('retires an old card only when a later user turn is present on the same server page', () => {
+    const { book, states, open, reload, bookState } = setup();
+    const later: RemoteMessage = { ...reply, itemType: 'userMessage', content: 'Continue', asyncAnswerIds: undefined };
+    const newer = { ...ask, turnId: later.turnId, id: 'new-card' };
+    for (const page of [
+      [], [ask], [later], [later, ask], [ask, reply], [ask, { ...later, turnId: ask.turnId }],
+      [ask, { ...later, threadId: 'unrelated' }], [ask, { ...later, id: 'local_pending' }],
+      [ask, { ...later, status: 'failed' as const }], [ask, { ...later, turnId: 'turn_1' }],
+      [ask, { ...later, role: 'system' as const, itemType: 'contextCompaction' }],
+    ]) book.observeHistory('thread', page);
+    expect(open()).toEqual([group]);
+    book.observeHistory('thread', [ask, later, newer]);
+    expect(open()).toEqual([]);
+    expect(states()).toEqual(['expired', 'expired']);
+    expect(openQuestionGroups([ask, later, newer], bookState())).toEqual(questionGroups([newer]));
+    book.disconnect();
+    book.resume('thread');
+    expect(reload).not.toHaveBeenCalled();
+    expect(open()).toEqual([]);
+    book.reset();
+    expect(open()).toEqual([group]);
+  });
+
+  it('does not replace a pending receipt, an incomplete check or a confirmed answer with a history inference', () => {
+    const { book, start, states, latestRead } = setup();
+    const page: RemoteMessage[] = [ask, { ...reply, itemType: 'userMessage', asyncAnswerIds: undefined }];
+    const id = start()!;
+    book.observeHistory('thread', page);
+    expect(states()).toEqual(['sending', 'sending']);
+    book.finish(id, false);
+    book.observeHistory('thread', page);
+    expect(states()).toEqual(['checking', 'checking']);
+    book.checked(latestRead(), 'thread', []);
+    book.observeHistory('thread', page);
+    expect(states()).toEqual(['unverified', 'unverified']);
+    book.reset();
+    book.finish(start()!, true);
+    book.observeHistory('thread', page);
+    expect(states()).toEqual(['answered', 'answered']);
+  });
+
+  it('never reconstructs a notice when entering a conversation with expired outcomes', () => {
+    const { book, start, bookState } = setup();
+    const id = start()!;
+    book.reject(id, 'thread', 'question_expired');
+    book.finish(id, false);
+    book.disconnect();
+    function Reopened() {
+      const { showExpiry } = useQuestionFeedback('thread', bookState(), () => {});
+      return <span>{showExpiry && 'expired'}</span>;
+    }
+    expect(renderToStaticMarkup(<Reopened />)).toBe('<span></span>');
+    expect(renderToStaticMarkup(<Reopened />)).toBe('<span></span>');
   });
 });

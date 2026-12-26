@@ -5,7 +5,8 @@ export type ModuleId = typeof workbenchModules[number];
 export type ToolId = typeof workbenchTools[number];
 export type ModuleMode = 'open' | 'collapsed' | 'hidden';
 export type WorkbenchModule = { id: ModuleId; mode: ModuleMode };
-export type WorkbenchLayout = { modules: WorkbenchModule[]; hiddenTools: ToolId[] };
+export type WorkbenchLayout = { modules: WorkbenchModule[]; toolOrder: ToolId[]; hiddenTools: ToolId[] };
+export type ToolAvailability = { mail: boolean; notes: boolean };
 export const moduleNames: Record<ModuleId, string> = {
   running: '正在运行', continue: '继续任务', usage: '剩余额度', shortcuts: '常用工具',
 };
@@ -15,7 +16,7 @@ export const toolNames: Record<ToolId, string> = {
 const storageKey = 'codex.remote.workbench-layout.v1';
 
 export function defaultWorkbenchLayout(): WorkbenchLayout {
-  return { modules: workbenchModules.map(id => ({ id, mode: 'open' })), hiddenTools: [] };
+  return { modules: workbenchModules.map(id => ({ id, mode: 'open' })), toolOrder: [...workbenchTools], hiddenTools: [] };
 }
 
 export function parseWorkbenchLayout(raw: string | null): WorkbenchLayout {
@@ -31,7 +32,14 @@ export function parseWorkbenchLayout(raw: string | null): WorkbenchLayout {
     }
     for (const id of remaining) modules.push({ id, mode: 'open' });
     const hiddenTools = workbenchTools.filter(id => Array.isArray(data.hiddenTools) && data.hiddenTools.includes(id));
-    return { modules, hiddenTools };
+    // The v1 preference originally stored only visibility. Fill missing entries in the original order.
+    const toolOrder: ToolId[] = [];
+    const missingTools = new Set<ToolId>(workbenchTools);
+    if (Array.isArray(data.toolOrder)) {
+      for (const id of data.toolOrder) if (missingTools.delete(id)) toolOrder.push(id);
+    }
+    toolOrder.push(...missingTools);
+    return { modules, toolOrder, hiddenTools };
   } catch { return defaultWorkbenchLayout(); }
 }
 
@@ -58,6 +66,28 @@ export function moveModule(layout: WorkbenchLayout, id: ModuleId, step: -1 | 1) 
 
 export function setModuleMode(layout: WorkbenchLayout, id: ModuleId, mode: ModuleMode): WorkbenchLayout {
   return { ...layout, modules: layout.modules.map(module => module.id === id ? { id, mode } : module) };
+}
+
+export function availableWorkbenchTools(layout: WorkbenchLayout, { mail, notes }: ToolAvailability) {
+  return layout.toolOrder.filter(id => {
+    if (id === 'mail') return mail;
+    if (id === 'notes' || id === 'backup') return notes;
+    return true;
+  });
+}
+
+export function moveWorkbenchTool(layout: WorkbenchLayout, id: ToolId, step: -1 | 1, availability: ToolAvailability) {
+  // Skip tools unavailable in this session without moving or losing their saved slots.
+  const tools = availableWorkbenchTools(layout, availability);
+  const index = tools.indexOf(id);
+  const neighbor = tools[index + step];
+  if (index < 0 || !neighbor) return layout;
+  const toolOrder = layout.toolOrder.slice();
+  const from = toolOrder.indexOf(id);
+  const to = toolOrder.indexOf(neighbor);
+  toolOrder[from] = neighbor;
+  toolOrder[to] = id;
+  return { ...layout, toolOrder };
 }
 
 export function toggleWorkbenchTool(layout: WorkbenchLayout, id: ToolId): WorkbenchLayout {

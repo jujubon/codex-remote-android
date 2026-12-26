@@ -534,10 +534,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       })));
       return;
     }
+    if (thread.assistant !== 'antigravity') questionReplies.observeHistory(thread.id, snapshot.messages);
     if (snapshot.completedTurnId) terminalMessageTurnsRef.current.add(`${thread.id}\u0000${snapshot.completedTurnId}`);
     setCurrentTurn(thread.id, snapshot.currentTurnId);
     replaceThreadsAndSyncAttention(sortThreads(upsertById(threadsRef.current, thread)));
-  }, [indexSync, replaceThreadsAndSyncAttention, setCurrentTurn]);
+  }, [indexSync, replaceThreadsAndSyncAttention, setCurrentTurn, questionReplies]);
 
   const forgetAntigravityThread = useCallback((threadId: string) => {
     if (!threadId.startsWith('antigravity:')) return;
@@ -1006,6 +1007,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           const serverChanged = Boolean(serverIdRef.current && serverIdRef.current !== message.serverId);
           if (serverChanged) {
             indexSync.reset();
+            questionReplies.reset();
             selectedThreadRef.current = null;
             setSelectedThreadId(null);
             replaceThreadsAndSyncAttention([]);
@@ -1249,6 +1251,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           }
           if (message.requestId) olderHistoryRequests.current.delete(message.requestId);
           const normalized = normalizeThreadPayload({ thread: { id: message.threadId, turns: message.turns } });
+          questionReplies.observeHistory(message.threadId, normalized.messages);
           setMessagesByThread((current) => ({
             ...current,
             [message.threadId]: reconcileMessages(current[message.threadId] ?? [], normalized.messages, 'prepend', message.threadId),

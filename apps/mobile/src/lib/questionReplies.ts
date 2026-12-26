@@ -1,5 +1,5 @@
 import { createRequestId, type RemoteMessage } from '../types/protocol';
-import { confirmedAnswer, questionGroups, questionKey, type AsyncQuestion } from './asyncQuestions';
+import { asyncQuestionDetail, confirmedAnswer, questionGroups, questionKey, type AsyncQuestion } from './asyncQuestions';
 
 export type QuestionState = 'sending' | 'checking' | 'retry' | 'unverified' | 'expired' | 'answered';
 export interface QuestionOutcome { state: QuestionState; answer?: string; custom?: boolean }
@@ -68,6 +68,38 @@ export class QuestionReplies {
     });
     this.outcomes = next;
     this.publish(next);
+  }
+
+  // Use only one ordered page from the computer. A newer user turn on that
+  // same page proves that an old unanswered card is historical. Neither a
+  // cache merge, compaction nor the absence of a question proves that.
+  observeHistory(threadId: string, messages: RemoteMessage[]) {
+    const realTurn = (message: RemoteMessage) => message.threadId === threadId && !!message.turnId
+      && !/^turn_\d+$/.test(message.turnId) && !message.id.startsWith('local_');
+    let later = messages.length - 1;
+    for (; later > 0; later--) {
+      const message = messages[later]!;
+      if (realTurn(message) && message.role === 'user' && message.status === 'complete'
+          && message.itemType?.toLowerCase() === 'usermessage' && !message.asyncAnswerIds?.length) break;
+    }
+    if (later < 1 || !messages.some(message => asyncQuestionDetail(message))) return;
+    const previousTurns = new Set(messages.slice(0, later).filter(realTurn).map(message => message.turnId));
+    previousTurns.delete(messages[later]!.turnId);
+    if (!previousTurns.size) return;
+    let next: Map<string, QuestionOutcome> | undefined;
+    for (const group of questionGroups(messages)) {
+      for (const item of group) {
+        if (item.threadId !== threadId || !previousTurns.has(item.turnId)) continue;
+        const key = questionKey(item);
+        if (this.outcomes.has(key)) continue;
+        next ??= new Map(this.outcomes);
+        next.set(key, { state: 'expired' });
+      }
+    }
+    if (next) {
+      this.outcomes = next;
+      this.publish(next);
+    }
   }
 
   begin(threadId: string, group: AsyncQuestion[], answers: QuestionChoices, custom: Record<string, boolean>,
