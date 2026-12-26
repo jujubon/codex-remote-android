@@ -7,14 +7,18 @@ import { Preferences } from '@capacitor/preferences';
 import type { RemoteConfig } from '../lib/configStore';
 import type { ConnectionPhase } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
-import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, shareFileToComputer, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
+import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
+import { UploadFiles } from './FileBatch';
+import { cacheScope } from '../lib/remoteCache';
 import { ChevronDownIcon, ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { SheetGrip } from './SheetGrip';
 
+import { useLocalClips } from './SessionTools';
+
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
-export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true }: {
+export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded }: {
   config: RemoteConfig;
   status?: DeviceStatus;
   updateStatus: (status: DeviceStatus) => void;
@@ -23,17 +27,18 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   section?: 'controls' | 'transfer';
   canClipboard?: boolean;
   canShare?: boolean;
+  onUploaded?: () => void;
 }) {
   const [activeTool, setActiveTool] = useState<DeviceTool>();
   const [minutes, setMinutes] = useState<HoldDuration>(runningThreadId ? 'task' : 60);
   const [quickShare, setQuickShare] = useState(false);
   const [savingQuickShare, setSavingQuickShare] = useState(false);
+  const clips = useLocalClips(cacheScope(config.serverUrl, config.pairingToken));
   const [receiveSettingsOpen, setReceiveSettingsOpen] = useState(false);
   const receiveSettingsId = useId();
   const [feedback, setFeedback] = useState<{ tool: DeviceTool; text: string; error?: boolean }>();
   const [muted, setMuted] = useState<boolean>();
   const [displayOff, setDisplayOff] = useState<boolean>();
-  const sharePicker = useRef<HTMLInputElement>(null);
   const [confirmShutdown, setConfirmShutdown] = useState(false);
   const computerControls = !runningThreadId && status?.computerControls === true;
   const displayControl = computerControls && status?.displayControl === true;
@@ -118,16 +123,19 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
             const text = await readPhoneClipboard();
             if (!text) return '手机剪贴板没有可发送的文本。';
             await deviceRequest(config, 'clipboard/write', { text });
+            clips.capture(text);
             return '已复制到电脑剪贴板。';
           })}>发送手机剪贴板</button>
           <button type="button" className="secondary-button" disabled={disabled} onClick={() => void run('clipboard', async () => {
             const { text } = await deviceRequest<{ text: string }>(config, 'clipboard/read');
             if (!text) return '电脑剪贴板没有可拉取的文本。';
             await writePhoneClipboard(text);
+            clips.capture(text);
             return '已复制到手机剪贴板。';
           })}>拉取电脑剪贴板</button>
         </div>
         {feedbackFor('clipboard')}
+        {clips.panel}
       </section>}
       {section === 'controls' && <section className={runningThreadId ? undefined : 'computer-utility'} aria-busy={activeTool === 'screen'}>
         {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<MonitorIcon />}>
@@ -182,23 +190,8 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
       </section>}
       {section === 'transfer' && canShare && <section className="computer-utility" aria-busy={activeTool === 'share'}>
         <ComputerCardHeading title="发送到电脑" icon={<UploadIcon />} />
-        <input hidden ref={sharePicker} type="file" multiple onChange={event => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = '';
-          if (!files.length) return;
-          void run('share', async () => {
-            const saved: string[] = [];
-            const failed: string[] = [];
-            for (const file of files) {
-              try { saved.push((await shareFileToComputer(config, file)).fileName); }
-              catch (error) { failed.push(`${file.name}（${message(error)}）`); }
-            }
-            if (failed.length) throw new Error(`已保存 ${saved.length} 个文件。未确认接收：${failed.join('、')}`);
-            return saved.length === 1 ? `已保存到电脑收件文件夹：${saved[0]}` : `已保存 ${saved.length} 个文件到电脑收件文件夹。`;
-          });
-        }} />
-        <button type="button" className="secondary-button" disabled={disabled}
-          onClick={() => sharePicker.current?.click()}>分享文件到电脑</button>
+        <UploadFiles key={cacheScope(config.serverUrl, config.pairingToken)} config={config}
+          disabled={disabled || !connected} onComplete={onUploaded} />
         {status?.shareError && <p className="computer-feedback" data-tone="error" role="alert">{status.shareError}</p>}
         {(status?.receiveFolder || Capacitor.isNativePlatform()) && <div className="computer-disclosure">
           <button className="computer-disclosure-trigger" type="button" aria-expanded={receiveSettingsOpen}

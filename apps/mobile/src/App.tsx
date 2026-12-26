@@ -12,6 +12,7 @@ import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { projectCatalog } from './lib/hostPath';
 import { emptyHub, type HubResult } from './lib/conversationHub';
+import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
 import { clearMessageBookmarks, copilotBookmarkScope } from './lib/messageBookmarks';
 import type { TodoSource } from './lib/personalTodos';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
@@ -33,6 +34,7 @@ import { clearRemoteConfig, loadRemoteConfig, setRouteMode, type RemoteConfig } 
 import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
 import { loadInboxImage, type InboxFile } from './lib/deviceTools';
+import { InboxDestination } from './components/InboxDestination';
 import { AssistantDesktopAction } from './components/AssistantDesktopAction';
 import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
@@ -117,7 +119,7 @@ export function App() {
   const [newDirectory, setNewDirectory] = useState<string>();
   const [newAssistant, setNewAssistant] = useState<Assistant>('codex');
   const [backgroundError, setBackgroundError] = useState('');
-  const [inboxSelection, setInboxSelection] = useState<{ file: InboxFile; threadId?: string }>();
+  const [inboxSelection, setInboxSelection] = useState<{ files: InboxFile[]; threadId?: string; scope: string }>();
   const [attention, setAttention] = useState<{ threadId: string; target: AttentionTarget }>();
   const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string | null>>({});
   const threadBackStackRef = useRef<string[]>([]);
@@ -139,6 +141,17 @@ export function App() {
   const { copilotUsage, refreshCopilot, copilotLogin } = workbenchActivity;
   const messageScope = config ? cacheScope(config.serverUrl, config.pairingToken) : '';
   const providerScope = copilotBookmarkScope(messageScope, copilotLogin);
+  const [routeLog, setRouteLog] = useState<{ scope: string; rows: RoutePoint[] }>({ scope: '', rows: [] });
+  const routeName = remote.usingEmqx ? 'EMQX' : config?.localUrl && remote.connectionUrl === config.localUrl ? '局域网'
+    : config?.backupUrl && remote.connectionUrl === config.backupUrl ? '备用线路' : '主线路';
+  useEffect(() => {
+    if (!remote.ready) { setRouteLog({ scope: '', rows: [] }); return; }
+    const sample = routeSample(remote.routeStats, remote.phase === 'connected', routeName);
+    setRouteLog(old => {
+      const rows = recordRoute(old.scope === messageScope ? old.rows : [], sample);
+      return rows === old.rows ? old : { scope: messageScope, rows };
+    });
+  }, [messageScope, remote.ready, routeName, remote.phase, remote.routeStats]);
 
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
@@ -248,12 +261,6 @@ export function App() {
     setSelectedAgentByThread((current) => ({ ...current, [threadId]: null }));
     remote.selectThread(threadId);
   }, [goToPage, remote.selectThread]);
-
-  useEffect(() => {
-    const threadId = remote.selectedThread?.id;
-    if (threadId && (remote.selectedThread?.assistant !== 'antigravity' || remote.antigravityAttachments))
-      setInboxSelection(current => current && !current.threadId ? { ...current, threadId } : current);
-  }, [remote.selectedThread?.id, remote.selectedThread?.assistant, remote.antigravityAttachments]);
 
   const openNestedThread = useCallback((threadId: string) => {
     const currentThreadId = remote.selectedThreadId;
@@ -533,9 +540,9 @@ export function App() {
   }
 
   const notice = <>
-      {!remote.selectedThread && inboxSelection && (
+      {!remote.selectedThread && inboxSelection?.threadId && inboxSelection.scope === messageScope && (
         <div className="error-toast" role="status">
-          <span>已选 {inboxSelection.file.fileName} · {inboxSelection.threadId ? '已添加到所选对话的输入框' : '打开对话后发送'}</span>
+          <span>已选 {inboxSelection.files.length} 个文件 · 正在等待目标对话</span>
           <button className="nav-icon-button" aria-label="取消附件选择" type="button" onClick={() => setInboxSelection(undefined)}><CloseIcon /></button>
         </div>
       )}
@@ -621,9 +628,9 @@ export function App() {
           readOnly={!canWriteChat}
           canTransfer={canTransfer}
           canChangePermissionMode={!pairedDevice}
-          inboxFile={inboxSelection?.threadId === remote.selectedThread.id ? inboxSelection.file : undefined}
+          inboxFile={inboxSelection?.scope === messageScope && inboxSelection.threadId === remote.selectedThread.id ? inboxSelection.files : undefined}
           loadInboxPreview={(id, signal) => loadInboxImage(config, id, false, signal)}
-          onClearInboxFile={id => setInboxSelection(current => current?.file.id === id ? undefined : current)}
+          onClearInboxFile={id => setInboxSelection(current => current?.files[0]?.id === id && current?.threadId === remote.selectedThreadId ? undefined : current)}
           attention={attention?.threadId === remote.selectedThread.id ? attention.target : undefined}
           attentionStatus={remote.threadAttention[remote.selectedThread.id]}
           onTaskPower={canControl ? () => setTaskPowerThreadId(remote.selectedThreadId) : undefined}
@@ -760,13 +767,10 @@ export function App() {
               setDeleteAttachmentsAfterTurn(enabled);
             }}
             checkSync={remote.checkConversationSync}
-            onUseInbox={file => {
-              setInboxSelection({ file });
-              goToPage(lastAssistantPage.current);
-            }}
+            onUseInbox={canTransfer && canWriteChat ? files => setInboxSelection({ files, scope: messageScope }) : undefined}
             connectionUrl={remote.connectionUrl}
             usingEmqx={remote.usingEmqx}
-            routeStats={remote.routeStats}
+            routeStats={remote.routeStats} routeLog={routeLog.scope === messageScope ? routeLog.rows : []}
             onOptimize={remote.optimize}
             onMode={async routeMode => {
               await setRouteMode(routeMode);
@@ -851,6 +855,13 @@ export function App() {
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
         <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
+      {inboxSelection && !inboxSelection.threadId && inboxSelection.scope === messageScope && canTransfer && canWriteChat &&
+        <InboxDestination files={inboxSelection.files} threads={workbenchThreads} connected={connected}
+          allowAntigravity={remote.antigravityAttachments} onClose={() => setInboxSelection(current => current?.threadId ? current : undefined)}
+          onSelect={threadId => {
+            setInboxSelection({ ...inboxSelection, threadId });
+            openRootThread(threadId);
+          }} />}
       {archiveTarget && <ArchiveDialog target={archiveTarget} connected={remote.phase === 'connected'} request={remote.archiveRequest} onClose={() => setArchiveTarget(null)} readOnly={!canWriteChat} />}
       {renameTarget && <RenameThreadDialog target={renameTarget} connected={remote.phase === 'connected'}
         onRename={remote.renameThread} onClose={() => setRenameTarget(undefined)} />}

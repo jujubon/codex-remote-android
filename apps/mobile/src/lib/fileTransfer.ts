@@ -188,6 +188,11 @@ const CodexFileTransfer = registerPlugin<CodexFileTransferPluginApi>('CodexFileT
 
 export async function saveHostFile(config: RemoteFileTransferConfig, path: string): Promise<{ fileName: string; mimeType: string; size: number; uri?: string }> {
   const ticket = await createRemoteDownloadTicket(config, path);
+  return saveTicket(config, ticket);
+}
+
+export async function saveTicket(config: RemoteFileTransferConfig, ticket: RemoteDownloadTicket) {
+  if (!ticket?.id || typeof ticket.id !== 'string') throw new Error('电脑未确认下载票据。');
   if (Capacitor.isNativePlatform()) {
     return CodexFileTransfer.download({ serverUrl: fileServerUrl(config.serverUrl), token: config.token, ticketId: ticket.id });
   }

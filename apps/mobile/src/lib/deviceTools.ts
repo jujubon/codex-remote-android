@@ -77,7 +77,7 @@ export async function writePhoneClipboard(text: string) {
   else await navigator.clipboard.writeText(text);
 }
 
-export async function shareFileToComputer(config: RemoteConfig, file: File): Promise<{ fileName: string }> {
+export async function shareFileToComputer(config: RemoteConfig, file: File, requestId = createRequestId('share-file')): Promise<{ fileName: string }> {
   if (file.size > 64 * 1024 * 1024) throw new Error('单个文件最多支持 64 MB。');
   const url = new URL(toWebSocketUrl(config.serverUrl));
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
@@ -89,7 +89,7 @@ export async function shareFileToComputer(config: RemoteConfig, file: File): Pro
       'ngrok-skip-browser-warning': '1',
       'Content-Type': file.type || 'application/octet-stream',
       'X-CMR-Filename': encodeURIComponent(file.name),
-      'X-CMR-Request-Id': createRequestId('share-file'),
+      'X-CMR-Request-Id': requestId,
     },
     body: file,
     redirect: 'error',
@@ -104,7 +104,7 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
   const url = new URL(toWebSocketUrl(config.serverUrl));
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
   url.pathname = '/api/device/' + action;
-  const method = ['status', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks', 'clash/status'].includes(action)
+  const method = ['status', 'monitor', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks', 'clash/status'].includes(action)
     || ['copilot/status', 'copilot/threads', 'copilot/usage'].includes(action)
     || (action === 'training/backup' && body === undefined)
     || ((action === 'cockpit/accounts' || action === 'body-review') && body === undefined)

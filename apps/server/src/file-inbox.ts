@@ -92,6 +92,11 @@ export class FileInbox {
     return entry;
   }
 
+  async ticket(receiveFolder: string, id: unknown) {
+    const entry = await this.find(receiveFolder, id);
+    return this.files.createInboxTicket(entry.path, info => receiptId(entry.path, entry.source, info) === entry.id);
+  }
+
   async use(receiveFolder: string, id: unknown) {
     const entry = await this.find(receiveFolder, id);
     return this.files.registerInboxFile(entry.path);

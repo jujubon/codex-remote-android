@@ -48,7 +48,7 @@ const deviceChat = new Set([
 
 const deviceFiles = new Set([
   "POST /api/files/upload", "POST /api/files/ticket", "GET /api/device/inbox",
-  "POST /api/device/share/file", "POST /api/device/share/link", "POST /api/device/inbox/use",
+  "POST /api/device/share/file", "POST /api/device/share/link", "POST /api/device/inbox/use", "POST /api/device/inbox/ticket",
   "POST /api/device/inbox/delete", "POST /api/device/inbox/clear",
 ]);
 

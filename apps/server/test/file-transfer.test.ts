@@ -41,6 +41,27 @@ afterEach(async () => {
 });
 
 describe("file transfer primitives", () => {
+  it("binds each download to a current inbox receipt and rejects a changed file or replay", async () => {
+    const { manager, root } = await fixture();
+    const inbox = new FileInbox(join(root, "inbox.json"), manager);
+    const folder = join(root, "received");
+    await mkdir(folder);
+    const file = join(folder, "batch.txt");
+    await writeFile(file, "original");
+    await inbox.recordShare(file);
+    const [entry] = await inbox.list(folder);
+    await expect(inbox.ticket(folder, file)).rejects.toMatchObject({ httpStatus: 410 });
+    await expect(inbox.ticket(root, entry.id)).rejects.toMatchObject({ httpStatus: 410 });
+    const valid = await inbox.ticket(folder, entry.id);
+    expect(Object.keys(valid)).not.toContain("canonicalPath");
+    expect(await streamText((await manager.claimDownload(valid.id)).stream)).toBe("original");
+    await expect(manager.claimDownload(valid.id)).rejects.toThrow();
+    const old = await inbox.ticket(folder, entry.id);
+    await writeFile(file, "changed");
+    await expect(manager.claimDownload(old.id)).rejects.toMatchObject({ code: "FILE_CHANGED" });
+    await expect(inbox.ticket(folder, entry.id)).rejects.toMatchObject({ httpStatus: 410 });
+  });
+
   it("deletes only confirmed inbox receipts and keeps queued, pinned and changed files", async () => {
     const { manager, root } = await fixture();
     const inbox = new FileInbox(join(root, "inbox.json"), manager);

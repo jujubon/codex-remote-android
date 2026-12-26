@@ -7,6 +7,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 import type { AttachmentProgress } from '../lib/attachmentUpload';
 import './attachment-transfer.css';
 import type { InboxFile } from '../lib/deviceTools';
+import { attachmentLimit, inboxItems, mergeInbox } from '../lib/fileCenter';
 import { AttachmentDraftPreview, isImageFile, type AttachmentDraft } from './AttachmentDraftPreview';
 import { emptyAttachmentDraft, onAttachmentDraftChange, readAttachmentDraft, saveAttachmentDraft } from '../lib/attachmentDrafts';
 
@@ -46,10 +47,10 @@ interface ComposerProps {
   canSteer?: boolean;
   models: ModelOption[];
   skills: SkillOption[];
-  inboxFile?: InboxFile;
+  inboxFile?: InboxFile[];
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
-  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string, onUpload?: (progress: AttachmentProgress) => void) => Promise<boolean> | boolean;
+  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string[], onUpload?: (progress: AttachmentProgress) => void) => Promise<boolean> | boolean;
   onInterrupt: () => void;
 }
 
@@ -59,9 +60,12 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
   const [draftReady, setDraftReady] = useState(Boolean(reviewMemory));
   const [upload, setUpload] = useState<AttachmentProgress>();
   const [draftError, setDraftError] = useState('');
-  const { files, inbox: inboxFile } = attachmentDraft;
+  const { files } = attachmentDraft;
+  const inbox = useMemo(() => inboxItems(attachmentDraft.inbox), [attachmentDraft.inbox]);
   const [preview, setPreview] = useState<AttachmentDraft | null>(null);
-  const hasAttachments = files.length > 0 || Boolean(inboxFile);
+  const hasAttachments = files.length > 0 || inbox.length > 0;
+  const attachmentError = !allowAttachments && hasAttachments ? '当前连接无法发送附件，请移除附件或检查权限。'
+    : attachmentLimit([...files, ...inbox], assistantName === 'Antigravity');
   const subscribeToSend = useCallback((update: () => void) => onComposerSendChange(draftKey, update), [draftKey]);
   const readSending = useCallback(() => composerDraftSending(draftKey), [draftKey]);
   const sending = useSyncExternalStore(subscribeToSend, readSending, readSending);
@@ -86,10 +90,11 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
     return () => { active = false; stop(); };
   }, [draftKey, reviewMemory]);
   useEffect(() => {
-    if (!draftReady || !selectedInboxFile) return;
-    if (selectedInboxFile.id !== inboxFile?.id) updateAttachments({ files, inbox: selectedInboxFile });
-    onClearInboxFile(selectedInboxFile.id);
-  }, [draftReady, files, inboxFile?.id, selectedInboxFile]);
+    if (!draftReady || !selectedInboxFile?.length || !allowAttachments || sending) return;
+    const merged = mergeInbox(inbox, selectedInboxFile);
+    if (merged.length !== inbox.length) updateAttachments({ files, inbox: merged });
+    onClearInboxFile(selectedInboxFile[0].id);
+  }, [draftReady, files, inbox, selectedInboxFile, allowAttachments, sending]);
 
   function updateAttachments(draft: typeof attachmentDraft) {
     setDraftError('');
@@ -169,7 +174,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
 
   const deliveryMode = waitForIdle ? 'auto' : effectiveDeliveryMode(running, selectedDeliveryMode, canSteer);
   const waitingForTurn = waitForIdle && running;
-  const readyToSend = connected && draftReady && !modelSwitchPending && !sending && Boolean(content.trim() || hasAttachments);
+  const readyToSend = connected && draftReady && !modelSwitchPending && !sending && !attachmentError && Boolean(content.trim() || hasAttachments);
 
   function changeContent(value: string) {
     setContent(value);
@@ -179,12 +184,12 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (!connected || waitingForTurn || modelSwitchPending || !draftReady || (!content.trim() && !hasAttachments)) return;
+    if (!readyToSend || waitingForTurn) return;
     const finish = beginComposerSend(draftKey);
     if (!finish) return;
     setUpload(undefined);
     try {
-      if (await onSend(content, files, deliveryMode, true, inboxFile?.id, setUpload)) {
+      if (await onSend(content, files, deliveryMode, true, inbox.length ? inbox.map(item => item.id) : undefined, setUpload)) {
         if (reviewMemory) {
           if (reviewMemory.current.text === content) reviewMemory.current.text = '';
         } else clearSentComposerDraft(draftKey, content);
@@ -194,7 +199,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
             : await readAttachmentDraft(draftKey).catch(() => attachmentDraft);
           updateAttachments({
             files: latest.files.filter(file => !files.includes(file)),
-            inbox: latest.inbox?.id === inboxFile?.id ? undefined : latest.inbox,
+            inbox: inboxItems(latest.inbox).filter(item => !inbox.some(sent => sent.id === item.id)),
           });
         }
         if (deliveryMode === 'queue') setSelectedDeliveryMode('steer');
@@ -268,6 +273,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
         </div>
       )}
       {draftError && <p className="attachment-draft-status" role="status">{draftError}</p>}
+      {attachmentError && <p className="attachment-draft-status" role="status">{attachmentError}</p>}
       {!sending && assistantName === 'Codex' && suggestions.length > 0 && (
         <div className="command-palette" role="listbox" aria-label="斜杠命令">
           {suggestions.map((option) => (
@@ -283,15 +289,15 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
       )}
       {!sending && hasAttachments && (
         <div className="attachment-strip">
-          {inboxFile && <div className="attachment-chip">
+          {inbox.map(inboxFile => <div key={inboxFile.id} className="attachment-chip">
             <button className="attachment-chip-body" type="button" aria-label={`预览 ${inboxFile.fileName}`}
               onClick={() => setPreview({ name: inboxFile.fileName, size: inboxFile.size,
                 loadImage: isImageFile(inboxFile.fileName) ? signal => loadInboxPreview(inboxFile.id, signal) : undefined })}>
               <span>收件箱</span><strong>{inboxFile.fileName}</strong>
             </button>
-            <button className="attachment-chip-remove" type="button" disabled={sending} onClick={() => updateAttachments({ files })}
+            <button className="attachment-chip-remove" type="button" disabled={sending} onClick={() => updateAttachments({ files, inbox: inbox.filter(item => item.id !== inboxFile.id) })}
               aria-label={`移除 ${inboxFile.fileName}`}><CloseIcon /></button>
-          </div>}
+          </div>)}
           {files.map((file, index) => (
             <div className="attachment-chip" key={`${file.name}:${file.size}:${index}`}>
               <button className="attachment-chip-body" type="button" aria-label={`预览 ${file.name}`}
@@ -299,7 +305,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
                 <span>{isImageFile(file.name, file.type) ? '图片' : '文件'}</span><strong>{file.name}</strong>
               </button>
               <button className="attachment-chip-remove" type="button" disabled={sending} aria-label={`移除 ${file.name}`}
-                onClick={() => updateAttachments({ files: files.filter((_, itemIndex) => itemIndex !== index), inbox: inboxFile })}><CloseIcon /></button>
+                onClick={() => updateAttachments({ files: files.filter((_, itemIndex) => itemIndex !== index), inbox })}><CloseIcon /></button>
             </div>
           ))}
         </div>
@@ -313,7 +319,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
         {!allowAttachments || !connected ? <button className="attach-button" type="button" aria-label="常用指令"
           disabled={sending || !draftReady || (!connected && !allowDisconnectedDraft)} onClick={() => setPrompts(true)}><ClipboardIcon /></button>
           : <AttachmentPicker composer onPrompts={() => setPrompts(true)} disabled={sending || !draftReady}
-          onFiles={selected => updateAttachments({ files: [...files, ...selected], inbox: inboxFile })} />}
+          onFiles={selected => updateAttachments({ files: [...files, ...selected], inbox })} />}
         <textarea
           ref={textareaRef}
           className="composer-input"

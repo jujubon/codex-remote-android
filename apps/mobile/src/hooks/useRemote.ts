@@ -1708,7 +1708,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   }, [historyLoadingByThread]);
 
   const attachmentUploads = useMemo(() => new AttachmentUploads(), [config]);
-  const uploadAttachments = useCallback(async (files: File[], inboxId?: string, threadId?: string, onProgress?: (progress: AttachmentProgress) => void) => {
+  const uploadAttachments = useCallback(async (files: File[], inboxId?: string[], threadId?: string, onProgress?: (progress: AttachmentProgress) => void) => {
     if (files.length === 0 && !inboxId) return { attachments: [] as MessageAttachment[], dispatched: () => {} };
     if (!config) throw new Error('请先连接电脑。');
     const socket = socketRef.current;
@@ -1742,7 +1742,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   }, [attachmentUploads, config, deleteAttachmentsAfterTurn]);
 
   const sendMessage = useCallback(async (content: string, files: File[] = [], deliveryMode: PromptDeliveryMode = 'auto',
-    waitForReceipt = false, inboxId?: string, onUpload?: (progress: AttachmentProgress) => void,
+    waitForReceipt = false, inboxId?: string[], onUpload?: (progress: AttachmentProgress) => void,
     question?: { requestId: string; turnId?: string }): Promise<boolean> => {
     const threadId = selectedThreadRef.current;
     const text = content.trim();
@@ -1882,7 +1882,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const requestId = question?.requestId ?? createRequestId('turn');
     const clientUserMessageId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : createRequestId('message');
     const localId = `local_${requestId}`;
-    const attachmentCount = files.length + Number(Boolean(inboxId));
+    const attachmentCount = files.length + (inboxId?.length ?? 0);
     const showInChat = deliveryMode !== 'queue';
     const updateLocalMessage = (change: (item: RemoteMessage) => RemoteMessage | undefined) => {
       if (!showInChat) return;

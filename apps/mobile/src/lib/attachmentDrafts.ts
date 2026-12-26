@@ -1,6 +1,6 @@
 import type { InboxFile } from './deviceTools';
 
-type Draft = { files: File[]; inbox?: InboxFile };
+type Draft = { files: File[]; inbox?: InboxFile | InboxFile[] };
 const drafts = new Map<string, Draft>();
 const updates = new EventTarget();
 let database: Promise<IDBDatabase> | undefined;
@@ -44,7 +44,7 @@ export async function saveAttachmentDraft(key: string, draft: Draft) {
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('drafts', 'readwrite');
     const store = transaction.objectStore('drafts');
-    if (draft.files.length || draft.inbox) store.put(draft, key);
+    if (draft.files.length || (Array.isArray(draft.inbox) ? draft.inbox.length : draft.inbox)) store.put(draft, key);
     else store.delete(key);
     transaction.oncomplete = () => resolve();
     transaction.onabort = () => reject(transaction.error);

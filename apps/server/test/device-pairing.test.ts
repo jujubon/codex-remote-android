@@ -100,6 +100,8 @@ it("expires invitations and enforces independent scopes at both ingress paths", 
     expect(canAccessHttp(actor, "POST", "/api/device/cockpit/switch")).toBe(false);
     expect(canAccessHttp(actor, "POST", "/api/device/thread/rename")).toBe(true);
     expect(canAccessHttp(actor, "POST", "/api/device/power/shutdown")).toBe(false);
+    expect(canAccessHttp(actor, "POST", "/api/device/inbox/ticket")).toBe(false);
+    expect(canAccessHttp({ ...actor, permissions: ["files"] }, "POST", "/api/device/inbox/ticket")).toBe(true);
     expect(canAccessHttp(actor, "POST", "/api/files/ticket")).toBe(false);
     expect(canAccessHttp({ ...actor, permissions: ["control"] }, "POST", "/api/device/power/shutdown")).toBe(true);
     expect(canAccessHttp({ ...actor, permissions: ["files"] }, "POST", "/api/files/ticket")).toBe(true);

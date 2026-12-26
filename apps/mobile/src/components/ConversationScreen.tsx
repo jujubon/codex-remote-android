@@ -34,7 +34,7 @@ interface ConversationScreenProps extends MessageToolOptions {
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
   loginPending?: boolean;
-  inboxFile?: InboxFile;
+  inboxFile?: InboxFile[];
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
   attention?: AttentionTarget;
@@ -74,7 +74,7 @@ interface ConversationScreenProps extends MessageToolOptions {
   onBack: () => void;
   onLoadOlderHistory: () => boolean;
   onReconnect: () => void;
-  onSend: (content: string, files: File[] | undefined, deliveryMode: PromptDeliveryMode, waitForReceipt?: boolean, inboxId?: string,
+  onSend: (content: string, files: File[] | undefined, deliveryMode: PromptDeliveryMode, waitForReceipt?: boolean, inboxId?: string[],
     onUpload?: (progress: import('../lib/attachmentUpload').AttachmentProgress) => void) => Promise<boolean> | boolean;
   onCancelQueuedPrompt: (itemId: string) => void;
   onPromoteQueuedPrompt: (itemId: string) => void;

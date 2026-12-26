@@ -12,7 +12,7 @@ export interface AttachmentProgress {
 interface Batch {
   scope: string;
   files: File[];
-  inboxId?: string;
+  inboxId?: string | string[];
   registerInbox: (id: string) => Promise<RemoteUploadResult>;
   uploadFile: (file: File, progress: (sent: number, total: number) => void) => Promise<RemoteUploadResult>;
   onProgress?: (progress: AttachmentProgress) => void;
@@ -24,11 +24,12 @@ type SavedUpload = { scope: string; result: RemoteUploadResult };
 // timestamp do not identify file contents. Never persist tickets or paths.
 export class AttachmentUploads {
   private readonly files = new WeakMap<File, SavedUpload>();
-  private inbox?: SavedUpload & { id: string };
+  private readonly inbox = new Map<string, SavedUpload>();
 
   async prepare({ scope, files, inboxId, registerInbox, uploadFile, onProgress }: Batch) {
     const uploads: RemoteUploadResult[] = [];
-    const count = files.length + Number(Boolean(inboxId));
+    const ids = Array.isArray(inboxId) ? [...new Set(inboxId)] : inboxId ? [inboxId] : [];
+    const count = files.length + ids.length;
     let reused = 0;
     const valid = (entry?: SavedUpload) => entry?.scope === scope && entry.result.expiresAt > Date.now() + 30_000
       ? entry.result : undefined;
@@ -58,10 +59,11 @@ export class AttachmentUploads {
       }
     };
 
-    if (inboxId) {
-      await add('收件箱文件', this.inbox?.id === inboxId ? valid(this.inbox) : undefined, async () => {
-        const result = await registerInbox(inboxId);
-        this.inbox = { scope, id: inboxId, result };
+    for (const [id, entry] of this.inbox) if (!valid(entry)) this.inbox.delete(id);
+    for (const id of ids) {
+      await add('收件箱文件', valid(this.inbox.get(id)), async () => {
+        const result = await registerInbox(id);
+        this.inbox.set(id, { scope, result });
         return result;
       });
     }
@@ -80,7 +82,7 @@ export class AttachmentUploads {
       // automatically resubmit or let another request consume those uploads.
       dispatched: () => {
         for (const file of files) if (this.files.get(file)?.scope === scope) this.files.delete(file);
-        if (this.inbox?.scope === scope && this.inbox.id === inboxId) this.inbox = undefined;
+        for (const id of ids) if (this.inbox.get(id)?.scope === scope) this.inbox.delete(id);
       },
     };
   }

@@ -1,0 +1,74 @@
+.monitor-session,
+.monitor-block,
+.monitor-metric,
+.monitor-tasks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.monitor-toolbar, .monitor-metric > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.monitor-toolbar { flex-wrap: nowrap; }
+.monitor-toolbar button { width: 44px; height: 44px; flex: none; }
+.monitor-toolbar strong, .monitor-block h3 { font-size: .875rem; margin: 0; }
+.monitor-block { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 4px; }
+.monitor-grid { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.monitor-gpu { display: contents; }
+.monitor-missing { grid-column: 1 / -1; }
+.monitor-metric {
+  background: var(--surface-subtle);
+  border-radius: 12px;
+  padding: 10px;
+  gap: 6px;
+}
+.monitor-metric > div { align-items: baseline; }
+.monitor-metric strong { font-size: 1rem; color: var(--accent); }
+.monitor-metric svg {
+  display: block;
+  width: 100%;
+  height: 30px;
+  fill: var(--accent);
+  stroke: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+.monitor-metric rect:not(:last-child) { opacity: .56; }
+.monitor-session small { color: var(--muted); font-size: .75rem; line-height: 1.4; }
+.monitor-network { color: var(--muted); }
+.monitor-network strong { color: var(--ink); display: block; }
+.monitor-disk {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.monitor-disk span { text-align: right; font-size: .75rem; color: var(--muted); }
+.monitor-disk progress {
+  appearance: none;
+  grid-column: 1 / -1;
+  width: 100%;
+  border: 0;
+  height: 6px;
+  border-radius: 99px;
+  overflow: hidden;
+  accent-color: var(--accent);
+}
+.monitor-disk progress::-webkit-progress-bar { background: var(--accent-soft); }
+.monitor-disk progress::-webkit-progress-value { background: var(--accent); border-radius: 99px; }
+.monitor-tasks { list-style: none; }
+.monitor-tasks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
+.monitor-tasks li + li { padding-top: 8px; border-top: 1px solid var(--line); }
+.monitor-tasks small { grid-column: 1 / -1; }
+.monitor-tasks span { color: var(--muted); font-size: .75rem; }
+.monitor-tasks [data-issue] { color: #8b3045; font-weight: 650; }

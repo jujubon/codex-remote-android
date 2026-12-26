@@ -100,7 +100,10 @@ export interface ClaimedDownload extends DownloadTicket {
   stream: Readable;
 }
 
+type ReceiptCheck = (info: import("node:fs").Stats) => boolean;
+
 interface DownloadRecord extends DownloadTicket {
+  receipt?: ReceiptCheck;
   canonicalPath: string;
   device: number;
   inode: number;
@@ -509,20 +512,32 @@ export class FileTransferManager {
   }
 
   async createDownloadTicket(path: string, options: CreateDownloadOptions = {}): Promise<DownloadTicket> {
+    return this.issueTicket(await this.resolveAllowedFile(path), options);
+  }
+
+  // Only FileInbox issues these. A receipt never adds a trusted path or changes the allowed roots.
+  async createInboxTicket(canonicalPath: string, receipt: ReceiptCheck) {
+    if (await realpath(canonicalPath) !== canonicalPath)
+      throw new FileTransferError("FILE_CHANGED", "收件文件已改变，请刷新。", 409);
+    return this.issueTicket(canonicalPath, { oneTime: true }, receipt);
+  }
+
+  private async issueTicket(canonicalPath: string, options: CreateDownloadOptions, receipt?: ReceiptCheck) {
     const ttlMs = options.ttlMs ?? this.downloadTtlMs;
     assertPositiveInteger(ttlMs, "ttlMs");
     if (ttlMs > this.maxDownloadTtlMs) {
       throw new FileTransferError("INVALID_ARGUMENT", `ttlMs exceeds ${this.maxDownloadTtlMs}`, 400);
     }
-    const canonicalPath = await this.resolveAllowedFile(path);
     const metadata = await stat(canonicalPath);
+    if (receipt && (!metadata.isFile() || !receipt(metadata)))
+      throw new FileTransferError("FILE_CHANGED", "收件文件已改变，请刷新。", 409);
     if (metadata.size > this.maxDownloadBytes) {
       throw new FileTransferError("FILE_TOO_LARGE", `download exceeds ${this.maxDownloadBytes} bytes`, 413);
     }
 
     const id = this.uniqueId(this.downloads);
     const record: DownloadRecord = {
-      id,
+      receipt, id,
       canonicalPath,
       fileName: sanitizeFileName(options.fileName ?? basename(canonicalPath)),
       mimeType: options.mimeType == null ? inferMimeType(options.fileName ?? canonicalPath) : normalizeMimeType(options.mimeType),
@@ -555,14 +570,15 @@ export class FileTransferManager {
     if (record.oneTime) this.downloads.delete(id);
 
     try {
-      const canonicalPath = await this.resolveAllowedFile(record.canonicalPath);
+      const canonicalPath = record.receipt ? await realpath(record.canonicalPath) : await this.resolveAllowedFile(record.canonicalPath);
       if (canonicalPath !== record.canonicalPath) {
         throw new FileTransferError("FILE_CHANGED", "download target changed after ticket creation", 409);
       }
       const handle = await open(canonicalPath, "r");
       try {
         const metadata = await handle.stat();
-        if (!metadata.isFile() || metadata.dev !== record.device || metadata.ino !== record.inode || metadata.size !== record.size) {
+        if (!metadata.isFile() || metadata.dev !== record.device || metadata.ino !== record.inode || metadata.size !== record.size ||
+            (record.receipt && !record.receipt(metadata))) {
           throw new FileTransferError("FILE_CHANGED", "download target changed after ticket creation", 409);
         }
         const stream = handle.createReadStream({ autoClose: true });

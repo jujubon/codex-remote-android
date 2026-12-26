@@ -7,6 +7,12 @@ import { ArchiveIcon, ChevronDownIcon, CloseIcon, EyeIcon, MoreIcon, TrashIcon }
 import { SwipeActions } from './SwipeActions';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { DisclosurePanel } from './DisclosurePanel';
+import { BatchProgress, useFileBatch } from './FileBatch';
+import { SearchField } from './SearchField';
+import { downloadInboxFile } from '../lib/inboxDownload';
+import { directoryKey, findInbox, imageFile, inboxDirectory, readFolders, saveFolders, startTransfers } from '../lib/fileCenter';
+import { closeDialogForHandoff } from '../lib/dialogMotion';
+import './file-center.css';
 
 const INBOX_PAGE_SIZE = 6;
 
@@ -56,12 +62,12 @@ function InboxImageRow({ config, file, label, onPreview }: {
     <span className="inbox-thumb" aria-hidden="true">{thumb && !decodeFailed
       ? <img src={thumb} alt="" onError={() => setDecodeFailed(true)} />
       : <EyeIcon />}</span>
-    <span className="inbox-file-copy"><strong>图片</strong><small>{label}</small></span>
+    <span className="inbox-file-copy"><strong title={file.fileName}>{file.fileName}</strong><small>{label}</small></span>
   </button>;
 }
 
 function ImagePreview({ config, file, initialUrl, onClose, onUse }: {
-  config: RemoteConfig; file: InboxFile; initialUrl?: string; onClose: () => void; onUse: () => void;
+  config: RemoteConfig; file: InboxFile; initialUrl?: string; onClose: () => void; onUse?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -82,7 +88,9 @@ function ImagePreview({ config, file, initialUrl, onClose, onUse }: {
     </div>
     <div className="inbox-preview-controls">
       <details><summary>文件信息</summary><small>{file.fileName}</small><small>{file.path}</small></details>
-      <button type="button" className="primary-button" onClick={onUse}>用于对话</button>
+      {onUse && <button type="button" className="primary-button" onClick={() => {
+        closeDialogForHandoff(dialog.current); onUse();
+      }}>用于对话</button>}
     </div>
   </dialog>;
 }
@@ -93,8 +101,9 @@ function fileLabel(file: InboxFile): string {
   return `${time} · ${size} · ${file.source === 'share' ? '手机分享' : '对话附件'}`;
 }
 
-export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentCleanup }: {
-  config: RemoteConfig; onUse: (file: InboxFile) => void; deleteAfterTurn?: boolean;
+export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentCleanup, scope, revision, connected, ticketSupported }: {
+  config: RemoteConfig; onUse?: (files: InboxFile[]) => void; deleteAfterTurn?: boolean;
+  scope: string; revision: number; connected: boolean; ticketSupported: boolean;
   onChangeAttachmentCleanup: (enabled: boolean) => Promise<void>;
 }) {
   const bodyId = useId();
@@ -111,6 +120,31 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [clearReceipt, setClearReceipt] = useState('');
   const [preview, setPreview] = useState<{ file: InboxFile; url?: string }>();
+  const [query, setQuery] = useState('');
+  const [source, setSource] = useState('');
+  const [folder, setFolder] = useState('');
+  const [favorites, setFavorites] = useState(() => readFolders(scope));
+  const [selecting, setSelecting] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const downloads = useFileBatch<InboxFile>(file => downloadInboxFile(config, file));
+  const result = findInbox(files ?? [], query, source, folder, favorites);
+  const selected = chosen.flatMap(id => result.find(file => file.id === id) ?? []);
+  const folders = new Map<string, string>();
+  for (const file of files ?? []) {
+    const path = inboxDirectory(file);
+    if (path) folders.set(directoryKey(path), path);
+  }
+  const pinned = favorites.includes(folder);
+  const filtered = Boolean(query.trim() || folder || source);
+  const refreshId = useRef(0);
+  const clearSelection = () => { setVisibleCount(INBOX_PAGE_SIZE); setChosen([]); setSwiped(null); };
+  const resetFilters = () => { setQuery(''); setSource(''); setFolder(''); clearSelection(); };
+  function toggleFavorite() {
+    const next = pinned ? favorites.filter(item => item !== folder) : [...favorites, folder];
+    try { saveFolders(scope, next); setFavorites(next); setError(''); }
+    catch { setError('手机存储暂不可用，未能更新收藏。'); }
+  }
+  useEffect(() => { if (revision && open) void refresh(); }, [revision]);
 
   async function disableAttachmentCleanup() {
     setPendingSetting(true);
@@ -127,16 +161,19 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   }
 
   async function refresh() {
+    const id = ++refreshId.current;
     setLoading(true);
     setError('');
     setSwiped(null);
     try {
       const result = await deviceRequest<{ files: InboxFile[] }>(config, 'inbox');
+      if (refreshId.current !== id) return;
       setFiles(result.files);
+      setChosen(current => current.filter(id => result.files.some(file => file.id === id)));
     } catch (error) {
-      setError(error instanceof Error ? error.message : '读取收件箱失败。');
+      if (refreshId.current === id) setError(error instanceof Error ? error.message : '读取收件箱失败。');
     } finally {
-      setLoading(false);
+      if (refreshId.current === id) setLoading(false);
     }
   }
 
@@ -176,20 +213,60 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
           disabled={pendingSetting || deleteAfterTurn === undefined} onChange={event => void changeAttachmentCleanup(event.target.checked)} />
       </label>
       {settingError && <p className="inbox-feedback" role="alert">{settingError}</p>}
+      {!!files?.length && <div className="file-find">
+        <SearchField label="查找收件箱文件" placeholder="搜索文件名、扩展名或目录" value={query}
+          onChange={term => { setQuery(term); clearSelection(); }} />
+        <div className="file-filters">
+          <select aria-label="筛选文件来源" value={source} onChange={event => { setSource(event.target.value); clearSelection(); }}>
+            <option value="">全部类型</option>
+            <option value="image">图片</option>
+            <option value="share">手机分享</option>
+            <option value="chat">对话附件</option>
+          </select>
+          <select aria-label="筛选收件目录" value={folder} onChange={event => { setFolder(event.target.value); clearSelection(); }}>
+            <option value="">全部目录</option>
+            <option value="favorites">已收藏目录</option>
+            {folder && folder !== 'favorites' && !folders.has(folder) && <option value={folder}>目录暂无收件</option>}
+            {[...folders].sort(([a], [b]) => Number(favorites.includes(b)) - Number(favorites.includes(a))).map(([id, path]) =>
+              <option key={id} value={id}>{favorites.includes(id) ? '★ ' : ''}{path}</option>)}
+          </select>
+          {folder && folder !== 'favorites' && <button className="nav-icon-button" type="button" aria-pressed={pinned}
+            aria-label={pinned ? '取消目录收藏' : '收藏当前目录'} onClick={toggleFavorite}>{pinned ? '★' : '☆'}</button>}
+        </div>
+        {folder && (folder === 'favorites' || !folders.has(folder)) && <small>选择收件目录后点星标即可收藏，只显示最近的收件。</small>}
+      </div>}
       <div className="computer-utility-header">
-        <span className="utility-muted">{loading ? '正在读取…' : files ? `最近 ${files.length} 项` : ''}</span>
+        <span className="utility-muted">{loading ? '正在读取…' : files ? filtered ? `匹配 ${result.length}/${files.length} 项` : `最近 ${files.length} 项` : ''}</span>
         <div className="inbox-list-actions">
-          {files && files.length > 0 && <button className="secondary-button inbox-clear-button" type="button"
-            disabled={loading} onClick={() => setDeleteTarget('clear')}>清空</button>}
+          {!!files?.length && (ticketSupported || onUse || selecting) && <button className="secondary-button" type="button"
+            disabled={loading || downloads.busy} onClick={() => { setSelecting(!selecting); setSwiped(null); setChosen([]); }}>{selecting ? '取消' : '多选'}</button>}
           <button className="secondary-button" type="button" disabled={loading} onClick={() => void refresh()}>刷新</button>
         </div>
       </div>
+      {selecting && <div className="file-select-actions">
+        <button className="secondary-button" type="button" disabled={!result.length || downloads.busy}
+          onClick={() => setChosen(selected.length === result.length ? [] : result.map(file => file.id))}>
+          {selected.length === result.length && result.length ? '清除选择' : `全选 ${result.length} 项`}</button>
+        {ticketSupported && <button type="button" className="secondary-button"
+          disabled={!selected.length || downloads.busy || !connected || !!downloads.rows.length}
+          onClick={() => void downloads.start(startTransfers(selected))}>下载 {selected.length} 项</button>}
+        {onUse && <button type="button" className="primary-button" disabled={!selected.length || downloads.busy || !connected}
+          onClick={() => onUse(selected)}>用于对话 · {selected.length}</button>}
+        {!ticketSupported && connected && <small>电脑端更新到 1.38.0 后可批量下载。</small>}
+      </div>}
+      <BatchProgress batch={downloads} name={file => file.fileName} disabled={!connected || !ticketSupported} />
       {clearReceipt && <p className="computer-feedback" role="status">{clearReceipt}</p>}
       {error && <p className="inbox-feedback" role="status">{error}</p>}
       {!loading && !error && files?.length === 0 && <p>暂无收件。</p>}
-      {files && files.length > 0 && <ul className="computer-inbox-list">{files.slice(0, visibleCount).map(file => {
-        const image = /\.(?:avif|gif|jpe?g|png|webp)$/i.test(file.fileName);
+      {!!files?.length && !loading && !result.length && <button type="button" className="secondary-button" onClick={resetFilters}>没有匹配项 · 清除筛选</button>}
+      {result.length > 0 && <ul className="computer-inbox-list">{result.slice(0, visibleCount).map(file => {
+        const image = imageFile(file);
         const label = fileLabel(file);
+        if (selecting) return <li key={file.id}><label className="file-select-row">
+          <input type="checkbox" aria-label={'选择 ' + file.fileName} checked={chosen.includes(file.id)} disabled={downloads.busy}
+            onChange={event => setChosen(event.target.checked ? [...chosen, file.id] : chosen.filter(id => id !== file.id))} />
+          <span className="inbox-file-copy"><strong>{file.fileName}</strong><small>{label}</small></span>
+        </label></li>;
         return <li key={file.id}>
           <SwipeActions id={file.id} open={swiped === file.id} onChange={setSwiped} actions={[
             { label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => setDeleteTarget(file) },
@@ -198,7 +275,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
               {image ? <InboxImageRow config={config} file={file} label={label} onPreview={url => setPreview({ file, url })} />
                 : <div className="inbox-file-copy"><strong title={file.fileName}>{file.fileName}</strong><small>{label}</small></div>}
               <div className="inbox-row-actions">
-                <button className="secondary-button" type="button" onClick={() => onUse(file)}>用于对话</button>
+                {onUse && <button className="secondary-button" type="button" disabled={!connected} onClick={() => onUse([file])}>用于对话</button>}
                 <button className="nav-icon-button" type="button" data-swipe-toggle aria-label={`${file.fileName}的操作`}
                   aria-expanded={swiped === file.id} onClick={() => setSwiped(swiped === file.id ? null : file.id)}><MoreIcon /></button>
               </div>
@@ -206,8 +283,10 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
           </SwipeActions>
         </li>;
       })}</ul>}
-      {files && visibleCount < files.length && <button className="secondary-button inbox-show-more" type="button"
-        onClick={() => setVisibleCount(count => count + INBOX_PAGE_SIZE)}>显示更多 · 还剩 {files.length - visibleCount} 项</button>}
+      {visibleCount < result.length && <button className="secondary-button inbox-show-more" type="button"
+        onClick={() => setVisibleCount(count => count + INBOX_PAGE_SIZE)}>显示更多 · 还剩 {result.length - visibleCount} 项</button>}
+      {!!files?.length && !filtered && !selecting && <button className="secondary-button inbox-clear-button" type="button"
+        disabled={loading || downloads.busy} onClick={() => setDeleteTarget('clear')}>清空收件箱</button>}
       </div>}
     </DisclosurePanel>
     {deleteTarget && <ConfirmationDialog title={deleteTarget === 'clear' ? '清空手机收件箱？' : '删除电脑上的文件？'}
@@ -227,6 +306,6 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
       <p>你可以随时关闭自动清理。之前上传的附件会保留。</p>
     </ConfirmationDialog>}
     {preview && <ImagePreview key={preview.file.id} config={config} file={preview.file} initialUrl={preview.url}
-      onClose={() => setPreview(undefined)} onUse={() => onUse(preview.file)} />}
+      onClose={() => setPreview(undefined)} onUse={onUse && connected ? () => onUse([preview.file]) : undefined} />}
   </section>;
 }
