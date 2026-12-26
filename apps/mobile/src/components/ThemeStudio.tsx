@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
-import { saveTheme, useAppearance, useDisplayMode, useEffectLimit, visualsFor, type ThemePref } from '../lib/appearance';
+import { defaultsForTheme, saveTheme, useAppearance, useDisplayMode, useEffectLimit, visualsFor, type ThemePref } from '../lib/appearance';
 import { effectLevel, revealTheme, type ThemePoint } from '../lib/appearanceEffects';
 import { artUrl, createView, defaultVisuals, photoColors, sceneNames, sceneVariables, validTime,
   type Mode, type Scene, type SceneView, type Visuals } from '../lib/scenes';
@@ -84,6 +84,10 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
     if (theme === 'light' || theme === 'dark') setSchedule(target);
   }
   function selectSchedule(next: ThemePref) {
+    // Only follow the schedule's default while the day scene is still untouched.
+    if (!initial.visuals && visual.light === defaultsForTheme(theme).light) {
+      update({ light: defaultsForTheme(next).light });
+    }
     setSchedule(next);
     if (next === 'dark' || next === 'light') switchMode(next);
   }
@@ -126,7 +130,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
   function remove() {
     release(phase);
     setEdits(old => ({ ...old, [phase]: null }));
-    if (view.name === 'custom') choose(phase === 'light' ? 'lake' : 'night');
+    if (view.name === 'custom') choose(defaultsForTheme(theme)[phase].name);
     setConfirm(false);
   }
   function restore(classic: boolean) {

@@ -26,7 +26,7 @@ export const createView = (name: Scene): SceneView => ({
   name, x: 50, y: name === 'custom' || name === 'night' ? 50 : 75, zoom: 100, blur: 0, brightness: 100, opacity: 100,
 });
 export const defaultVisuals: Visuals = {
-  light: createView('lake'), dark: createView('night'),
+  light: createView('forest'), dark: createView('night'),
   sunrise: '07:00', sunset: '19:00', material: 'soft', autoColor: true, motion: true, immersive: false, chat: false,
 };
 function bounded(value: unknown, fallback: number, min: number, max: number) {
@@ -40,11 +40,11 @@ function parseView(value: Partial<SceneView> | undefined, fallback: SceneView): 
     brightness: bounded(value.brightness, 100, 40, 155), opacity: bounded(value.opacity, 100, 0, 100) };
 }
 export const validTime = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
-export function parseVisuals(value?: Partial<Visuals>): Visuals {
+export function parseVisuals(value?: Partial<Visuals>, defaults = defaultVisuals): Visuals {
   const ok = validTime(value?.sunrise) && validTime(value.sunset) && value.sunrise !== value.sunset;
   return {
-    light: parseView(value?.light, defaultVisuals.light), dark: parseView(value?.dark, defaultVisuals.dark),
-    sunrise: ok ? value.sunrise! : defaultVisuals.sunrise, sunset: ok ? value.sunset! : defaultVisuals.sunset,
+    light: parseView(value?.light, defaults.light), dark: parseView(value?.dark, defaults.dark),
+    sunrise: ok ? value.sunrise! : defaults.sunrise, sunset: ok ? value.sunset! : defaults.sunset,
     material: value?.material === 'solid' || value?.material === 'glass' ? value.material : 'soft',
     autoColor: value?.autoColor !== false, motion: value?.motion !== false,
     immersive: value?.motion !== false && value?.immersive === true, chat: value?.chat === true,

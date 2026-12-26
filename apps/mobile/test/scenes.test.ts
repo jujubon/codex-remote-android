@@ -7,7 +7,7 @@ it('uses local daylight boundaries independent of the system theme', () => {
   const initial = parseAppearance(null);
   expect(initial.theme).toBe('clock');
   const scenes = visualsFor(initial);
-  expect(scenes.light.name).toBe('lake');
+  expect(scenes.light.name).toBe('forest');
   expect(scenes.dark.name).toBe('night');
   expect(themeMode(initial.theme, false, at(6, 59))).toBe('dark');
   expect(themeMode(initial.theme, true, at(7, 0))).toBe('light');
@@ -17,6 +17,17 @@ it('uses local daylight boundaries independent of the system theme', () => {
   expect(clockMode(custom, at(0, 30))).toBe('light');
   expect(clockMode(custom, at(5, 0))).toBe('dark');
   expect(themeMode('system', true, at(12, 0))).toBe('dark');
+});
+it('uses the forest only for the automatic day default and retains saved choices', () => {
+  const read = (theme: string, visuals?: unknown) => visualsFor(parseAppearance(JSON.stringify({ theme, visuals })));
+  expect(read('clock', { motion: false }).light.name).toBe('forest');
+  for (const mode of ['system', 'light', 'dark']) {
+    expect(read(mode).light.name).toBe('lake');
+    expect(read(mode, { chat: true }).light.name).toBe('lake');
+  }
+  const saved = read('clock', { light: { name: 'lake', zoom: 125 }, dark: { name: 'custom' } });
+  expect(saved.light).toMatchObject({ name: 'lake', zoom: 125 });
+  expect(saved.dark.name).toBe('custom');
 });
 it('keeps navigation, haptics, manual colours and display modes from 2.6', () => {
   const raw = { theme:'light', density:'compact', accent:'ink', haptics:false, third:'tasks' };

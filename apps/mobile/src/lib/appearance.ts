@@ -10,15 +10,20 @@ export type Appearance = { theme: ThemePref; accent: 'ink' | 'violet' | 'teal' |
   third: ThirdTab; haptics: boolean; visuals?: Visuals };
 export const defaultAppearance: Appearance = { theme: 'clock', accent: 'violet', density: 'normal', third: 'training', haptics: true };
 export const appearanceKey = 'rovedock.appearance.v2';
+const manualVisuals = { ...defaultVisuals, light: createView('lake') };
+export function defaultsForTheme(theme: ThemePref): Visuals {
+  return theme === 'clock' ? defaultVisuals : manualVisuals;
+}
 export function parseAppearance(text: string | null): Appearance {
   try {
     const v = JSON.parse(text ?? '{}');
+    const theme: ThemePref = v.theme === 'dark' || v.theme === 'light' || v.theme === 'system' ? v.theme : 'clock';
     return {
-      theme: v.theme === 'dark' || v.theme === 'light' || v.theme === 'system' ? v.theme : 'clock',
+      theme,
       accent: v.accent === 'blue' || v.accent === 'teal' || v.accent === 'ink' ? v.accent : 'violet',
       third: v.third === 'tasks' || v.third === 'notes' || v.third === 'todos' || v.third === 'mail' ? v.third : 'training',
       density: v.density === 'compact' ? 'compact' : 'normal', haptics: v.haptics !== false,
-      ...(v.visuals && typeof v.visuals === 'object' ? { visuals: parseVisuals(v.visuals) } : {}),
+      ...(v.visuals && typeof v.visuals === 'object' ? { visuals: parseVisuals(v.visuals, defaultsForTheme(theme)) } : {}),
     };
   } catch { return defaultAppearance; }
 }
@@ -30,7 +35,9 @@ export function themeMode(pref: ThemePref, systemDark: boolean, now = new Date()
   return pref === 'system' ? (systemDark ? 'dark' : 'light') : pref;
 }
 export function visualsFor(prefs: Appearance): Visuals {
-  return prefs.visuals ?? (prefs.accent === 'violet' ? defaultVisuals : { ...defaultVisuals, autoColor: false });
+  if (prefs.visuals) return prefs.visuals;
+  const defaults = defaultsForTheme(prefs.theme);
+  return prefs.accent === 'violet' ? defaults : { ...defaults, autoColor: false };
 }
 let current = defaultAppearance;
 let limit: EffectLimit = null;
