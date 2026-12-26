@@ -384,3 +384,45 @@
   .dock-screen .dock-task-row { column-gap: 6px; padding-inline: 8px; }
   .dock-task-row .dock-task-status { padding-inline: 4px; }
 }
+
+.dock-header-actions .dock-tasks {
+  min-height: 44px; margin-right: 2px; padding-inline: 9px; border-radius: 12px;
+  color: var(--accent); font-size: min(.875rem, 16px); font-weight: 650;
+}
+.dock-header-actions .dock-tasks:active { background: var(--accent-soft); }
+.dock-top-bar { container-type: inline-size; }
+.dock-top-bar .dock-identity h1 { white-space: nowrap; font-size: min(1.21875rem, 6.6vw); }
+.dock-header-actions { flex-shrink: 0; }
+.dock-header-actions .dock-tasks { white-space: nowrap; position: relative; }
+.dock-header-actions .dock-tasks[data-due]::after {
+  content: ''; position: absolute; top: 6px; right: 2px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--amber);
+}
+@container (max-width: 350px) {
+  .dock-identity .top-logo { display: none; }
+  .dock-header-actions .dock-tasks { padding-inline: 4px; }
+}
+@container (max-width: 275px) {
+  .dock-top-bar .dock-identity h1 { font-size: 17px; }
+  .dock-header-actions .dock-tasks { font-size: 14px; }
+}
+.dock-live-layout.dock-miniature {
+  display: grid; gap: 4px; padding: 9px; border: 1px solid var(--line);
+  background: var(--bg); border-radius: var(--surface-radius);
+}
+.dock-miniature span {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 5px 10px; color: var(--ink); background: var(--surface); border-radius: 8px;
+}
+.dock-miniature i { width: 42%; height: 12px; display: flex; align-items: center; gap: 5px; }
+.dock-miniature i::before, .dock-miniature i::after {
+  content: ''; height: 5px; flex: 2; border-radius: 8px; background: var(--line-strong);
+}
+.dock-miniature i::after { flex: 1; background: var(--accent); opacity: .78; }
+.dock-miniature [data-module=usage] i::before, .dock-miniature [data-module=usage] i::after {
+  flex: 1; height: 14px; background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 4px;
+}
+.dock-miniature [data-module=shortcuts] i { background: repeating-linear-gradient(90deg,var(--line-strong) 0 14%,transparent 14% 21%); }
+.dock-miniature [data-module=shortcuts] i::before,.dock-miniature [data-module=shortcuts] i::after { display: none; }
+.dock-miniature [data-collapsed=true] i { display: none; }
+.dock-miniature [data-collapsed=true]::after { content: '已收起'; font-size: .75rem; }

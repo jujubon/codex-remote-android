@@ -59,8 +59,16 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
           const result = await deviceRequest<{ saved: boolean }>(computer, 'training/backup', { data });
           if (!result.saved) throw new Error('电脑未确认备份成功。');
           setStatus('加密备份已保存到电脑。');
-        } else if (await saveFile(data)) setStatus('加密备份文件已导出。');
-        else { setPassword(''); setRepeat(''); setStatus('已取消导出。'); return; }
+        } else {
+          const result = await saveFile(data);
+          if (result !== true) {
+            setPassword('');
+            setRepeat('');
+            setStatus(result === 'requested' ? '已请求下载备份，请在浏览器下载列表中核对。' : '已取消导出。');
+            return;
+          }
+          setStatus('加密备份文件已导出。');
+        }
         setReceipt(recordBackupReceipt('training', 1, ['健身', source === 'computer' ? '配对电脑' : '文件']));
         setPassword('');
         setRepeat('');
@@ -79,7 +87,7 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
   }
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title="健身备份与恢复" onClosed={onClose}
-    closeLabel="关闭健身备份" className="training-template-sheet" locked={busy}>
+    dirty={!!(file || password || repeat || preview)} closeLabel="关闭健身备份" className="training-template-sheet" locked={busy}>
     <div className="training-backup-content">
       <div className="segmented-controls" data-selected={mode === 'save' ? 0 : 1} role="group" aria-label="备份操作">
         <button type="button" aria-pressed={mode === 'save'} disabled={busy} onClick={() => { if (mode !== 'save') { reset(); setMode('save'); } }}>备份</button>

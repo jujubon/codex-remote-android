@@ -88,6 +88,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [senders, setSenders] = useState('');
   const [replyDirty, setReplyDirty] = useState(false);
   const [reminderDirty, setReminderDirty] = useState(false);
+  const [reminderSaving, setReminderSaving] = useState(false);
   const pendingMail = useRef<string | undefined>(undefined);
   const visibleMail = useRef<string | undefined>(undefined);
   const [actionBusy, setActionBusy] = useState(false);
@@ -347,7 +348,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         </button>
       </li>)}</ul>
     </AssistantSettingsSheet>
-    <AssistantSettingsSheet className="mail-sheet mail-reader-sheet" dialogRef={detailSheet} dirty={replyDirty || reminderDirty}
+    <AssistantSettingsSheet className="mail-sheet mail-reader-sheet" dialogRef={detailSheet} dirty={replyDirty || reminderDirty} locked={reminderSaving}
       title="邮件详情" titleId="mail-detail-title" closeLabel="关闭邮件详情" onClosed={() => {
       visibleMail.current = undefined;
       setDetail(undefined);
@@ -395,7 +396,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
-        <MailPersonalReminder key={detail.id} mail={detail} onDirty={setReminderDirty} />
+        <MailPersonalReminder key={detail.id} mail={detail} onDirty={setReminderDirty} onBusy={setReminderSaving} />
         {(replyDirty || detail.importance !== 'promotion') && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} onDirty={setReplyDirty} />}
         <section className="mail-body" aria-label="邮件正文">
           {detail.translation
@@ -482,7 +483,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
               <label htmlFor="mail-priority-senders">重点联系人</label>
               {savedSenders.length > 0 && <small>{savedSenders.length} 位</small>}
             </div>
-            <textarea id="mail-priority-senders" rows={3} enterKeyHint="enter" value={senders} placeholder="输入邮箱地址，每行一个"
+            <textarea disabled={settingsBusy} id="mail-priority-senders" rows={3} enterKeyHint="enter" value={senders} placeholder="输入邮箱地址，每行一个"
               autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={event => setSenders(event.target.value)} />
             <button className="secondary-button" type="submit" disabled={!allowSettings || !sendersChanged}>保存联系人</button>
           </form>

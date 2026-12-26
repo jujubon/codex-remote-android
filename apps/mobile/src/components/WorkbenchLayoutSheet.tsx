@@ -97,10 +97,10 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
         </button>
       </div>
       <p>拖动左侧手柄或点箭头排序，自动保存在本机。</p>
-      <div className="dock-live-layout" aria-label="工作台布局预览">
-        <span>连接与待处理</span>
+      <div className="dock-live-layout dock-miniature" aria-label="工作台布局预览">
+        <span>连接与待处理<i aria-hidden="true" /></span>
         {preview.modules.filter(item => item.mode !== 'hidden').map(item =>
-          <span key={item.id} data-collapsed={item.mode === 'collapsed'}>{moduleNames[item.id]}</span>)}
+          <span key={item.id} data-module={item.id} data-collapsed={item.mode === 'collapsed'}>{moduleNames[item.id]}<i aria-hidden="true" /></span>)}
       </div>
       <ol className="dock-layout-list">
         {layout.modules.map(({ id, mode }, index) => <li key={id} data-drag={dragMark('modules', index)} data-hidden={mode === 'hidden'}>

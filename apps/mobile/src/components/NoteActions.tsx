@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ConfirmationDialog } from './ConfirmationDialog';
+import { TrashIcon } from './Icons';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { privateJournal, photoUrl, type Note } from '../lib/privateNotes';
 import { savePersonalTodo } from '../lib/personalTodos';
@@ -21,6 +23,8 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
   const [selection, setSelection] = useState(note.text);
   const [photo, setPhoto] = useState<{ id: string; data: string }>();
   const draft = organizeNote(selection);
+  const unsavedTitle = !saved && label !== initialLabel;
+  const [next, setNext] = useState<{ assistant: Assistant; prompt: string; file?: File }>();
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   async function act(action: () => Promise<void>) {
@@ -30,13 +34,20 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
     finally { setBusy(false); }
   }
   function handoff(assistant: Assistant, prompt: string, file?: File) {
+    if (unsavedTitle || (assistant !== 'codex' && selection !== note.text)) {
+      setNext({ assistant, prompt, file });
+      return;
+    }
+    openDraft(assistant, prompt, file);
+  }
+  function openDraft(assistant: Assistant, prompt: string, file?: File) {
     if (!dialog.current?.open || !onDraft) return;
     closeDialogForHandoff(dialog.current);
     onDraft(assistant, prompt, file);
   }
 
   return <AssistantSettingsSheet titleId="note-actions" title="使用这条备忘" dialogRef={dialog}
-    dirty={(!saved && label !== initialLabel) || selection !== note.text}
+    dirty={unsavedTitle || selection !== note.text}
     className="notes-sheet" closeLabel="返回备忘录" locked={busy} onClosed={onClose}>
     <div className="notes-form">
       <label>待办标题<input value={label} maxLength={120} disabled={busy || saved} onChange={e => setLabel(e.target.value)} /></label>
@@ -47,7 +58,7 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
         })}>{saved ? '已加入待办' : '创建带来源的待办'}</button>
       {feedback && <p role="status">{feedback}</p>}
       {note.text && onDraft && canCodex && <>
-        <label>交给 Codex 的文字<textarea rows={4} value={selection} onChange={e => setSelection(e.target.value)} /></label>
+        <label>交给 Codex 的文字<textarea rows={4} disabled={busy} value={selection} onChange={e => setSelection(e.target.value)} /></label>
         <small>{!draft && selection.trim() ? '请缩短选段。' : ''}只带入此处文字和整理指令，确认发送后才交给助手。</small>
         <button type="button" className="secondary-button" disabled={!draft || busy}
           onClick={() => draft && handoff('codex', draft)}>预览整理草稿</button>
@@ -72,5 +83,11 @@ export function NoteActions({ note, onClose, onDraft, canCodex, canPhoto }: Note
         </>}
       </>}
     </div>
+    {next && <ConfirmationDialog title="放弃未带入的内容？" icon={<TrashIcon />} tone="danger"
+      disabled={busy || !onDraft} confirmLabel="放弃并预览" onClose={() => setNext(undefined)}
+      onConfirm={() => openDraft(next.assistant, next.prompt, next.file)}>
+      <p>{[unsavedTitle && '待办标题', next.assistant !== 'codex' && selection !== note.text && '编辑过的文字']
+        .filter(Boolean).join('和')}尚未保存，打开草稿后会丢失。取消可继续编辑。</p>
+    </ConfirmationDialog>}
   </AssistantSettingsSheet>;
 }

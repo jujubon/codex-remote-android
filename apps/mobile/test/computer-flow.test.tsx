@@ -6,6 +6,17 @@ import { pairingRetryDelay } from '../src/components/DevicePairingDialog';
 import { MonitorSummary } from '../src/components/ComputerMonitor';
 import { BatchProgress } from '../src/components/FileBatch';
 import { monitorSample } from '../src/lib/computerMonitor';
+import { inboxClearBody } from '../src/lib/inboxListing';
+
+test('a phone never sends an unscoped clear to a legacy host or accepts incomplete counts', () => {
+  const snapshot = 'a'.repeat(64);
+  const files = [{ id: '1', path: 'test', size: 42, receivedAt: 5, fileName: 'test', source: 'share' as const }];
+  expect(inboxClearBody({ files, snapshot, total: 73 })).toEqual({ confirm: 'snapshot', snapshot });
+  expect(inboxClearBody({ files })).toBeUndefined();
+  expect(inboxClearBody({ files, snapshot })).toBeUndefined();
+  expect(inboxClearBody({ files, snapshot, total: 0 })).toBeUndefined();
+  expect(inboxClearBody({ files, snapshot: 'bad', total: 1 })).toBeUndefined();
+});
 
 test('node search and latency ordering preserve unmeasured nodes and never mutate the original order', () => {
   const nodes = ['HK-1', 'HK-2', 'Tokyo', 'hk3', 'HK4'];
@@ -34,6 +45,16 @@ test('one explicit retry per failed file, with completed progress retained acros
   expect(html).toContain('已接收 1/2');
   expect(html).toContain('剩余项已暂停');
   expect(html).toContain('aria-label="重试 b"');
+  expect(html).not.toContain('aria-label="重试 a"');
+});
+
+test('transfer status identifies the active item independently of previous failures', () => {
+  const html = renderToStaticMarkup(<BatchProgress<string> name={name => name} upload disabled={false}
+    batch={{ rows: [{file:'a',requestId:'a',state:'failed'}, {file:'b',requestId:'b',state:'active'}],
+      setRows: vi.fn(), start: vi.fn(), stop: vi.fn(), busy:true, stopping:false, routeChanged:false }} />);
+  expect(html).toContain('已接收 0/2');
+  expect(html).toContain('正在上传第 2 项');
+  expect(html).toContain('当前项完成后停止');
   expect(html).not.toContain('aria-label="重试 a"');
 });
 

@@ -369,10 +369,10 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
           <StopIcon fill="currentColor" />
         </button> : <button
           className={`send-button send-mode-${deliveryMode}`}
-          data-ready={readyToSend || undefined}
+          data-ready={readyToSend && !waitingForTurn || undefined}
           type="submit"
           onMouseDown={event => { if (document.activeElement === textareaRef.current) event.preventDefault(); }}
-          disabled={!readyToSend}
+          disabled={!readyToSend || waitingForTurn}
           aria-label={sending ? '正在发送' : sendLabel}
           title={deliveryMode === 'queue' ? '排队到下一轮' : deliveryMode === 'steer' ? '引导当前执行' : '发送'}
         >

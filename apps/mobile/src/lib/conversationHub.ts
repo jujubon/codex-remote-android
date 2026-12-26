@@ -5,6 +5,7 @@ import type { AttentionTarget } from './attention';
 
 export type HubFilter = 'all' | 'running' | 'attention' | 'saved';
 export type HubPosition = {
+  task?: 'pending' | 'active' | 'completed' | 'issue' | 'later' | 'star';
   query: string; assistant: AssistantPage | 'all'; filter: HubFilter;
   project: string; period: number; scroll: number; visible: number;
 };
@@ -13,7 +14,7 @@ export const emptyHub = (): HubPosition => ({
 });
 export type HubItem = {
   id: string; assistant: AssistantPage; title: string; detail: string; at: number;
-  project: string; projectKey: string; running: boolean; waiting: boolean; status: string;
+  project: string; projectKey: string; running: boolean; waiting: boolean; issue?: boolean; status: string;
 };
 type Bookmark = { assistant: AssistantPage; threadId: string; messageId: string; savedAt: number };
 export type HubResult = HubItem & { messageId?: string; excerpt?: string };
@@ -58,12 +59,13 @@ export function hubItems(threads: RemoteThread[], attention: Record<string, Atte
     return { assistant, id: t.id, title: t.title.trim() || t.preview.trim().slice(0, 100) || '未命名对话',
       detail: t.preview, at: epochMs(t.updatedAt), project: project || '无项目',
       projectKey: JSON.stringify([assistant, t.projectless ? null : t.projectId || root.toLowerCase() || null]),
-      running, waiting: Boolean(status), status: status || (running ? connected ? '进行中' : '待核验' : '') };
+      running, waiting: Boolean(status),
+      issue: !target && (t.state === 'error' || t.state === 'quota_limited'), status: status || (running ? connected ? '进行中' : '待核验' : '') };
   });
   for (const t of copilot ?? []) {
     list.push({ assistant: 'copilot', id: t.id, title: t.title || '未命名对话', detail: '', at: epochMs(t.updatedAt),
       project: t.project || '无项目', projectKey: JSON.stringify(['copilot', t.project || null]),
-      running: t.state === 'running', waiting: t.state === 'failed',
+      running: t.state === 'running', waiting: t.state === 'failed', issue: t.state === 'failed',
       status: t.state === 'running' ? connected ? '回复中' : '待核验' : t.state === 'failed' ? '回复失败' : '' });
   }
   return list.sort((a, b) => b.at - a.at);

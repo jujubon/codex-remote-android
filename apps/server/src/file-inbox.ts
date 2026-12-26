@@ -21,6 +21,21 @@ function receiptId(path: string, source: Source, entry: Stats): string {
   return createHash("sha256").update(JSON.stringify([source, path, entry.size, entry.mtimeMs, entry.ino])).digest("hex");
 }
 
+// Include receipts beyond the recent page. A newly arrived or replaced file
+// invalidates a confirmation even when the first 60 entries did not change.
+function listingId(folder: string, entries: InboxEntry[]): string {
+  const ids = entries.map(entry => entry.id).sort();
+  return createHash("sha256").update(JSON.stringify([folder, ids])).digest("hex");
+}
+
+export function clearConfirmation(body: Record<string, unknown>): string | undefined {
+  if (body.confirm === true && body.snapshot === undefined) return undefined; // legacy client
+  if (body.confirm === "snapshot" && typeof body.snapshot === "string" && /^[a-f0-9]{64}$/.test(body.snapshot)) {
+    return body.snapshot;
+  }
+  throw new FileTransferError("INVALID_ARGUMENT", "请刷新收件箱后重新确认清空。", 400);
+}
+
 export class FileInbox {
   private writes = Promise.resolve();
   private lastListing?: { receiveFolder: string; entries: Map<string, InboxEntry> };
@@ -58,7 +73,16 @@ export class FileInbox {
   }
 
   async list(receiveFolder: string): Promise<InboxEntry[]> {
-    const recent = (await this.collect(receiveFolder)).sort((a, b) => b.receivedAt - a.receivedAt).slice(0, LIMIT);
+    return this.recent(receiveFolder, await this.collect(receiveFolder));
+  }
+
+  async listing(receiveFolder: string) {
+    const entries = await this.collect(receiveFolder);
+    return { files: this.recent(receiveFolder, entries), total: entries.length, snapshot: listingId(receiveFolder, entries) };
+  }
+
+  private recent(receiveFolder: string, entries: InboxEntry[]) {
+    const recent = entries.sort((a, b) => b.receivedAt - a.receivedAt).slice(0, LIMIT);
     this.lastListing = { receiveFolder, entries: new Map(recent.map(entry => [entry.id, entry])) };
     return recent;
   }
@@ -112,8 +136,11 @@ export class FileInbox {
     return { id: entry.id, deleted: true };
   }
 
-  async clear(receiveFolder: string, isInUse: (path: string) => Promise<boolean>) {
+  async clear(receiveFolder: string, isInUse: (path: string) => Promise<boolean>, expectedSnapshot?: string) {
     const snapshot = await this.collect(receiveFolder);
+    if (expectedSnapshot !== undefined && expectedSnapshot !== listingId(receiveFolder, snapshot)) {
+      throw new FileTransferError("FILE_CHANGED", "收件箱已变化，未清空。请刷新后重新确认。", 409);
+    }
     const removedShares = new Set<string>();
     const result = { deleted: 0, inUse: 0, failed: 0 };
     for (const entry of snapshot) {

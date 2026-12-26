@@ -876,7 +876,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             aria-label="对话操作" aria-haspopup="dialog" onClick={() => actionsRef.current?.showModal()}><MoreIcon /></button>
         </div>
         <div className="session-controls">
-          <span className="session-project" data-control={!!controlHint || undefined}>
+          <span key={controlHint ?? 'project'} className="session-project" data-control={!!controlHint || undefined}>
             {controlHint ?? (thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1))}
           </span>
           <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
@@ -1194,7 +1194,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         </div>
       </dialog>
       {(phase !== 'connected' || (thread.state === 'waiting_input' && !candidates.length && !answerKey) || (thread.state === 'waiting_approval' && !approvals.length) ||
-        (!running && !['idle', 'not_loaded'].includes(thread.state))) && <div className="composer-status" role="status">
+        (!running && !['idle', 'not_loaded'].includes(thread.state))) && <div key={phase + ':' + thread.state} className="composer-status" role="status">
         {phase !== 'connected' ? '连接中断，等待恢复' :
           thread.state === 'waiting_input' ? (questions.length || approvals.some(approval => approval.method === 'item/tool/requestUserInput') ? '等待输入' : '等待在电脑端回答') :
           thread.state === 'waiting_approval' ? '等待审批' :

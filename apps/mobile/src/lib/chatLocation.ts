@@ -41,6 +41,34 @@ export function copilotProjectNames(paths: string[]) {
 
 // Rank only current, verified entries. Never use a recent cwd to create an option.
 type RecentThread = Pick<import('../types/protocol').RemoteThread, 'assistant' | 'cwd' | 'projectRoot' | 'updatedAt' | 'projectless' | 'parentThreadId'>;
+export function directorySuggestions(rows: Directory[], threads: readonly (RecentThread & { projectId?: string })[],
+  assistant: 'codex' | 'antigravity', pinned: string[]) {
+  const usage = new Map<string, number>();
+  const starred = new Set(pinned.map(projectPathKey));
+  for (const thread of threads) {
+    if (thread.projectless || thread.parentThreadId || (thread.assistant ?? 'codex') !== assistant) continue;
+    const path = thread.projectRoot || thread.cwd;
+    if (!path) continue;
+    const key = projectPathKey(path);
+    if (thread.projectId && pinned.includes('desktop:' + thread.projectId)) starred.add(key);
+    usage.set(key, (usage.get(key) ?? 0) + 1);
+  }
+  const score = (row: Directory) => {
+    const key = projectPathKey(row.path);
+    return starred.has(key) ? Infinity : usage.get(key) ?? 0;
+  };
+  const frequent = rows.filter(row => !row.ambiguous && score(row) > 1)
+    .sort((a, b) => score(b) - score(a)).slice(0, 3);
+  const recent = recentDirectories(rows, threads, assistant);
+  // Keep the most recent target easy to find even with a small catalog.
+  const common = frequent.filter(row => row !== recent[0]);
+  return { recent: recent.filter(row => !common.includes(row)), frequent: common };
+}
+
+export function directoryMatches(row: Directory, query: string) {
+  const text = (row.name + ' ' + row.path).replaceAll('\\', '/').toLocaleLowerCase();
+  return query.trim().replaceAll('\\', '/').toLocaleLowerCase().split(/\s+/).every(word => text.includes(word));
+}
 export function recentDirectories(rows: Directory[], threads: readonly RecentThread[], assistant: 'codex' | 'antigravity') {
   const times = new Map<string, number>();
   for (const thread of threads) {

@@ -40,3 +40,24 @@
 @media (prefers-reduced-motion: no-preference) {
   .notice-heading svg { transition: transform 150ms var(--ease-out); }
 }
+
+.notice-tip { margin: 2px 10px 8px; color: var(--muted); font-size: .75rem; }
+.notice-swipe { position: relative; overflow: hidden; border-radius: var(--control-radius); }
+.notice-swipe[data-enabled], .thread-notifications .notice-swipe[data-enabled] button { touch-action: pan-y; }
+.notice-swipe > span {
+  position: absolute; inset: 0; display: flex; justify-content: flex-end; padding-inline: 10px; align-items: center;
+  gap: 5px; color: var(--muted); background: var(--surface-pressed); font-size: .8125rem;
+}
+.notice-swipe > span svg { width: 16px; }
+.notice-swipe[data-dragging=commit] > span { background: var(--action-fill); color: white; }
+.notice-swipe .notice-line { position: relative; background: var(--surface); transform: translateX(var(--drag, 0)); }
+.thread-notifications .notice-undo { display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 18px calc(4px + var(--app-safe-bottom)); background: var(--accent-soft); color: var(--ink); font-size: .875rem; }
+.notice-undo button { min-height: 46px; min-width: 52px; }
+.thread-notifications .notice-heading b { background: var(--action-fill); }
+.thread-notifications .notice-group li[data-unread] span { color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .notice-swipe:not([data-dragging]) .notice-line { transition: transform 160ms var(--ease-out); }
+  .notice-undo { animation: notice-up 150ms var(--ease-out); }
+  @keyframes notice-up { from { transform: translateY(6px); opacity: .4; } }
+}

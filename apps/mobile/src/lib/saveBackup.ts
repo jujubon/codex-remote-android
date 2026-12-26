@@ -10,5 +10,6 @@ export async function saveBackup(name: string, data: string) {
   anchor.download = name;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  // Browsers do not acknowledge file writes. The download may be blocked or cancelled.
+  return 'requested' as const;
 }

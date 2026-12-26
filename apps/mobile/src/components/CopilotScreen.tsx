@@ -1,7 +1,7 @@
 import { CopilotUsage, copilotQuotaSummary, type Quota } from './CopilotUsage';
 export { CopilotUsage, copilotQuotaSummary };
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AssistantSelect } from './AssistantSelect';
 import type { AssistantPage } from './AssistantSwitcher';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, MoreIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -69,7 +69,8 @@ export function copilotProjectChoice(current: ProjectChoice | null | undefined, 
 }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  returningFromThread, initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft }: {
+  returningFromThread, initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft, listPosition }: {
+  listPosition?: RefObject<ThreadListPosition>;
   returningFromThread?: boolean;
   initialProject?: ProjectTarget;
   focusScope?: string;
@@ -117,7 +118,6 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const actionSheet = useRef<HTMLDialogElement>(null);
   const listRevision = useRef(0);
   const deletedConversation = useRef<string>(undefined);
-  const position = useRef<ThreadListPosition>({ query: '', filter: '全部项目', scrollTop: 0, expandedParents: new Set() });
   const online = phase === 'connected' && !pairedDevice;
   // A delayed status reply from a previous connection must not unlock a new
   // one, even when the app reconnects to exactly the same URL.
@@ -130,6 +130,15 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const login = account?.state === 'connected' ? account.login : undefined;
   const routeScope = cacheScope(config.serverUrl, config.pairingToken);
   const hostScope = draftScope ?? routeScope;
+  const markScope = copilotBookmarkScope(hostScope, login);
+  // Never show the previous login's search while the connection is being verified.
+  const position = useMemo<RefObject<ThreadListPosition>>(() => ({
+    current: markScope && listPosition?.current.owner === markScope ? listPosition.current :
+      { owner: markScope, query: '', filter: '全部项目', scrollTop: 0, expandedParents: new Set() },
+  }), [listPosition, markScope]);
+  useLayoutEffect(() => {
+    if (listPosition && (markScope || account?.state === 'signedOut')) listPosition.current = position.current;
+  }, [listPosition, markScope, position, account?.state]);
   const listScope = useMemo(() => copilotVisibilityScope(hostScope, routeScope, login), [hostScope, routeScope, login]);
   const hidden = useHiddenProjects(listScope);
   const hiddenThreads = useHiddenThreads(listScope);
@@ -188,7 +197,6 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     setRenameTarget(undefined);
     setDeleteTarget(undefined);
     setDisconnecting(false);
-    position.current = { query: '', filter: '全部项目', scrollTop: 0, expandedParents: new Set() };
   }, [overview?.account.login]);
   useLayoutEffect(() => {
     setReadIssue('');
@@ -630,6 +638,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const issue = error || statusError || account?.message;
   return <>
     <ThreadList accountKey={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
+      messageScope={hostScope} markScope={markScope}
       returningFromThread={returningFromThread} canCreate={canChat} onCreate={cwd => openChat('new', cwd)}
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}
       position={position} threads={threads?.map(listThread) ?? []} attention={emptyAttention} phase={phase} phaseDetail={phaseDetail}

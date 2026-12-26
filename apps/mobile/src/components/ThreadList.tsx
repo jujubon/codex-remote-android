@@ -10,6 +10,11 @@ import { SearchField } from './SearchField';
 import { SwipeActions } from './SwipeActions';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { useThreadPress } from '../hooks/useThreadPress';
+import { useDraftKeys } from '../hooks/useDraftKeys';
+import { composerDraftKey } from '../lib/composerDraft';
+import { copilotDraftKey } from '../lib/copilotChat';
+import { useThreadMarks } from '../lib/threadMarks';
 import { FloatingNotice } from './HomeNoticeStack';
 import { SheetGrip } from './SheetGrip';
 import { projectPathKey, type useHiddenProjects } from '../lib/hiddenProjects';
@@ -36,9 +41,9 @@ type ProjectCollapseStorage = Pick<Storage, 'getItem' | 'setItem'>;
 type HistoryVisibility = 'chats' | 'loaded' | 'all';
 const historyVisibilityKey = 'codex-mobile.history-visibility.v1';
 
-function readHistoryVisibility(): HistoryVisibility {
+function readHistoryVisibility(key: string): HistoryVisibility {
   try {
-    const value = browserStorage()?.getItem(historyVisibilityKey);
+    const value = browserStorage()?.getItem(key) ?? browserStorage()?.getItem(historyVisibilityKey);
     return value === 'loaded' || value === 'all' ? value : 'chats';
   } catch { return 'chats'; }
 }
@@ -153,6 +158,7 @@ export function toggleProjectCollapsePreference(
 }
 
 export interface ThreadListPosition {
+  owner?: string;
   query: string;
   filter: string;
   scrollTop: number;
@@ -161,6 +167,8 @@ export interface ThreadListPosition {
 }
 
 interface ThreadListProps {
+  messageScope?: string;
+  markScope?: string;
   assistant: AssistantPage;
   accountKey?: string;
   onChangeAssistant: (assistant: AssistantPage) => void;
@@ -227,7 +235,7 @@ function ThreadRow({
   onSelect,
   expandedParents,
   onToggleChildren,
-  onRename,
+  onMenu, badges,
   wrap,
 }: {
   thread: RemoteThread;
@@ -237,7 +245,8 @@ function ThreadRow({
   onSelect: (threadId: string, target?: AttentionTarget) => void;
   expandedParents: Set<string>;
   onToggleChildren: (threadId: string) => void;
-  onRename?: (thread: RemoteThread) => void;
+  onMenu?: (id: string) => void;
+  badges?: string[];
   wrap?: (thread: RemoteThread, card: React.ReactNode) => React.ReactNode;
 }) {
   const children = childrenByParent.get(thread.id) ?? [];
@@ -257,18 +266,19 @@ function ThreadRow({
         style={rowStyle}
       >
         <button className="thread-open-button" type="button" aria-labelledby={titleId}
+          data-thread-menu={!isAgent && onMenu ? thread.id : undefined}
           aria-keyshortcuts={wrap && !isAgent ? 'ArrowLeft' : undefined} onClick={() => onSelect(thread.id, attention)} />
         <span className={`thread-state state-${thread.state}`} aria-hidden={thread.state === 'not_loaded'} aria-label={threadStateLabel(thread.state)}><span /></span>
         <span className="thread-main">
           <span className="thread-title-row">
             <span className="thread-title-group">
               <strong id={titleId}>{title}</strong>
-              {!isAgent && onRename && <button className="nav-icon-button thread-rename" type="button"
-                aria-label={`重命名 ${title}`} aria-haspopup="dialog" onClick={() => onRename(thread)}><EditIcon /></button>}
             </span>
             <span className="thread-time">{thread.state === 'running' && thread.currentTurnStartedAt
               ? <ElapsedTime startedAt={thread.currentTurnStartedAt} />
               : relativeTime(thread.updatedAt)}</span>
+            {!isAgent && onMenu && <button className="nav-icon-button thread-rename" type="button"
+              aria-label={`${title} 的对话菜单`} aria-haspopup="dialog" onClick={() => onMenu(thread.id)}><MoreIcon /></button>}
           </span>
           {isAgent && (
             <span className="agent-meta">
@@ -278,6 +288,7 @@ function ThreadRow({
           )}
           {thread.preview && thread.preview.trim() !== thread.title?.trim() && <span className="thread-preview">{thread.preview}</span>}
           <span className="thread-meta">
+            {badges?.map(label => <span key={label} className="thread-mark">{label}</span>)}
             {!['idle', 'not_loaded'].includes(thread.state) && <span className={`state-label state-label-${thread.state}`}>{threadStateLabel(thread.state)}</span>}
             {attention && <span className="duration-label">
               {attention.kind === 'queue' ? '队列待处理' : attention.kind === 'input' ? '等待回复' : '审批待处理'} · {attention.handling === 'phone' ? '手机可处理' : attention.handling === 'desktop' ? '到电脑处理' : '打开查看'}
@@ -386,6 +397,10 @@ export function compactThreadTools(compact: boolean, top: number, range: number,
   return compact || (top >= 112 && range >= 192);
 }
 
+export function anchoredListScroll(top: number, before: number, after: number, range: number) {
+  return Math.min(Math.max(0, range), Math.max(0, top + after - before));
+}
+
 export function ThreadList(props: ThreadListProps) {
   const { assistant, onChangeAssistant, returningFromThread, canCreate, onCreate, phase, phaseDetail, onReconnect } = props;
   const [swipe, setSwipe] = useState<string | null>(null);
@@ -409,22 +424,65 @@ export function ThreadList(props: ThreadListProps) {
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
     <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
-    <ThreadListContent key={props.accountKey ?? assistant} {...props} swipe={swipe} setSwipe={setSwipe} />
+    <ThreadListContent key={JSON.stringify([assistant, props.markScope, props.accountKey])} {...props} swipe={swipe} setSwipe={setSwipe} />
   </main>;
 }
 
-function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
+function ThreadListContent({ assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
   quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
-  const [visibility, setVisibility] = useState(readHistoryVisibility);
+  const owner = markScope || messageScope || accountKey;
+  const visibilityKey = owner ? historyVisibilityKey + '.' + assistant + ':' + owner : historyVisibilityKey;
+  const [visibility, setVisibility] = useState(() => readHistoryVisibility(visibilityKey));
+  const marks = useThreadMarks(markScope);
+  const draftPrefix = !messageScope ? '' : assistant === 'copilot'
+    ? markScope && accountKey ? copilotDraftKey(messageScope, accountKey, '', '') : ''
+    : composerDraftKey(messageScope, '');
+  const draftKeys = useDraftKeys(draftPrefix);
+  const rawId = (id: string) => assistant === 'copilot' ? id.slice('copilot:'.length) : id;
+  const starred = new Set(marks.rows.filter(row => row.kind === 'star').map(row => row.id));
+  const later = new Set(marks.rows.filter(row => row.kind === 'later').map(row => row.id));
+  const badges = (id: string) => [
+    draftKeys?.has(draftPrefix + rawId(id)) && '草稿', starred.has(rawId(id)) && '收藏', later.has(rawId(id)) && '稍后',
+  ].filter((label): label is string => !!label);
+  const actions = useRef<HTMLDialogElement>(null);
+  const [target, setTarget] = useState<string>();
+  const openMenu = (id: string) => { setSwipe(null); setTarget(id); };
+  const press = useThreadPress(openMenu);
   const listRef = useRef<HTMLElement>(null);
   const searchTools = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(() => !!position.current.compact && !position.current.query);
+  const anchor = useRef<{ y: number; scroll: number } | undefined>(undefined);
+  const adjusted = useRef<number | undefined>(undefined);
+  function resizeTools(next: boolean, preserve: boolean) {
+    const list = listRef.current;
+    if (next === compact) return;
+    anchor.current = list && preserve ? { y: list.offsetTop, scroll: list.scrollTop } : undefined;
+    position.current.compact = next;
+    setCompact(next);
+  }
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const saved = anchor.current;
+    anchor.current = undefined;
+    if (!list || !saved) return;
+    const delta = saved.y - list.offsetTop;
+    list.scrollTop = anchoredListScroll(saved.scroll, saved.y, list.offsetTop, list.scrollHeight - list.clientHeight);
+    adjusted.current = position.current.scrollTop = list.scrollTop;
+    if (!delta || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const toolbar = searchTools.current?.parentElement;
+    if (!toolbar?.animate) return;
+    const duration = 175;
+    const easing = 'cubic-bezier(.2,.7,.2,1)';
+    const move = toolbar.animate([{ translate: '0 ' + delta + 'px' }, { translate: '0 0' }], { duration, easing });
+    const reveal = compact ? list.animate([{ clipPath: 'inset(' + delta + 'px 0 0)' }, { clipPath: 'inset(0)' }], { duration, easing })
+      : searchTools.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing });
+    return () => { move.cancel(); reveal?.cancel(); };
+  }, [compact, position]);
   const revealTools = (focus = false) => {
-    position.current.compact = false;
-    setCompact(false);
+    resizeTools(false, focus);
     if (focus) requestAnimationFrame(() => searchTools.current?.querySelector('input')?.focus({ preventScroll: true }));
   };
   const manageRef = useRef<HTMLDialogElement>(null);
@@ -446,6 +504,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
     return () => window.clearTimeout(timer);
   }, [hiddenAction]);
   const [filter, setFilter] = useState(position.current.filter);
+  const special = ['收藏', '稍后', '草稿'].includes(filter);
   const assistantName = assistant === 'copilot' ? 'Copilot' : assistant === 'antigravity' ? 'Antigravity' : 'Codex';
   const filters = assistant === 'copilot' ? projectFilters.slice(0, 3) : projectFilters;
   const quotaTitle = `${assistantName} 额度`;
@@ -454,9 +513,10 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
     : assistant === 'antigravity' ? '请在电脑上安装并登录 Antigravity CLI。'
     : undefined;
 
+  const loaded = threads.length > 0;
   useLayoutEffect(() => {
-    if (listRef.current) listRef.current.scrollTop = position.current.scrollTop;
-  }, [position]);
+    if (loaded && listRef.current) listRef.current.scrollTop = position.current.scrollTop;
+  }, [position, loaded]);
 
   const updateQuery = (next: string) => {
     revealTools();
@@ -501,6 +561,17 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
     if (!thread.projectless && (hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
     return true;
   }), [threads, hidden, hiddenThreads, visibility]);
+  const active = target && visible.find(item => item.id === target);
+  const activeId = active ? active.id : undefined;
+  useLayoutEffect(() => {
+    if (activeId && !actions.current?.open) actions.current?.showModal();
+    if (target && !activeId) setTarget(undefined);
+  }, [activeId, target]);
+  const handoff = (operation: () => void) => {
+    closeDialogForHandoff(actions.current);
+    setTarget(undefined);
+    operation();
+  };
   const groups = useMemo(() => {
     const list = groupThreadsByCwd(visible, removed.isHidden);
     if (!pinned.length) return list;
@@ -514,9 +585,10 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
       if (narrowed && !matchesProjectFilters(thread, projectKey(projectDirectory(thread, removed.isHidden), thread), preferences, start)) return false;
       if (filter === '进行中' && thread.state !== 'running') return false;
       if (filter === '待处理' && !attention[thread.id]) return false;
+      if (special && !badges(thread.id).includes(filter)) return false;
       return !term || [thread.title, thread.projectLabel, thread.projectRoot, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
     });
-  }, [visible, query, filter, attention, narrowed, preferences, start, removed]);
+  }, [visible, query, filter, attention, narrowed, preferences, start, removed, special, draftKeys, marks.rows]);
   const titles = useMemo(() => new Map(threads.map(thread => [thread.id, thread.title])), [threads]);
   const flatList = narrowed || filter !== '全部项目' || Boolean(query.trim());
   const recent = useMemo(() => flatList ? [...filtered].sort((a, b) => b.updatedAt - a.updatedAt) : [], [filtered, flatList]);
@@ -526,15 +598,15 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
   const titleCounts = new Map<string, number>();
   for (const option of options) titleCounts.set(option.title, (titleCounts.get(option.title) ?? 0) + 1);
   const selected = options.find(option => option.id === project);
-  const summary = [project && (selected?.title || '项目暂无对话'), period !== 'all' && projectPeriods[period], failed && '失败'].filter(Boolean).join(' · ');
+  const summary = [special && filter, project && (selected?.title || '项目暂无对话'), period !== 'all' && projectPeriods[period], failed && '失败'].filter(Boolean).join(' · ');
   const changePreferences = (values: Partial<typeof preferences>) => {
     setPreferences(prev => ({ ...prev, ...values }));
     updateFilter(values.failed && (filter === '进行中' || filter === '待处理') ? '全部项目' : filter);
   };
 
-  const collapseKey = (cwd: string) => scope ? `${scope}:${cwd}` : assistant === 'copilot' ? `copilot:${cwd}` : cwd;
+  const collapseKey = (cwd: string) => scope ? `${scope}:${cwd}` : owner ? `${assistant}:${owner}:${cwd}` : `${assistant}:${cwd}`;
   const collapsedFor = (cwd: string, items: RemoteThread[], preferences: ProjectCollapsePreferences) => {
-    const value = preferences[collapseKey(cwd)] ?? (scope ? preferences[cwd] : undefined);
+    const value = preferences[collapseKey(cwd)] ?? preferences[assistant === 'copilot' ? `copilot:${cwd}` : cwd];
     return typeof value === 'boolean' ? value : projectCollapsed(cwd, items, {});
   };
   const toggleProject = (cwd: string, items: RemoteThread[]) => {
@@ -552,6 +624,26 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
 
   return (
     <>
+      {active && <AssistantSettingsSheet className="thread-actions-sheet" dialogRef={actions} titleId="thread-action-title"
+        title="对话操作" closeLabel="关闭对话操作" onClosed={() => setTarget(undefined)}>
+        <strong className="thread-action-title">{active.title || '未命名任务'}</strong>
+        <div className="thread-actions-list">
+          {markScope && <><button type="button" aria-pressed={marks.has(rawId(active.id), 'star')}
+            onClick={() => marks.toggle(rawId(active.id), 'star')}>{marks.has(rawId(active.id), 'star') ? '取消收藏' : '收藏对话'}</button>
+            <button type="button" aria-pressed={marks.has(rawId(active.id), 'later')}
+              onClick={() => marks.toggle(rawId(active.id), 'later')}>{marks.has(rawId(active.id), 'later') ? '从稍后移除' : '稍后处理'}</button></>}
+          {onRename && <button type="button" onClick={() => handoff(() => onRename(active))}><EditIcon />重命名</button>}
+          <button type="button" onClick={() => handoff(() => {
+            hiddenThreads.setHidden(active.id, true);
+            setHiddenAction({ kind: 'thread', id: active.id });
+          })}><EyeIcon off />隐藏</button>
+          {onArchive && active.assistant !== 'antigravity' && <button type="button"
+            onClick={() => handoff(() => onArchive(active))}><ArchiveIcon />归档</button>}
+          {onDelete && (assistant === 'copilot' || active.assistant === 'antigravity') &&
+            <button type="button" className="thread-delete" onClick={() => handoff(() => onDelete(active))}><TrashIcon />删除</button>}
+        </div>
+        {marks.error && <p role="alert">{marks.error}</p>}
+      </AssistantSettingsSheet>}
       <div className="thread-browser" data-compact={compact || undefined}>
         <div className="project-search-row" ref={searchTools} hidden={compact}>
           <SearchField label="搜索项目或对话" placeholder="搜索项目、对话或消息" value={query} onChange={updateQuery} />
@@ -566,12 +658,12 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
             aria-label="管理项目与对话" aria-haspopup="dialog" onClick={() => manageRef.current?.showModal()}><MoreIcon /></button>
         </div>
         <nav className="segmented-controls project-filters" style={{ '--segments': filters.length } as CSSProperties}
-          data-selected={Math.max(0, filters.indexOf(filter))} aria-label="对话筛选">{filters.map(label =>
+          data-selected={Math.max(0, filters.indexOf(filter))} data-special={special || undefined} aria-label="对话筛选">{filters.map(label =>
           <button key={label} type="button" aria-pressed={label === filter} onClick={() => { if (label !== filter) updateFilter(label); }}>{label}</button>
         )}</nav>
         <div className="project-list-toolbar">
-          {narrowed ? <button type="button" className="codex-clear-filter" aria-label={`清除筛选，${summary}，${filtered.length} 个对话`}
-            onClick={() => changePreferences(clearFilters)}>
+          {narrowed || special ? <button type="button" className="codex-clear-filter" aria-label={`清除筛选，${summary}，${filtered.length} 个对话`}
+            onClick={() => { changePreferences(clearFilters); if (special) updateFilter('全部项目'); }}>
             <span>{summary}</span> · {filtered.length} <CloseIcon />
           </button> : <div className="project-counts">
             {!flatList && <span>{groups.filter(group => group.cwd !== NO_PROJECT).length} 个项目</span>}
@@ -629,6 +721,15 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
             <button className="icon-button nav-icon-button" type="button" aria-label="关闭管理" onClick={() => manageRef.current?.close()}><CloseIcon /></button>
           </header>
           <div className="management-body">
+            <div className="thread-actions-list thread-view-options" role="group" aria-label="个人对话筛选">
+              {[...(markScope ? ['收藏', '稍后'] : []), '草稿'].map(label =>
+                <button type="button" key={label} aria-pressed={filter === label} onClick={() => {
+                  manageRef.current?.close();
+                  updateQuery('');
+                  setPreferences(prev => ({ ...prev, ...clearFilters }));
+                  updateFilter(filter === label ? '全部项目' : label);
+                }}>{label}</button>)}
+            </div>
             {onArchives && <button type="button" className="management-row management-card" onClick={() => {
               closeDialogForHandoff(manageRef.current);
               onArchives();
@@ -641,7 +742,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
                   <input type="radio" name="history-visibility" value={value} checked={visibility === value}
                     onChange={() => {
                       setVisibility(value);
-                      try { browserStorage()?.setItem(historyVisibilityKey, value); } catch { /* Keep the in-memory choice. */ }
+                      try { browserStorage()?.setItem(visibilityKey, value); } catch { /* Keep the in-memory choice. */ }
                     }} />
                   <span>{label}</span>
                 </label>)}
@@ -664,16 +765,17 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
         <p>可在「管理 → 已移除项目卡片」恢复。</p>
       </ConfirmationDialog>}
 
-      <section ref={listRef} className="thread-list" aria-label="任务列表"
+      <section ref={listRef} className="thread-list" aria-label="任务列表" {...press}
         onScroll={event => {
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+          if (!loaded) return;
           position.current.scrollTop = scrollTop;
+          const correcting = adjusted.current === scrollTop;
+          adjusted.current = undefined;
+          if (correcting) return;
           const next = compactThreadTools(compact, scrollTop, scrollHeight - clientHeight,
             Boolean(query || searchTools.current?.contains(document.activeElement)));
-          if (next !== compact) {
-            position.current.compact = next;
-            setCompact(next);
-          }
+          resizeTools(next, true);
         }}>
         {threads.length === 0 ? listEmpty ?? (
           <div className="empty-state">
@@ -686,7 +788,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
         ) : flatList ? recent.map(thread => (
           <div key={thread.id} className="recent-thread"><small>{projectDirectory(thread, removed.isHidden) === NO_PROJECT ? NO_PROJECT : thread.projectLabel || projectName(thread.projectRoot || thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
-              childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
+              childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onMenu={openMenu} badges={badges(thread.id)} wrap={wrapThread} />
           </div>
         )) : groups.map(({ cwd, items }) => {
           const key = projectKey(cwd, items[0]);
@@ -720,7 +822,7 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
               </header>
               <ProjectThreads collapsed={collapsed} items={items}>
                 {(roots, childrenByParent) => roots.map((thread) => (
-                  <ThreadRow key={thread.id} thread={thread} childrenByParent={childrenByParent} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
+                  <ThreadRow key={thread.id} thread={thread} childrenByParent={childrenByParent} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onMenu={openMenu} badges={badges(thread.id)} wrap={wrapThread} />
                 ))}
               </ProjectThreads>
             </section>

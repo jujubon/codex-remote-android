@@ -13,28 +13,40 @@ import { defaultNetwork, type DefaultNetwork } from '../lib/defaultNetwork';
 type CheckResult = { ms: number; error?: string; skipped?: boolean };
 const checks = ['Windows 配套服务', '对话通道'] as const;
 
-export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phase, onReconnect }: {
+interface DiagnosticProps {
   config: RemoteConfig; sync: () => Promise<void>; endpoint: string; routeLabel: string;
   phase: ConnectionPhase; onReconnect: () => void;
-}) {
-  const [results, setResults] = useState<Partial<Record<(typeof checks)[number], CheckResult>>>();
-  const [network, setNetwork] = useState<DefaultNetwork>();
-  const running = Boolean(results && Object.keys(results).length < checks.length);
+}
+
+export function ConnectionDiagnostics(props: DiagnosticProps) {
+  const [network, setNetwork] = useState<DefaultNetwork & { revision: number }>();
 
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'android') return;
     let active = true;
     let changed = false;
+    function observe(value: DefaultNetwork) {
+      if (!active) return;
+      setNetwork(previous => previous?.id === value.id && previous.cellular === value.cellular
+        ? previous : { ...value, revision: (previous?.revision ?? 0) + 1 });
+    }
     const listener = defaultNetwork.addListener('changed', value => {
       changed = true;
-      if (active) setNetwork(value);
+      observe(value);
     });
     void defaultNetwork.getCurrent().then(value => {
-      if (active && !changed) setNetwork(value);
+      if (!changed) observe(value);
     }).catch(() => undefined);
     return () => { active = false; void listener.then(handle => handle.remove()).catch(() => undefined); };
   }, []);
 
+  // Replacing the checks also isolates late replies from the previous network.
+  return <NetworkChecks key={network?.revision ?? 0} {...props} network={network} />;
+}
+
+function NetworkChecks({ config, sync, endpoint, routeLabel, phase, onReconnect, network }: DiagnosticProps & { network?: DefaultNetwork }) {
+  const [results, setResults] = useState<Partial<Record<(typeof checks)[number], CheckResult>>>();
+  const running = Boolean(results && Object.keys(results).length < checks.length);
   const failed = checks.filter(key => results?.[key]?.error && !results[key]?.skipped);
   const passed = checks.filter(key => results?.[key] && !results[key]?.error);
   function run(failedOnly = false) {
@@ -423,7 +435,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           : phoneStatus || (mobileComparison == null ? '' : phoneUpdate ? '可更新至 ' + release?.version : '已是最新')}</small></dd></div>
       <div className="computer-setting-row"><dt>电脑</dt><dd>{hostVersion || '待连接'}
         <small className="version-state">{hostUnknown ? '更新状态待核对' : installing === 'host' ? '正在请求更新'
-          : hostUpdate ? hostUpdateLabels[hostUpdate.stage] : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
+          : hostUpdate && (watchingHost || !release || hostUpdate.version === release.version) ? hostUpdateLabels[hostUpdate.stage]
+          : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
     {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
       onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}

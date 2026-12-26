@@ -116,6 +116,22 @@
 }
 .thread-provider-bar { padding-block-end: 0; }
 .thread-browser .project-search-row[hidden] { display: none; }
+.thread-browser .project-filters[data-special]::before { opacity: 0; }
+.thread-actions-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.thread-actions-list.thread-view-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.thread-actions-list > button {
+  display: flex; align-items: center; justify-content: center; min-height: 46px; gap: 6px;
+  border: 1px solid var(--line); border-radius: 12px; padding: 7px; background: var(--surface-subtle);
+  color: var(--ink); font-size: .875rem; overflow-wrap: anywhere;
+}
+.thread-actions-list > button svg { width: 16px; height: 16px; flex: none; }
+.thread-actions-list > button[aria-pressed=true], .thread-actions-list > button:active { background: var(--accent-soft); color: var(--accent); }
+.thread-actions-list > button.thread-delete { color: var(--danger); }
+.thread-action-title {
+  display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  margin-bottom: 10px; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere;
+}
+.thread-mark { padding: 2px 5px; font-size: .6875rem; font-weight: 600; border-radius: 6px; color: var(--accent); background: var(--accent-soft); }
 .thread-browser[data-compact] .project-filters { margin-top: 0; }
 .thread-browser[data-compact] .project-list-toolbar { margin-top: 0; }
 .thread-browser[data-compact] .project-counts span + span { display: none; }
@@ -344,8 +360,9 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   min-width: 44px;
   height: 44px;
   margin-block: -13px;
-  place-items: center start;
-  padding-inline-start: 2px;
+  place-items: center;
+  margin-inline: -6px 0;
+  padding: 0;
   color: var(--muted);
 }
 .thread-rename.nav-icon-button svg { width: 15px; height: 15px; }
@@ -389,8 +406,10 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 @media (max-height: 480px) {
   .conversation-title h1 { -webkit-line-clamp: 1; }
 }
-.session-summary { position: relative; min-height: 36px; min-width: 44px; padding: 3px 7px; border-radius: 9px; background: var(--surface-subtle); }
-.session-summary::after { content: ''; position: absolute; inset: -4px 0; }
+.session-summary { position: relative; min-height: 44px; min-width: 44px; padding: 3px 7px; border-radius: 9px; background: var(--surface-subtle); }
+.conversation-screen button.connection-status, .thread-screen button.connection-status {
+  min-width: 44px; min-height: 44px; justify-content: center;
+}
 .session-summary b { color: var(--accent); font-weight: 650; }
 .conversation-body, .message-stream, .activity-status-slot { background: #fcfbfe; }
 .message-stream-content { padding-top: 12px; }
@@ -599,6 +618,16 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   .attachment-source-menu:popover-open { animation: reveal-content 145ms var(--ease-out) backwards; }
 }
 .composer[aria-busy='true'] .send-button:not(.send-mode-stop) { opacity: .8; }
+@media (prefers-reduced-motion: no-preference) {
+  .composer .send-button[data-ready] svg { animation: send-available 165ms var(--ease-out) backwards; }
+  .message-row.role-user[data-sending] .message-bubble { animation: outgoing-message 185ms var(--ease-out) backwards; }
+  .activity-status .activity-copy, .message-delivery, .session-project[data-control], .conversation-screen > .composer-status {
+    animation: chat-status-in 150ms var(--ease-out) backwards;
+  }
+}
+@keyframes send-available { from { opacity: .35; scale: .78; } }
+@keyframes outgoing-message { from { opacity: .65; translate: 0 5px; } }
+@keyframes chat-status-in { from { opacity: .5; translate: 0 2px; } }
 .composer-send-indicator {
   width: 16px;
   height: 16px;
@@ -629,9 +658,11 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .conversation-screen:has(> .composer-shell[data-answer-compact]) .conversation-attention { max-height: min(57dvh, 480px); }
 /* Size the pending answer first. The scrollback can be thousands of pixels tall. */
 .conversation-screen:has(> .conversation-attention) > .conversation-body { flex-basis: 0; }
-.conversation-attention .async-question .answer-submit {
+.conversation-attention .async-question .answer-submit[data-pinned] {
   position: sticky;
   bottom: -8px;
+}
+.conversation-attention .async-question .answer-submit {
   display: grid;
   gap: 5px;
   padding-block: 7px;
@@ -1757,7 +1788,7 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .conversation-actions .conversation-more { background: transparent; color: var(--muted); }
 .session-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .session-project { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: .725rem; }
-.session-controls .session-summary { flex: 0 0 auto; min-width: 0; max-width: 66%; }
+.session-controls .session-summary { flex: 0 0 auto; min-width: 44px; max-width: 66%; }
 .session-summary .session-chevron { width: 14px; height: 14px; color: var(--accent); }
 
 .subagent-chevron, .event-disclosure, .tool-group-disclosure, .context-chevron, .queue-chevron, .git-diff-disclosure, .diff-file-disclosure {

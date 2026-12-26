@@ -3,6 +3,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { parseAttentionAction, type AttentionTarget } from '../lib/attention';
 import { CodexBackground, type BackgroundAction } from '../lib/background';
+import { AndroidEntryBarrier } from './androidEntryBarrier';
 import { todayWidget } from '../lib/todayWidget';
 
 export type AndroidEntry = { kind: 'training' }
@@ -24,7 +25,6 @@ export function parseAndroidEntryUrl(url: string | undefined): LocalEntry | unde
 
 type EntryExtra = { threadId?: unknown; action?: unknown; trainingRest?: unknown; personalTodoId?: unknown; nonce?: unknown };
 type LocalEntry = Extract<AndroidEntry, { kind: 'training' | 'todos' }>;
-type RemoteEntry = Exclude<AndroidEntry, LocalEntry>;
 
 // '' means the initial config is loading. null means explicitly unpaired.
 // The optional scope keeps the former two-argument hook usable.
@@ -32,7 +32,8 @@ export class AndroidEntryGate {
   private scope: string | null = '';
   private ready = false;
   private open: (entry: AndroidEntry) => void = () => {};
-  private pending?: RemoteEntry;
+  private pending?: AndroidEntry;
+  constructor(private readonly barrier?: Pick<AndroidEntryBarrier, 'allow' | 'dispose'>) {}
   private revision = 0;
   private nonces = new Set<string>();
   private last?: { key: string; at: number; nonce?: string };
@@ -41,24 +42,31 @@ export class AndroidEntryGate {
     const initialBinding = this.scope === '' && scope !== null;
     if (this.scope !== scope && !initialBinding) {
       this.revision++;
-      this.pending = undefined;
+      if (this.pending?.kind === 'thread' || this.pending?.kind === 'mail') {
+        this.pending = undefined;
+        this.barrier?.dispose();
+      }
       this.last = undefined;
     }
     this.scope = scope;
     this.open = open;
     this.ready = ready && Boolean(scope);
-    if (this.ready && this.pending) {
-      const entry = this.pending;
-      this.pending = undefined;
-      open(entry);
-    }
+    this.resume();
+  }
+
+  resume() {
+    const entry = this.pending;
+    if (!entry || (!this.ready && (entry.kind === 'mail' || entry.kind === 'thread'))) return;
+    if (this.barrier && !this.barrier.allow(() => this.resume())) return;
+    this.pending = undefined;
+    this.open(entry);
   }
 
   local(entry: LocalEntry) {
     this.revision++;
-    this.pending = undefined;
+    this.pending = entry;
     this.last = undefined;
-    this.open(entry);
+    this.resume();
   }
 
   // A retained plugin action may resolve after a newer tap or a pairing change.
@@ -77,7 +85,7 @@ export class AndroidEntryGate {
     if (nonce && this.nonces.has(nonce)) return;
     const action = typeof extra.action === 'string' ? extra.action : '';
     const mailId = /^openMail:([a-f0-9]{64})$/.exec(action)?.[1];
-    let entry: RemoteEntry;
+    let entry: AndroidEntry;
     if (mailId) entry = { kind: 'mail', id: mailId };
     else if (typeof extra.threadId === 'string' && extra.threadId && extra.threadId !== 'global') {
       entry = { kind: 'thread', id: extra.threadId, target: parseAttentionAction(action) };
@@ -93,13 +101,16 @@ export class AndroidEntryGate {
     if (this.last?.key === key && (!nonce || !this.last.nonce) && at - this.last.at < 1000) return;
     this.last = { key, at, nonce };
     this.revision++;
-    if (this.ready) this.open(entry);
-    else this.pending = entry;
+    // A second deliberate tap replaces the destination. Never auto-open an
+    // intervening conversation just because its notification was also tapped.
+    this.pending = entry;
+    this.resume();
   }
 }
 
 export function useAndroidEntryNavigation(canReadRemote: boolean, open: (entry: AndroidEntry) => void, scope?: string | null) {
-  const [gate] = useState(() => new AndroidEntryGate());
+  const [barrier] = useState(() => new AndroidEntryBarrier());
+  const [gate] = useState(() => new AndroidEntryGate(barrier));
   useLayoutEffect(() => { gate.update(canReadRemote, open, scope); }, [canReadRemote, open, scope, gate]);
 
   useEffect(() => {
@@ -147,7 +158,8 @@ export function useAndroidEntryNavigation(canReadRemote: boolean, open: (entry: 
     void listener.then(() => consume(initial), () => consume(initial));
     return () => {
       disposed = true;
+      barrier.dispose();
       void Promise.allSettled([entries, local, listener].map(handle => handle.then(subscription => subscription.remove())));
     };
-  }, [gate]);
+  }, [gate, barrier]);
 }

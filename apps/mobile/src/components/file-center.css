@@ -10,6 +10,7 @@
 .computer-inbox .inbox-clear-button { color: #8b3045; justify-self: end; }
 .file-batch ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -28,8 +29,8 @@
 .file-select-row { font-size: .9375rem; touch-action: manipulation; user-select: none; }
 .file-select-row:has(input:checked) { background: var(--accent-soft); }
 .file-select-row input { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
-.file-batch li { padding-inline: 0; border-bottom: 1px solid var(--line); }
-.file-batch li > span:first-child { flex: 1; min-width: 0; }
+.file-batch li { flex-wrap: wrap; padding-inline: 0; border-bottom: 1px solid var(--line); }
+.file-batch li > span:first-child { flex: 1 1 6rem; min-width: 0; }
 .file-batch li > span + span { flex: none; color: var(--muted); font-size: .8125rem; }
 .file-batch li[data-state="failed"] > span, .file-batch li[data-state="failed"] small { color: var(--red); }
 .file-batch li[data-state="active"] > span { color: var(--accent); }
@@ -67,7 +68,21 @@
 }
 .file-select-actions > button { flex: 1 0 auto; padding-inline: 8px; }
 :is(.file-batch, .file-destination, .file-select-actions, .file-find) button:active:not(:disabled) { opacity: .75; }
-@media (max-width: 370px) {
-  .computer-inbox .inbox-row:has(.inbox-image-entry) { flex-wrap: wrap; }
-  .computer-inbox .inbox-row:has(.inbox-image-entry) .inbox-row-actions { margin-left: auto; }
+.computer-inbox .computer-inbox-list { grid-template-columns: minmax(0, 1fr); }
+.computer-inbox .inbox-row { flex-wrap: wrap; }
+.computer-inbox .inbox-row > :is(.inbox-image-entry, .inbox-file-copy) { flex: 1 1 9rem; max-width: 100%; }
+.computer-inbox .inbox-row-actions { margin-inline-start: auto; }
+.computer-inbox .inbox-file-copy strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+@container computer (width < 19.5rem) {
+  .computer-inbox .file-filters { flex-wrap: wrap; }
+  .computer-inbox .file-filters select:first-child { flex-basis: 100%; }
+  .computer-inbox .inbox-row { gap: 4px; }
+  .computer-inbox .inbox-row > :is(.inbox-image-entry, .inbox-file-copy) { flex-basis: 100%; }
+  .computer-inbox .inbox-row-actions { min-width: 0; flex-wrap: wrap; max-width: 100%; }
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { mkdtemp, rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { FileInbox } from "../src/file-inbox.js";
+import { clearConfirmation, FileInbox } from "../src/file-inbox.js";
 import {
   FileTransferError,
   FileTransferManager,
@@ -41,6 +41,39 @@ afterEach(async () => {
 });
 
 describe("file transfer primitives", () => {
+  it("rejects partial or downgraded confirmations while still supporting legacy phones", () => {
+    const snapshot = "a".repeat(64);
+    expect(clearConfirmation({ confirm: "snapshot", snapshot })).toBe(snapshot);
+    expect(clearConfirmation({ confirm: true })).toBeUndefined();
+    for (const body of [{ confirm: true, snapshot }, { confirm: "snapshot" }, { confirm: false },
+      { confirm: "snapshot", snapshot: null }, { confirm: "snapshot", snapshot: "bad" }])
+      expect(() => clearConfirmation(body)).toThrow();
+  });
+
+  it("rejects an outdated full listing before touching any files and permits a refreshed confirmation", async () => {
+    const { manager, root } = await fixture();
+    const inbox = new FileInbox(join(root, "inbox.json"), manager);
+    const first = join(root, "first.txt");
+    const late = join(root, "late.txt");
+    await writeFile(first, "first");
+    await inbox.recordShare(first);
+    const previous = await inbox.listing(root);
+    await writeFile(late, "late");
+    await inbox.recordShare(late);
+    const next = await inbox.listing(root);
+    expect(next.total).toBe(2);
+    expect(next.snapshot).not.toEqual(previous.snapshot);
+    const unused = async () => false;
+    await expect(inbox.clear(root, unused, previous.snapshot)).rejects.toMatchObject({ httpStatus: 409 });
+    await writeFile(first, "replaced");
+    await expect(inbox.clear(root, unused, next.snapshot)).rejects.toMatchObject({ httpStatus: 409 });
+    expect(await readFile(first, "utf8")).toBe("replaced");
+    expect(await readFile(late, "utf8")).toBe("late");
+    const latest = await inbox.listing(root);
+    expect(await inbox.clear(root, unused, latest.snapshot)).toEqual({ deleted: 2, failed: 0, inUse: 0 });
+    await expect(inbox.clear(root, unused, latest.snapshot)).rejects.toMatchObject({ httpStatus: 409 });
+  });
+
   it("binds each download to a current inbox receipt and rejects a changed file or replay", async () => {
     const { manager, root } = await fixture();
     const inbox = new FileInbox(join(root, "inbox.json"), manager);
@@ -115,7 +148,9 @@ describe("file transfer primitives", () => {
     }
     const [active, pinned] = uploads;
     manager.pinUpload(pinned!.uploadId);
-    expect(await inbox.list(received)).toHaveLength(60);
+    const review = await inbox.listing(received);
+    expect(review.files).toHaveLength(60);
+    expect(review.total).toBe(63);
 
     const result = await inbox.clear(received, async path => {
       if (path === changed) {
@@ -124,7 +159,7 @@ describe("file transfer primitives", () => {
         await inbox.recordShare(newShare);
       }
       return path === active!.path;
-    });
+    }, review.snapshot);
 
     expect(result).toEqual({ deleted: 60, inUse: 2, failed: 1 });
     expect((await inbox.list(received)).map(file => file.path)).toEqual(expect.arrayContaining([active!.path, pinned!.path, changed, newShare]));

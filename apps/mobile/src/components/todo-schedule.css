@@ -39,6 +39,18 @@
   70% { transform: scale(1.1); }
   to { transform: none; opacity: 1; }
 }
+.todo-quick-time {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+.todo-quick-time small { font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.todo-quick-time > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.todo-quick-time :is(.secondary-button,.dock-link) { flex: none; width: auto; min-height: 44px; padding-inline: 10px; }
 .todo-checklist summary { cursor: pointer; line-height: 44px; color: var(--accent); }
 .todo-checklist label, .todo-step-editor > div {
   display: flex;

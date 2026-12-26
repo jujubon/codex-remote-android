@@ -49,15 +49,15 @@ export function TrainingProfileSheet({ profile, today, onSave, onClose }: {
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存档案'}</button>
     </div>}>
     <form className="training-personal-form" id={formId} onSubmit={event => void save(event)}>
-      <div className="training-personal-fields">
-        <label>性别<AssistantSelect aria-label="性别" value={sex} onValueChange={value => setSex(value as typeof sex)}>
+      <div className="training-personal-fields" inert={saving}>
+        <label>性别<AssistantSelect disabled={saving} aria-label="性别" value={sex} onValueChange={value => setSex(value as typeof sex)}>
           <option value="">未填写</option><option value="male">男</option><option value="female">女</option>
         </AssistantSelect></label>
         <label>身高（cm）<input type="number" inputMode="decimal" min="50" max="280" step="0.1" value={height}
           placeholder="选填" enterKeyHint="next" onChange={event => setHeight(event.target.value)} /></label>
         <label>训练起始月份<input type="month" value={startedMonth} min="1920-01" max={today.slice(0, 7)}
           onChange={event => setStartedMonth(event.target.value)} /></label>
-        <label>训练目标<AssistantSelect aria-label="训练目标" value={goal} onValueChange={value => setGoal(value as TrainingGoal | '')}>
+        <label>训练目标<AssistantSelect disabled={saving} aria-label="训练目标" value={goal} onValueChange={value => setGoal(value as TrainingGoal | '')}>
           <option value="">先不设置</option>
           {Object.entries(trainingGoals).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </AssistantSelect></label>
@@ -138,11 +138,11 @@ export function TrainingMeasurementSheet({ today, initialDate = today, measureme
       <button className="primary-button" type="submit" form={formId} disabled={saving}>{saving ? '正在保存…' : '保存记录'}</button>
     </div>}>
     <form className="training-personal-form" id={formId} onSubmit={event => void save(event)}>
-      <div className="training-personal-fields">
-        <label className="training-measurement-date">记录日期<input type="date" value={date} required max={today}
+      <div className="training-personal-fields" inert={saving}>
+        <label className="training-measurement-date">记录日期<input type="date" disabled={saving} value={date} required max={today}
           onChange={event => dirty ? setPendingDay(event.target.value) : selectDate(event.target.value)} /></label>
         {bodyMetrics.map(({ key, label, unit, min, max }, index) => <label key={key}>{label}（{unit}）
-          <input type="number" inputMode="decimal" min={min} max={max} step="0.1" value={values[key] ?? ''} placeholder="选填"
+          <input type="number" inputMode="decimal" min={min} max={max} step="0.1" disabled={saving} value={values[key] ?? ''} placeholder="选填"
             enterKeyHint={index === bodyMetrics.length - 1 ? 'done' : 'next'}
             onChange={event => setValues(current => ({ ...current, [key]: event.target.value }))} />
         </label>)}

@@ -3,6 +3,7 @@ import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { readBackupReceipt } from '../lib/backupSummary';
+import { useThreadMarks } from '../lib/threadMarks';
 import { useAppearance } from '../lib/appearance';
 import { loadTraining } from '../lib/trainingStore';
 import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
@@ -35,7 +36,7 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
 }
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
-  onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
+  onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTasks, messageScope, providerScope, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
   codexReady: boolean;
   detail: string;
@@ -55,6 +56,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onThread: (id: string, target?: AttentionTarget) => void;
   onCopilot: (id: string) => void;
   onAssistant: () => void;
+  onTasks?: () => void;
+  messageScope?: string;
+  providerScope?: string;
   onTraining: () => void;
   onMail?: (id?: string) => void;
   onTodos: (id?: number) => void;
@@ -219,7 +223,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const activityRow = (entry: (typeof activity)[number]) => entry.copilot ? copilotRow(entry.item) : taskRow(entry.item);
   const running = activity.filter(t => t.running);
   const compact = useAppearance().density === 'compact';
-  const pendingLimit = compact ? 2 : 3;
+  const saved = useThreadMarks(messageScope);
+  const github = useThreadMarks(providerScope);
+  const dueLater = saved.rows.some(row => row.until && row.until <= now.getTime() && threads.some(t => t.id === row.id)) ||
+    github.rows.some(row => row.until && row.until <= now.getTime() && copilotThreads?.some(t => t.id === row.id));
+  const pendingLimit = 2;
   const runningLimit = compact ? 1 : 2;
   const recentRows = activity.filter(t => !t.running).slice(0, compact ? 1 : 3).map(activityRow);
 
@@ -289,6 +297,8 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <div className="dock-header-actions">
+        {onTasks && <button type="button" className="dock-link dock-tasks" aria-haspopup="dialog" data-due={dueLater || undefined}
+          aria-label={dueLater ? '任务中心，有稍后提醒已到时间' : undefined} onClick={onTasks}>任务中心</button>}
         <button type="button" className="nav-icon-button" aria-label="自定义工作台布局" aria-haspopup="dialog" onClick={openLayout}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M11 10v11" />

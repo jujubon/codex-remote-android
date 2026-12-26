@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
-import { mailDeadline, todayReplies, tomorrowMorning } from '../lib/mailPriority';
+import { localDateTime, mailDeadline, todayReplies, tomorrowMorning } from '../lib/mailPriority';
 import { saveMailReminder } from '../lib/mailReminder';
 import { supportsTodoReminders } from '../lib/personalTodos';
 import { BellIcon, ChevronRightIcon } from './Icons';
@@ -33,19 +33,27 @@ export function MailReplyDigest({ endpoint, snapshot, now, onOpen }: {
   </details>;
 }
 
-export function MailPersonalReminder({ mail, onDirty }: { mail: { subject: string; body: string }; onDirty?: (dirty: boolean) => void }) {
+export function MailPersonalReminder({ mail, onDirty, onBusy }: {
+  mail: { subject: string; body: string };
+  onDirty?: (dirty: boolean) => void;
+  onBusy?: (busy: boolean) => void;
+}) {
   const supported = supportsTodoReminders();
   const initialTitle = ('处理邮件 · ' + (mail.subject.trim() || '无主题')).slice(0, 160);
   const [title, setTitle] = useState(initialTitle);
   const [time, setTime] = useState('');
-  const [mode, setMode] = useState<'none' | 'tomorrow' | 'custom'>('none');
+  const [mode, setMode] = useState<'none' | 'later' | 'tomorrow' | 'custom'>('none');
   const remind = mode !== 'none';
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const saving = useRef(false);
   const dirty = !notice && (title !== initialTitle || remind);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onBusy?.(busy);
+    return () => onBusy?.(false);
+  }, [busy, onBusy]);
+  useLayoutEffect(() => {
     onDirty?.(dirty);
     return () => onDirty?.(false);
   }, [dirty, onDirty]);
@@ -67,12 +75,14 @@ export function MailPersonalReminder({ mail, onDirty }: { mail: { subject: strin
   return <section className="mail-personal-reminder" aria-label="邮件个人待办">
     {evidence && <small>截止线索 · {evidence.source}「{evidence.text}」</small>}
     {notice ? <p role="status">{notice}</p> : <details className="mail-detail-disclosure">
-      <summary><BellIcon aria-hidden="true" />{supported ? '添加个人提醒' : '添加个人待办'}<ChevronRightIcon aria-hidden="true" /></summary>
+      <summary><BellIcon aria-hidden="true" />{supported ? '稍后提醒 · 添加个人待办' : '添加个人待办'}<ChevronRightIcon aria-hidden="true" /></summary>
       <div className="mail-reminder-fields">
         <label>待办名称<input maxLength={160} disabled={busy} value={title} onChange={event => { setTitle(event.target.value); setError(''); }} /></label>
         {supported && <>
           <div role="group" aria-label="提醒时间">
             <button type="button" disabled={busy} aria-pressed={!remind} onClick={() => { setMode('none'); setError(''); }}>不提醒</button>
+            <button type="button" disabled={busy} aria-pressed={mode === 'later'}
+              onClick={() => { setTime(localDateTime(new Date(Date.now() + 60 * 60_000))); setMode('later'); setError(''); }}>1 小时后</button>
             <button type="button" disabled={busy} aria-pressed={mode === 'tomorrow'} onClick={() => { setTime(tomorrowMorning(new Date())); setMode('tomorrow'); setError(''); }}>明早 9 点</button>
             <button type="button" disabled={busy} aria-pressed={mode === 'custom'} onClick={() => { setMode('custom'); setError(''); }}>自定时间</button>
           </div>

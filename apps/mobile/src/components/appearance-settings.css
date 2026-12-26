@@ -8,3 +8,13 @@
 .look-row button {color:var(--muted);border:none;background:transparent;min-height:44px;font-size:13px;font-weight:600;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:5px;padding:4px}
 .look-row button[aria-pressed=true] {color:var(--accent);background:var(--surface);box-shadow:var(--surface-shadow);outline:1px solid var(--line)}
 .look-row i {display:inline-block;flex:none;width:12px;height:12px;border-radius:50%}
+
+.look-row.look-tones { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 6px; }
+.look-tones i { width: 18px; height: 18px; border: 2px solid var(--surface); outline: 1px solid var(--line-strong); }
+.look-tones button[aria-pressed=true] i { outline: 2px solid var(--accent); }
+.look-tones button { gap: 10px; font-size: .875rem; }
+.look-header { flex-wrap: wrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .look-tones button[aria-pressed=true] i { animation: tone-picked 180ms ease-out; }
+  @keyframes tone-picked { from { transform: scale(.85); } }
+}

@@ -244,15 +244,15 @@ function NoteEditor({ note, onSave, onClose }: {
     closeLabel="关闭编辑" onClosed={onClose} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
     footer={<div className="notes-sheet-footer"><button type="button" className="primary-button" disabled={busy}
       onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button></div>}>
-    <div className="notes-form">
-      <label>标题<input value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}
+    <div className="notes-form" inert={busy}>
+      <label>标题<input disabled={busy} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}
         maxLength={120} placeholder={isBody ? '可选，例如「11 月对比」' : '给备忘录起个名字'} enterKeyHint="next" /></label>
-      {isBody && <label>拍摄日期<input type="date" value={draft.date} max={trainingDateKey(new Date())}
+      {isBody && <label>拍摄日期<input type="date" disabled={busy} value={draft.date} max={trainingDateKey(new Date())}
         onChange={event => setDraft({ ...draft, date: event.target.value })} /></label>}
       {!isBody && <>
         <div className="notes-category">
-          <label>文件夹<input value={draft.folder ?? ''} maxLength={36} placeholder="未分类" onChange={e => setDraft({ ...draft, folder: e.target.value })} /></label>
-          <label>标签<input value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>
+          <label>文件夹<input disabled={busy} value={draft.folder ?? ''} maxLength={36} placeholder="未分类" onChange={e => setDraft({ ...draft, folder: e.target.value })} /></label>
+          <label>标签<input disabled={busy} value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>
         </div>
         <div className="notes-category">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => setPreviewText(!previewText)}>
@@ -275,7 +275,7 @@ function NoteEditor({ note, onSave, onClose }: {
       {previewText ? <div className="note-markdown"><Markdown content={draft.text || '还没有正文'} /></div> :
       <label>{isBody ? '备注' : '正文'}<textarea rows={4} value={draft.text} maxLength={8000}
         onChange={event => setDraft({ ...draft, text: event.target.value })} placeholder="写点什么…" disabled={busy} /></label>}
-      {!isBody && <label className="notes-check"><input type="checkbox" checked={draft.pinned}
+      {!isBody && <label className="notes-check"><input type="checkbox" disabled={busy} checked={draft.pinned}
         onChange={event => setDraft({ ...draft, pinned: event.target.checked })} />置顶这条备忘</label>}
       <section className="notes-attachments" aria-label="照片附件">
         <div className="notes-section-heading"><strong>照片</strong><small>{draft.photos.length} / 3</small></div>
@@ -293,7 +293,7 @@ function NoteEditor({ note, onSave, onClose }: {
               {source ? <img alt={isBody ? photoAngles[photo.angle] : `照片 ${index + 1}`} src={photoUrl(source)} />
                 : <span className="notes-photo-placeholder">正在读取照片…</span>}
               <div className="notes-photo-controls">
-                {isBody && <AssistantSelect aria-label={`照片 ${index + 1} 的拍摄角度`} value={photo.angle}
+                {isBody && <AssistantSelect disabled={busy} aria-label={`照片 ${index + 1} 的拍摄角度`} value={photo.angle}
                   onValueChange={value => {
                     const angle = value as PhotoAngle;
                     setDraft(current => ({ ...current, photos: current.photos.map(value => value.id === photo.id ? { ...value, angle } : value) }));

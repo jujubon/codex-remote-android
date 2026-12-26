@@ -35,3 +35,9 @@
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 44px;
 }
 .recent-directories button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+.chat-location-heading > label { margin-inline-end: auto; }
+.recent-directories button:has(small) {
+  width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+.recent-directories button small, .chat-location-path { display: block; direction: ltr; unicode-bidi: plaintext; }
+.recent-directories[data-search] { max-height: min(35dvh, 265px); overflow-y: auto; overscroll-behavior: contain; }

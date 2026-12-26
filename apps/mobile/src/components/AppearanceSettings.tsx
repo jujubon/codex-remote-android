@@ -14,14 +14,14 @@ export function AppearanceSettings({ canMail = true, canNotes = true }: { canMai
       {([['system','跟随系统'],['light','浅色'],['dark','深色']] as const).map(([value, name]) =>
         <button key={value} type="button" aria-pressed={prefs.theme === value} onClick={() => update({ theme: value })}>{name}</button>)}
     </div>
-    <div role="group" className="look-row" aria-label="强调色">
-      {([['violet','鸢尾紫','#6745bb'],['blue','海蓝','#2464c7'],['teal','松绿','#057d71']] as const).map(([value, name, color]) =>
+    <div role="group" className="look-row look-tones" aria-label="强调色">
+      {([['ink','墨青','#086477'],['violet','鸢尾紫','#6745bb'],['blue','海蓝','#2464c7'],['teal','松绿','#057d71']] as const).map(([value, name, color]) =>
         <button key={value} type="button" aria-pressed={prefs.accent === value} onClick={() => update({ accent: value })}>
           <i aria-hidden="true" style={{ backgroundColor: color }} />{name}</button>)}
     </div>
     <label>底栏第三项
       <select value={availableTab(prefs.third, canMail, canNotes)} onChange={event => update({ third: event.target.value as ThirdTab })}>
-        <option value="training">健身</option><option value="todos">待办</option>
+        <option value="training">健身</option><option value="tasks">任务中心</option><option value="todos">待办</option>
         {canNotes && <option value="notes">备忘录</option>}{canMail && <option value="mail">邮件</option>}
       </select>
     </label>

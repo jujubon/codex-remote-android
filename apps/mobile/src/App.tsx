@@ -12,6 +12,7 @@ import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { chatDirectories, copilotProjectNames } from './lib/chatLocation';
 import { projectCatalog } from './lib/hostPath';
+import { clearThreadMarks } from './lib/threadMarks';
 import { emptyHub, type HubResult } from './lib/conversationHub';
 import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
 import { clearMessageBookmarks, copilotBookmarkScope } from './lib/messageBookmarks';
@@ -52,9 +53,10 @@ import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
-const screenLoading = <main className="app-screen load-placeholders" role="status" aria-label="正在打开">
+const loadingView = (section = '') => <main data-loading={section} className="app-screen load-placeholders" role="status" aria-label="正在打开">
   <span /><div /><div /><div />
 </main>;
+const screenLoading = loadingView();
 const SetupScreen = lazy(() => import('./components/SetupScreen').then(module => ({ default: module.SetupScreen })));
 const ThreadList = lazy(() => import('./components/ThreadList').then(module => ({ default: module.ThreadList })));
 const CopilotScreen = lazy(() => import('./components/CopilotScreen').then(module => ({ default: module.CopilotScreen })));
@@ -65,6 +67,7 @@ const TodoScreen = lazy(() => import('./components/TodoScreen').then(module => (
 const ConversationScreen = lazy(() => import('./components/ConversationScreen').then(module => ({ default: module.ConversationScreen })));
 const NotesScreen = lazy(() => import('./components/NotesScreen').then(module => ({ default: module.NotesScreen })));
 const ComputerScreen = lazy(() => import('./components/ComputerScreen').then(module => ({ default: module.ComputerScreen })));
+const TaskCenter = lazy(() => import('./components/TaskCenter').then(m => ({ default: m.TaskCenter })));
 const ConversationHub = lazy(() => import('./components/ConversationHub').then(m => ({ default: m.ConversationHub })));
 const NotificationCenterSheet = lazy(() => import('./components/NotificationCenterSheet').then(m => ({ default: m.NotificationCenterSheet })));
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
@@ -95,6 +98,7 @@ export function App() {
   const workbenchScroll = useRef(0);
   const hubPosition = useRef(emptyHub());
   const returnToHub = useRef(false);
+  const [tasks, setTasks] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
   const [messageFocus, setMessageFocus] = useState<TodoSource>();
   const [notificationTarget, setNotificationTarget] = useState<{ id?: string }>();
@@ -148,6 +152,7 @@ export function App() {
   const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string | null>>({});
   const threadBackStackRef = useRef<string[]>([]);
   const codexPosition = useRef<ThreadListPosition>(emptyListPosition());
+  const copilotPosition = useRef<ThreadListPosition>(emptyListPosition());
   const antigravityPosition = useRef<ThreadListPosition>(emptyListPosition());
   const remote = useRemote(config ?? null, deleteAttachmentsAfterTurn === true);
   const pairedDevice = isPairedDeviceToken(config?.pairingToken);
@@ -416,6 +421,7 @@ export function App() {
   function resetConnectionView() {
     setTrainingPhotoEvidence(undefined);
     codexPosition.current = emptyListPosition();
+    copilotPosition.current = emptyListPosition();
     antigravityPosition.current = emptyListPosition();
     setShowSettings(false);
     setConfig(null);
@@ -441,6 +447,7 @@ export function App() {
       const scope = cacheScope(config.serverUrl, config.pairingToken);
       forgetComposerDrafts(scope);
       clearMessageBookmarks(scope);
+      clearThreadMarks(scope);
       await forgetAttachmentDrafts(composerDraftKey(scope, '')).catch(() => undefined);
     }
     resetConnectionView();
@@ -457,6 +464,7 @@ export function App() {
         forgetAttachmentDrafts(),
         Promise.resolve().then(() => forgetComposerDrafts()),
         Promise.resolve().then(() => clearMessageBookmarks()),
+        Promise.resolve().then(() => clearThreadMarks()),
         saveAttachmentCleanupPreference(false),
       ]);
       if (credentialResult.status === 'rejected') throw new Error('无法移除连接配置，请重试。');
@@ -612,6 +620,12 @@ export function App() {
   if (copilotSupported) choices.push('copilot');
   const reviewTargets = canCreate ? choices.filter(a => a === 'copilot' ? !!copilotLogin : a !== 'codex' || remote.desktopOnly) : [];
 
+  function openTasks() {
+    goToPage('workbench');
+    hubPosition.current = emptyHub();
+    setTasks(true);
+    setHubOpen(true);
+  }
   function openCopilot(id: string, fromHub = false) {
     goToPage('copilot');
     copilotFromWorkbench.current = true;
@@ -622,7 +636,7 @@ export function App() {
   function openResult({ id, assistant, messageId }: Pick<HubResult, 'id' | 'assistant' | 'messageId'>, fromHub = false) {
     if (assistant === 'copilot') openCopilot(id, fromHub);
     else {
-      openRootThread(id, undefined, true);
+      openRootThread(id, fromHub && tasks ? remote.threadAttention[id] : undefined, true);
       returnToHub.current = fromHub;
     }
     if (messageId) setMessageFocus({ threadId: id, assistant, messageId, scope: assistant === 'copilot' ? providerScope : messageScope });
@@ -676,7 +690,7 @@ export function App() {
   return (
     <>
       {remote.selectedThread ? (
-        <Suspense fallback={screenLoading}><ConversationScreen
+        <Suspense fallback={loadingView('chat')}><ConversationScreen
           key={draftKey}
           draftKey={draftKey}
           messageScope={messageScope}
@@ -750,9 +764,9 @@ export function App() {
       ) : <div className="home-shell" data-from-tab={tabDestination === visiblePage || undefined}>
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
-        <Suspense fallback={screenLoading}>
+        <Suspense fallback={loadingView(visiblePage)}>
         {visiblePage === 'workbench' ? (
-          <WorkbenchScreen phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
+          <WorkbenchScreen messageScope={messageScope} providerScope={providerScope} phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
               copilot: copilotSupported ? {
                 ...copilotQuotaSummary(copilotUsage?.quotas), checkedAt: copilotUsage?.checkedAt,
@@ -774,7 +788,8 @@ export function App() {
             onNew={() => openNewThread(choices.includes(lastAssistantPage.current) ? lastAssistantPage.current : 'codex')}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
             onCopilot={id => openCopilot(id)}
-            onAssistant={() => { hubPosition.current = emptyHub(); setHubOpen(true); }} onTraining={() => goToPage('training')}
+            onTasks={openTasks}
+            onAssistant={() => { setTasks(false); hubPosition.current = emptyHub(); setHubOpen(true); }} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : id => openMail(id)}
             onTodos={openPersonalTodo}
             onNotes={localNotes ? () => openNotes('workbench') : undefined}
@@ -840,7 +855,7 @@ export function App() {
             onToggleUpdates={() => setUpdatesExpanded(value => !value)} requestedUpdate={requestedUpdate}
             onUpdateStarted={() => setRequestedUpdate(undefined)} />
         ) : visiblePage === 'copilot' ? (
-          <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} draftScope={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
+          <CopilotScreen listPosition={copilotPosition} key={cacheScope(config.serverUrl, config.pairingToken)} draftScope={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
             allowAttachments={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.30.0') ?? -1) >= 0}
             manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
@@ -856,7 +871,7 @@ export function App() {
               else { setReturningToList(false); setCopilotConversation(id); }
             }} />
         ) : (
-          <ThreadList
+          <ThreadList messageScope={messageScope} markScope={messageScope}
             accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
             assistant={visiblePage}
             onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
@@ -891,6 +906,7 @@ export function App() {
         {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav canMail={!pairedDevice} canNotes={localNotes}
           page={homePage === 'notes' && notesOrigin.current !== 'workbench' ? notesOrigin.current : homePage}
           onNavigate={tab => {
+            if (tab === 'tasks') return openTasks();
             if (tab === 'notes') openNotes('workbench');
             else if (tab === 'todos') openPersonalTodo();
             else if (tab === 'mail') openMail();
@@ -900,13 +916,17 @@ export function App() {
       </div>}
 
       {hubOpen && visiblePage === 'workbench' && !remote.selectedThreadId && <Suspense fallback={null}>
-        <ConversationHub scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
+        {tasks ? <TaskCenter scope={messageScope} providerScope={providerScope} threads={workbenchThreads} attention={remote.threadAttention}
+          messages={remote.messagesByThread} connected={connected} position={hubPosition} events={remote.notificationCenter.events}
+          copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
+          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />
+        : <ConversationHub scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
           messages={remote.messagesByThread} connected={connected} position={hubPosition}
           login={copilotLogin} copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
-          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />
+          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />}
       </Suspense>}
       {notificationTarget && <Suspense fallback={null}>
-        <NotificationCenterSheet center={remote.notificationCenter} threads={workbenchThreads} attention={remote.threadAttention}
+        <NotificationCenterSheet key={messageScope} scope={messageScope} center={remote.notificationCenter} threads={workbenchThreads} attention={remote.threadAttention}
           initialThreadId={notificationTarget.id} onClose={() => setNotificationTarget(undefined)}
           onOpenThread={(id, target) => openRootThread(id, target, true)} />
       </Suspense>}
@@ -940,7 +960,7 @@ export function App() {
         }}
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
-        <Suspense fallback={null}><NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
+        <Suspense fallback={null}><NewThreadSheet messageScope={messageScope} initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
           assistant={newAssistant} canCreate={canCreate} recentThreads={workbenchThreads}
           copilot={copilotPicker ? {
             login: copilotLogin,

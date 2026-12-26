@@ -102,6 +102,8 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
     setMessage('');
     try {
       if (action === 'measure' && group && node) {
+        // The default may be the first search result. Pin it before reordering.
+        setNodeName(node);
         const { delay } = await deviceRequest<{ delay: number | null }>(route.current, 'clash/measure', { group: group.name, node });
         setMeasured(previous => new Map(previous).set(groupKey, new Map(previous.get(groupKey)).set(node, delay)));
       } else {
@@ -205,9 +207,9 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
       </label>
       <p className="utility-muted">{connected ? '组内当前节点' : '组内上次读取的节点'} <strong>{group.selected}</strong></p>
       {group.selectable && <div className="clash-node-tools">
-        <input type="search" aria-label="搜索节点" placeholder="搜索节点" value={query}
+        <input type="search" aria-label="搜索节点" placeholder="搜索节点" value={query} disabled={busy === 'measure'}
           onChange={event => setQuery(event.target.value)} />
-        <button type="button" className="secondary-button" aria-pressed={fastest}
+        <button type="button" className="secondary-button" aria-pressed={fastest} disabled={busy === 'measure'}
           onClick={() => setFastest(value => !value)}>{fastest ? '已测优先 ↑' : '按已测延迟'}</button>
       </div>}
       {group.selectable && !filtered.length && <p className="utility-muted" role="status">没有匹配节点，请修改搜索词。</p>}

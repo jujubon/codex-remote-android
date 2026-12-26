@@ -18,7 +18,7 @@ import { useLocalClips } from './SessionTools';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
-export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded, transferScope }: {
+export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded, transferScope, transferRoute }: {
   config: RemoteConfig;
   status?: DeviceStatus;
   updateStatus: (status: DeviceStatus) => void;
@@ -26,6 +26,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
   connected: boolean;
   section?: 'controls' | 'transfer';
   transferScope?: string;
+  transferRoute?: string;
   canClipboard?: boolean;
   canShare?: boolean;
   onUploaded?: () => void;
@@ -193,7 +194,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
       {section === 'transfer' && canShare && <section className="computer-utility" aria-busy={activeTool === 'share'}>
         <ComputerCardHeading title="发送到电脑" icon={<UploadIcon />} />
         <UploadFiles key={transferScope ?? cacheScope(config.serverUrl, config.pairingToken)} config={config} connected={connected}
-          disabled={disabled || !connected} onComplete={onUploaded} />
+          route={transferRoute} disabled={disabled || !connected} onComplete={onUploaded} />
         {status?.shareError && <p className="computer-feedback" data-tone="error" role="alert">{status.shareError}</p>}
         {(status?.receiveFolder || Capacitor.isNativePlatform()) && <div className="computer-disclosure">
           <button className="computer-disclosure-trigger" type="button" aria-expanded={receiveSettingsOpen}

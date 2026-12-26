@@ -64,6 +64,10 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
     };
   }, [showToken]);
   const lanPanel = useRef<HTMLDivElement>(null);
+  const edited = serverUrl !== (initialConfig?.serverUrl ?? DEFAULT_SERVER_URL)
+    || localUrl !== (initialConfig?.localUrl ?? '') || backupUrl !== (initialConfig?.backupUrl ?? '')
+    || emqxHost !== (initialConfig?.emqxHost ?? '') || !!emqxPassword
+    || pairingToken !== (initialConfig?.pairingToken ?? '');
   const hasMaintenance = Boolean(onFullRefresh || onForget || onClearRemoteData);
 
   async function handleSubmit(event: FormEvent) {
@@ -108,7 +112,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
   </button>;
 
   return (
-    <main className="setup-screen">
+    <main className="setup-screen" data-entry-draft={edited || saving || showPairing || undefined}>
       <div className="setup-layout">
         <header className="setup-header">
           {onCancel
@@ -123,7 +127,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           {onPreview && <button className="secondary-button" type="button" onClick={onPreview}>先体验</button>}
         </div>}
         <DisclosurePanel id="setup-manual" className="setup-manual-panel" open={manualOpen}>
-          <form onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
+          <form inert={saving} onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
             <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
             <label>
               <span>服务器地址</span>

@@ -6,6 +6,10 @@ export function guardSheetClose(dialog: HTMLDialogElement, allow: () => boolean)
   return () => { if (guards.get(dialog) === allow) guards.delete(dialog); };
 }
 
+export function hasSheetGuard(dialog: HTMLDialogElement) {
+  return guards.has(dialog);
+}
+
 export function canDismissSheet(dialog: HTMLDialogElement) {
   return dialog.open && !dialog.hasAttribute('data-confirming') && (guards.get(dialog)?.() ?? true);
 }

@@ -2,18 +2,18 @@ import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
 
 export type ThemePref = 'system' | 'light' | 'dark';
-export type ThirdTab = 'training' | 'todos' | 'notes' | 'mail';
-export type Appearance = { theme: ThemePref; accent: 'violet' | 'teal' | 'blue'; density: 'normal' | 'compact';
+export type ThirdTab = 'tasks' | 'training' | 'todos' | 'notes' | 'mail';
+export type Appearance = { theme: ThemePref; accent: 'ink' | 'violet' | 'teal' | 'blue'; density: 'normal' | 'compact';
   third: ThirdTab; haptics: boolean };
-export const defaultAppearance: Appearance = { theme: 'system', accent: 'violet', density: 'normal', third: 'training', haptics: true };
+export const defaultAppearance: Appearance = { theme: 'system', accent: 'ink', density: 'normal', third: 'training', haptics: true };
 export const appearanceKey = 'rovedock.appearance.v2';
 export function parseAppearance(text: string | null): Appearance {
   try {
     const v = JSON.parse(text ?? '{}');
     return {
       theme: v.theme === 'dark' || v.theme === 'light' ? v.theme : 'system',
-      accent: v.accent === 'blue' || v.accent === 'teal' ? v.accent : 'violet',
-      third: v.third === 'notes' || v.third === 'todos' || v.third === 'mail' ? v.third : 'training',
+      accent: v.accent === 'blue' || v.accent === 'teal' || v.accent === 'violet' ? v.accent : 'ink',
+      third: v.third === 'tasks' || v.third === 'notes' || v.third === 'todos' || v.third === 'mail' ? v.third : 'training',
       density: v.density === 'compact' ? 'compact' : 'normal', haptics: v.haptics !== false,
     };
   } catch { return defaultAppearance; }
@@ -41,7 +41,7 @@ function apply() {
   root.dataset.accent = current.accent;
   root.dataset.density = current.density;
   root.style.colorScheme = mode;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#101218' : getComputedStyle(root).getPropertyValue('--bg').trim() || '#f7f6fa');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim() || '#f7f6fa');
   if (Capacitor.isNativePlatform()) void SystemBars.setStyle({
     style: mode === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
   }).catch(() => undefined);

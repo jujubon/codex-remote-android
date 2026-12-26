@@ -17,7 +17,7 @@ import { hasPermission, PairedDevices, PairingError, type Actor } from "./paired
 import { buildCodexEnvironment, HOST_VERSION, loadConfig } from "./config.js";
 import { DesktopIpcBridge } from "./desktop-ipc-bridge.js";
 import { FileTransferError, FileTransferManager } from "./file-transfer.js";
-import { FileInbox } from "./file-inbox.js";
+import { clearConfirmation, FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
 import { WindowsSwitchDesktop } from "./switch-desktop.js";
 import { SharedTurnClient } from "./shared-turns.js";
@@ -585,7 +585,7 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/inbox") {
-    json(response, 200, { files: await inbox.list((await device.settings()).folder) });
+    json(response, 200, await inbox.listing((await device.settings()).folder));
     return;
   }
   const preview = request.method === "GET" ? /^\/api\/device\/inbox\/(preview|thumbnail)\/([a-f0-9]{64})$/.exec(request.url ?? "") : null;
@@ -624,8 +624,8 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     }
     case "/api/device/inbox/clear": {
       const body = await readJsonBody(request, 1024);
-      if (body.confirm !== true) throw new FileTransferError("INVALID_ARGUMENT", "请确认清空收件箱。", 400);
-      json(response, 200, await inbox.clear((await device.settings()).folder, path => gateway.isInboxAttachmentInUse(path)));
+      const expected = clearConfirmation(body);
+      json(response, 200, await inbox.clear((await device.settings()).folder, path => gateway.isInboxAttachmentInUse(path), expected));
       return;
     }
     case "/api/device/reader/open-local":

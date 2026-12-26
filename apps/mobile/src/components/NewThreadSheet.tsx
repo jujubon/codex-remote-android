@@ -1,14 +1,16 @@
 import { AssistantSelect } from './AssistantSelect';
 import { DisclosurePanel } from './DisclosurePanel';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { guardSheetClose, requestSheetClose, canDismissSheet } from '../lib/sheetClose';
 import type { Assistant, ModelOption, RemoteThread } from '../types/protocol';
 import type { AssistantPage } from './AssistantSwitcher';
 import type { ProjectList } from '../lib/projectListRequests';
-import { chatLocation, recentDirectories, selectedProject, type ChatLocation, type Directory } from '../lib/chatLocation';
+import { chatLocation, directoryMatches, directorySuggestions, selectedProject, type ChatLocation, type Directory } from '../lib/chatLocation';
+import { readProjectPreferences } from '../lib/projectPreferences';
+import { SearchField } from './SearchField';
 import { isAbsoluteHostPath } from '../lib/hostPath';
-import { ChevronDownIcon, ClipboardIcon, CloseIcon, TrashIcon, FolderIcon, UpdateIcon } from './Icons';
+import { ChevronDownIcon, ClipboardIcon, CloseIcon, TrashIcon, FolderIcon, SearchIcon, UpdateIcon } from './Icons';
 import { AttachmentDraftPreview } from './AttachmentDraftPreview';
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
@@ -19,6 +21,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 import './new-thread.css';
 
 interface NewThreadSheetProps {
+  messageScope?: string;
   recentThreads?: RemoteThread[];
   initialDirectory?: string;
   initialPrompt?: string;
@@ -43,7 +46,7 @@ interface NewThreadSheetProps {
 }
 
 export function NewThreadSheet({
-  recentThreads = [], initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels,
+  messageScope, recentThreads = [], initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels,
   assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories,
   projectListState, onRefresh, canCreate, copilot, models, defaultModel, onClose, onStart,
 }: NewThreadSheetProps) {
@@ -62,7 +65,14 @@ export function NewThreadSheet({
   const loading = projectListState === 'loading' || projectListState === 'idle';
   const verified = !projectMenus || projectListState === 'ready';
   const missing = location.kind === 'project' && (!verified || !project);
-  const recent = verified && assistant !== 'copilot' ? recentDirectories(directories, recentThreads, assistant) : [];
+  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState('');
+  const [pinned] = useState(() => readProjectPreferences(messageScope ? 'codex:' + messageScope : undefined).pinned);
+  const suggestions = useMemo(() => verified && assistant !== 'copilot'
+    ? directorySuggestions(directories, recentThreads, assistant, assistant === 'codex' ? pinned : []) : undefined,
+  [verified, assistant, directories, recentThreads, pinned]);
+  const showSearch = searching && (assistant === 'copilot'
+    ? Boolean(copilot?.login && copilot.projects.length) : verified && directories.length > 0);
   const choices: AssistantPage[] = ['codex'];
   if (canUseAntigravity || usingAntigravity) choices.push('antigravity');
   if (copilot || assistant === 'copilot') choices.push('copilot');
@@ -76,8 +86,17 @@ export function NewThreadSheet({
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
-  const dirty = prompt !== (initialPrompt ?? '') || !!(projectName || manual || modelProvider)
+  const [confirmStart, setConfirmStart] = useState(false);
+  const [origin] = useState(assistant);
+  const [drafts, setDrafts] = useState<Partial<Record<AssistantPage, {
+    location: ChatLocation; manual: string; projectName: string; model: string; modelProvider: string;
+    prompt: string; files: File[]; category?: { login: string; name: string }; advanced: boolean; dirty: boolean;
+  }>>>({});
+  const changed = prompt !== (assistant === origin ? initialPrompt ?? '' : '') || !!(projectName || manual || modelProvider)
     || files.length !== (initialPhoto ? 1 : 0) || files[0] !== initialPhoto;
+  const otherDrafts = Object.entries(drafts).filter(([id, draft]) => id !== assistant && draft?.dirty)
+    .map(([id]) => id === 'codex' ? 'Codex' : id === 'copilot' ? 'Copilot' : 'Antigravity');
+  const dirty = changed || otherDrafts.length > 0;
   useLayoutEffect(() => {
     if (dirty && dialog.current) return guardSheetClose(dialog.current, () => { setConfirming(true); return false; });
   }, [dirty]);
@@ -87,16 +106,20 @@ export function NewThreadSheet({
 
   function chooseAssistant(next: AssistantPage) {
     if (next === assistant || sending || initialPhoto) return;
-    if (next === 'copilot' && (prompt.trim() || files.length || projectName.trim())) {
-      setError('Copilot 使用独立草稿。请先处理已填写的内容或附件。');
-      return;
-    }
-    setCategory(undefined);
-    setLocation(chatLocation(next === 'antigravity' || codexProjectMenus));
-    setManual('');
-    setProjectName('');
-    setModel(next === 'codex' ? defaultModel : '');
-    setModelProvider('');
+    setDrafts(current => ({ ...current, [assistant]: { location, manual, projectName, model, modelProvider,
+      prompt, files, category, advanced: showAdvanced, dirty: changed } }));
+    const saved = drafts[next];
+    setCategory(saved?.category);
+    setLocation(saved?.location ?? chatLocation(next === 'antigravity' || codexProjectMenus));
+    setManual(saved?.manual ?? '');
+    setProjectName(saved?.projectName ?? '');
+    setModel(saved?.model ?? (next === 'codex' ? defaultModel : ''));
+    setModelProvider(saved?.modelProvider ?? '');
+    setPrompt(saved?.prompt ?? '');
+    setFiles(saved?.files ?? []);
+    setShowAdvanced(saved?.advanced ?? false);
+    setSearch('');
+    setSearching(false);
     setError('');
     onChangeAssistant(next);
   }
@@ -109,11 +132,14 @@ export function NewThreadSheet({
       setLocation({ kind: 'project', path: row.path, name: row.name });
     }
     setError('');
+    setSearching(false);
+    setSearch('');
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (sendingRef.current || !canCreate) return;
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (sendingRef.current || !canCreate || showSearch) return;
+    if (event && otherDrafts.length) { setConfirmStart(true); return; }
     if (assistant === 'copilot') {
       if (categoryValid) copilot?.onOpen(category?.name ?? '');
       return;
@@ -132,6 +158,7 @@ export function NewThreadSheet({
     }
     if (initialPhoto && (!useAttachments || !files.length)) { setError('请确认支持图片的助手并附上照片。'); return; }
     const attachments = useAttachments ? files : [];
+    if (files.length && !useAttachments) { setError('附件功能暂不可用，请恢复连接或移除附件。'); return; }
     if (needsMessage && !prompt.trim() && !attachments.length) { setError('请输入首条消息或添加附件'); return; }
     if (mode === 'newProject' && !projectName.trim()) { setError('请输入项目名称'); return; }
     sendingRef.current = true;
@@ -170,19 +197,40 @@ export function NewThreadSheet({
             </button>)}
           </div>
           {assistant === 'copilot' ? (
-            copilot?.login ? <label><span>归属项目</span>
-              <AssistantSelect aria-label="归属项目" value={categoryValid ? category?.name ?? '' : ''}
-                onValueChange={name => setCategory(name && copilot.login ? { name, login: copilot.login } : undefined)}>
+            copilot?.login ? <div className="chat-location">
+              <div className="chat-location-heading"><label htmlFor="copilot-category">归属项目</label>
+                {!!copilot.projects.length && <button type="button" className="nav-icon-button" aria-label="搜索项目"
+                  aria-expanded={showSearch} onClick={() => { setSearching(!showSearch); setSearch(''); }}><SearchIcon /></button>}
+              </div>
+              <AssistantSelect id="copilot-category" aria-label="归属项目" value={categoryValid ? category?.name ?? '' : ''}
+                onValueChange={name => {
+                  setCategory(name && copilot.login ? { name, login: copilot.login } : undefined);
+                  setSearching(false); setSearch('');
+                }}>
                 <option value="">无项目</option>
                 {copilot.projects.map(name => <option key={name} value={name}>{name}</option>)}
               </AssistantSelect>
+              {showSearch && <>
+                <SearchField label="搜索 Copilot 项目" placeholder="项目名" value={search} onChange={setSearch} />
+                <div className="recent-directories" data-search="true">
+                  {copilot.projects.filter(name => directoryMatches({ name, path: '' }, search)).map(name =>
+                    <button type="button" key={name} onClick={() => {
+                      if (copilot.login) setCategory({ name, login: copilot.login });
+                      setSearching(false); setSearch('');
+                    }}>{name}</button>)}
+                  {!copilot.projects.some(name => directoryMatches({ name, path: '' }, search)) && <small role="status">没有匹配的项目</small>}
+                </div>
+              </>}
               <small>项目仅用于整理对话。下一步在 Copilot 中编辑消息。</small>
               {!categoryValid && <button type="button" className="template-entry" onClick={() => setCategory(undefined)}>账号或项目已变更，重新选择</button>}
-            </label> : <p className="utility-muted">连接 GitHub Copilot 后可选择归属项目。</p>
+            </div> : <p className="utility-muted">连接 GitHub Copilot 后可选择归属项目。</p>
           ) : <>
             <div className="chat-location">
               <div className="chat-location-heading">
                 <label htmlFor="chat-location"><FolderIcon />新建位置</label>
+                {verified && !!directories.length && <button type="button" className="nav-icon-button" aria-label="搜索项目"
+                  aria-expanded={searching} disabled={sending} onClick={() => { setSearching(!searching); setSearch(''); }}>
+                  <SearchIcon /></button>}
                 {projectMenus && <button type="button" aria-label="刷新电脑项目" className="nav-icon-button"
                   onClick={onRefresh} disabled={sending || loading || !canCreate}><UpdateIcon /></button>}
               </div>
@@ -196,14 +244,24 @@ export function NewThreadSheet({
                   {row.ambiguous ? '多个项目共用此目录' : row.name || row.path}
                 </option>)}
               </AssistantSelect>
-              {!!recent.length && !missing && location.kind !== 'newProject' && location.kind !== 'manual' &&
-                <div className="recent-directories" role="group" aria-label="最近使用的项目">
-                  <small>最近</small>
-                  {recent.map(row => <button key={row.path} type="button" aria-pressed={project === row}
-                    disabled={sending || !canCreate} title={row.path} onClick={() => chooseLocation(row.path)}>
-                    {row.name || row.path.split(/[/\\]/).filter(Boolean).at(-1) || row.path}
-                  </button>)}
-                </div>}
+              {showSearch && <SearchField label="按名称或目录搜索项目" placeholder="项目名或目录" value={search} onChange={setSearch} />}
+              {suggestions && (showSearch
+                ? [{ label: '搜索结果', items: directories.filter(row => !row.ambiguous && directoryMatches(row, search)) }]
+                : missing || location.kind === 'newProject' || location.kind === 'manual' ? []
+                  : [{ label: '常用', items: suggestions.frequent }, { label: '最近', items: suggestions.recent }]
+              ).map(({ label, items }) => items.length ?
+                <div key={label} className="recent-directories" data-search={showSearch || undefined} role="group" aria-label={label + '项目'}>
+                  <small>{label}</small>
+                  {items.map(row => {
+                    const name = row.name || row.path.split(/[/\\]/).filter(Boolean).at(-1) || row.path;
+                    const disambiguate = showSearch || directories.some(other => other !== row &&
+                      (other.name || other.path.split(/[/\\]/).filter(Boolean).at(-1)) === name);
+                    return <button key={row.path} type="button" aria-pressed={project === row}
+                      disabled={sending || !canCreate} title={row.path} onClick={() => chooseLocation(row.path)}>
+                      {name}{disambiguate && <small>{row.path}</small>}
+                    </button>;
+                  })}
+                </div> : showSearch ? <small key={label} role="status">没有匹配的项目</small> : null)}
               {projectMenus && (projectStatus || (verified && !directories.length)) &&
                 <small role="status">{projectStatus || '没有可选的电脑项目'}</small>}
               {missing && verified && <small role="alert">原项目已变更或目录有冲突，请重新选择。</small>}
@@ -222,8 +280,8 @@ export function NewThreadSheet({
               </div>
               <textarea id="first-message" required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" />
             </div>}
-            {useAttachments && <div className="new-thread-attachments">
-              <AttachmentPicker disabled={sending} onFiles={added => {
+            {usingAntigravity && (useAttachments || files.length > 0) && <div className="new-thread-attachments">
+              <AttachmentPicker disabled={sending || !useAttachments} onFiles={added => {
                   const selected = [...files, ...added];
                   if (selected.length > 10 || selected.reduce((total, file) => total + file.size, 0) > 12 * 1024 * 1024) {
                     setError('最多可附带 10 个文件，合计不超过 12 MB。');
@@ -259,11 +317,12 @@ export function NewThreadSheet({
               </DisclosurePanel>
             )}
           </>}
+          {!!otherDrafts.length && <small className="utility-muted">{otherDrafts.join('、')} 的输入已留在本窗口，切回可继续编辑。</small>}
           {!canCreate && <div className="form-error" role="status">请检查电脑连接和对话权限，草稿已保留。</div>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="sheet-actions balanced-sheet-actions">
             <button className="secondary-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)}>取消</button>
-            <button className="primary-button" type="submit" disabled={sending || !canCreate || (assistant === 'copilot'
+            <button className="primary-button" type="submit" disabled={sending || showSearch || !canCreate || (assistant === 'copilot'
               ? !copilot || !categoryValid : missing || (usingAntigravity && !canUseAntigravity))}>
               {assistant === 'copilot' ? copilot?.login ? '下一步' : '前往 Copilot'
                 : sending ? '正在创建…' : initialPrompt ? '确认发送给 ' + (usingAntigravity ? 'Antigravity' : 'Codex') : '开始聊天'}
@@ -273,6 +332,11 @@ export function NewThreadSheet({
       </div>
       {prompts && !sending && <PromptSheet value={prompt} onChange={setPrompt} onClose={() => setPrompts(false)} />}
     </dialog>
+    {confirmStart && <ConfirmationDialog title={'仅继续 ' + (assistant === 'copilot' ? 'Copilot' : usingAntigravity ? 'Antigravity' : 'Codex') + '？'}
+      icon={<TrashIcon />} tone="danger" confirmLabel="确认继续" disabled={!canCreate || sending}
+      onClose={() => setConfirmStart(false)} onConfirm={() => submit()}>
+      <p>不会把其他助手的内容发给当前助手。成功后，{otherDrafts.join('、')} 在本窗口的草稿将被放弃。</p>
+    </ConfirmationDialog>}
     {confirming && <ConfirmationDialog title="放弃新对话草稿？" icon={<TrashIcon />} tone="danger"
       confirmLabel="放弃草稿" pendingLabel="正在关闭…" disabled={sending}
       onClose={() => setConfirming(false)} onConfirm={() => dialog.current?.close()}>

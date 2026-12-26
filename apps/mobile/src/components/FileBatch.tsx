@@ -12,6 +12,9 @@ export function useFileBatch<T>(send: (file: T, id: string) => Promise<string>, 
   const [stopping, setStopping] = useState(false);
   const [routeChanged, setRouteChanged] = useState(false);
   const current = useRef<{ stop: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (!rows.length) setRouteChanged(false);
+  }, [rows.length]);
   useLayoutEffect(() => () => { current.current = null; }, []);
   useLayoutEffect(() => {
     if (!current.current) return;
@@ -26,7 +29,7 @@ export function useFileBatch<T>(send: (file: T, id: string) => Promise<string>, 
     const targets = onlyId ? batch.filter(item => item.requestId === onlyId && item.state === 'failed') : batch;
     if (!targets.length) return;
     const job = { stop: false };
-    setRouteChanged(false);
+    if (!onlyId) setRouteChanged(false);
     current.current = job;
     setBusy(true);
     setStopping(false);
@@ -58,11 +61,13 @@ export function BatchProgress<T>({ batch, name, disabled, upload = false }: {
   const failed = rows.filter(row => row.state === 'failed').length;
   const verb = upload ? '上传' : '下载';
   const saved = upload ? '已接收' : Capacitor.isNativePlatform() ? '已保存' : '已交给浏览器';
+  const active = rows.findIndex(row => row.state === 'active');
   return <div className="file-batch">
     <div role="status">{saved} {completed}/{rows.length}{failed > 0 && ` · ${failed} 项未确认`}
-      {busy && !stopping && ` · 正在${verb}`}</div>
+      {busy && !stopping && active >= 0 && ` · 正在${verb}第 ${active + 1} 项`}
+      {!busy && pending > failed && ` · ${pending - failed} 项待${verb}`}</div>
     <progress className="transfer-progress" aria-label={verb + '已完成文件数'} value={completed} max={rows.length} />
-    {batch.routeChanged && pending > 0 && <small role="status">{busy ? '线路变化，正在等待当前项回执。'
+    {batch.routeChanged && pending > 0 && (!busy || stopping) && <small role="status">{busy ? '线路变化，正在等待当前项回执。'
       : '线路变化，剩余项已暂停。确认接收情况后可继续。'}</small>}
     <ul>{rows.map(item => <li key={item.requestId} data-state={item.state}>
       <span><strong>{name(item.file)}</strong>{item.detail && <small>{item.detail}</small>}</span>
@@ -84,12 +89,14 @@ export function BatchProgress<T>({ batch, name, disabled, upload = false }: {
   </div>;
 }
 
-export function UploadFiles({ config, disabled, onComplete, connected }: { config: RemoteConfig; connected: boolean; disabled: boolean; onComplete?: () => void }) {
+export function UploadFiles({ config, disabled, onComplete, connected, route = config.serverUrl }: {
+  config: RemoteConfig; connected: boolean; route?: string; disabled: boolean; onComplete?: () => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const batch = useFileBatch<File>(async (file, id) => {
     const result = await shareFileToComputer(config, file, id);
     return result.fileName === file.name ? '' : result.fileName;
-  }, onComplete, connected ? config.serverUrl : '');
+  }, onComplete, connected ? route : '');
   return <>
     <input hidden ref={input} type="file" multiple onChange={event => {
       const selected = Array.from(event.currentTarget.files ?? []);

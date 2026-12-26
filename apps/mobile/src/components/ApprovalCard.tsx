@@ -1,12 +1,54 @@
 import type { ApprovalDecision, ApprovalRequest, PermissionMode } from '../types/protocol';
 import { AlertIcon } from './Icons';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { answerScrollDelta, canPinAnswer } from '../lib/answerLayout';
 import { questionKey, type AsyncQuestion } from '../lib/asyncQuestions';
 import type { AnswerQuestions, QuestionOutcomes } from '../lib/questionReplies';
 import './async-questions.css';
 
 function stringDecision(decision: ApprovalDecision): string | null {
   return typeof decision === 'string' ? decision : null;
+}
+
+function AnswerFooter({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const footer = ref.current;
+    const list = footer?.closest<HTMLElement>('.conversation-attention');
+    if (!footer || !list) return;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const measure = () => {
+      const active = document.activeElement;
+      const editing = active instanceof HTMLInputElement && list.contains(active);
+      const bounds = list.getBoundingClientRect();
+      const start = Math.max(bounds.top, viewport?.offsetTop ?? 0);
+      const end = Math.min(bounds.bottom, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight));
+      footer.toggleAttribute('data-pinned', canPinAnswer(end - start, footer.offsetHeight, editing));
+      if (!editing || !footer.parentElement?.contains(active)) return;
+      const field = active.getBoundingClientRect();
+      list.scrollTop += answerScrollDelta(field.top, field.bottom, start + 8, end - 8);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : undefined;
+    observer?.observe(list);
+    observer?.observe(footer);
+    viewport?.addEventListener('resize', schedule);
+    list.addEventListener('focusin', schedule);
+    list.addEventListener('focusout', schedule);
+    return () => {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener('resize', schedule);
+      list.removeEventListener('focusin', schedule);
+      list.removeEventListener('focusout', schedule);
+    };
+  }, []);
+  return <div ref={ref} className="answer-submit">{children}</div>;
 }
 
 export function AsyncQuestionCard({ questions, disabled, outcomes, onAnswer }: {
@@ -51,14 +93,14 @@ export function AsyncQuestionCard({ questions, disabled, outcomes, onAnswer }: {
             placeholder="自行撰写答复…" disabled={busy} maxLength={4000} />
         </div>
       ))}
-      <div className="answer-submit">
+      <AnswerFooter>
         {!sending && <small role="status">{checking ? '正在读取原问题，未重新提交。'
           : checkFirst ? '暂未同步到原问题，已保留选择。请重新核对。'
           : verified ? '原问题仍在等待回答，已保留选择。' : ''}</small>}
         <button className="primary-button" type="submit" disabled={!complete || busy}>
           {sending ? '正在提交' : checking ? '正在核对' : checkFirst ? '重新核对' : verified ? '重试提交' : '提交回答'}
         </button>
-      </div>
+      </AnswerFooter>
     </form>
   );
 }
@@ -75,7 +117,7 @@ export function ApprovalCard({ approval, permissionMode, onResolve }: { approval
         <label><span>{q.question}</span><input required type={q.secret ? 'password' : 'text'} value={answers[q.id] ?? ''} onChange={event => setAnswers({ ...answers, [q.id]: event.target.value })} /></label>
         {q.options.map(option => <button className="secondary-button" type="button" key={option} aria-pressed={answers[q.id] === option} onClick={() => setAnswers({ ...answers, [q.id]: option })}>{option}</button>)}
       </div>)}
-      {questions.length ? <div className="answer-submit"><button className="primary-button" type="submit">提交回答</button></div> : <p>请在电脑端查看此问题。</p>}
+      {questions.length ? <AnswerFooter><button className="primary-button" type="submit">提交回答</button></AnswerFooter> : <p>请在电脑端查看此问题。</p>}
     </form>;
   }
   const findString = (value: string) => approval.availableDecisions.find((decision) => stringDecision(decision) === value);

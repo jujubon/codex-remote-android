@@ -60,3 +60,42 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.computer-screen .computer-sections {
+  container: computer / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.computer-sections :is(.computer-utility-header, .computer-connection-actions, .inbox-list-actions, .connection-route) {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.computer-sections .computer-card-title { flex: 0 1 auto; overflow-wrap: anywhere; }
+.computer-sections .connection-route > span { flex: 1 1 8rem; }
+.computer-sections .connection-route .connection-check-button { margin-inline-start: auto; }
+.computer-sections .computer-versions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.computer-sections .computer-versions dt { flex: none; }
+.computer-sections .computer-versions dd { min-width: 0; }
+.computer-sections :is(.computer-check-results, .computer-control-grid, .clash-node-tools) {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.computer-sections .computer-utility :is(.secondary-button, .primary-button) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.computer-sections .computer-control-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+}
+@container computer (width < 19.5rem) {
+  .computer-sections .computer-check-results > div { grid-template-columns: minmax(0, 1fr); }
+  .computer-sections .computer-check-results dd { justify-self: start; max-width: 100%; white-space: normal; }
+  .computer-sections .computer-summary .computer-connection-actions { flex: 1 1 100%; justify-content: space-between; }
+  .computer-sections .clash-node-tools input { flex: 1 1 100%; }
+  .computer-sections .clash-node-tools button { margin-inline-start: auto; }
+}

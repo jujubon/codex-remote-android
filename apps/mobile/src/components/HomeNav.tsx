@@ -7,6 +7,7 @@ export type HomePage = AssistantPage | 'workbench' | 'computer' | 'mail' | 'todo
 type HomeTab = 'workbench' | 'assistant' | ThirdTab | 'computer';
 
 const thirdTabs = {
+  tasks: { label: '任务', Icon: ClipboardIcon },
   training: { label: '健身', Icon: DumbbellIcon },
   todos: { label: '待办', Icon: ClipboardIcon },
   notes: { label: '备忘录', Icon: EditIcon },

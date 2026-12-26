@@ -1,4 +1,5 @@
 import type { InboxFile } from './deviceTools';
+import { draftIndexUpdates } from './composerDraft';
 
 type Draft = { files: File[]; inbox?: InboxFile | InboxFile[] };
 const drafts = new Map<string, Draft>();
@@ -18,6 +19,26 @@ function openDatabase() {
 }
 
 export const emptyAttachmentDraft: Draft = { files: [] };
+
+// A list badge needs keys only. Never load file contents into the thread list.
+export async function attachmentDraftKeys(prefix: string) {
+  const result = new Set<string>();
+  if (!prefix) return result;
+  try {
+    const db = await openDatabase();
+    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const request = db.transaction('drafts').objectStore('drafts').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    for (const key of keys) if (typeof key === 'string') result.add(key);
+  } catch { /* Private mode may only support in-memory files. */ }
+  for (const [key, draft] of drafts) if (key.startsWith(prefix)) {
+    if (draft.files.length || (Array.isArray(draft.inbox) ? draft.inbox.length : draft.inbox)) result.add(key);
+    else result.delete(key);
+  }
+  return result;
+}
 
 export async function readAttachmentDraft(key: string): Promise<Draft> {
   if (drafts.has(key)) return drafts.get(key)!;
@@ -40,6 +61,7 @@ export function onAttachmentDraftChange(key: string, update: (draft: Draft) => v
 export async function saveAttachmentDraft(key: string, draft: Draft) {
   drafts.set(key, draft);
   updates.dispatchEvent(new Event(key));
+  draftIndexUpdates.dispatchEvent(new Event('change'));
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('drafts', 'readwrite');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
@@ -11,6 +11,8 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, ClipboardIcon, MailIcon, PlusIcon, TrashIcon, UpdateIcon } from './Icons';
 import { SwipeActions } from './SwipeActions';
 import { nextTodoDay, occursOn, repeatLabel, todoAgenda, weekdayNames, type TodoRepeat } from '../lib/todoCalendar';
+import { useTodoReorder } from '../hooks/useTodoReorder';
+import { suggestTodoTime } from '../lib/todoQuickTime';
 import './todo-schedule.css';
 
 const filters = [
@@ -56,6 +58,10 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const [steps, setSteps] = useState<TodoStep[]>([]);
   const [editedDay, setEditedDay] = useState(day);
   const [finishing, setFinishing] = useState<number>();
+  const list = useTodoReorder(filter, local, mail, day, finishing);
+  const [ignored, ignore] = useState('');
+  const [preset, setPreset] = useState('');
+  const suggestion = useMemo(() => suggestTodoTime(title, new Date()), [title, day]);
   useEffect(() => {
     if (finishing === undefined) return;
     const timer = window.setTimeout(() => setFinishing(undefined), 260);
@@ -154,6 +160,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   }, [local, target]);
 
   function openEditor(todo?: PersonalTodo) {
+    ignore('');
+    setPreset('');
     setEditing(todo);
     setTitle(todo?.title ?? '');
     setReminder(dateInputValue(todo?.remindAt));
@@ -262,7 +270,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   }
 
   function row(id: string, target: DeleteTarget | undefined, content: ReactNode) {
-    return <li key={id} data-finishing={filter === 'pending' && target?.kind === 'personal' && target.todo.id === finishing || undefined}>{target
+    return <li key={id} data-todo-row={id} data-finishing={filter === 'pending' && target?.kind === 'personal' && target.todo.id === finishing || undefined}>{target
       ? <SwipeActions id={id} open={swiped === id} onChange={setSwiped}
         actions={[{ label: '删除', tone: 'delete', icon: <TrashIcon />, onSelect: () => confirmDelete(target) }]}>{content}</SwipeActions>
       : content}</li>;
@@ -297,7 +305,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
         <PlusIcon aria-hidden="true" />新增
       </button>
     </header>
-    <div className="computer-scroll todo-scroll">
+    <div className="computer-scroll todo-scroll" ref={list}>
       <div className="segmented-controls todo-filters" role="group" aria-label="筛选待办"
         data-selected={filters.findIndex(([state]) => state === filter)}>
         {filters.map(([state, label]) => <button key={state} type="button" aria-pressed={filter === state}
@@ -402,16 +410,32 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     </div>
     <AssistantSettingsSheet dialogRef={editor} titleId={editorTitle} title={editing ? '编辑待办' : '新增待办'} closeLabel="关闭待办编辑"
       onClosed={() => undefined} locked={busy} dirty={dirty}>
-      <form className="todo-editor" onChange={() => setFormError('')} onSubmit={event => void save(event)}>
-        <label>待办名称<input type="text" value={title} placeholder="例如：吃药" maxLength={160} required autoFocus
+      <form className="todo-editor" inert={busy} onChange={() => setFormError('')} onSubmit={event => void save(event)}>
+        <label>待办名称<input type="text" disabled={busy} value={title} placeholder={supportsTodoReminders() ? "如 明天下午三点取快递" : "例如：吃药"} maxLength={160} required autoFocus
           enterKeyHint="done" onChange={event => setTitle(event.target.value)} /></label>
         {supportsTodoReminders() && <div className="todo-reminder-fields">
+          {!editing && mode === 'none' && suggestion && ignored !== suggestion.source && <div className="todo-quick-time">
+            <small>从「{suggestion.source}」{suggestion.defaultTime ? '建议' : '识别'} · 本机时间 {suggestion.time.replace('T', ' ')}</small>
+            <div>
+              <button type="button" className="secondary-button" onClick={() => {
+                setReminder(suggestion.time); setPreset(suggestion.time); setMode('once'); setFormError('');
+              }}>设为单次提醒</button>
+              <button type="button" className="dock-link" onClick={() => ignore(suggestion.source)}>忽略</button>
+            </div>
+          </div>}
+          {mode === 'once' && !!preset && reminder === preset && <div className="todo-quick-time">
+            <div><small role="status">保存后才会提醒</small>
+              <button type="button" className="dock-link" onClick={() => {
+                setMode('none'); setReminder(''); setPreset(''); ignore(suggestion?.source ?? ''); setFormError('');
+              }}>撤销提醒</button>
+            </div>
+          </div>}
           <div className="todo-repeat-grid" role="group" aria-label="提醒频率">
             {reminderModes.map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value}
-              onClick={() => { setMode(value); setFormError(''); }}>{label}</button>)}
+              onClick={() => { setMode(value); setPreset(''); setFormError(''); }}>{label}</button>)}
           </div>
           {mode === 'once' && <label>提醒时间<input type="datetime-local" value={reminder}
-            onChange={event => setReminder(event.target.value)} /></label>}
+            onChange={event => { setPreset(''); setReminder(event.target.value); }} /></label>}
           {mode === 'weekdays' && <p className="todo-filter-note">周一至周五提醒，不按法定节假日调休。</p>}
           {mode === 'weekly' && <div className="todo-weekdays" role="group" aria-label="每周提醒日期">
             {weekdayNames.map((name, index) => {

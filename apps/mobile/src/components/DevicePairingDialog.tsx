@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { afterDialogClose } from '../lib/dialogMotion';
+import { guardSheetClose } from '../lib/sheetClose';
 import { saveRemoteConfig, type RemoteConfig } from '../lib/configStore';
 import { pairingRequest, preparePairing, readPairingImage } from '../lib/devicePairing';
 import { cameraErrorMessage, scanPairingCamera } from '../lib/pairingCamera';
@@ -18,6 +19,8 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
   const video = useRef<HTMLVideoElement>(null);
   const activeCamera = useRef<AbortController>(null);
   const canceled = useRef(false);
+  const writing = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraHint, setCameraHint] = useState('');
@@ -34,7 +37,8 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
   useEffect(() => {
     canceled.current = false;
     if (!dialog.current?.open) dialog.current?.showModal();
-    return () => { canceled.current = true; };
+    const removeGuard = dialog.current && guardSheetClose(dialog.current, () => !writing.current);
+    return () => { canceled.current = true; removeGuard?.(); };
   }, []);
 
   useEffect(() => {
@@ -119,8 +123,16 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
         failures = 0;
         setHint('');
         if (result.stage === 'approved') {
-          const config = await saveRemoteConfig({ serverUrl: candidate.serverUrl, pairingToken: candidate.token });
-          if (!disposed && !canceled.current) finish.current(config);
+          if (!dialog.current?.open || writing.current) return;
+          writing.current = true;
+          setSaving(true);
+          try {
+            const config = await saveRemoteConfig({ serverUrl: candidate.serverUrl, pairingToken: candidate.token });
+            if (!disposed) finish.current(config);
+          } finally {
+            writing.current = false;
+            if (!disposed) setSaving(false);
+          }
         } else if (result.stage === 'pending') {
           timer = window.setTimeout(() => void check(), 2000);
         } else {
@@ -167,7 +179,8 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
   }
 
   return createPortal(<dialog ref={dialog} className="session-dialog startup-update-dialog device-pairing-dialog"
-    aria-labelledby="pairing-title" onCancel={stopScanning} onClose={event => {
+    aria-labelledby="pairing-title" data-confirming={saving || undefined}
+    onCancel={event => { if (writing.current) event.preventDefault(); else stopScanning(); }} onClose={event => {
       stopScanning();
       afterDialogClose(event, onClose);
     }}>
@@ -175,8 +188,8 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
       <header className="pairing-header">
         <span className="startup-update-icon" aria-hidden="true"><QrCodeIcon /></span>
         <h2 id="pairing-title">扫码配对</h2>
-        <button type="button" className="nav-icon-button" aria-label="关闭扫码配对"
-          onClick={() => { stopScanning(); dialog.current?.close(); }}><CloseIcon /></button>
+        <button type="button" className="nav-icon-button" aria-label="关闭扫码配对" disabled={saving}
+          onClick={() => { if (!writing.current) { stopScanning(); dialog.current?.close(); } }}><CloseIcon /></button>
       </header>
       {!candidate ? <>
         <p>在电脑上打开「设备配对」，将二维码对准取景框。</p>
@@ -196,7 +209,7 @@ export function DevicePairingDialog({ onClose, onPaired }: { onClose: () => void
       </> : confirmation ? <>
         <p>请确认电脑显示相同的核对码，然后在电脑上选择权限并批准。</p>
         <output className="pairing-code" aria-label="配对核对码">{confirmation}</output>
-        <p role="status">{error ? '配对尚未完成' : hint || '等待电脑确认…'}</p>
+        <p role="status">{saving ? '电脑已批准，正在保存配对…' : error ? '配对尚未完成' : hint || '等待电脑确认…'}</p>
         {retryable && <button type="button" className="primary-button" onClick={() => {
           setError(''); setRetryable(false); setRetry(n => n + 1);
         }}>重新核对</button>}

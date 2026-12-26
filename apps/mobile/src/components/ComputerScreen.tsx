@@ -67,6 +67,8 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
   const connected = phase === 'connected';
   const [inboxRevision, setInboxRevision] = useState(0);
   const scope = cacheScope(config.serverUrl, config.pairingToken);
+  // A reconnect may use the same address. Keep batch state, invalidate actions taken on the old connection.
+  const route = JSON.stringify([active, usingEmqx, lastConnectedAt]);
   const routeLabel = useMemo(() => {
     if (usingEmqx) return 'EMQX 备用通道';
     if (active === config.backupUrl) return '备用远程连接';
@@ -162,7 +164,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           <EmqxDiagnostics key={config.emqxHost} mode={config.routeMode ?? 'smart'} stats={routeStats}
             connected={connected} backup={!!config.backupUrl} onMode={onMode} onOptimize={onOptimize} />}
         {routeLog && routeLog.length > 0 && <RouteTimeline rows={routeLog} />}
-        <ConnectionDiagnostics key={`${phase}:${active}`} config={deviceConfig} sync={checkSync} endpoint={endpoint}
+        <ConnectionDiagnostics key={`${scope}:${phase}:${route}`} config={deviceConfig} sync={checkSync} endpoint={endpoint}
           routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
         <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
       </section>}
@@ -172,10 +174,10 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         ? <p className="session-settings-note" role="status">当前电脑未启用代理控制，请检查 Windows 配套服务。</p>
         : <ClashControlsPanel key={scope} config={deviceConfig} connected={connected} />)}
       {section === 'transfer' && (canControl || canTransfer) && <DeviceTools key={'tools-' + scope} transferScope={scope} config={deviceConfig} status={status}
-        updateStatus={updateStatus} connected={connected} section="transfer" canClipboard={canControl} canShare={canTransfer}
+        updateStatus={updateStatus} connected={connected} section="transfer" transferRoute={route} canClipboard={canControl} canShare={canTransfer}
         onUploaded={() => setInboxRevision(value => value + 1)} />}
       {section === 'transfer' && canTransfer && <InboxPanel key={'inbox-' + scope} config={deviceConfig} onUse={onUseInbox}
-        scope={scope} revision={inboxRevision} connected={connected} ticketSupported={(compareReleaseVersions(hostVersion, '1.38.0') ?? -1) >= 0}
+        scope={scope} route={route} revision={inboxRevision} connected={connected} ticketSupported={(compareReleaseVersions(hostVersion, '1.38.0') ?? -1) >= 0}
         deleteAfterTurn={deleteAttachmentsAfterTurn} onChangeAttachmentCleanup={onChangeAttachmentCleanup} />}
     </div>
   </main>;

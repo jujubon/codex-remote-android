@@ -2,6 +2,7 @@ const DRAFT_PREFIX = 'codex-mobile.composer-draft.v1.';
 const clearedDrafts = new EventTarget();
 const sendingDrafts = new Set<string>();
 const sendChanges = new EventTarget();
+export const draftIndexUpdates = new EventTarget();
 
 export function composerDraftSending(key: string): boolean {
   return sendingDrafts.has(key);
@@ -41,6 +42,7 @@ export function saveComposerDraft(key: string, text: string): void {
   } catch {
     // Keep typing usable if storage is unavailable.
   }
+  draftIndexUpdates.dispatchEvent(new Event('change'));
 }
 
 export function clearSentComposerDraft(key: string, sent: string): void {

@@ -1,7 +1,11 @@
+import { Capacitor } from '@capacitor/core';
 import type { BackupCount, readBackupReceipt } from '../lib/backupSummary';
 import './backup-summary.css';
 
 export function BackupSummary({ receipt }: { receipt: ReturnType<typeof readBackupReceipt> }) {
+  if (Capacitor.getPlatform() !== 'android' && !receipt?.parts.includes('配对电脑')) {
+    return <p className="utility-muted">浏览器无法确认文件是否已保存，请核对下载列表。</p>;
+  }
   if (!receipt) return <p className="utility-muted">本机暂无完整导出记录。已有的备份文件仍可恢复。</p>;
   return <section className="backup-summary" aria-label="最近备份">
     <strong>上次完整导出 · {receipt.files} 份</strong>

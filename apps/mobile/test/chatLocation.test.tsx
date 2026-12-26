@@ -2,9 +2,20 @@ import { expect, test } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ComponentProps } from 'react';
 import { NewThreadSheet } from '../src/components/NewThreadSheet';
-import { chatDirectories, chatLocation, copilotProjectNames, selectedProject } from '../src/lib/chatLocation';
+import { chatDirectories, chatLocation, copilotProjectNames, directoryMatches, directorySuggestions, selectedProject } from '../src/lib/chatLocation';
 
 const known = [{ name: '同名', path: 'D:/Code/repo' }, { name: '同名', path: 'C:/Other/repo' }];
+
+test('finds words across the title and normalized path without making new destinations', () => {
+  expect(directoryMatches(known[1], '同名 c:\\other')).toBe(true);
+  expect(directoryMatches(known[0], '同名 c:\\other')).toBe(false);
+  const threads = [0, 1, 1].map((n, i) => ({ cwd: known[n].path, parentThreadId: null, updatedAt: 1730000000 - i }));
+  const rows = [...known, { path: 'D:/removed', name: 'shared', ambiguous: true }];
+  const result = directorySuggestions(rows, threads, 'codex', ['D:/removed', 'D:/outside']);
+  expect(result.recent).toEqual([known[0]]);
+  expect(result.frequent).toEqual([known[1]]);
+  expect(directorySuggestions(rows, threads, 'antigravity', [])).toEqual({ frequent: [], recent: [] });
+});
 
 test('desktop projects use only returned roots, preserve duplicate names and preselect the exact folder', () => {
   const directories = chatDirectories(known, ['D:/Code/secondary'], true);
@@ -35,6 +46,16 @@ function sheet(overrides: Partial<ComponentProps<typeof NewThreadSheet>> = {}) {
     codexProjectMenus directories={known} projectStatus="" projectListState="ready"
     models={[]} defaultModel="" onClose={noop} onRefresh={noop} onStart={() => false} {...overrides} />);
 }
+
+test('disambiguates same-name recent shortcuts visibly without exposing unverified directories', () => {
+  const recentThreads = known.map(({ path }, index) => ({
+    id: String(index), title: '合成测试', cwd: path, updatedAt: Date.now(), state: 'idle' as const, preview: '', unread: 0,
+    modelProvider: '', source: null, parentThreadId: null, agentNickname: null, agentRole: null,
+  }));
+  const html = sheet({ recentThreads });
+  for (const row of known) expect(html).toContain('<small>' + row.path + '</small>');
+  expect(sheet({ recentThreads, projectListState: 'loading' })).not.toContain('D:/Code/repo');
+});
 
 test('the location menu precedes the first prompt, defaults to unassigned and distinguishes same-name projects', () => {
   const html = sheet();

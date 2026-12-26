@@ -33,6 +33,7 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
     lock(true);
     say('');
     let saved = 0;
+    let requested = false;
     try {
       if (preview) {
         const warning = await restorePersonal(preview);
@@ -49,11 +50,18 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
         for await (const data of personalParts(categories, password)) {
           const name = 'RoveDock-Personal-' + localTodoDay() + '-' + (saved + 1) + '.json';
           say('请保存第 ' + (saved + 1) + ' 份文件');
-          if (!await saveBackup(name, data)) {
+          const result = await saveBackup(name, data);
+          if (result === 'requested') requested = true;
+          if (!result) {
             say('已取消。已保存 ' + saved + ' 份，尚未全部导出。');
             return;
           }
           saved++;
+        }
+        if (requested) {
+          reset();
+          say('已请求下载 ' + saved + ' 份备份，请在浏览器下载列表中核对文件是否齐全。');
+          return;
         }
         setReceipt(recordBackupReceipt('personal', saved, (Object.keys(categories) as (keyof Categories)[])
           .filter(key => categories[key]).map(key => categoriesLabel[key])));
@@ -61,12 +69,12 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
         say('已导出 ' + saved + ' 份加密备份，请妥善保管文件和口令。');
       }
     } catch (error) {
-      say((preview ? '部分记录可能已恢复，可重试。' : saved ? '已导出 ' + saved + ' 份，尚未完成。' : '')
+      say((preview ? '部分记录可能已恢复，可重试。' : saved ? (requested ? '已请求下载 ' : '已导出 ') + saved + ' 份，尚未完成。' : '')
         + (error instanceof Error ? error.message : '操作未完成。'));
     } finally { running.current = false; lock(false); }
   }
   return <AssistantSettingsSheet dialogRef={dialog} titleId={title} title="备份与恢复" closeLabel="关闭备份与恢复"
-    onClosed={onClose} className="training-template-sheet" locked={busy}>
+    dirty={!!(file || password || repeat || preview)} onClosed={onClose} className="training-template-sheet" locked={busy}>
     <form className="training-backup-content personal-backup" onSubmit={e => { e.preventDefault(); if (!preview) void run(); }}>
       <div className="segmented-controls" data-selected={opening ? 1 : 0} role="group" aria-label="备份操作">
         {['导出备份','恢复备份'].map((label, index) => <button key={label} type="button" disabled={busy}
