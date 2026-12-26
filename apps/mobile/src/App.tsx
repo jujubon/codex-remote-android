@@ -368,7 +368,7 @@ export function App() {
   }, [changeComputerSection, closeCopilot, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
-  useAndroidEntryNavigation(Boolean(config), entry => {
+  useAndroidEntryNavigation(Boolean(config && remote.ready), entry => {
     if (clearingRemoteData.current) return;
     if (entry.kind === 'thread') {
       if (config) openRootThread(entry.id, entry.target);
@@ -382,7 +382,7 @@ export function App() {
     if (entry.kind === 'todos') openPersonalTodo(entry.id);
     else if (entry.kind === 'training') goToPage('training');
     else openMail(entry.id);
-  });
+  }, config === null ? null : messageScope);
 
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'android') return;
@@ -663,6 +663,7 @@ export function App() {
           focusMessageId={messageFocus?.scope === messageScope && messageFocus.threadId === remote.selectedThread.id ? messageFocus.messageId : undefined}
           reviewTargets={reviewTargets} onReviewDraft={beginReview}
           onNotificationSettings={id => setNotificationTarget({ id })}
+          notificationView={remote.notificationView}
           loginPending={remote.compatibility?.diagnostics?.loginPending}
           readOnly={!canWriteChat}
           canTransfer={canTransfer}

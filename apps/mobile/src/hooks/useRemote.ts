@@ -199,6 +199,17 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [turnIds, setTurnIds] = useState<Record<string, string>>({});
   const notificationCenter = useNotificationCenter(config, turnIds);
   const { store: notificationStore } = notificationCenter;
+  // Cache hydration, older pages and late replies from an earlier visit must
+  // not acknowledge notifications for a thread that hasn't opened yet.
+  const [notificationVisit, setNotificationVisit] = useState<{
+    threadId: string; requestId: string; enteredAt: number; ready: boolean; store: typeof notificationStore;
+  }>();
+  const beginNotificationVisit = useCallback((threadId: string, explicit = false) => {
+    const requestId = createRequestId('open');
+    const enteredAt = explicit ? Date.now() : 0;
+    setNotificationVisit({ threadId, requestId, enteredAt, ready: false, store: notificationStore });
+    return requestId;
+  }, [notificationStore]);
   const [lastError, setLastError] = useState('');
   const [compactionsByThread, setCompactionsByThread] = useState<Record<string, CompactionStatus>>({});
   const [promptQueueByThread, setPromptQueueByThread] = useState<Record<string, PromptQueueItem[]>>({});
@@ -951,11 +962,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       return;
     }
     socketRef.current?.send({
-      type: 'thread.open', requestId: createRequestId('open'), threadId,
+      type: 'thread.open', requestId: beginNotificationVisit(threadId), threadId,
       historyLimit: 20, knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
     });
     socketRef.current?.send({ type: 'thread.diff.get', requestId: createRequestId('diff'), threadId });
-  }, [indexSync, releaseSelection, socketRef]);
+  }, [beginNotificationVisit, indexSync, releaseSelection, socketRef]);
 
   const handleMessage = useCallback(
     (message: ServerMessage) => {
@@ -1232,6 +1243,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             setSelectedThreadId(normalized.thread.id);
           }
           if (selectedThreadRef.current === normalized.thread.id) {
+            const threadId = normalized.thread.id;
+            if (activatesThread) {
+              setNotificationVisit({ threadId, requestId: message.requestId ?? '', enteredAt: 0, ready: true, store: notificationStore });
+            } else if (message.requestId) {
+              setNotificationVisit(visit => visit?.threadId === threadId && visit.requestId === message.requestId
+                ? { ...visit, ready: true } : visit);
+            }
             if (normalized.thread.model) setSelectedModelState(normalized.thread.model);
             if (normalized.thread.model) setSelectedEffortState(normalized.thread.effort ?? '');
             if (normalized.thread.permissionMode) applyPermissionModeSnapshot(normalized.thread.id, normalized.thread.permissionMode);
@@ -1304,7 +1322,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
                   : { type: 'threads.list', requestId: createRequestId('threads') });
                 const threadId = selectedThreadRef.current;
                 if (threadId) socketRef.current?.send({
-                  type: 'thread.open', requestId: createRequestId('open'), threadId, historyLimit: 20,
+                  type: 'thread.open', requestId: beginNotificationVisit(threadId), threadId, historyLimit: 20,
                   knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
                 });
               }
@@ -1484,7 +1502,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       if (typeof message.syncCursor === 'number') syncCursorRef.current = Math.max(syncCursorRef.current, message.syncCursor);
     },
-    [notificationStore, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [notificationStore, beginNotificationVisit, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
   handleMessageRef.current = handleMessage;
 
@@ -1596,13 +1614,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             });
           } else if (threadId) {
             socket.send({
-              type: 'thread.open', requestId: createRequestId('open'), threadId,
+              type: 'thread.open', requestId: beginNotificationVisit(threadId), threadId,
               historyLimit: 20, knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
             });
           }
         },
         onPhase: (nextPhase, detail) => {
           if (nextPhase !== 'connected') {
+            setNotificationVisit(undefined);
             projectRequests.reset(detail === REVOKED_CONNECTION);
             questionReplies.disconnect();
             sendReceipts.disconnect();
@@ -1642,7 +1661,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       for (const request of archiveRequests.current.values()) request.reject(new Error('连接已关闭。'));
       closeSession?.();
     };
-  }, [config, indexSync, openSession, sendReceipts, setPhase, syncChecks, projectRequests, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
+  }, [config, beginNotificationVisit, indexSync, openSession, sendReceipts, setPhase, syncChecks, projectRequests, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
 
   useEffect(() => {
     if (!config) return;
@@ -1665,6 +1684,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const selectThread = useCallback((threadId: string | null) => {
     indexSync.cancelOpen();
+    setNotificationVisit(undefined);
     const previous = selectedThreadRef.current;
     if (previous && previous !== threadId) socketRef.current?.send({ type: 'thread.close', threadId: previous });
     selectedThreadRef.current = threadId;
@@ -1676,7 +1696,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     setThreads((current) => current.map((thread) => (thread.id === threadId ? { ...thread, unread: 0 } : thread)));
     setHistoryLoadingByThread((current) => ({ ...current, [threadId]: true }));
     const sent = socketRef.current?.send({
-      type: 'thread.open', requestId: createRequestId('open'), threadId,
+      type: 'thread.open', requestId: beginNotificationVisit(threadId, true), threadId,
       historyLimit: 20, knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
     });
     if (!sent) setHistoryLoadingByThread((current) => ({ ...current, [threadId]: false }));
@@ -1689,7 +1709,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     else setSelectedPermissionMode(thread?.permissionMode ?? 'auto');
     showPermissionModeStatus('');
     if (thread?.cwd && thread.assistant !== 'antigravity') socketRef.current?.send({ type: 'skills.list', requestId: createRequestId('skills'), cwd: thread.cwd });
-  }, [indexSync, setSelectedPermissionMode, showPermissionModeStatus, threads]);
+  }, [beginNotificationVisit, indexSync, setSelectedPermissionMode, showPermissionModeStatus, threads]);
 
   const loadOlderHistory = useCallback(() => {
     const threadId = selectedThreadRef.current;
@@ -2287,6 +2307,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     hostVersion: ready && phase === 'connected' ? hostVersion : '',
     checkConversationSync,
     threadAttention, messagesByThread, notificationCenter,
+    notificationView: ready && phase === 'connected' && notificationVisit?.ready
+      && notificationVisit.store === notificationStore && notificationVisit.threadId === selectedThreadId
+      ? { ...notificationVisit, events: notificationCenter.events } : undefined,
     codexReady,
     compatibility,
     deviceAccess,

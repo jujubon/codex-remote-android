@@ -105,7 +105,7 @@ export function NotificationCenterSheet({ center, threads, attention, initialThr
           {active && <>
             <div className="notice-actions">
               {thread && <button type="button" className="notice-link" onClick={() => {
-                read(id); openAfterClose.current = id; dialog.current?.close();
+                openAfterClose.current = id; dialog.current?.close();
               }}>{attention[id] ? '查看待处理' : '打开对话'}</button>}
               {!!unread && <button type="button" className="notice-link" onClick={() => read(id)}>标为已读</button>}
               {thread && <button type="button" className="notice-link" onClick={() => { select(id); report(''); }}>提醒设置</button>}

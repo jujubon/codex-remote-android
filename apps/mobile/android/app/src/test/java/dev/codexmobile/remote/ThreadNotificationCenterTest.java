@@ -71,6 +71,53 @@ public class ThreadNotificationCenterTest {
         }
     }
 
+    @Test public void delayedThreadOpenReadsThroughTapOnlyAndKeepsPendingHistoryAndSettings() throws Exception {
+        long tap = 1_800_000_000_000L;
+        String otherScope = "B" + SCOPE.substring(1);
+        apply("set", tap - 5, new JSONObject().put("threadId", "thread").put("mode", "pending"));
+        event("completed", 10, tap - 4);
+        apply("record", tap - 3, new JSONObject().put("threadId", "other")
+                .put("kind", "input").put("id", 11));
+        ThreadNotificationCenter.apply(context, new JSONObject().put("scope", otherScope)
+                .put("action", "record").put("threadId", "thread").put("kind", "input").put("id", 11), tap);
+        event("input", 11, tap);
+
+        // A newer request can arrive while the WebView starts or before a duplicate tap is consumed.
+        event("queue", 12, tap + 1);
+        JSONObject read = new JSONObject().put("threadId", "thread").put("through", tap);
+        apply("read", tap + 100, read);
+        event("approval", 13, tap + 101);
+        apply("read", tap + 200, read);
+
+        JSObject saved = apply("snapshot", tap + 201, new JSONObject());
+        var events = saved.getJSONArray("events");
+        assertEquals(5, events.length());
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject entry = events.getJSONObject(i);
+            boolean expected = "thread".equals(entry.getString("threadId")) && entry.getLong("at") <= tap;
+            assertEquals(expected, entry.getBoolean("read"));
+        }
+        assertEquals("approval", events.getJSONObject(0).getString("kind"));
+        assertEquals("queue", events.getJSONObject(1).getString("kind"));
+        JSONObject input = events.getJSONObject(2);
+        assertEquals("input", input.getString("kind"));
+        assertEquals(11, input.getInt("id"));
+        assertEquals(tap, input.getLong("at"));
+        assertTrue(input.getBoolean("read"));
+        assertFalse(input.getBoolean("silent"));
+        assertEquals("other", events.getJSONObject(3).getString("threadId"));
+        assertTrue(events.getJSONObject(4).getBoolean("silent"));
+        assertEquals(1, saved.getJSONArray("preferences").length());
+        assertEquals("pending", saved.getJSONArray("preferences").getJSONObject(0).getString("mode"));
+        assertFalse(event("completed", 14, tap + 202).getBoolean("notify"));
+        assertTrue(event("input", 15, tap + 203).getBoolean("notify"));
+
+        JSObject other = ThreadNotificationCenter.apply(context, new JSONObject()
+                .put("scope", otherScope).put("action", "snapshot"), tap + 204);
+        assertEquals(1, other.getJSONArray("events").length());
+        assertFalse(other.getJSONArray("events").getJSONObject(0).getBoolean("read"));
+    }
+
     @Test public void expirationSilentReplayAndOtherBindingsAreIndependent() throws Exception {
         apply("set", 0, new JSONObject().put("threadId", "thread").put("mode", "mute"));
         assertFalse(event("failed", 1, 500).getBoolean("notify"));

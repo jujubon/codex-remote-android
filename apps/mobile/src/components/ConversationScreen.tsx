@@ -3,6 +3,7 @@ import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPha
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
 import { useQuestionFeedback } from '../hooks/useQuestionFeedback';
+import { useVisibleNotifications, type NotificationView } from '../hooks/useVisibleNotifications';
 import { closedQuestion, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
 import { CompactionStatusBar } from './CompactionStatusBar';
 import { isContextCompactionItem } from '../hooks/remote-thread-state';
@@ -28,6 +29,7 @@ import { MessageActionsSheet, MessageLocation, MessageSearchSheet, type MessageT
 import { readMessageBookmarks, setMessageBookmark } from '../lib/messageBookmarks';
 
 interface ConversationScreenProps extends MessageToolOptions {
+  notificationView?: NotificationView;
   onNotificationSettings?: (threadId: string) => void;
   onAnswerQuestions: AnswerQuestions;
   questionOutcomes: QuestionOutcomes;
@@ -432,7 +434,7 @@ export function visibleConversationContentKey(
 // Store row IDs and offsets for this session only.
 const readingPositions = new Map<string, { key: string; offset: number }>();
 
-export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ notificationView, onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const readingKey = JSON.stringify([draftKey, selectedAgentId]);
   const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
@@ -751,6 +753,11 @@ export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messag
       }
     };
   }, []);
+
+  useVisibleNotifications(notificationView, thread.id, streamRef, followingRef,
+    phase !== 'connected' || historyLoading || !!selectedAgentId || searchOpen || !!actionMessage
+      || !(visibleMessages.length || approvals.length || questions.length || promptQueue.length || compaction || attentionStatus),
+    !!frozenEntryEnd || !!jump || hasNewContent);
 
   const activeModel = useMemo(
     () => models.find((model) => model.model === selectedModel || model.id === selectedModel),
