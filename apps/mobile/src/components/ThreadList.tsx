@@ -10,6 +10,8 @@ import { SearchField } from './SearchField';
 import { SwipeActions } from './SwipeActions';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { ProjectArt, ProjectMenu, useProjectArt } from './ProjectArt';
+import { AssistantIllustration } from './AssistantIllustration';
 import { useThreadPress } from '../hooks/useThreadPress';
 import { useDraftKeys } from '../hooks/useDraftKeys';
 import { composerDraftKey } from '../lib/composerDraft';
@@ -424,7 +426,7 @@ export function ThreadList(props: ThreadListProps) {
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
     <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
-    <ThreadListContent key={JSON.stringify([assistant, props.markScope, props.accountKey])} {...props} swipe={swipe} setSwipe={setSwipe} />
+    <ThreadListContent key={JSON.stringify([assistant, props.markScope, props.accountKey, props.messageScope])} {...props} swipe={swipe} setSwipe={setSwipe} />
   </main>;
 }
 
@@ -437,6 +439,8 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
   const visibilityKey = owner ? historyVisibilityKey + '.' + assistant + ':' + owner : historyVisibilityKey;
   const [visibility, setVisibility] = useState(() => readHistoryVisibility(visibilityKey));
   const marks = useThreadMarks(markScope);
+  const art = useProjectArt(messageScope, assistant, markScope);
+  const [menuKey, setMenuKey] = useState<string>();
   const draftPrefix = !messageScope ? '' : assistant === 'copilot'
     ? markScope && accountKey ? copilotDraftKey(messageScope, accountKey, '', '') : ''
     : composerDraftKey(messageScope, '');
@@ -471,7 +475,7 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
     const delta = saved.y - list.offsetTop;
     list.scrollTop = anchoredListScroll(saved.scroll, saved.y, list.offsetTop, list.scrollHeight - list.clientHeight);
     adjusted.current = position.current.scrollTop = list.scrollTop;
-    if (!delta || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!delta || document.documentElement.dataset.motion === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const toolbar = searchTools.current?.parentElement;
     if (!toolbar?.animate) return;
     const duration = 175;
@@ -613,6 +617,16 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
     setProjectCollapsePreferences(current => ({ ...current, [collapseKey(cwd)]: !collapsedFor(cwd, items, current) }));
   };
 
+  const menuGroup = menuKey && groups.find(({ cwd, items }) => projectKey(cwd, items[0]) === menuKey);
+  useEffect(() => {
+    if (menuKey && !menuGroup) setMenuKey(undefined);
+  }, [menuGroup, menuKey]);
+  const projectActions = (cwd: string, key: string, isPinned = pinned.includes(key)) => [
+    ...(assistant === 'codex' ? [{ label: isPinned ? '取消置顶' : '置顶', tone: 'pin' as const, icon: <PinIcon />,
+      onSelect: () => changePreferences({ pinned: togglePin(pinned, key) }) }] : []),
+    { label: '隐藏', tone: 'hide' as const, icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(cwd, true); setHiddenAction({ kind: 'project', id: cwd }); } },
+    { label: '移除', tone: 'archive' as const, icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(cwd) },
+  ];
   const wrapThread = (thread: RemoteThread, card: React.ReactNode) => {
     const id = `thread:${thread.id}`;
     return <SwipeActions id={id} open={swipe === id} onChange={setSwipe} actions={[
@@ -759,6 +773,9 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
           </div>
         </div>
       </dialog>
+      {menuKey && menuGroup && <ProjectMenu key={menuKey} project={menuKey} art={art}
+        title={menuGroup.items[0]?.projectLabel || projectName(menuGroup.cwd)}
+        actions={projectActions(menuGroup.cwd, menuKey)} onClosed={() => setMenuKey(undefined)} />}
       {removeTarget && <ConfirmationDialog title="移除项目卡片？" icon={<ArchiveIcon />} confirmLabel="移除项目卡片"
         onConfirm={() => removed.setHidden(removeTarget, true)} onClose={() => setRemoveTarget(null)}>
         <p><strong>{projectName(removeTarget)}</strong> 的项目卡片将从手机列表移除。对话会显示在「无项目对话」，电脑目录会保留。</p>
@@ -779,12 +796,12 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
         }}>
         {threads.length === 0 ? listEmpty ?? (
           <div className="empty-state">
-            <div className="empty-glyph" aria-hidden="true"><span /></div>
+            <AssistantIllustration assistant={assistant} />
             <h2>{phase === 'connected' ? '暂无对话' : `正在连接 ${assistantName}`}</h2>
             {emptyHint && <p>{emptyHint}</p>}
           </div>
         ) : !filtered.length ? (
-          <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); setPreferences(prev => ({ ...prev, ...clearFilters })); }}>查看全部项目</button></div>
+          <div className="empty-state"><AssistantIllustration assistant={assistant} search /><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); setPreferences(prev => ({ ...prev, ...clearFilters })); }}>查看全部项目</button></div>
         ) : flatList ? recent.map(thread => (
           <div key={thread.id} className="recent-thread"><small>{projectDirectory(thread, removed.isHidden) === NO_PROJECT ? NO_PROJECT : thread.projectLabel || projectName(thread.projectRoot || thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
@@ -807,7 +824,8 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
                   aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft' : undefined}
                   aria-label={`${title}，${isPinned ? '已置顶，' : ''}${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
                 >
-                  <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : isPinned ? <PinIcon /> : <FolderIcon />}</span>
+                  {cwd === NO_PROJECT ? <span className="project-symbol"><ChatIcon /></span> :
+                    <ProjectArt id={art.id(key)} cover={art.get(key)} pin={isPinned && <PinIcon />} />}
                   <span className="project-heading-copy">
                     <strong>{title}</strong>
                     {assistant !== 'copilot' && cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
@@ -818,7 +836,8 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
                   </span>
                 </button>
                 <button className="project-new nav-icon-button" type="button" aria-label={`在 ${title} 新建对话`} disabled={!canCreate} onClick={() => onCreate(cwd === NO_PROJECT ? undefined : cwd)}><PlusIcon /></button>
-                {cwd !== NO_PROJECT && <button className="project-hide nav-icon-button" type="button" data-swipe-toggle aria-label={`${title} 的项目菜单`} aria-expanded={swipe === id} onClick={() => setSwipe(swipe === id ? null : id)}><MoreIcon /></button>}
+                {cwd !== NO_PROJECT && <button className="project-hide nav-icon-button" type="button" data-swipe-toggle aria-label={`${title} 的项目菜单`}
+                  aria-haspopup="dialog" aria-expanded={menuKey === key} onClick={() => { setSwipe(null); setMenuKey(key); }}><MoreIcon /></button>}
               </header>
               <ProjectThreads collapsed={collapsed} items={items}>
                 {(roots, childrenByParent) => roots.map((thread) => (
@@ -828,12 +847,7 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
             </section>
           );
           return cwd === NO_PROJECT ? <div key={cwd}>{group}</div> :
-            <SwipeActions key={id} id={id} open={swipe === id} onChange={setSwipe} project actions={[
-              ...(assistant === 'codex' ? [{ label: isPinned ? '取消置顶' : '置顶', tone: 'pin' as const, icon: <PinIcon />,
-                onSelect: () => changePreferences({ pinned: togglePin(pinned, key) }) }] : []),
-              { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(cwd, true); setHiddenAction({ kind: 'project', id: cwd }); } },
-              { label: '移除', tone: 'archive', icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(cwd) },
-            ]}>{group}</SwipeActions>;
+            <SwipeActions key={id} id={id} open={swipe === id} onChange={setSwipe} project actions={projectActions(cwd, key, isPinned)}>{group}</SwipeActions>;
         })}
       </section>
       {hiddenAction && <FloatingNotice><div className="hidden-undo-toast">

@@ -1,3 +1,4 @@
+import { personalMotionAllowed } from '../lib/personalMotion';
 import { useLayoutEffect, useRef } from 'react';
 
 // Measure row displacement inside the scroll container (not the viewport), so
@@ -15,11 +16,13 @@ export function useTodoReorder(filter: string, rows: unknown, mail: unknown, day
       before.current = undefined;
     };
     media?.addEventListener?.('change', stop);
-    return () => { media?.removeEventListener?.('change', stop); stop(); };
+    const observer = new MutationObserver(stop);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
+    return () => { observer.disconnect(); media?.removeEventListener?.('change', stop); stop(); };
   }, []);
   useLayoutEffect(() => {
     const root = list.current;
-    if (!root || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!root || !personalMotionAllowed()) return;
     const nodes = Array.from(root.querySelectorAll<HTMLElement>('[data-todo-row]'));
     const offset = root.scrollTop - root.getBoundingClientRect().top;
     for (const animation of active.current) animation.cancel();

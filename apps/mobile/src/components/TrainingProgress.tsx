@@ -62,6 +62,10 @@ export function SessionTrends({ history, onReview }: { history: SavedWorkout[]; 
   const previous = history.slice(0, -1);
   const recent = previous.filter(entry => entry.part === latest.part).slice(-4);
   const last = recent.at(-1);
+  const series = [...recent, latest].map(session => ({
+    id: session.id, date: session.date, sets: workStats(session.exercises).sets,
+  }));
+  const peak = Math.max(1, ...series.map(item => item.sets));
   const stats = workStats(latest.exercises);
   const delta = last ? stats.sets - workStats(last.exercises).sets : undefined;
   const records = improvements(latest, personalBests(previous));
@@ -73,8 +77,10 @@ export function SessionTrends({ history, onReview }: { history: SavedWorkout[]; 
     <p>{trainingDuration(latest.endedAt - latest.startedAt)} · {delta === undefined ? '第一次记录这个部位' :
       delta === 0 ? '与上次工作组数持平' : '比上次' + (delta > 0 ? '多 ' : '少 ') + Math.abs(delta) + ' 组'}</p>
     {last && <ol className="training-session-chart" aria-label="同部位近期工作组数">
-      {[...recent, latest].map(session => <li key={session.id}>
-        <small>{shortDate(session.date)}</small><strong>{workStats(session.exercises).sets} 组</strong>
+      {series.map(session => <li key={session.id}>
+        <small>{shortDate(session.date)}</small>
+        <span className="training-bar-track" aria-hidden="true"><i style={{ height: session.sets * 100 / peak + '%' }} /></span>
+        <strong>{session.sets} 组</strong>
       </li>)}
     </ol>}
     {records.map(({ name, set, old }) => <div key={set.id} className="training-record-line">

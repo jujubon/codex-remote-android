@@ -1,31 +1,38 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
+import { clockMode, createView, defaultVisuals, parseVisuals, photoColors, sceneVariables, type Mode, type Visuals } from './scenes';
+import { loadWallpapers, storePhotos, wallpaperState, type PhotoChanges } from './wallpaper';
 
-export type ThemePref = 'system' | 'light' | 'dark';
+export type ThemePref = 'clock' | 'system' | 'light' | 'dark';
 export type ThirdTab = 'tasks' | 'training' | 'todos' | 'notes' | 'mail';
 export type Appearance = { theme: ThemePref; accent: 'ink' | 'violet' | 'teal' | 'blue'; density: 'normal' | 'compact';
-  third: ThirdTab; haptics: boolean };
-export const defaultAppearance: Appearance = { theme: 'system', accent: 'ink', density: 'normal', third: 'training', haptics: true };
+  third: ThirdTab; haptics: boolean; visuals?: Visuals };
+export const defaultAppearance: Appearance = { theme: 'clock', accent: 'violet', density: 'normal', third: 'training', haptics: true };
 export const appearanceKey = 'rovedock.appearance.v2';
 export function parseAppearance(text: string | null): Appearance {
   try {
     const v = JSON.parse(text ?? '{}');
     return {
-      theme: v.theme === 'dark' || v.theme === 'light' ? v.theme : 'system',
-      accent: v.accent === 'blue' || v.accent === 'teal' || v.accent === 'violet' ? v.accent : 'ink',
+      theme: v.theme === 'dark' || v.theme === 'light' || v.theme === 'system' ? v.theme : 'clock',
+      accent: v.accent === 'blue' || v.accent === 'teal' || v.accent === 'ink' ? v.accent : 'violet',
       third: v.third === 'tasks' || v.third === 'notes' || v.third === 'todos' || v.third === 'mail' ? v.third : 'training',
       density: v.density === 'compact' ? 'compact' : 'normal', haptics: v.haptics !== false,
+      ...(v.visuals && typeof v.visuals === 'object' ? { visuals: parseVisuals(v.visuals) } : {}),
     };
   } catch { return defaultAppearance; }
 }
 export function availableTab(tab: ThirdTab, mail: boolean, notes: boolean): ThirdTab {
   return (tab === 'mail' && !mail) || (tab === 'notes' && !notes) ? 'training' : tab;
 }
-export function themeMode(pref: ThemePref, systemDark: boolean) {
+export function themeMode(pref: ThemePref, systemDark: boolean, now = new Date(), visuals = defaultVisuals): Mode {
+  if (pref === 'clock') return clockMode(visuals, now);
   return pref === 'system' ? (systemDark ? 'dark' : 'light') : pref;
 }
-
+export function visualsFor(prefs: Appearance): Visuals {
+  return prefs.visuals ?? (prefs.accent === 'violet' ? defaultVisuals : { ...defaultVisuals, autoColor: false });
+}
 let current = defaultAppearance;
+let display: Mode = 'light';
 const subscribers = new Set<() => void>();
 function subscribe(fn: () => void) {
   subscribers.add(fn);
@@ -34,29 +41,86 @@ function subscribe(fn: () => void) {
 export function useAppearance() {
   return useSyncExternalStore(subscribe, () => current, () => defaultAppearance);
 }
+export function useDisplayMode() {
+  return useSyncExternalStore(subscribe, () => display, () => 'light' as const);
+}
+function resolveMode() {
+  return themeMode(current.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
+    new Date(), visualsFor(current));
+}
+let painted: string[] = [];
 function apply() {
   const root = document.documentElement;
-  const mode = themeMode(current.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+  const mode = resolveMode();
+  display = mode;
+  const visual = visualsFor(current);
+  const photo = wallpaperState();
+  const requested = visual[mode];
+  const missing = requested.name === 'custom' && !photo.urls[mode];
+  const view = missing ? createView('classic') : requested;
   root.dataset.theme = mode;
-  root.dataset.accent = current.accent;
+  root.dataset.scene = view.name;
+  root.dataset.accent = visual.autoColor ? (view.name === 'forest' ? 'teal' : 'violet') : current.accent;
+  root.dataset.tone = visual.autoColor ? 'auto' : 'manual';
   root.dataset.density = current.density;
+  root.dataset.material = visual.material;
+  root.dataset.motion = visual.motion ? 'on' : 'off';
+  root.dataset.chatWallpaper = String(visual.chat && view.name !== 'classic' && view.opacity > 0);
   root.style.colorScheme = mode;
+  const props = sceneVariables(view, photo.urls[mode]);
+  if (view.name === 'custom' && visual.autoColor) Object.assign(props, photoColors(photo.photos[mode]!.hue, mode));
+  for (const key of painted) if (!(key in props)) root.style.removeProperty(key);
+  for (const [key, value] of Object.entries(props)) root.style.setProperty(key, value);
+  painted = Object.keys(props);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim() || '#f7f6fa');
   if (Capacitor.isNativePlatform()) void SystemBars.setStyle({
     style: mode === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
   }).catch(() => undefined);
+  subscribers.forEach(fn => fn());
 }
 export function initAppearance() {
   try { current = parseAppearance(localStorage.getItem(appearanceKey)); } catch { current = defaultAppearance; }
   const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-  media?.addEventListener('change', apply);
+  let timer: number | undefined;
+  let stopped = false;
+  const refresh = () => {
+    window.clearTimeout(timer);
+    if (stopped || document.hidden) return;
+    if (resolveMode() !== display) apply();
+    timer = window.setTimeout(refresh, 60010 - Date.now() % 60000);
+  };
+  media?.addEventListener('change', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('focus', refresh);
   apply();
-  return () => media?.removeEventListener('change', apply);
+  refresh();
+  void loadWallpapers().then(() => {
+    if (!stopped && visualsFor(current)[display].name === 'custom') apply();
+  });
+  return () => {
+    stopped = true;
+    window.clearTimeout(timer);
+    media?.removeEventListener('change', refresh);
+    document.removeEventListener('visibilitychange', refresh);
+    window.removeEventListener('focus', refresh);
+  };
 }
 export function setAppearance(update: Partial<Appearance>) {
   current = { ...current, ...update };
   apply();
-  subscribers.forEach(fn => fn());
   try { localStorage.setItem(appearanceKey, JSON.stringify(current)); return true; }
   catch { return false; }
+}
+export async function saveTheme(update: Pick<Appearance, 'theme' | 'accent' | 'visuals'>, edits: PhotoChanges) {
+  const before = localStorage.getItem(appearanceKey);
+  const next = { ...current, ...update };
+  localStorage.setItem(appearanceKey, JSON.stringify(next));
+  try { await storePhotos(edits); }
+  catch (error) {
+    if (before === null) localStorage.removeItem(appearanceKey);
+    else localStorage.setItem(appearanceKey, before);
+    throw error;
+  }
+  current = next;
+  apply();
 }

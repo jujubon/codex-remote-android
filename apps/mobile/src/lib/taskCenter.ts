@@ -14,7 +14,7 @@ export function lastAlerts(events: AlertEvent[]) {
   return map;
 }
 
-export function taskState(row: HubItem, event?: AlertEvent, messages?: RemoteMessage[]) {
+export function taskState(row: HubItem, event?: AlertEvent, messages?: RemoteMessage[]): TaskKind | undefined {
   if (row.waiting) return row.issue ? 'issue' : 'pending';
   if (row.running) return 'active';
   if (row.assistant === 'copilot') return;

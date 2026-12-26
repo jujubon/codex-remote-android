@@ -3,6 +3,7 @@ import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
 import type { CodexCompatibility, ConnectionPhase, DeviceAccess } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
+import { ConnectionBeacon } from './ConnectionBeacon';
 import { PhoneReader } from './CrossNetworkReader';
 import { isPairedDeviceToken } from '../lib/devicePairing';
 import './computer-sections.css';
@@ -117,8 +118,14 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
               </button>
             </div>
           </ComputerCardHeading>
-          <p className="utility-muted" role="status">{connected ? routeLabel : (detail || '正在等待电脑连接')}</p>
-          {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
+          <div className="computer-link">
+            <div>
+              <p className="utility-muted" role="status">{connected ? routeLabel : detail || (phase === 'reconnecting' ? '正在重新连接电脑…'
+                : phase === 'offline' ? '电脑连接已断开' : phase === 'error' ? '未能连接电脑' : '正在等待电脑连接')}</p>
+              {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
+            </div>
+            <ConnectionBeacon key={scope} phase={phase} />
+          </div>
         </div>
         {canControl && <h2 className="computer-section-label">状态与控制</h2>}
         {canControl && !isPairedDeviceToken(config.pairingToken) &&

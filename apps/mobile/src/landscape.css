@@ -1,0 +1,150 @@
+/* The panorama belongs to the connection row. No extra scrolling surface or gesture target. */
+html[data-scene] {
+  --sky: var(--header-start);
+  --art-wash: var(--accent-soft);
+  --panel-tint: var(--surface);
+  --dock-gutter: 15px;
+  --dock-inset: 12px;
+}
+html[data-scene=lake][data-theme=light] {
+  --sky:#f4e8fb;
+  --art-wash:#e9dcff;
+}
+html[data-scene=lake][data-theme=light][data-tone=auto] {
+  --bg:#f6f4fc; --surface-subtle:#f0ecfa; --surface-pressed:#e9e1fc;
+  --line:#e6e1f0; --line-strong:#d3cbe4; --ink:#211d32; --muted:#625976; --muted-light:#706780;
+  --accent:#6139b6; --accent-soft:#eee6ff; --blue:#5730a7; --header-start:#fbfaff;
+}
+html[data-scene=night][data-theme=dark] {
+  --sky:#151736; --art-wash:#313265;
+}
+html[data-scene=night][data-theme=dark][data-tone=auto] {
+  --bg:#141324; --surface:#22213a; --header-start:#1e1d34; --surface-subtle:#2a2842; --surface-pressed:#383455;
+  --line:#37354c; --line-strong:#595475; --ink:#f6f4ff; --muted:#c8c4dd; --muted-light:#aaa4c6;
+  --accent:#c8b5ff; --accent-soft:#3c3059; --action-fill:#6746ad; --blue:var(--accent);
+}
+html[data-scene=forest][data-theme=light] { --sky:#fff1dd; --art-wash:#f2e6ce; }
+html[data-scene=forest][data-theme=light][data-tone=auto] {
+  --bg:#f8f6f0; --header-start:#fffdf8; --surface:#fffefa; --surface-subtle:#f0efe6; --surface-pressed:#e3eadf;
+  --ink:#232c25; --muted:#57655b; --muted-light:#667267; --line:#e2e3d8; --line-strong:#cacfbd;
+  --accent:#345e41; --accent-soft:#e1efdf; --blue:#366243;
+}
+html[data-scene=forest][data-theme=dark][data-tone=auto] {
+  --sky:#19241d; --bg:#101a14; --header-start:#16221a; --surface:#1e2a22; --surface-subtle:#26342a;
+  --surface-pressed:#354237; --ink:#f3f6ee; --muted:#c0cdbf; --line:#324335; --line-strong:#506452;
+  --accent:#abdbab; --accent-soft:#274530; --blue:var(--accent); --action-fill:#3c6644;
+}
+html[data-scene=custom] { --sky:color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
+html[data-scene]:not([data-scene=classic]) .dock-screen {
+  background:linear-gradient(var(--art-wash) 0%,var(--bg) 60%);
+}
+html[data-scene]:not([data-scene=classic]) .dock-top-bar {
+  background:var(--sky); border-bottom-color:transparent; box-shadow:none;
+}
+html[data-scene]:not([data-scene=classic]) .dock-scroll {
+  padding-inline:calc(var(--app-safe-left) + var(--dock-gutter)) calc(var(--app-safe-right) + var(--dock-gutter));
+  padding-block-start:var(--dock-inset);
+}
+html[data-scene]:not([data-scene=classic]) .dock-overview {
+  position:relative; isolation:isolate; align-content:flex-start;
+  min-height:clamp(110px,min(31.5vw,16dvh),166px); padding-bottom:26px;
+}
+.dock-horizon { display:none; }
+html[data-scene]:not([data-scene=classic]) .dock-horizon {
+  display:block; z-index:-1; position:absolute; pointer-events:none; overflow:hidden;
+  inset:calc(-1 * var(--dock-inset)) calc(-1 * (var(--app-safe-right) + var(--dock-gutter))) 0 calc(-1 * (var(--app-safe-left) + var(--dock-gutter)));
+  background:var(--sky);
+}
+.dock-horizon i, .studio-sample > i {
+  display:block; position:absolute; inset:0;
+  background-image:var(--scene-image); background-position:var(--scene-x) var(--scene-y); background-size:cover;
+  transform:scale(var(--scene-zoom)); transform-origin:var(--scene-x) var(--scene-y);
+  filter:brightness(var(--scene-light)) blur(var(--scene-blur)); opacity:var(--scene-opacity);
+}
+.dock-horizon::after {
+  position:absolute; inset:0; content:'';
+  background:linear-gradient(var(--sky),color-mix(in srgb,var(--sky) 64%,transparent) 17%,transparent 52%,transparent 93%,var(--art-wash) 106%);
+}
+html[data-scene]:not([data-scene=classic]) .dock-overview :is(.connection-connected,.dock-connection-actions) {
+  background:color-mix(in srgb,var(--surface) 84%,transparent); color:var(--ink);
+  border-radius:14px; padding:3px 10px; font-size:min(.84rem,18px); max-width:100%;
+}
+html[data-scene]:not([data-scene=classic]) .dock-overview .dock-new {
+  min-height:44px; background:var(--action-fill); font-size:min(.875rem,18px);
+  border:1px solid #ffffff25; box-shadow:0 2px 6px #22173012;
+}
+html[data-scene=night][data-theme=dark] .dock-overview .dock-new {
+  background:var(--accent); color:#1c112e;
+}
+html[data-scene]:not([data-scene=classic]) .dock-group[aria-labelledby=dock-attention] .dock-row-icon {
+  color:var(--amber); background:var(--attention-bg,#fff4df);
+}
+html[data-scene] .dock-task-row[data-issue] :is(.dock-row-icon,.dock-task-status) {
+  color:var(--red); background:var(--negative-bg,#fff0ef);
+}
+html[data-scene]:not([data-scene=classic]) .dock-identity .top-logo { border-radius:10px; }
+html[data-scene=lake][data-tone=auto] .dock-identity .top-logo,
+html[data-scene=night][data-tone=auto] .dock-identity .top-logo { filter:brightness(1.65) saturate(1.6); }
+html[data-scene=forest][data-tone=auto] .dock-identity .top-logo { filter:hue-rotate(-119deg) saturate(.78) brightness(1.45); }
+html[data-material=soft] { --panel-tint:color-mix(in srgb,var(--surface) 88%,transparent); }
+html[data-material=glass] { --panel-tint:color-mix(in srgb,var(--surface) 76%,transparent); }
+html[data-material] :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary) {
+  background:var(--panel-tint);
+}
+html[data-material=solid] .home-nav { background:var(--surface) !important; backdrop-filter:none; }
+@supports (backdrop-filter:blur(4px)) {
+  html[data-material=glass] :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary,.home-nav) {
+    backdrop-filter:blur(12px) saturate(1.08);
+  }
+}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active) {
+  html[data-material] :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary,.home-nav) {
+    background:var(--surface); backdrop-filter:none;
+  }
+}
+@media (max-height:540px) {
+  html[data-scene]:not([data-scene=classic]) .dock-overview { min-height:64px; padding-bottom:8px; }
+}
+html[data-scene][data-density=compact]:not([data-scene=classic]) .dock-overview { min-height:88px; padding-bottom:20px; }
+@media (prefers-reduced-motion:no-preference) {
+  html[data-motion=on] .dock-horizon i {
+    translate:0 var(--parallax,0px);
+    animation:sky-dawn .4s var(--ease-out) backwards;
+  }
+  html[data-motion=on][data-scene=night] .dock-horizon b {
+    position:absolute; width:30px; height:30px; border-radius:50%; left:74%; top:41%;
+    background:radial-gradient(#fff9d3,#ffca6680,transparent 70%); opacity:0;
+    animation:beacon-arrival 850ms ease-out;
+  }
+  @keyframes sky-dawn { from { opacity:.18; } }
+  @keyframes beacon-arrival {
+    from { opacity:.2; transform:translate(-50%,-50%) scale(.4); }
+    34% { opacity:1; transform:translate(-50%,-50%) scale(1.6); }
+    to { opacity:0; transform:translate(-50%,-50%) scale(2.3); }
+  }
+}
+html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] *::after,
+html[data-motion=off] dialog::backdrop {
+  animation-duration:.01ms !important; animation-iteration-count:1 !important;
+  animation-delay:0s !important; transition-duration:0s !important; transition-delay:0s !important; scroll-behavior:auto !important;
+}
+
+/* Reserve a strip of clear sky above the beacon so the new-chat button never covers it. */
+html[data-scene=night] .dock-horizon i { inset-block-start:26px; }
+html[data-scene=night] .dock-horizon::after {
+  background:linear-gradient(var(--sky) 26px,transparent 54%,transparent 96%,var(--art-wash) 108%);
+}
+html[data-motion=on][data-scene=night] .dock-horizon b { top:calc(40% + 16px); }
+html[data-scene]:not([data-scene=classic]) .dock-overview { margin-top:-6px; }
+html[data-scene]:not([data-scene=classic]) .dock-top-bar { border:0; }
+@media(max-height:540px) {
+  html[data-scene=night] .dock-horizon i { inset-block-start:0; }
+  html[data-scene=night] .dock-horizon b { display:none; }
+}
+
+.dock-pending-heading { flex-wrap:wrap; row-gap:12px; }
+.dock-pending-heading > .dock-link { margin-left:auto; }
+html[data-scene]:not([data-scene=classic]) .dock-screen .dock-scroll { gap:10px; }
+@media (min-height:720px) {
+  html[data-scene]:not([data-scene=classic]) .dock-screen .dock-task-row { padding-block:6px; }
+}

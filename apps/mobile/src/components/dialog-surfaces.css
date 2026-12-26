@@ -1,0 +1,13 @@
+/* Blur the scene once. Only the opacity of the backdrop follows a drag. */
+@supports (backdrop-filter: blur(1px)) {
+  html[data-material="soft"] :is(.session-dialog, .inbox-preview)::backdrop { backdrop-filter: blur(4px); }
+  html[data-material="glass"] :is(.session-dialog, .inbox-preview)::backdrop { backdrop-filter: blur(8px); }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html[data-material] :is(.session-dialog, .inbox-preview)::backdrop { backdrop-filter: none; }
+}
+html[data-motion="off"] :is(.session-dialog, .inbox-preview),
+html[data-motion="off"] :is(.session-dialog, .inbox-preview)::backdrop {
+  animation: none;
+  transition: none;
+}

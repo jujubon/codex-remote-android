@@ -1,0 +1,19 @@
+/* Keep the existing single sliding indicator. When tabs change quickly,
+   transitions retarget the icon from its current position. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]):not([data-key-navigation]) .home-nav button > svg {
+    transform-origin: 50% 70%;
+    transition: transform 140ms var(--ease-out);
+  }
+  html:not([data-motion="off"]):not([data-key-navigation]) .home-nav button[aria-current="page"] > svg {
+    transform: translateY(-1px) scale(1.09);
+    transition-duration: 220ms;
+    transition-timing-function: var(--spring-snappy);
+  }
+  @supports (transition-timing-function: linear(0, 1)) {
+    html:not([data-motion="off"]):not([data-key-navigation]) .home-nav button[aria-current="page"] > svg {
+      transition-timing-function: linear(0, .31 12%, .84 25%, 1.17 42%, 1.08 57%, .99 76%, 1);
+    }
+  }
+}
+html[data-motion="off"] .home-nav::before { transition: none; }

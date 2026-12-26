@@ -12,6 +12,7 @@ import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
 import { chatDirectories, copilotProjectNames } from './lib/chatLocation';
 import { projectCatalog } from './lib/hostPath';
+import { clearProjectCovers } from './lib/projectCovers';
 import { clearThreadMarks } from './lib/threadMarks';
 import { emptyHub, type HubResult } from './lib/conversationHub';
 import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
@@ -448,6 +449,7 @@ export function App() {
       forgetComposerDrafts(scope);
       clearMessageBookmarks(scope);
       clearThreadMarks(scope);
+      await clearProjectCovers(scope).catch(() => setBackgroundError('此设备的项目封面未能清除，请在本机清理缓存。'));
       await forgetAttachmentDrafts(composerDraftKey(scope, '')).catch(() => undefined);
     }
     resetConnectionView();
@@ -462,6 +464,7 @@ export function App() {
         remote.discardLocalRemoteData(),
         stopCrossNetworkReader(),
         forgetAttachmentDrafts(),
+        clearProjectCovers(),
         Promise.resolve().then(() => forgetComposerDrafts()),
         Promise.resolve().then(() => clearMessageBookmarks()),
         Promise.resolve().then(() => clearThreadMarks()),

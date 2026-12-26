@@ -29,7 +29,7 @@ it('never borrows another account’s completion or infers a result from comment
   expect(taskState(item, event, [{ ...answer, role: 'user', createdAt: at + 5 }])).toBeUndefined();
 });
 it('preserves earlier colour choices and offers task navigation offline', () => {
-  expect(parseAppearance(null).accent).toBe('ink');
+  expect(parseAppearance(null).accent).toBe('violet');
   for (const accent of ['violet', 'teal', 'blue', 'ink'])
     expect(parseAppearance(JSON.stringify({ accent, third: 'tasks' }))).toMatchObject({ accent, third: 'tasks' });
   expect(availableTab('tasks', false, false)).toBe('tasks');

@@ -4,6 +4,7 @@ import { readTrainingBackup, restoreTrainingBackup } from './trainingStore';
 import { importPersonalTodos, loadPersonalTodos, maxTodoSteps, orderedDailyTimes, type PersonalTodo } from './personalTodos';
 import { validRepeat } from './todoCalendar';
 import { privateJournal, type Note } from './privateNotes';
+import { validNoteCover, validNotePaper } from './noteStationery';
 import { trainingCounts } from './backupSummary';
 
 const format = 'rovedock-personal';
@@ -56,6 +57,9 @@ export function parsePersonalPart(input: unknown): Part {
       && typeof note.date === 'string' && date(note.date) && timestamp(note.editedAt)
       && Array.isArray(note.photos) && note.photos.length <= 3 && Array.isArray(entry.images)
       && entry.images.length === note.photos.length && new Set(note.photos.map(p => p.id)).size === note.photos.length);
+    // Unknown decorations should never prevent recovery of the actual writing.
+    if (note.kind !== 'note' || !validNoteCover(note.cover)) delete note.cover;
+    if (note.kind !== 'note' || !validNotePaper(note.paper)) delete note.paper;
     ids.add(note.id);
     note.photos.forEach((photo, index) => {
       const img = entry.images[index];

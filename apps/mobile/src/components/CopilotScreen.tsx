@@ -15,6 +15,7 @@ import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { RenameThreadDialog } from './RenameThreadDialog';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { ThreadList, type ThreadListPosition } from './ThreadList';
+import { AssistantIllustration } from './AssistantIllustration';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { interactionFeedback } from '../lib/interactionFeedback';
 import { cacheScope } from '../lib/remoteCache';
@@ -552,6 +553,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
         if (element) follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
       }}>
         {conversationId === 'new' && <section className="copilot-card">
+          <AssistantIllustration assistant="copilot" />
           <label htmlFor="copilot-project">归属项目</label>
           <AssistantSelect id="copilot-project" aria-label="归属项目" value={project} onValueChange={selectProject}>
             <option value="">无项目</option>
@@ -630,6 +632,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
         </section>
         : hasAccount && online && !threads && !error && !statusError ? <p role="status">正在同步 Copilot 对话…</p>
         : account?.state === 'signedOut' ? <section className="copilot-card">
+          <AssistantIllustration assistant="copilot" />
           <h2>连接 GitHub Copilot</h2><p>使用你在 VS Code 中的 GitHub 账号。授权由这台电脑保存。</p>
           <button type="button" className="primary-button" disabled={!online || !statusChecked || accountBusy} onClick={() => void connect()}>
             {accountBusy ? '正在获取设备码…' : '连接 GitHub'}</button>

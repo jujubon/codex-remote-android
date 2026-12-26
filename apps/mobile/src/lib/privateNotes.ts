@@ -1,3 +1,4 @@
+import type { NoteCover, NotePaper } from './noteStationery';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import type { RemoteConfig } from './configStore';
@@ -18,6 +19,8 @@ export type Note = {
   pinned: boolean;
   folder?: string;
   tags?: string[];
+  paper?: NotePaper;
+  cover?: NoteCover;
   photos: NotePhoto[];
 };
 export type BodyReview = { observations: string; limits: string; next: string };

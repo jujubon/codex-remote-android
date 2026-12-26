@@ -1,0 +1,121 @@
+.project-art[data-tone="indigo"] { --folder: #6860cb; }
+.project-art[data-tone="pine"] { --folder: #218566; }
+.project-art[data-tone="honey"] { --folder: #b56c20; }
+.project-art[data-tone="rose"] { --folder: #be5276; }
+.project-art[data-tone="sea"] { --folder: #217ca8; }
+.project-art[data-tone="plum"] { --folder: #9556b8; }
+.thread-screen .project-symbol.project-art {
+  position: relative;
+  background: color-mix(in srgb, var(--folder) 13%, var(--surface));
+  color: var(--folder);
+}
+html[data-theme="dark"] .thread-screen .project-art {
+  color: color-mix(in srgb, var(--folder) 78%, white);
+  background: color-mix(in srgb, var(--folder) 19%, var(--surface));
+}
+.project-symbol.project-art > svg { width: 72%; height: 72%; }
+.project-art > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  user-select: none;
+}
+.project-art-pin {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--surface);
+}
+.project-symbol .project-art-pin > svg { width: 11px; height: 11px; transform: rotate(32deg); }
+.project-art-summary { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.project-art-summary .project-symbol { flex-basis: 60px; height: 60px; }
+.project-art-summary p { color: var(--muted); font-size: .8125rem; margin: 4px 0 0; line-height: 1.5; }
+.project-art-error { color: var(--danger); margin: 5px 0 0; font-size: .875rem; }
+.project-art-edit { display: flex; flex-wrap: wrap; gap: 8px; }
+.project-art-sheet .project-art-edit > button { flex: 1 1 auto; min-height: 44px; font-size: .875rem; }
+.project-art-sheet .project-art-save { width: 100%; min-height: 46px; font-size: .9375rem; }
+.project-art-sheet .project-art-actions {
+  display: flex;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.project-art-sheet .project-art-actions > button { flex: 1 1 5.5rem; flex-wrap: wrap; }
+
+.assistant-illustration {
+  --art-sun: #efb671;
+  color: var(--accent);
+  display: block;
+  width: min(9.5rem, 100%);
+  height: auto;
+  max-height: 14dvh;
+  margin-inline: auto;
+}
+.assistant-illustration[data-assistant="antigravity"] { --art-sun: #e596a3; }
+.assistant-illustration[data-assistant="copilot"] { --art-sun: #62bfac; }
+.copilot-card .assistant-illustration { max-height: 10dvh; }
+.thread-list > .empty-state, .message-stream .conversation-empty {
+  min-height: min(100%, 52dvh);
+  padding: clamp(8px, 4dvh, 28px) 18px;
+}
+.thread-list > .empty-state h2, .message-stream .conversation-empty h2 { font-size: 1rem; color: var(--ink); }
+.thread-list > .empty-state p, .message-stream .conversation-empty p { font-size: .84375rem; line-height: 1.6; }
+.thread-list > .empty-state .secondary-button { min-height: 44px; margin-top: 14px; }
+@media (max-height: 500px) {
+  .conversation-screen .assistant-illustration, .copilot-card .assistant-illustration { display: none; }
+}
+
+/* One continuous canvas under the stream and composer. Scrollers and fixed controls keep their positioning. */
+html[data-chat-wallpaper="true"] .app-screen.conversation-screen {
+  isolation: isolate;
+  position: relative;
+  background-color: var(--bg);
+}
+html[data-chat-wallpaper="true"] .app-screen.conversation-screen::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: var(--scene-image, none);
+  background-size: cover;
+  background-position: var(--scene-x, 50%) var(--scene-y, 50%);
+  background-repeat: no-repeat;
+  opacity: calc(.115 * var(--scene-opacity, 1));
+  filter: brightness(var(--scene-light, 1)) blur(var(--scene-blur, 0px));
+}
+html[data-chat-wallpaper="true"] .app-screen.conversation-screen :is(.conversation-body, .message-stream, .activity-status-slot) {
+  background: transparent;
+}
+html[data-material="soft"] .app-screen.conversation-screen > .composer-shell,
+html[data-material="glass"] .app-screen.conversation-screen > .composer-shell {
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 56%, transparent) 78%);
+}
+html:is([data-material="soft"], [data-material="glass"]) .conversation-screen .composer-shell .composer {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+@supports (backdrop-filter: blur(8px)) {
+  html[data-material="glass"] .conversation-screen .composer-shell .composer {
+    backdrop-filter: blur(8px);
+    background: color-mix(in srgb, var(--surface) 76%, transparent);
+  }
+}
+.conversation-screen .message-row.role-user:not(.is-failed) .message-bubble {
+  background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, var(--accent) 7%, var(--accent-soft)));
+  border-radius: var(--surface-radius) var(--surface-radius) 6px var(--surface-radius);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+}
+.conversation-screen .message-row.role-assistant:not(.is-progress, .is-failed) .message-bubble { color: var(--ink); }
+html[data-chat-wallpaper="true"] .conversation-screen .message-row.role-assistant:not(.is-progress, .is-failed) .message-bubble {
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  padding: .625rem .75rem;
+  border-radius: 5px var(--surface-radius) var(--surface-radius);
+}

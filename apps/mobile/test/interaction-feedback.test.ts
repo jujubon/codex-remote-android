@@ -35,6 +35,13 @@ it('reads the appearance setting at action time, avoids hidden pages and keeps f
   expect(vibrate.mock.calls.flat()).toEqual([10, 8]);
 });
 
+it('uses the existing opt out for a short connection confirmation', () => {
+  interactionFeedback('connection');
+  settings.mockReturnValue(JSON.stringify({ haptics: false }));
+  interactionFeedback('connection');
+  expect(vibrate.mock.calls.flat()).toEqual([8]);
+});
+
 it('uses only native view feedback on Android, without bypassing disabled or unavailable haptics', async () => {
   platform.native = true;
   interactionFeedback('switch');

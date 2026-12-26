@@ -1,3 +1,4 @@
+import { personalMotionAllowed } from '../lib/personalMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
@@ -210,7 +211,7 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
   function dismiss() {
     if (dismissing.current) return;
     const element = panel.current;
-    if (!element?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!element?.animate || !personalMotionAllowed()) {
       void onDismiss();
       return;
     }

@@ -7,6 +7,7 @@ import type { RemoteMessage, RemoteThread } from '../types/protocol';
 import type { CopilotOverview } from './CopilotScreen';
 import type { AttentionTarget } from '../lib/attention';
 import { ArrowLeftIcon, ChevronRightIcon } from './Icons';
+import { createTaskObservations, TaskGlyph, TaskSignal } from './TaskSignal';
 import './conversationHub.css';
 import './task-center.css';
 
@@ -20,6 +21,7 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(position.current);
+  const observe = useMemo(() => createTaskObservations(), [scope, providerScope, connected, view.task, view.assistant]);
   const [now, setNow] = useState(Date.now);
   const saved = useThreadMarks(scope);
   const github = useThreadMarks(providerScope);
@@ -33,11 +35,14 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
     const log = cp ? undefined : messages[t.id];
     const state = taskState(t, event, log);
     const summary = log?.at(-1);
+    const completion = Math.max(event?.kind === 'completed' ? event.at : 0,
+      summary?.role === 'assistant' && summary.assistantPhase === 'final_answer' && summary.status === 'complete'
+        ? epochMs(summary.completedAt || summary.createdAt) : 0);
     const text = summary?.role === 'assistant' && (state === 'active' || (state === 'completed' &&
       summary.assistantPhase === 'final_answer' && epochMs(summary.completedAt || summary.createdAt) >= t.at)) ? summary.content : '';
     const later = marks.rows.find(r => r.id === t.id && r.kind === 'later');
     const star = marks.has(t.id, 'star');
-    return { t, state, event, marks, star, later, text, canMark: cp ? !!providerScope : !!scope };
+    return { t, state, event, marks, star, later, text, completion, canMark: cp ? !!providerScope : !!scope };
   });
   type Row = typeof rows[number];
   const matches = (r: Row, kind?: TaskKind) => kind === 'later' ? !!r.later : kind === 'star' ? r.star
@@ -74,8 +79,8 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
       </header>
       <div className="hub-filters">
         <div className="task-filters" role="group" aria-label="按任务状态筛选">
-          {taskFilters.map(([id, title]) => <button type="button" key={id} aria-pressed={view.task === id}
-            onClick={() => change({ task: view.task === id ? undefined : id })}>{title}<b>{rows.filter(r => matches(r, id)).length}</b></button>)}
+          {taskFilters.map(([id, title]) => <button type="button" key={id} data-kind={id} aria-pressed={view.task === id}
+            onClick={() => change({ task: view.task === id ? undefined : id })}><TaskGlyph kind={id} />{title}<b>{rows.filter(r => matches(r, id)).length}</b></button>)}
         </div>
         <div className="task-summary"><span role="status">{!connected ? '离线快照 · ' : ''}{view.task ? '筛选结果' : '全部任务'} · {visible.length}</span>
           <button type="button" className="dock-link" onClick={() => change({ task: undefined, assistant: 'all' })}>查看全部</button>
@@ -91,7 +96,11 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
           const status = t.status || (state === 'completed' ? '本轮已完成' : state === 'issue' && event ? eventLabels[event.kind] : '');
           return <article key={t.assistant + ':' + t.id} className="task-card" data-state={state}>
             <button className="task-open" type="button" onClick={() => onOpen(t)}>
-              <span><small>{assistantNames[t.assistant]} · {t.project}</small>{status && <b>{status}</b>}</span>
+              <span><small>{assistantNames[t.assistant]} · {t.project}</small>{status && <b>
+                {state && <TaskSignal observe={observe} id={t.assistant + ':' + t.id} kind={state} online={connected} completion={r.completion}
+                  started={Math.max(t.at, thread && thread.currentTurnStartedAt ? epochMs(thread.currentTurnStartedAt) : 0)} />}
+                {status}
+              </b>}</span>
               <strong>{t.title}</strong>
               {r.text && r.text !== t.title && <span className="task-body">{r.text.slice(0, 180)}</span>}
               <span><small>{timing || (Number.isFinite(t.at) && t.at > 0 ? stamp.format(t.at) : '时间未知')}{later?.until ? due(r) ? ' · 已到提醒时间' : ' · 稍后 ' + stamp.format(later.until) : ''}</small><ChevronRightIcon /></span>

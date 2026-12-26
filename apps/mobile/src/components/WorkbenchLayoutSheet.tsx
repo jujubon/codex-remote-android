@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
-import { AppearanceSettings } from './AppearanceSettings';
+import { AppearanceSettings, ThemeEntry } from './AppearanceSettings';
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from './Icons';
 import {
   availableWorkbenchTools, defaultWorkbenchLayout, moduleNames, moveModule, moveWorkbenchTool, setModuleMode,
@@ -89,6 +89,7 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title="自定义工作台" className="dock-layout-sheet"
     closeLabel="关闭工作台设置" onClosed={onClose}>
+    <ThemeEntry onApplied={() => dialog.current?.close()} />
     <section className="dock-layout-group" aria-label="工作台布局">
       <div className="dock-layout-heading">
         <h3>模块布局</h3>

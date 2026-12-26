@@ -1,3 +1,6 @@
+import { NoteStationery } from './NoteStationery';
+import { noteCoverImage } from '../lib/noteStationery';
+import { PersonalArt } from './PersonalArt';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
@@ -120,9 +123,11 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
             </button>
           </div>
         </div>}
-        {notes ? visible.length ? <div className="dock-list notes-list">
-          {visible.map(note => <div className="notes-record" key={note.id}>
+        {notes ? visible.length ? <div className="dock-list notes-list" data-journal={!body || undefined}>
+          {visible.map(note => <div className="notes-record" key={note.id} data-paper={!body ? note.paper ?? 'theme' : undefined}>
             <button type="button" className="dock-list-row" onClick={() => setEditing(note)}>
+              {!body && noteCoverImage(note.cover) && <span className="note-cover-thumb" aria-hidden="true"
+                style={{ backgroundImage: noteCoverImage(note.cover) }} />}
               <span className="dock-row-icon">{note.kind === 'body' ? <CameraIcon /> : <ClipboardIcon />}</span>
               <span className="dock-row-copy">
                 <span className="notes-record-title">
@@ -141,6 +146,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
               onClick={() => setDeleting(note)}><TrashIcon /></button>
           </div>)}
         </div> : <section className="notes-empty">
+          <PersonalArt kind={body ? 'camera' : 'journal'} />
           <span className="dock-row-icon">{body ? <CameraIcon /> : <ClipboardIcon />}</span>
           <h2>{filtering ? '没有匹配的备忘' : body ? '记录第一次对比照' : '还没有备忘录'}</h2>
           {filtering ? <button type="button" className="secondary-button"
@@ -239,17 +245,20 @@ function NoteEditor({ note, onSave, onClose }: {
 
   return <><AssistantSettingsSheet dialogRef={dialog} titleId="notes-editor-title" title={existing ? '编辑记录' : isBody ? '新建身材记录' : '新建备忘'}
     dirty={draft.title !== note.title || draft.text !== note.text || draft.date !== note.date || draft.pinned !== note.pinned
+      || draft.cover !== note.cover || draft.paper !== note.paper
       || (draft.folder ?? '') !== (note.folder ?? '') || tagText !== (note.tags ?? []).join(' ')
       || JSON.stringify(draft.photos) !== JSON.stringify(note.photos)}
     closeLabel="关闭编辑" onClosed={onClose} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
     footer={<div className="notes-sheet-footer"><button type="button" className="primary-button" disabled={busy}
       onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button></div>}>
-    <div className="notes-form" inert={busy}>
+    <div className="notes-form" inert={busy} data-paper={isBody ? undefined : draft.paper ?? 'theme'}>
       <label>标题<input disabled={busy} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}
         maxLength={120} placeholder={isBody ? '可选，例如「11 月对比」' : '给备忘录起个名字'} enterKeyHint="next" /></label>
       {isBody && <label>拍摄日期<input type="date" disabled={busy} value={draft.date} max={trainingDateKey(new Date())}
         onChange={event => setDraft({ ...draft, date: event.target.value })} /></label>}
       {!isBody && <>
+        <NoteStationery disabled={busy} paper={draft.paper} cover={draft.cover}
+          onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
         <div className="notes-category">
           <label>文件夹<input disabled={busy} value={draft.folder ?? ''} maxLength={36} placeholder="未分类" onChange={e => setDraft({ ...draft, folder: e.target.value })} /></label>
           <label>标签<input disabled={busy} value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>

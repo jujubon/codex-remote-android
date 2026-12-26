@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { AssistantPage } from './AssistantSwitcher';
 import { ChatIcon, DumbbellIcon, HomeIcon, MonitorIcon, MailIcon, ClipboardIcon, EditIcon } from './Icons';
 import { availableTab, useAppearance, type ThirdTab } from '../lib/appearance';
+import './home-nav-motion.css';
 
 export type HomePage = AssistantPage | 'workbench' | 'computer' | 'mail' | 'todos' | 'training' | 'notes';
 type HomeTab = 'workbench' | 'assistant' | ThirdTab | 'computer';

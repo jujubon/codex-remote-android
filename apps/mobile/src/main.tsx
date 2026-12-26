@@ -8,6 +8,7 @@ import './mobile-theme.css';
 import './workbench.css';
 import './appearance.css';
 import './interaction-feedback.css';
+import './landscape.css';
 import { initAppearance } from './lib/appearance';
 
 configureAppViewport(Capacitor.getPlatform());

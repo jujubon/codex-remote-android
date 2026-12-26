@@ -1,3 +1,4 @@
+import { PersonalArt } from './PersonalArt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { beginWorkout, completedSets, completeTrainingSet, finishWorkout, nextTrainingPart,
@@ -247,6 +248,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
         {saved && lastWorkout && <SessionTrends history={data.history} onReview={() => setView('review')} />}
         <section className="training-today">
           <div className="training-today-heading">
+            <PersonalArt kind="run" />
             <h2>{todayTitle}</h2>
             <p>{trainingDayLabel.format(new Date(`${today}T00:00:00`))}</p>
           </div>

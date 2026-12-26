@@ -1,0 +1,62 @@
+.task-center [data-kind="pending"] { --task-color: var(--amber); }
+.task-center [data-kind="active"] { --task-color: var(--accent); }
+.task-center [data-kind="issue"] { --task-color: var(--red); }
+.task-center [data-kind="completed"] { --task-color: var(--green); }
+.task-center [data-kind="later"] { --task-color: #6756b7; }
+.task-center [data-kind="star"] { --task-color: #aa6012; }
+html[data-theme="dark"] .task-center [data-kind="later"] { --task-color: #c4b8ff; }
+html[data-theme="dark"] .task-center [data-kind="star"] { --task-color: #ffcb77; }
+.task-center .task-filters button {
+  gap: min(.35em, 4px);
+  min-width: 0;
+  line-height: 1.3;
+}
+.task-center .task-glyph {
+  display: block;
+  width: 1.12em;
+  height: 1.12em;
+  flex: none;
+  color: var(--task-color);
+  stroke-width: 2;
+}
+.task-center .task-filters button[aria-pressed="true"] .task-glyph { color: inherit; }
+.task-center .task-open b { display: inline-flex; align-items: center; gap: 4px; }
+.task-center .task-signal {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  color: var(--task-color);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.task-signal > * { grid-area: 1 / 1; }
+.task-signal .task-meter {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: repeating-linear-gradient(120deg, currentColor 0 2px, transparent 2px 4px);
+}
+.task-center .task-signal[data-kind="active"] { background: none; }
+.task-center .task-signal[data-kind="active"] .task-glyph { visibility: hidden; }
+.task-center .task-signal[data-kind="completed"] .task-meter { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]):not([data-key-navigation]) .task-signal[data-finished] .task-meter {
+    background: currentColor;
+    animation: task-bar-finish 190ms var(--ease-out) both;
+  }
+  html:not([data-motion="off"]):not([data-key-navigation]) .task-signal[data-finished] .task-glyph {
+    animation: task-check-reveal 150ms var(--ease-out) 115ms both;
+  }
+  @keyframes task-bar-finish {
+    from { transform: scaleX(.55); opacity: 1; }
+    50% { transform: scaleX(1); opacity: 1; }
+    to { transform: scaleX(.35); opacity: 0; }
+  }
+  @keyframes task-check-reveal {
+    from { opacity: 0; transform: scale(.92); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}
+html:is([data-motion="off"], [data-key-navigation]) .task-center .task-deck { animation: none; }

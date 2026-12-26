@@ -1,3 +1,4 @@
+import { PersonalArt } from './PersonalArt';
 import { useMemo, useState } from 'react';
 import { completedSets, trainingDateKey, trainingDuration, trainingPartLabel, trainingParts, trainingSetLabel, type SavedWorkout } from '../lib/training';
 import { ChevronRightIcon } from './Icons';
@@ -84,7 +85,7 @@ export function TrainingCalendar({ history }: { history: SavedWorkout[] }) {
         <h2><time dateTime={selected}>{dateLabel.format(selectedDate)} <span>{weekdayLabel.format(selectedDate)}</span></time></h2>
         {selectedRecords.length > 0 && <span>{selectedRecords.length} 次训练</span>}
       </header>
-      {selectedRecords.length === 0 && <p className="training-card training-empty">当天没有训练记录</p>}
+      {selectedRecords.length === 0 && <p className="training-card training-empty"><PersonalArt kind="training" />当天没有训练记录</p>}
       {selectedRecords.map(item => <details className="training-card training-record" key={item.id} open={selectedRecords.length === 1 || undefined}>
         <summary>
           <span className="training-record-heading">

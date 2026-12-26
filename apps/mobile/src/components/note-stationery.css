@@ -1,0 +1,132 @@
+.note-stationery, .note-cover-thumb { display: none; }
+.notes-form[data-paper], .notes-record[data-paper], .note-paper-choices button {
+  --note-tint: var(--accent);
+  --note-fill: color-mix(in srgb, var(--note-tint) 8%, var(--surface));
+  --note-edge: color-mix(in srgb, var(--note-tint) 72%, var(--surface));
+}
+.notes-form [data-paper=plain], :is(.notes-form,.notes-record)[data-paper=plain] { --note-tint: var(--surface); }
+.notes-form [data-paper=honey], :is(.notes-form,.notes-record)[data-paper=honey] { --note-tint: #f6a627; }
+.notes-form [data-paper=rose], :is(.notes-form,.notes-record)[data-paper=rose] { --note-tint: #e56e78; }
+.notes-form [data-paper=sage], :is(.notes-form,.notes-record)[data-paper=sage] { --note-tint: #42ae76; }
+.notes-form [data-paper=sky], :is(.notes-form,.notes-record)[data-paper=sky] { --note-tint: #4c9ae5; }
+html[data-scene]:not([data-scene=classic]) .notes-list[data-journal=true] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+html[data-scene]:not([data-scene=classic]) .notes-list[data-journal=true] .notes-record {
+  min-width: 0;
+  background: var(--surface);
+  border-radius: var(--surface-radius, 16px);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+html[data-scene]:not([data-scene=classic]) .notes-list[data-journal=true] .notes-record:not([data-paper=plain]) {
+  border-inline-start: 4px solid var(--note-edge);
+  background: linear-gradient(112deg, var(--note-fill), var(--surface) 92%);
+}
+html[data-scene]:not([data-scene=classic]) .notes-list[data-journal=true] .dock-list-row {
+  min-width: 0;
+  padding-inline: 10px 3px;
+  gap: 9px;
+  background: transparent;
+}
+html[data-scene]:not([data-scene=classic]) .notes-list[data-journal=true] .dock-list-row:active { background: var(--surface-pressed); }
+html[data-scene]:not([data-scene=classic]) .notes-record .note-cover-thumb {
+  display: block;
+  width: clamp(36px, 13vw, 54px);
+  height: 48px;
+  background-color: var(--accent-soft);
+  background-size: cover;
+  background-position: center;
+  border-radius: 10px;
+}
+html[data-scene]:not([data-scene=classic]) .notes-record .note-cover-thumb + .dock-row-icon { display: none; }
+html[data-scene]:not([data-scene=classic]) .notes-form[data-paper]:not([data-paper=plain]) :is(textarea,.note-markdown) {
+  background-color: var(--note-fill);
+  background-image: repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--ink) 1.5%, transparent) 3px 4px);
+  border-inline-start: 3px solid var(--note-edge);
+}
+html[data-scene]:not([data-scene=classic]) .notes-sheet .notes-form[data-paper]:not([data-paper=plain]) textarea {
+  line-height: 1.625;
+  min-height: calc(6.5em + 22px);
+  background-image: repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--ink) 1.5%, transparent) 3px 4px),
+    repeating-linear-gradient(to bottom, transparent 0 calc(1.625em - 1px), color-mix(in srgb, var(--ink) 9%, transparent) calc(1.625em - 1px) 1.625em);
+  background-position: 0 0, 0 10px;
+  background-attachment: local;
+}
+html[data-scene]:not([data-scene=classic]) .notes-form .note-stationery {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius, 12px);
+  background: var(--note-fill);
+}
+.note-cover-preview { width: 100%; aspect-ratio: 3 / 1; background: center / cover no-repeat; }
+.note-stationery details { min-width: 0; }
+.note-stationery summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.note-stationery summary::-webkit-details-marker { display: none; }
+.note-stationery summary small { color: var(--muted); margin-inline-start: auto; font-weight: 450; text-align: end; font-size: .8125rem; }
+.note-stationery summary svg { width: 17px; height: 17px; flex: none; }
+.note-stationery details[open] summary svg { transform: rotate(180deg); }
+.note-paper-choices, .note-cover-choices {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  background: var(--surface);
+}
+.note-paper-choices { grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.note-cover-choices { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-bottom: 8px; }
+.note-stationery button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  min-width: 0;
+  min-height: 48px;
+  gap: 6px;
+  padding: 5px 2px;
+  font-size: .8125rem;
+  color: var(--muted);
+  border: none;
+  background: transparent;
+  touch-action: manipulation;
+}
+.note-stationery button[aria-pressed=true] { color: var(--accent); font-weight: 700; }
+.note-stationery button > span {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--note-tint) 58%, var(--surface));
+}
+.note-stationery .note-cover-choices button > span {
+  width: 100%;
+  height: 36px;
+  border-radius: 7px;
+  background: var(--surface-subtle) center / cover no-repeat;
+}
+.note-stationery button[aria-pressed=true] > span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.note-stationery button svg { width: 19px; height: 19px; padding: 3px; color: white; border-radius: 50%; background: #23394d; }
+@media (max-width: 315px) {
+  .note-paper-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .note-cover-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

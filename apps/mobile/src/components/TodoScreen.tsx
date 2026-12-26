@@ -1,3 +1,5 @@
+import { personalMotionAllowed } from '../lib/personalMotion';
+import { PersonalArt } from './PersonalArt';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
@@ -68,7 +70,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     return () => window.clearTimeout(timer);
   }, [finishing]);
   function showCompletion(id: number) {
-    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setFinishing(id);
+    if (personalMotionAllowed()) setFinishing(id);
   }
   const repeats = mode !== 'none' && mode !== 'once';
   const originalMode = editing?.dailyTimes?.length ? editing.repeat?.kind ?? 'daily' : editing?.remindAt ? 'once' : 'none';
@@ -400,9 +402,11 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
             </button>
           </div>))}
         </ul>}
-        {canLoadMail && mail && !mailError && !mailRows.length && <p className="dock-empty">这里还没有邮件待办</p>}
+        {canLoadMail && mail && !mailError && !mailRows.length && <p className="dock-empty todo-mail-empty">
+          {(filter === 'review' || !!personalRows.length) && <PersonalArt kind="mail" />}这里还没有邮件待办</p>}
       </section>}
       {local && !personalRows.length && !mailRows.length && filter !== 'review' && <div className="todo-empty">
+        <PersonalArt kind="checklist" />
         <span className="dock-row-icon"><ClipboardIcon aria-hidden="true" /></span>
         <h2>{filter === 'done' ? '还没有已完成的待办' : '还没有个人待办'}</h2>
         {filter === 'pending' && <button className="secondary-button" type="button" disabled={busy} onClick={() => openEditor()}>添加待办</button>}

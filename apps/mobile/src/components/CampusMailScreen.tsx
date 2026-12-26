@@ -1,3 +1,4 @@
+import { PersonalArt } from './PersonalArt';
 import { AssistantSelect } from './AssistantSelect';
 import { MailBodyText } from './MailBodyText';
 import { ConfirmationDialog } from './ConfirmationDialog';
@@ -303,6 +304,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
       {inbox?.analysisStatus && <p className="computer-feedback" role="status">{inbox.analysisStatus}</p>}
       {connected && !inbox && !error && <p className="computer-feedback" role="status">正在读取邮箱…</p>}
       {inbox && !inbox.configured && <section className="mail-connect-card">
+        <PersonalArt kind="mail" />
         <span className="mail-symbol"><MailIcon /></span><h2>连接邮箱</h2>
         <p>在电脑上完成授权后，这里会同步最近的邮件。</p>
         <button className="primary-button" type="button" onClick={openSettings}>查看连接方法</button>
@@ -321,7 +323,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         </div>
         {inbox.smartMail && inbox.provider === 'off' && <button type="button" className="secondary-button mail-enable-ai"
           onClick={openSettings}>开启自动摘要与分类<ChevronRightIcon aria-hidden="true" /></button>}
-        {rows.length === 0 && <p className="mail-empty">{query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
+        {rows.length === 0 && <p className="mail-empty"><PersonalArt kind="mail" />{query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
         <ul className="mail-list">{rows.map(({ row, deadline, important }) => <li key={row.id}>
           <button className="mail-row" type="button" onClick={() => showMail(row.id)}>
             <span className="mail-row-icon" data-priority={important}><MailIcon /></span>

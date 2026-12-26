@@ -3,8 +3,9 @@ import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { readBackupReceipt } from '../lib/backupSummary';
+import { interactionFeedback } from '../lib/interactionFeedback';
 import { useThreadMarks } from '../lib/threadMarks';
-import { useAppearance } from '../lib/appearance';
+import { useAppearance, useDisplayMode, visualsFor } from '../lib/appearance';
 import { loadTraining } from '../lib/trainingStore';
 import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
@@ -16,7 +17,7 @@ import {
 } from '../lib/workbenchLayout';
 import { DisclosurePanel } from './DisclosurePanel';
 import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
-import { BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import { ShieldIcon, BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
 const LayoutSheet = lazy(() => import('./WorkbenchLayoutSheet').then(m => ({ default: m.WorkbenchLayoutSheet })));
@@ -93,6 +94,23 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const day = localTodoDay(now);
   const [personalTodos, setPersonalTodos] = useState<PersonalTodo[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
+  const art = useRef<HTMLDivElement>(null);
+  const appearance = useAppearance();
+  const mode = useDisplayMode();
+  const visual = visualsFor(appearance);
+  const previousPhase = useRef(phase);
+  const [arrival, showArrival] = useState(0);
+  useEffect(() => {
+    if (phase === 'connected' && previousPhase.current !== 'connected' && !document.hidden && !document.querySelector('dialog[open]')) {
+      if (appearance.haptics) interactionFeedback('connection');
+      showArrival(n => n + 1);
+    }
+    previousPhase.current = phase;
+  }, [phase, appearance.haptics]);
+  function trackScroll(y: number) {
+    scrollPosition.current = y;
+    if (art.current && visual.motion) art.current.style.setProperty('--parallax', Math.min(24, Math.max(0, y) * .15) + 'px');
+  }
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scrollPosition.current;
   }, [scrollPosition]);
@@ -178,8 +196,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'waiting_input' ? '待回复'
       : thread.state === 'waiting_approval' ? '待审批' : progress?.control ?? '';
     const project = !thread.projectless && (thread.projectLabel || thread.cwd.split(/[/\\]/).filter(Boolean).at(-1));
-    return <button key={thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onThread(thread.id, target)}>
-      <span className="dock-row-icon">{target ? <AlertIcon /> : <ChatIcon />}</span>
+    return <button key={thread.id} className="dock-list-row dock-task-row" type="button" data-issue={thread.state === 'error' || thread.state === 'quota_limited' || undefined} onClick={() => onThread(thread.id, target)}>
+      <span className="dock-row-icon">{target?.kind === 'approval' || thread.state === 'waiting_approval' ? <ShieldIcon /> :
+        target?.kind === 'input' || thread.state === 'waiting_input' ? <ChatIcon /> :
+        target || thread.state === 'error' || thread.state === 'quota_limited' ? <AlertIcon /> : <ChatIcon />}</span>
       <span className="dock-row-copy"><strong>{taskTitle(thread)}</strong>
         <small>{assistants[thread.assistant ?? 'codex']}{project ? ` · ${project}` : ''}{target?.handling === 'desktop' ? ' · 到电脑处理' : ''}</small>
         {progress?.label && <small>{progress.label}</small>}
@@ -222,7 +242,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   ].sort((a, b) => b.at - a.at);
   const activityRow = (entry: (typeof activity)[number]) => entry.copilot ? copilotRow(entry.item) : taskRow(entry.item);
   const running = activity.filter(t => t.running);
-  const compact = useAppearance().density === 'compact';
+  const compact = appearance.density === 'compact';
   const saved = useThreadMarks(messageScope);
   const github = useThreadMarks(providerScope);
   const dueLater = saved.rows.some(row => row.until && row.until <= now.getTime() && threads.some(t => t.id === row.id)) ||
@@ -311,8 +331,12 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
       </div>
     </header>
-    <div className="dock-scroll" ref={scroll} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; }}>
+    <div className="dock-scroll" ref={scroll} onScroll={event => trackScroll(event.currentTarget.scrollTop)}>
       <div className="dock-overview" data-connected={phase === 'connected' || undefined}>
+        <div aria-hidden="true" className="dock-horizon" ref={art}>
+          <i key={mode + visual[mode].name} />
+          {arrival > 0 && phase === 'connected' && <b key={arrival} />}
+        </div>
         {phase === 'connected' && onConnection
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
             <span className="status-dot" /><span>电脑已连接
@@ -329,15 +353,17 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       </div>
 
       {pendingRows.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">
-        <h2 id="dock-attention">待你处理 <small>{pendingRows.length}</small></h2>
+        <div className="dock-section-heading dock-pending-heading">
+          <h2 id="dock-attention">待你处理 <small>{pendingRows.length}</small></h2>
+          {pendingRows.length > pendingLimit && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
+            onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
+        </div>
         <div className="dock-list">
           {pendingRows.slice(0, pendingLimit)}
           {pendingRows.length > pendingLimit && <DisclosurePanel id={pendingId} open={showPending} className="dock-extra-tasks">
             {pendingRows.slice(pendingLimit)}
           </DisclosurePanel>}
         </div>
-        {pendingRows.length > pendingLimit && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
-          onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
       {layout.modules.map(({ id, mode }) => {
         if (mode === 'hidden' || (id === 'running' && !running.length)) return null;

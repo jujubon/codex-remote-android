@@ -1,3 +1,4 @@
+import { PersonalArt } from './PersonalArt';
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { TrainingBodyTrend, TrainingPhotoEvidence, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewWorkSet } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
@@ -107,7 +108,7 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
           disabled={offset === 0} onClick={() => setOffset(value => value + 1)}><ChevronRightIcon /></button>
       </header>
       {offset !== 0 && <button type="button" className="training-text-button training-review-reset" onClick={() => setOffset(0)}>回到{selected.current}</button>}
-      {current.sessions === 0 ? <p className="training-empty">这段时间还没有训练记录。</p> : <>
+      {current.sessions === 0 ? <p className="training-empty"><PersonalArt kind="training" />这段时间还没有训练记录。</p> : <>
         <dl className="training-review-numbers">
           <div><dt>{period === 'day' ? '训练次数' : '训练天数'}</dt><dd>{period === 'day' ? current.sessions : current.days} <small>{period === 'day' ? '次' : '天'}</small></dd></div>
           <div><dt>工作组</dt><dd>{current.workSets} <small>组</small></dd></div>
@@ -117,7 +118,9 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
         </dl>
         <ul className="training-review-parts" aria-label="训练部位">
           {trained.map(part => <li key={part.part}>
-            <strong>{trainingPartLabel[part.part]}</strong><span>{part.sessions} 次</span>
+            <strong>{trainingPartLabel[part.part]}</strong>
+            <span className="training-bar-track" aria-hidden="true"><i style={{ width: part.sessions * 100 / current.sessions + '%' }} /></span>
+            <span>{part.sessions} 次</span>
           </li>)}
         </ul>
         {previous && <p className="training-review-comparison">
