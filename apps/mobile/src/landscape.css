@@ -1,4 +1,4 @@
-/* The panorama belongs to the connection row. No extra scrolling surface or gesture target. */
+/* The panorama belongs to the connection row. All artwork stays behind the controls. */
 html[data-scene] {
   --sky: var(--header-start);
   --art-wash: var(--accent-soft);
@@ -106,23 +106,6 @@ html[data-material=solid] .home-nav { background:var(--surface) !important; back
   html[data-scene]:not([data-scene=classic]) .dock-overview { min-height:64px; padding-bottom:8px; }
 }
 html[data-scene][data-density=compact]:not([data-scene=classic]) .dock-overview { min-height:88px; padding-bottom:20px; }
-@media (prefers-reduced-motion:no-preference) {
-  html[data-motion=on] .dock-horizon i {
-    translate:0 var(--parallax,0px);
-    animation:sky-dawn .4s var(--ease-out) backwards;
-  }
-  html[data-motion=on][data-scene=night] .dock-horizon b {
-    position:absolute; width:30px; height:30px; border-radius:50%; left:74%; top:41%;
-    background:radial-gradient(#fff9d3,#ffca6680,transparent 70%); opacity:0;
-    animation:beacon-arrival 850ms ease-out;
-  }
-  @keyframes sky-dawn { from { opacity:.18; } }
-  @keyframes beacon-arrival {
-    from { opacity:.2; transform:translate(-50%,-50%) scale(.4); }
-    34% { opacity:1; transform:translate(-50%,-50%) scale(1.6); }
-    to { opacity:0; transform:translate(-50%,-50%) scale(2.3); }
-  }
-}
 html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] *::after,
 html[data-motion=off] dialog::backdrop {
   animation-duration:.01ms !important; animation-iteration-count:1 !important;
@@ -134,12 +117,10 @@ html[data-scene=night] .dock-horizon i { inset-block-start:26px; }
 html[data-scene=night] .dock-horizon::after {
   background:linear-gradient(var(--sky) 26px,transparent 54%,transparent 96%,var(--art-wash) 108%);
 }
-html[data-motion=on][data-scene=night] .dock-horizon b { top:calc(40% + 16px); }
 html[data-scene]:not([data-scene=classic]) .dock-overview { margin-top:-6px; }
 html[data-scene]:not([data-scene=classic]) .dock-top-bar { border:0; }
 @media(max-height:540px) {
   html[data-scene=night] .dock-horizon i { inset-block-start:0; }
-  html[data-scene=night] .dock-horizon b { display:none; }
 }
 
 .dock-pending-heading { flex-wrap:wrap; row-gap:12px; }

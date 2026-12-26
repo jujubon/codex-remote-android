@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
-import { saveTheme, useAppearance, useDisplayMode, visualsFor, type ThemePref } from '../lib/appearance';
+import { saveTheme, useAppearance, useDisplayMode, useEffectLimit, visualsFor, type ThemePref } from '../lib/appearance';
+import { effectLevel, revealTheme, type ThemePoint } from '../lib/appearanceEffects';
 import { artUrl, createView, defaultVisuals, photoColors, sceneNames, sceneVariables, validTime,
   type Mode, type Scene, type SceneView, type Visuals } from '../lib/scenes';
 import { prepareWallpaper, useWallpapers, type PhotoChanges } from '../lib/wallpaper';
@@ -9,6 +10,11 @@ import './theme-studio.css';
 
 const tones = { violet: '#6240bd', ink: '#086477', blue: '#2464c7', teal: '#06746a' };
 const schedules = [['clock','自动昼夜'],['system','跟随系统'],['light','固定白天'],['dark','固定夜晚']] as const;
+const effects = [
+  ['quiet', '静谧', '关闭装饰动效，节省电量。'],
+  ['live', '灵动', '保留轻柔的切换和反馈，适合日常使用。'],
+  ['immersive', '沉浸', '增加风景与光影的动态细节，可能更耗电。'],
+] as const;
 const adjustments = [
   ['zoom','缩放',100,250], ['x','左右位置',0,100], ['y','上下位置',0,100],
   ['brightness','亮度',40,155], ['blur','模糊',0,16], ['opacity','不透明度',0,100],
@@ -21,6 +27,8 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const applied = useRef(false);
+  const origin = useRef<ThemePoint | null>(null);
+  const limit = useEffectLimit();
   const pick = useRef<HTMLInputElement>(null);
   const temp = useRef<Partial<Record<Mode, string>>>({});
   const [edits, setEdits] = useState<PhotoChanges>({});
@@ -36,6 +44,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
   const drag = useRef<{ id: number; x: number; y: number; start: SceneView } | null>(null);
   const dirty = JSON.stringify(visual) !== JSON.stringify(visualsFor(initial)) ||
     !!Object.keys(edits).length || accent !== initial.accent || theme !== initial.theme;
+  const level = effectLevel(visual);
   const view = visual[phase];
   const photo = phase in edits ? edits[phase] : saved.photos[phase];
   const url = phase in edits ? temp.current[phase] : saved.urls[phase];
@@ -52,6 +61,17 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
     return () => { for (const item of Object.values(urls)) if (item) URL.revokeObjectURL(item); };
   }, []);
 
+  useLayoutEffect(() => {
+    const panel = preview.current;
+    const stop = () => panel?.getAnimations?.().forEach(animation => animation.cancel());
+    if (limit || level === 'quiet') stop();
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', stop);
+    };
+  }, [level, limit]);
+
   function update(next: Partial<Visuals>) { setVisual(old => ({ ...old, ...next })); report(''); }
   function edit(next: Partial<SceneView>) { update({ [phase]: { ...view, ...next } }); }
   function switchMode(target: Mode) {
@@ -64,13 +84,16 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
   }
   function reveal(event: MouseEvent<HTMLButtonElement>) {
     const panel = preview.current;
-    if (!panel?.animate || !visual.motion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!panel?.animate || document.hidden || limit || level === 'quiet') return;
     const box = event.currentTarget.getBoundingClientRect();
-    const origin = box.left + box.width / 2 - panel.getBoundingClientRect().left;
-    const mask = (size: number) => 'circle(' + size + '% at ' + origin + 'px 100%)';
+    const frame = panel.getBoundingClientRect();
+    const x = (event.detail ? event.clientX : box.left + box.width / 2) - frame.left;
+    const y = (event.detail ? event.clientY : box.top + box.height / 2) - frame.top;
+    const center = Math.min(frame.width, Math.max(0, x)) + 'px ' + Math.min(frame.height, Math.max(0, y)) + 'px';
+    const mask = (size: number) => 'circle(' + size + '% at ' + center + ')';
     panel.getAnimations().forEach(a => a.cancel());
     panel.animate([{ clipPath: mask(8), opacity: 0.5 }, { clipPath: mask(155), opacity: 1 }],
-      { duration: 260, easing: 'cubic-bezier(.2,.75,.25,1)' });
+      { duration: level === 'immersive' ? 360 : 260, easing: 'cubic-bezier(.2,.75,.25,1)' });
   }
   function choose(name: Scene) {
     setConfirm(false);
@@ -108,8 +131,12 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
     setVisual(classic ? { ...defaultVisuals, light: createView('classic'), dark: createView('classic'),
       material: 'solid', autoColor: false } : defaultVisuals);
   }
-  async function save() {
+  async function save(event: MouseEvent<HTMLButtonElement>) {
     if (busy || invalidTime || pendingPhoto) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    origin.current = null;
+    if (dirty && !limit && level !== 'quiet') origin.current = event.detail
+      ? { x: event.clientX, y: event.clientY } : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     setBusy(true);
     try {
       await saveTheme({ theme, visuals: visual, accent }, edits);
@@ -118,12 +145,15 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
     } catch { report('未能保存，请检查本机存储空间。原设置仍然有效。'); setBusy(false); }
   }
   return <AssistantSettingsSheet dialogRef={dialog} titleId={title} title="外观与主题" className="theme-studio"
-    locked={busy} dirty={dirty} closeLabel="关闭主题设置" onClosed={() => onClose(applied.current)}
+    locked={busy} dirty={dirty} closeLabel="关闭主题设置" onClosed={() => {
+      onClose(applied.current);
+      if (applied.current && origin.current) revealTheme(origin.current);
+    }}
     footer={<div className="studio-footer">
       {message ? <small role="alert">{message}</small> :
         <span>{theme === 'clock' ? visual.sunrise + ' 白天 · ' + visual.sunset + ' 夜晚' :
           schedules.find(([id]) => id === theme)?.[1]}</span>}
-      <button type="button" disabled={busy || invalidTime || pendingPhoto} className="primary-button" onClick={() => void save()}>
+      <button type="button" disabled={busy || invalidTime || pendingPhoto} className="primary-button" onClick={e => void save(e)}>
         {busy ? '正在处理…' : '应用主题'}</button>
     </div>}>
     <fieldset disabled={busy} className="studio-controls">
@@ -200,9 +230,17 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
       </div>}
       <label className="studio-row">对话使用淡化壁纸<input type="checkbox" checked={visual.chat}
         onChange={e => { update({ chat: e.target.checked }); showChat(true); }} /></label>
-      <label className="studio-row">装饰动效<input type="checkbox" checked={visual.motion}
-        onChange={e => update({ motion: e.target.checked })} /></label>
-      <small>系统开启减少动态效果时将自动减少动效。选择纯色并关闭动效可降低绘制负担。</small>
+      <h3>装饰动效</h3>
+      <div className="studio-options studio-effects" role="group" aria-label="装饰动效">
+        {effects.map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={level === id}
+            onClick={() => update({ motion: id !== 'quiet', immersive: id === 'immersive' })}>{label}</button>)}
+      </div>
+      <small role="status">
+        {level !== 'quiet' && limit
+          ? (limit === 'system' ? '系统已开启减少动态效果' : limit === 'saver' ? '系统已开启省电模式' : '当前电量偏低') + '，暂用静谧。恢复后自动使用所选动效。'
+          : effects.find(([id]) => id === level)?.[2]}
+      </small>
       <div className="studio-file">
         <button type="button" className="dock-link" onClick={() => restore(true)}>恢复经典紫色</button>
         <button type="button" className="dock-link" onClick={() => restore(false)}>恢复默认昼夜</button>

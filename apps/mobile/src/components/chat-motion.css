@@ -1,0 +1,59 @@
+/* Live arrivals are measured once by useChatArrival. A pending item restored
+   from cache must not play the older mount-based sending animation. */
+.conversation-screen .message-stream .message-row.role-user[data-sending] .message-bubble { animation: none; }
+.conversation-screen .message-row.role-user .message-bubble { transform-origin: right bottom; }
+
+/* A subdued accent identifies the menu source even with motion disabled.
+   Retain the app's existing material blur and native dialog transitions. */
+.thread-screen .thread-list :is(.thread-card[data-menu-source], .project-heading:has(.project-hide[aria-expanded=true])) {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.conversation-screen .message-row[data-menu-source] .message-bubble {
+  outline: 2px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  outline-offset: 2px;
+}
+.app-screen .session-dialog:is(.thread-actions-sheet, .project-art-sheet, .message-actions-sheet, .conversation-actions-dialog)::backdrop {
+  background: color-mix(in srgb, var(--accent) 6%, rgb(13 12 27 / 34%));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]) .thread-screen > :is(.thread-list, .thread-browser)[data-assistant-shift] {
+    --assistant-enter: 12px;
+    animation: assistant-content-in 220ms cubic-bezier(.2,.75,.25,1) backwards;
+  }
+  html:not([data-motion="off"]) .thread-screen > .thread-browser[data-assistant-shift] {
+    --assistant-enter: 6px;
+    animation-duration: 180ms;
+  }
+  html:not([data-motion="off"]) .thread-screen > [data-assistant-shift="previous"] { --assistant-direction: -1; }
+  html:not([data-motion="off"]) .thread-screen .thread-card:has(> [data-menu-press]) {
+    animation: thread-press-rise 235ms 235ms var(--ease-out) forwards;
+  }
+  html:not([data-motion="off"]) .thread-screen .thread-list :is(.thread-card, .project-heading) {
+    transition: scale 150ms var(--ease-out), translate 150ms var(--ease-out);
+  }
+  html:not([data-motion="off"]) .thread-screen .thread-list :is(.thread-card[data-menu-source], .project-heading:has(.project-hide[aria-expanded=true])) {
+    border-radius: var(--control-radius);
+    translate: 0 -2px;
+    scale: .987;
+  }
+  html:not([data-motion="off"]) .conversation-screen .message-row[data-menu-source] .message-bubble {
+    animation: message-menu-rise 180ms var(--ease-out) both;
+  }
+  html:not([data-motion="off"]) .conversation-screen .composer[aria-busy="true"] {
+    animation: composer-handoff 220ms var(--ease-out);
+  }
+}
+@keyframes assistant-content-in {
+  from { opacity: .5; translate: calc(var(--assistant-enter) * var(--assistant-direction, 1)) 0; }
+}
+@keyframes thread-press-rise {
+  to { translate: 0 -2px; scale: .987; border-radius: var(--control-radius); background-color: var(--accent-soft); }
+}
+@keyframes message-menu-rise {
+  to { translate: 0 -2px; }
+}
+@keyframes composer-handoff {
+  from { border-color: var(--accent); }
+}

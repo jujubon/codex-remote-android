@@ -18,6 +18,7 @@ export type Visuals = {
   material: Material;
   autoColor: boolean;
   motion: boolean;
+  immersive: boolean;
   chat: boolean;
 };
 export const sceneNames = { lake: '紫霞山湖', night: '星夜灯塔', forest: '晨曦森林', classic: '经典纯净', custom: '自定义壁纸' };
@@ -26,7 +27,7 @@ export const createView = (name: Scene): SceneView => ({
 });
 export const defaultVisuals: Visuals = {
   light: createView('lake'), dark: createView('night'),
-  sunrise: '07:00', sunset: '19:00', material: 'soft', autoColor: true, motion: true, chat: false,
+  sunrise: '07:00', sunset: '19:00', material: 'soft', autoColor: true, motion: true, immersive: false, chat: false,
 };
 function bounded(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
@@ -45,7 +46,8 @@ export function parseVisuals(value?: Partial<Visuals>): Visuals {
     light: parseView(value?.light, defaultVisuals.light), dark: parseView(value?.dark, defaultVisuals.dark),
     sunrise: ok ? value.sunrise! : defaultVisuals.sunrise, sunset: ok ? value.sunset! : defaultVisuals.sunset,
     material: value?.material === 'solid' || value?.material === 'glass' ? value.material : 'soft',
-    autoColor: value?.autoColor !== false, motion: value?.motion !== false, chat: value?.chat === true,
+    autoColor: value?.autoColor !== false, motion: value?.motion !== false,
+    immersive: value?.motion !== false && value?.immersive === true, chat: value?.chat === true,
   };
 }
 export function clockMode({ sunrise, sunset }: Visuals, now: Date): Mode {

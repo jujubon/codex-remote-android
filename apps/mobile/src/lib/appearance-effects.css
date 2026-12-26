@@ -1,0 +1,50 @@
+.studio-effects button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.studio-effects button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor; }
+@media (forced-colors:active) {
+  .studio-effects button[aria-pressed=true] { border:3px solid Highlight; }
+}
+
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  /* Keep controls interactive. Fade at the screen edges even away from the panorama. */
+  html[data-motion=on][data-theme-fade] body::after {
+    content:''; position:fixed; inset:0; pointer-events:none; z-index:999;
+    background:linear-gradient(to bottom, #262348, transparent 48%, #252039);
+    animation:theme-daylight 420ms ease-out both;
+  }
+  html[data-motion=on][data-theme-fade][data-theme=dark] body::after {
+    background:linear-gradient(to bottom, #fff4cf, transparent 48%, #cabffa);
+  }
+  @keyframes theme-daylight { from { opacity:.13; } to { opacity:0; } }
+  html[data-motion=on][data-theme-fade] .dock-horizon[data-previous]::before {
+    content:''; display:block; position:absolute; inset:0; z-index:1; pointer-events:none;
+    background-image:var(--previous-image); background-position:var(--previous-x) var(--previous-y);
+    background-size:cover; transform:scale(var(--previous-zoom)); transform-origin:var(--previous-x) var(--previous-y);
+    translate:0 var(--parallax,0px);
+    filter:brightness(var(--previous-light)) blur(var(--previous-blur));
+    animation:theme-panorama-out 400ms ease-in-out both;
+  }
+  html[data-motion=on][data-theme-fade] .dock-horizon[data-previous]::after { z-index:2; }
+  @media (min-height:541px) {
+    html[data-motion=on][data-theme-fade] .dock-horizon[data-previous=night]::before { top:26px; }
+  }
+  html[data-motion=on][data-theme-fade] :is(.dock-horizon,.dock-top-bar) {
+    transition:background-color 380ms ease-in-out;
+  }
+  @keyframes theme-panorama-out { from { opacity:var(--previous-opacity); } to { opacity:0; } }
+
+  .theme-wave {
+    position:fixed; inset:0; overflow:hidden; contain:strict; pointer-events:none; z-index:1000;
+  }
+  .theme-wave::before {
+    content:''; position:absolute; left:var(--wave-x); top:var(--wave-y); border-radius:50%;
+    width:128px; height:128px; margin:-64px; pointer-events:none;
+    background:radial-gradient(closest-side, transparent 12%,var(--accent-soft) 58%,var(--accent) 78%,transparent);
+    animation:theme-spread 420ms cubic-bezier(.17,.63,.28,1) both;
+  }
+  html[data-effects=immersive] .theme-wave::before { animation-duration:540ms; }
+  @keyframes theme-spread {
+    from { opacity:.16; transform:scale(.1); }
+    44% { opacity:.12; }
+    to { opacity:0; transform:scale(var(--wave-scale)); }
+  }
+}

@@ -1,0 +1,16 @@
+.conversation-screen[data-card-arrival], .conversation-screen[data-card-arrival]::before,
+.dock-screen[data-card-return] .main-top-bar ~ .dock-scroll,
+.task-center[data-card-return] > .hub-layout, .task-center .task-deck[data-card-return],
+.task-center[data-card-return]::backdrop { animation: none; }
+.conversation-return-surface {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  user-select: none;
+  background: var(--surface);
+  background: linear-gradient(155deg, var(--surface) 30%, var(--accent-soft));
+}
+html[data-motion="off"] .conversation-return-surface { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .conversation-return-surface { display: none; }
+}

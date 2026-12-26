@@ -16,6 +16,7 @@ import { RenameThreadDialog } from './RenameThreadDialog';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { ThreadList, type ThreadListPosition } from './ThreadList';
 import { AssistantIllustration } from './AssistantIllustration';
+import { composerOrigin, copilotTail, useChatArrival } from './chatMotion';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { interactionFeedback } from '../lib/interactionFeedback';
 import { cacheScope } from '../lib/remoteCache';
@@ -348,6 +349,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     } else if (element && follow.current) element.scrollTop = element.scrollHeight;
   }, [selected]);
 
+  const sendOrigin = useChatArrival(feed, follow, JSON.stringify([markScope, selected?.id]), copilotTail(selected?.turns.at(-1)),
+    loadingEarlier || searchOpen || !canChat);
+
   async function loadEarlier() {
     const before = selected?.beforeTurnId;
     if (!before || !selected || !canChat || loadingEarlier) return;
@@ -461,6 +465,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
 
   async function send(text: string, files: File[] = []) {
     if (!canChat || running || modelSaving || !conversationId || !account.login) return false;
+    const origin = composerOrigin(feed.current);
     try {
       if (files.length && !allowAttachments) throw new Error('请先更新电脑端到 1.30.0 或更高版本。');
       const attachments = files.length ? await encodeCopilotFiles(files) : undefined;
@@ -485,6 +490,8 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       if (result.id !== (threadId ?? submission.id) || !Array.isArray(result.turns)) throw new Error('对话回执不匹配，请重新核对。');
       submission.acknowledge();
       if (activeDraft.current !== draftKey || activeConnection.current !== connection) return true;
+      sendOrigin.current = origin && !submission.retry && result.turns.at(-1)?.id === submission.id
+        ? { ...origin, target: 'user:' + submission.id } : undefined;
       interactionFeedback('send');
       setError('');
       setConversation(current => mergeLatestPage(current, result));

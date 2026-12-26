@@ -8,6 +8,7 @@ import type { CopilotOverview } from './CopilotScreen';
 import type { AttentionTarget } from '../lib/attention';
 import { ArrowLeftIcon, ChevronRightIcon } from './Icons';
 import { createTaskObservations, TaskGlyph, TaskSignal } from './TaskSignal';
+import { conversationCardKey, taskScrollContainer } from '../lib/conversationCard';
 import './conversationHub.css';
 import './task-center.css';
 
@@ -56,7 +57,7 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
   }
   useLayoutEffect(() => {
     dialog.current?.showModal();
-    if (list.current) list.current.scrollTop = position.current.scroll;
+    if (list.current) taskScrollContainer(list.current).scrollTop = position.current.scroll;
   }, [position]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
@@ -64,11 +65,11 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
   }, []);
   function change(next: Partial<HubPosition>) {
     position.current = { ...view, visible: 40, scroll: 0, ...next };
-    if (list.current && !next.visible) list.current.scrollTop = 0;
+    if (list.current && !next.visible) taskScrollContainer(list.current).scrollTop = 0;
     setView(position.current);
   }
   return <dialog ref={dialog} className="conversation-hub task-center" aria-label="任务中心" onClose={onClose}>
-    <div className="hub-layout">
+    <div className="hub-layout" onScroll={e => { position.current.scroll = e.currentTarget.scrollTop; }}>
       <header className="top-bar">
         <button className="nav-icon-button" type="button" aria-label="返回工作台" onClick={() => dialog.current?.close()}><ArrowLeftIcon /></button>
         <h1>任务中心</h1>
@@ -95,7 +96,8 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
           const timing = thread && state === 'active' ? runSummary(thread, now, connected).label : '';
           const status = t.status || (state === 'completed' ? '本轮已完成' : state === 'issue' && event ? eventLabels[event.kind] : '');
           return <article key={t.assistant + ':' + t.id} className="task-card" data-state={state}>
-            <button className="task-open" type="button" onClick={() => onOpen(t)}>
+            <button className="task-open" data-conversation-card={conversationCardKey(t.assistant, t.id)}
+              type="button" onClick={() => onOpen(t)}>
               <span><small>{assistantNames[t.assistant]} · {t.project}</small>{status && <b>
                 {state && <TaskSignal observe={observe} id={t.assistant + ':' + t.id} kind={state} online={connected} completion={r.completion}
                   started={Math.max(t.at, thread && thread.currentTurnStartedAt ? epochMs(thread.currentTurnStartedAt) : 0)} />}

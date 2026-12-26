@@ -12,6 +12,7 @@ import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ProjectArt, ProjectMenu, useProjectArt } from './ProjectArt';
 import { AssistantIllustration } from './AssistantIllustration';
+import { useMenuSource } from './chatMotion';
 import { useThreadPress } from '../hooks/useThreadPress';
 import { useDraftKeys } from '../hooks/useDraftKeys';
 import { composerDraftKey } from '../lib/composerDraft';
@@ -567,6 +568,7 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
   }), [threads, hidden, hiddenThreads, visibility]);
   const active = target && visible.find(item => item.id === target);
   const activeId = active ? active.id : undefined;
+  useMenuSource(listRef, activeId, 'thread');
   useLayoutEffect(() => {
     if (activeId && !actions.current?.open) actions.current?.showModal();
     if (target && !activeId) setTarget(undefined);

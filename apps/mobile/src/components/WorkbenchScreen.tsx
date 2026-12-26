@@ -3,9 +3,14 @@ import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { readBackupReceipt } from '../lib/backupSummary';
-import { interactionFeedback } from '../lib/interactionFeedback';
 import { useThreadMarks } from '../lib/threadMarks';
-import { useAppearance, useDisplayMode, visualsFor } from '../lib/appearance';
+import { useAppearance } from '../lib/appearance';
+import { conversationCardKey } from '../lib/conversationCard';
+import { LivingHorizon } from './LivingHorizon';
+import { PullToSync } from './PullToSync';
+import { createTaskObservations, TaskSignal } from './TaskSignal';
+import { lastAlerts } from '../lib/taskCenter';
+import type { AlertEvent } from '../lib/notificationCenter';
 import { loadTraining } from '../lib/trainingStore';
 import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
@@ -36,7 +41,7 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
   return excerpt.length === title.length ? excerpt : `${excerpt.trimEnd()}…`;
 }
 
-export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
+export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, expandedTasks, onRefresh, events, onSettings, onReconnect,
   onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTasks, messageScope, providerScope, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
   codexReady: boolean;
@@ -49,6 +54,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   mailTasks?: MailTodo[];
   copilotThreads?: CopilotOverview['threads'];
   scrollPosition: RefObject<number>;
+  expandedTasks?: RefObject<{ running: boolean; pending: boolean }>;
+  onRefresh?: () => Promise<void>;
+  events?: AlertEvent[];
   onSettings: () => void;
   onReconnect: () => void;
   onNotifications?: () => void;
@@ -83,34 +91,21 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     setLayout(next);
     setLayoutFailed(!writeWorkbenchLayout(next));
   }
-  const [showRunning, setShowRunning] = useState(false);
+  const [showRunning, setShowRunning] = useState(expandedTasks?.current.running ?? false);
   const runningId = useId();
   const pendingId = useId();
   const [quotaAssistant, setQuotaAssistant] = useState<keyof typeof assistants>('codex');
   const [quotaOpen, setQuotaOpen] = useState(false);
-  const [showPending, setShowPending] = useState(false);
+  const [showPending, setShowPending] = useState(expandedTasks?.current.pending ?? false);
+  useLayoutEffect(() => {
+    if (expandedTasks) expandedTasks.current = { running: showRunning, pending: showPending };
+  }, [expandedTasks, showPending, showRunning]);
   const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>>>();
   const [now, setNow] = useState(() => new Date());
   const day = localTodoDay(now);
   const [personalTodos, setPersonalTodos] = useState<PersonalTodo[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
-  const art = useRef<HTMLDivElement>(null);
   const appearance = useAppearance();
-  const mode = useDisplayMode();
-  const visual = visualsFor(appearance);
-  const previousPhase = useRef(phase);
-  const [arrival, showArrival] = useState(0);
-  useEffect(() => {
-    if (phase === 'connected' && previousPhase.current !== 'connected' && !document.hidden && !document.querySelector('dialog[open]')) {
-      if (appearance.haptics) interactionFeedback('connection');
-      showArrival(n => n + 1);
-    }
-    previousPhase.current = phase;
-  }, [phase, appearance.haptics]);
-  function trackScroll(y: number) {
-    scrollPosition.current = y;
-    if (art.current && visual.motion) art.current.style.setProperty('--parallax', Math.min(24, Math.max(0, y) * .15) + 'px');
-  }
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scrollPosition.current;
   }, [scrollPosition]);
@@ -189,19 +184,30 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     </button>;
   }
 
+  const alerts = useMemo(() => lastAlerts(events ?? []), [events]);
+  const observe = useMemo(() => createTaskObservations(), [messageScope, phase]);
   function taskRow(thread: RemoteThread) {
     const target = attention[thread.id];
+    const event = alerts.get(thread.id);
+    const completion = event?.kind === 'completed' ? event.at : 0;
+    const started = Math.max(epochMs(thread.updatedAt), epochMs(thread.currentTurnStartedAt ?? 0));
+    const confirmed = thread.state === 'idle' && completion > 0 && completion >= started;
+    const signal = !target && phase === 'connected' && (thread.state === 'running' || confirmed);
     const progress = thread.state === 'running' && !target ? runSummary(thread, now.getTime(), phase === 'connected') : undefined;
     const status = target?.kind === 'input' ? '待回复' : target?.kind === 'approval' ? '待审批' : target?.kind === 'queue' ? '队列待处理'
       : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'waiting_input' ? '待回复'
       : thread.state === 'waiting_approval' ? '待审批' : progress?.control ?? '';
     const project = !thread.projectless && (thread.projectLabel || thread.cwd.split(/[/\\]/).filter(Boolean).at(-1));
-    return <button key={thread.id} className="dock-list-row dock-task-row" type="button" data-issue={thread.state === 'error' || thread.state === 'quota_limited' || undefined} onClick={() => onThread(thread.id, target)}>
-      <span className="dock-row-icon">{target?.kind === 'approval' || thread.state === 'waiting_approval' ? <ShieldIcon /> :
+    return <button key={thread.id} data-conversation-card={conversationCardKey(thread.assistant ?? 'codex', thread.id)}
+      className="dock-list-row dock-task-row" type="button" data-issue={thread.state === 'error' || thread.state === 'quota_limited' || undefined} onClick={() => onThread(thread.id, target)}>
+      <span className="dock-row-icon">{signal ? <TaskSignal observe={observe} id={thread.id} online started={started}
+        completion={completion} kind={confirmed ? 'completed' : 'active'} /> :
+        target?.kind === 'approval' || thread.state === 'waiting_approval' ? <ShieldIcon /> :
         target?.kind === 'input' || thread.state === 'waiting_input' ? <ChatIcon /> :
         target || thread.state === 'error' || thread.state === 'quota_limited' ? <AlertIcon /> : <ChatIcon />}</span>
       <span className="dock-row-copy"><strong>{taskTitle(thread)}</strong>
         <small>{assistants[thread.assistant ?? 'codex']}{project ? ` · ${project}` : ''}{target?.handling === 'desktop' ? ' · 到电脑处理' : ''}</small>
+        {signal && confirmed && <span className="visually-hidden">本轮已完成</span>}
         {progress?.label && <small>{progress.label}</small>}
       </span>
       {status ? <span key={thread.state} className="dock-task-status" data-attention={Boolean(target || thread.state === 'error' || thread.state === 'quota_limited')}>{status}</span> : <ChevronRightIcon />}
@@ -210,7 +216,8 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 
   type CopilotItem = NonNullable<CopilotOverview['threads']>[number];
   function copilotRow(thread: CopilotItem) {
-    return <button key={'copilot:' + thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
+    return <button key={'copilot:' + thread.id} data-conversation-card={conversationCardKey('copilot', thread.id)}
+      className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
       <span className="dock-row-icon"><ChatIcon /></span>
       <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot{thread.project && ' · ' + thread.project}</small>
         {thread.state === 'running' && thread.updatedAt > 0 && <small>{now.getTime() - epochMs(thread.updatedAt) < 60000
@@ -331,12 +338,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
       </div>
     </header>
-    <div className="dock-scroll" ref={scroll} onScroll={event => trackScroll(event.currentTarget.scrollTop)}>
+    <div className="dock-scroll" ref={scroll} onScroll={event => { scrollPosition.current = event.currentTarget.scrollTop; }}>
       <div className="dock-overview" data-connected={phase === 'connected' || undefined}>
-        <div aria-hidden="true" className="dock-horizon" ref={art}>
-          <i key={mode + visual[mode].name} />
-          {arrival > 0 && phase === 'connected' && <b key={arrival} />}
-        </div>
+        <LivingHorizon scroll={scroll} connected={phase === 'connected'} />
+        {phase === 'connected' && onRefresh && <PullToSync scroll={scroll} refresh={onRefresh} />}
         {phase === 'connected' && onConnection
           ? <button className="connection-status connection-connected" type="button" title={detail} onClick={onConnection}>
             <span className="status-dot" /><span>电脑已连接

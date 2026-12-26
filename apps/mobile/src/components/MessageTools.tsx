@@ -184,7 +184,7 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
     } catch { setFeedback('待办未保存，请重试。'); }
     finally { setBusy(false); }
   }
-  return <AssistantSettingsSheet dialogRef={dialog} titleId={useId()} locked={busy} onClosed={onClose} closeLabel="关闭消息操作"
+  return <AssistantSettingsSheet className="message-actions-sheet" dialogRef={dialog} titleId={useId()} locked={busy} onClosed={onClose} closeLabel="关闭消息操作"
     title={mode === 'note' ? '存入备忘录' : mode === 'todo' ? '建立待办' : mode === 'review' ? '交给其他助手复核' : '消息操作'}>
     <div className="message-tools">
       {mode === 'menu' && <>

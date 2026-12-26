@@ -17,6 +17,7 @@ import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { MessageBubble } from './MessageBubble';
 import { AssistantIllustration } from './AssistantIllustration';
+import { chatTail, composerOrigin, useChatArrival, useMenuSource } from './chatMotion';
 import { GitDiffPanel } from './GitDiffPanel';
 import { PromptQueuePanel } from './PromptQueuePanel';
 import { TransientActivity } from './TransientActivity';
@@ -866,6 +867,10 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     if (nearBottom(stream)) resumeFollowing();
   }, [jump]);
 
+  useMenuSource(streamRef, actionMessage?.id, 'message');
+  const sendOrigin = useChatArrival(streamRef, followingRef, readingKey, chatTail(visibleMessages.at(-1)),
+    !!(jump || historyLoading || searchOpen || actionMessage || selectedAgentId || phase !== 'connected'));
+
   return (
     <main ref={screenRef} className="app-screen conversation-screen">
       <header className="top-bar conversation-top-bar">
@@ -1230,6 +1235,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         allowAttachments={canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {
+          sendOrigin.current = args[2] === 'queue' ? undefined : composerOrigin(streamRef.current);
           if (args[2] !== 'queue' && (!followingRef.current || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT)) scrollToBottom();
           return onSend(...args);
         }} onInterrupt={onInterrupt} />}

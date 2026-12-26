@@ -1,0 +1,164 @@
+/* No animated background URLs, per-frame layout, canvas loop or video. */
+.dock-horizon > i { container-type:size; }
+.dock-horizon > i[data-clear] { filter:none; }
+.dock-sync-hint {
+  position:absolute; inset:0 0 auto; margin:auto; width:max-content; max-width:100%; z-index:2;
+  color:var(--ink); background:var(--surface); padding:7px 14px; border-radius:18px;
+  box-shadow:0 2px 12px #17142f1c; font-size:.8125rem; pointer-events:none;
+}
+.dock-sync-hint:empty { display:none; }
+.dock-scroll .dock-overview { position:relative; }
+.scene-plane { display:none; }
+@supports (width:1cqh) {
+  .scene-plane {
+    position:absolute; display:block; width:max(100%,302.89855cqh); aspect-ratio:1254 / 414;
+    top:var(--scene-y); left:var(--scene-x);
+    translate:calc(0% - var(--scene-x)) calc(0% - var(--scene-y));
+  }
+}
+.scene-plane :is(span,svg) { display:block; position:absolute; }
+.beacon-shadow {
+  left:53%; width:22.2%; top:31%; height:17%; opacity:0;
+  background:radial-gradient(ellipse at 96% 50%, #353868 0%, #303769bd 42%, transparent 72%);
+  mask-image:linear-gradient(transparent,#000 39%,#000 55%,transparent);
+}
+.dock-overview:not([data-connected]) .beacon-shadow { opacity:1; }
+@media (prefers-reduced-motion:no-preference) {
+  html[data-motion=on] .beacon-shadow { transition:opacity .38s ease-out; }
+}
+.shore-depth {
+  width:94%; height:17%; bottom:-4%; left:6%;
+  background:radial-gradient(ellipse,#ffdcbe36,transparent 65%);
+}
+[data-scene=night] .shore-depth { left:62%; width:24%; background:radial-gradient(ellipse,#ffe6bc5e,transparent 65%); }
+[data-scene=forest] .shore-depth { left:0; width:49%; }
+html[data-motion=off] .scene-plane { display:none; }
+@media (prefers-reduced-motion:reduce),(forced-colors:active) {
+  .scene-plane { display:none; }
+}
+.water-glints,.arrival-glow {
+  width:26%; height:22%; left:68%; top:77%;
+  background:
+    radial-gradient(ellipse 12% 3% at 30% 20%,#fffceb,transparent),
+    radial-gradient(ellipse 9% 2% at 50% 36%,#fff7d2,transparent),
+    radial-gradient(ellipse 23% 3% at 56% 65%,#fffdf3,transparent),
+    radial-gradient(ellipse 18% 3% at 40% 79%,#fff2db,transparent),
+    radial-gradient(ellipse at center,#ffebad9c,transparent 68%);
+  opacity:0; animation:water-tide 3.6s ease-in-out 2;
+}
+[data-scene=night] :is(.water-glints,.arrival-glow) { left:65%; width:18%; top:81%; }
+[data-scene=forest] :is(.water-glints,.arrival-glow) { top:70%; height:29%; left:3%; width:38%; }
+@keyframes water-tide {
+  0%,100% { opacity:0; transform:scaleX(.74) translateX(-4%); }
+  42% { opacity:.88; } 76% { opacity:.33; transform:scaleX(1.18) translateX(5%); }
+}
+.valley-mist {
+  left:18%; top:56%; width:48%; height:22%; opacity:0;
+  background:radial-gradient(ellipse at 46% 67%,#fff2ffee,transparent 59%),
+    radial-gradient(ellipse at 65% 60%,#ffe7f8a8,transparent 46%);
+  animation:mist-rise 7.4s ease-in-out;
+}
+[data-scene=forest] .valley-mist { top:40%; left:4%; background:radial-gradient(ellipse,#ffedcfdd,transparent 70%); }
+@keyframes mist-rise {
+  0% { opacity:0; transform:translate(-12%,6%); }
+  40% { opacity:.72; }
+  100% { opacity:0; transform:translate(15%,-13%); }
+}
+.sunlit-sails {
+  left:37.8%; top:61.6%; width:6.38%; transform-origin:48% 93%;
+  opacity:0; animation:sail-light 3.65s ease-in-out 2;
+}
+@keyframes sail-light {
+  0%,100% { opacity:0; transform:rotate(-1deg); }
+  50% { opacity:.69; transform:translateY(-2%) rotate(2deg); }
+}
+.high-swifts {
+  left:41%; top:39%; width:8%; opacity:0;
+  animation:swifts-in-flight 6.8s 1.7s ease-in-out;
+}
+@keyframes swifts-in-flight {
+  0% { opacity:0; transform:translate(-140%,80%); }
+  32%,69% { opacity:.8; }
+  100% { opacity:0; transform:translate(172%,-64%); }
+}
+.cedar-light {
+  left:0; top:31%; width:50%; height:48%; opacity:0;
+  background:linear-gradient(35deg,transparent 22%,#ffcc7640 28%,#ffeda677 39%,transparent 46%,#fff1ac70 50%,transparent 67%);
+  animation:mist-rise 7s ease-in-out;
+}
+.falling-leaf,.winter-flurry {
+  top:16%; left:83%; width:1.9%; aspect-ratio:1.8; background:#bd6c21;
+  border-radius:90% 0; opacity:0; animation:autumn-wind 5s 2s ease-in-out;
+}
+@keyframes autumn-wind {
+  0% { opacity:0; transform:translate(0,0) rotate(-35deg); }
+  37% { opacity:.98; transform:translate(-290%,660%) rotate(44deg); }
+  65% { opacity:.83; transform:translate(-236%,1130%) rotate(12deg); }
+  100% { opacity:0; transform:translate(-480%,1770%) rotate(153deg); }
+}
+.distant-stars,.winter-flurry,.midnight-bloom {
+  left:48%; top:28%; width:.54%; aspect-ratio:1; color:#fff4cb; border-radius:50%;
+  background:currentColor; opacity:0;
+  box-shadow:0 0 4px currentColor, 6cqw -3cqw, -11cqw -1cqw, 13cqw 1cqw, -23cqw 4cqw, 24cqw -3cqw;
+  animation:stars-glow 3.6s ease-in-out 2;
+}
+@keyframes stars-glow { 0%,100% { opacity:0; } 45% { opacity:.95; } }
+.shooting-star {
+  left:48%; top:28%; width:15%; height:1.4px; border-radius:50%;
+  background:linear-gradient(90deg,#fffbd3,transparent); opacity:0;
+  animation:starlight 1.35s 3.2s ease-out;
+}
+@keyframes starlight {
+  0% { opacity:0; transform:translate(94%,-4cqw) rotate(-24deg); }
+  34% { opacity:.94; }
+  100% { opacity:0; transform:translate(-87%,8cqw) rotate(-24deg); }
+}
+.winter-flurry { top:10%; color:white; animation:drift-down 8s 4s ease-in-out; }
+.winter-flurry.petals { color:#f3afc9; border-radius:90% 0; width:1.1%; }
+@keyframes drift-down {
+  0% { opacity:0; transform:translate(0,0); } 43% { opacity:.86; transform:translate(-5cqw,9cqw); }
+  100% { opacity:0; transform:translate(2cqw,19cqw); }
+}
+.midnight-bloom {
+  top:36%; left:57%; color:#ffd090; width:.45%; background:transparent;
+  box-shadow:0 -3cqw, 2cqw -2cqw, 3cqw 0, 2cqw 2cqw, 0 3cqw, -2cqw 2cqw, -3cqw 0, -2cqw -2cqw;
+  animation:midnight 1.45s 2s ease-out;
+}
+@keyframes midnight { 0% { transform:scale(.06); } 22% { opacity:1; } 100% { transform:scale(1.7) translateY(1cqw); opacity:0; } }
+html[data-effects=immersive] .scene-plane :is(.water-glints,.distant-stars,.sunlit-sails) { animation-iteration-count:6; }
+html[data-effects=immersive] .scene-plane :is(.valley-mist,.cedar-light) { animation-iteration-count:3; }
+
+.lake-event { inset:0; }
+.echo-ring {
+  width:29%; aspect-ratio:6; margin-left:-14.5%; margin-top:-2.42%;
+  border:1px solid #fffbe7; border-radius:50%; opacity:0;
+  animation:echo-out 1.65s cubic-bezier(.22,.62,.18,1);
+}
+.echo-ring::before { content:''; position:absolute; inset:21% 20%; border:1px solid #fff6d4aa; border-radius:50%; }
+@keyframes echo-out {
+  0% { transform:scale(.08); opacity:0; } 17% { opacity:.94; }
+  100% { transform:scale(1); opacity:0; }
+}
+.lake-event .arrival-glow { animation:water-tide 1.2s .22s ease-out; }
+.arrival-light {
+  left:20%; width:54%; height:25%; top:27%; transform-origin:right center;
+  background:linear-gradient(90deg,transparent,#ffc96a62 55%,#fff2c3 97%);
+  clip-path:polygon(0 0,100% 48%,100% 52%,0 100%); opacity:0;
+  animation:arrival-sweep 1.5s ease-in-out;
+}
+@keyframes arrival-sweep {
+  0% { opacity:0; transform:rotate(5deg) scaleX(.32); }
+  39% { opacity:.95; } 67% { transform:rotate(-13deg); }
+  100% { opacity:0; transform:rotate(-16deg) scaleX(.76); }
+}
+[data-scene=forest] .arrival-light {
+  top:20%; left:0; width:63%; height:66%; clip-path:none;
+  background:radial-gradient(ellipse at 30% 60%,#fffbb6bd,transparent 62%);
+  animation:mist-rise 1.5s ease-out;
+}
+[data-scene=lake] .arrival-light {
+  left:38.25%; top:63%; width:3.1%; height:17%;
+  background:linear-gradient(90deg,#fff2c6,#ffdfef); clip-path:polygon(94% 0,0 94%,100% 100%);
+  animation:windward 1.4s ease-out;
+}
+@keyframes windward { 0% { transform:scaleX(.1); } 46% { opacity:.94; } 100% { opacity:0; transform:scaleX(1.04); } }

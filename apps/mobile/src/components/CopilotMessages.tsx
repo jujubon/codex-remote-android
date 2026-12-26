@@ -3,6 +3,7 @@ import type { RemoteMessage } from '../types/protocol';
 import { readMessageBookmarks, setMessageBookmark } from '../lib/messageBookmarks';
 import { Markdown } from './Markdown';
 import { MessageCopyButton } from './MessageCopyButton';
+import { useMenuSource } from './chatMotion';
 import { MessageActionsSheet, MessageLocation, MessageMenuButton, MessageSearchSheet,
   type MessageToolOptions, type SearchOptions } from './MessageTools';
 
@@ -37,6 +38,7 @@ export function CopilotMessages({ messageScope, threadId, turns, before, loading
   const messages = useMemo(() => pairs.flat(), [pairs]);
   const [options, setOptions] = useState<SearchOptions>({ filter: 'all', query: '' });
   const [menu, setMenu] = useState<RemoteMessage>();
+  useMenuSource(feed, menu?.id, 'message');
   const [saved, setSaved] = useState(() => readMessageBookmarks(messageScope));
   const bookmarks = useMemo(() => saved.filter(item => item.assistant === 'copilot' && item.threadId === threadId), [threadId, saved]);
   const ids = useMemo(() => new Set(bookmarks.map(item => item.messageId)), [bookmarks]);

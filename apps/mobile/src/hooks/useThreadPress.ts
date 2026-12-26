@@ -3,10 +3,11 @@ import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 // The existing swipe handler owns horizontal drags at 9px. Never take capture
 // here: normal taps, list scrolling and swipe-to-archive must keep working.
 export function useThreadPress(onOpen: (id: string) => void) {
-  const pending = useRef<{ id: number; x: number; y: number; timer: number } | undefined>(undefined);
+  const pending = useRef<{ id: number; x: number; y: number; timer: number; button: HTMLElement } | undefined>(undefined);
   const held = useRef<string | undefined>(undefined);
   function cancel() {
     window.clearTimeout(pending.current?.timer);
+    if (pending.current) delete pending.current.button.dataset.menuPress;
     pending.current = undefined;
   }
   useEffect(() => cancel, []);
@@ -21,8 +22,9 @@ export function useThreadPress(onOpen: (id: string) => void) {
       held.current = undefined;
       const el = (event.target as Element).closest<HTMLElement>('[data-thread-menu]');
       const thread = el?.dataset.threadMenu;
-      if (!thread || !event.isPrimary || event.button !== 0 || el?.closest('[data-swipe-open]')) return;
-      pending.current = { x: event.clientX, y: event.clientY, id: event.pointerId,
+      if (!el || !thread || !event.isPrimary || event.button !== 0 || el.closest('[data-swipe-open]')) return;
+      el.dataset.menuPress = 'true';
+      pending.current = { x: event.clientX, y: event.clientY, id: event.pointerId, button: el,
         timer: window.setTimeout(() => { if (el?.isConnected) open(thread); }, 500) };
     },
     onPointerMoveCapture(event: PointerEvent<HTMLElement>) {

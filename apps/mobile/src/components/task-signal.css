@@ -41,6 +41,12 @@ html[data-theme="dark"] .task-center [data-kind="star"] { --task-color: #ffcb77;
 .task-center .task-signal[data-kind="active"] { background: none; }
 .task-center .task-signal[data-kind="active"] .task-glyph { visibility: hidden; }
 .task-center .task-signal[data-kind="completed"] .task-meter { opacity: 0; }
+.dock-row-icon .task-signal { display:grid; place-items:center; width:16px; }
+.dock-row-icon .task-signal[data-kind="active"] .task-meter { visibility:hidden; }
+.dock-row-icon .task-signal .task-glyph { stroke-width:2; }
+.dock-row-icon .task-signal[data-kind="completed"] { color:var(--green); }
+.dock-row-icon .task-signal[data-kind="completed"] .task-meter { opacity:0; }
+.dock-row-copy .visually-hidden { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="off"]):not([data-key-navigation]) .task-signal[data-finished] .task-meter {
     background: currentColor;

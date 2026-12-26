@@ -1,5 +1,6 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
+import { beginDaylightFade, observeEffectLimit, reflectEffects, stopThemeEffect, type EffectLimit } from './appearanceEffects';
 import { clockMode, createView, defaultVisuals, parseVisuals, photoColors, sceneVariables, type Mode, type Visuals } from './scenes';
 import { loadWallpapers, storePhotos, wallpaperState, type PhotoChanges } from './wallpaper';
 
@@ -32,6 +33,7 @@ export function visualsFor(prefs: Appearance): Visuals {
   return prefs.visuals ?? (prefs.accent === 'violet' ? defaultVisuals : { ...defaultVisuals, autoColor: false });
 }
 let current = defaultAppearance;
+let limit: EffectLimit = null;
 let display: Mode = 'light';
 const subscribers = new Set<() => void>();
 function subscribe(fn: () => void) {
@@ -40,6 +42,9 @@ function subscribe(fn: () => void) {
 }
 export function useAppearance() {
   return useSyncExternalStore(subscribe, () => current, () => defaultAppearance);
+}
+export function useEffectLimit() {
+  return useSyncExternalStore(subscribe, () => limit, () => null);
 }
 export function useDisplayMode() {
   return useSyncExternalStore(subscribe, () => display, () => 'light' as const);
@@ -64,7 +69,7 @@ function apply() {
   root.dataset.tone = visual.autoColor ? 'auto' : 'manual';
   root.dataset.density = current.density;
   root.dataset.material = visual.material;
-  root.dataset.motion = visual.motion ? 'on' : 'off';
+  reflectEffects(root, visual, limit);
   root.dataset.chatWallpaper = String(visual.chat && view.name !== 'classic' && view.opacity > 0);
   root.style.colorScheme = mode;
   const props = sceneVariables(view, photo.urls[mode]);
@@ -83,10 +88,19 @@ export function initAppearance() {
   const media = window.matchMedia?.('(prefers-color-scheme: dark)');
   let timer: number | undefined;
   let stopped = false;
+  const stopLimits = observeEffectLimit(value => {
+    if (limit === value) return;
+    limit = value;
+    reflectEffects(document.documentElement, visualsFor(current), limit);
+    subscribers.forEach(fn => fn());
+  });
   const refresh = () => {
     window.clearTimeout(timer);
-    if (stopped || document.hidden) return;
-    if (resolveMode() !== display) apply();
+    if (stopped || document.hidden) { stopThemeEffect(); return; }
+    if (resolveMode() !== display) {
+      beginDaylightFade();
+      apply();
+    }
     timer = window.setTimeout(refresh, 60010 - Date.now() % 60000);
   };
   media?.addEventListener('change', refresh);
@@ -99,6 +113,8 @@ export function initAppearance() {
   });
   return () => {
     stopped = true;
+    stopLimits();
+    stopThemeEffect();
     window.clearTimeout(timer);
     media?.removeEventListener('change', refresh);
     document.removeEventListener('visibilitychange', refresh);
@@ -121,6 +137,7 @@ export async function saveTheme(update: Pick<Appearance, 'theme' | 'accent' | 'v
     else localStorage.setItem(appearanceKey, before);
     throw error;
   }
+  stopThemeEffect();
   current = next;
   apply();
 }
