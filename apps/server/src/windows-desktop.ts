@@ -7,7 +7,8 @@ type DesktopAction = { action: "native-check" } | {
   threadId: string;
   cwd?: string;
   prompt?: string;
-  questionContext?: { turnId: string; items: { id: string; text: string; questions: unknown[] }[] };
+  questionContext?: import('./async-questions.js').QuestionContext;
+  questionTurnId?: string;
   model?: string;
   thinking?: string;
   destination?: "projectless" | "newProject";

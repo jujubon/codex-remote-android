@@ -453,7 +453,9 @@ export function App() {
     );
   }
 
-  const codexUsage = { usage: remote.usage, status: remote.usageStatus, refresh: () => remote.refreshUsage(),
+  const canVerifyTasks = remote.phase === 'connected' && remote.codexReady && !pairedDevice;
+  const codexUsage = { switchThreads: canVerifyTasks ? workbenchThreads : undefined,
+      switchAttention: canVerifyTasks ? remote.threadAttention : undefined, usage: remote.usage, status: remote.usageStatus, refresh: () => remote.refreshUsage(),
       resetConfig: config && !pairedDevice ? { ...config, serverUrl: remote.connectionUrl || config.serverUrl } : undefined,
       onReset: () => remote.refreshUsage(true) };
   const activeUsage = activeAssistant === 'antigravity' ? antigravityUsage : codexUsage;
@@ -659,6 +661,8 @@ export function App() {
           onBack={navigateBack}
           onReconnect={remote.reconnect}
           onSend={remote.sendMessage}
+          onAnswerQuestions={remote.answerQuestions}
+          questionOutcomes={remote.questionOutcomes}
           onCancelQueuedPrompt={remote.cancelQueuedPrompt}
           onPromoteQueuedPrompt={remote.promoteQueuedPrompt}
           onResumePromptQueue={remote.resumePromptQueue}

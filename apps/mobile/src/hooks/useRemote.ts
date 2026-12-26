@@ -10,7 +10,8 @@ import { useNotificationCenter } from './useNotificationCenter';
 import { clearWebNotificationCenter } from '../lib/notificationCenter';
 import { useRemoteConnection } from './useRemoteConnection';
 import { RemoteReceipts } from '../lib/remoteReceipts';
-import { describeAsyncAnswer, pendingAsyncQuestions } from '../lib/asyncQuestions';
+import { describeAsyncAnswer, encodeAsyncAnswers } from '../lib/asyncQuestions';
+import { QuestionReplies, latestQuestionTurn, openQuestionGroups, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
 import { deviceRequest, registerInboxUpload } from '../lib/deviceTools';
 import { approvalKey, attentionForThread, queueNeedsAttention } from '../lib/attention';
 import { cancelApprovalNotification, cancelQueueNotification, cancelThreadAttentionNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyThreadAttention, notifyTurnFinished } from '../lib/notifications';
@@ -260,6 +261,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     setSelectedPermissionMode(mode);
   }, [setSelectedPermissionMode]);
   const messagesByThreadRef = useRef<Record<string, RemoteMessage[]>>({});
+  const [questionOutcomes, setQuestionOutcomes] = useState<QuestionOutcomes>(new Map());
+  const [questionReplies] = useState(() => new QuestionReplies(setQuestionOutcomes, (threadId, requestId) =>
+    selectedThreadRef.current === threadId && Boolean(socketRef.current?.send({
+      type: 'thread.history', requestId, threadId, limit: 20,
+    }))));
   const pendingMessageDeltasRef = useRef<Map<string, PendingMessageDelta>>(new Map());
   const pendingMessageDeltaTimerRef = useRef<number | null>(null);
   const terminalMessageItemsRef = useRef<Set<string>>(new Set());
@@ -276,6 +282,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   useEffect(() => {
     selectedThreadRef.current = selectedThreadId;
   }, [selectedThreadId]);
+
+  useEffect(() => {
+    if (phase === 'connected' && selectedThreadId) questionReplies.resume(selectedThreadId);
+  }, [phase, selectedThreadId, questionReplies]);
 
   useEffect(() => {
     approvalsRef.current = approvals;
@@ -1228,6 +1238,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'thread.history': {
+          if (message.requestId?.startsWith('question-check_')) {
+            const snapshot = normalizeThreadPayload({ thread: { id: message.threadId, turns: message.turns } });
+            if (questionReplies.checked(message.requestId, message.threadId, snapshot.messages, latestQuestionTurn(message.threadId, message.turns))) {
+              // This is a refresh of the latest page, never advance the older-history cursor.
+              setMessagesByThread(current => ({ ...current,
+                [message.threadId]: reconcileThreadSnapshot(current[message.threadId] ?? [], snapshot.messages, message.threadId),
+              }));
+            }
+            break;
+          }
           if (message.requestId) olderHistoryRequests.current.delete(message.requestId);
           const normalized = normalizeThreadPayload({ thread: { id: message.threadId, turns: message.turns } });
           setMessagesByThread((current) => ({
@@ -1239,6 +1259,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'turn.started': {
+          if (message.requestId?.startsWith('answer_') && !questionReplies.matches(message.requestId, message.threadId)) break;
           sendReceipts.settle(message.requestId, true);
           if (message.requestId?.startsWith('turn_') && message.threadId === selectedThreadRef.current) setLastError('');
           const turn = record(message.turn);
@@ -1366,6 +1387,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'error': {
+          if (message.requestId?.startsWith('question-check_')) {
+            questionReplies.checked(message.requestId, message.threadId);
+            break;
+          }
+          if (message.requestId?.startsWith('answer_')) {
+            if (message.threadId && !questionReplies.matches(message.requestId, message.threadId)) break;
+            questionReplies.reject(message.requestId, message.threadId, message.code);
+            sendReceipts.settle(message.requestId, false);
+            break;
+          }
           if (message.requestId?.startsWith('usage_')) {
             if (message.requestId === usageRequest.current) {
               cancelUsageRequest();
@@ -1456,6 +1487,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   handleMessageRef.current = handleMessage;
 
   useEffect(() => {
+    questionReplies.reset();
     if (!config) {
       setHydratedConfig(null);
       setPhase('idle');
@@ -1571,6 +1603,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         },
         onPhase: (nextPhase, detail) => {
           if (nextPhase !== 'connected') {
+            questionReplies.disconnect();
             sendReceipts.disconnect();
             syncChecks.disconnect();
             setArchiveSupported(false);
@@ -1601,6 +1634,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     return () => {
       cancelled = true;
       cancelUsageRequest();
+      questionReplies.disconnect();
       sendReceipts.disconnect();
       syncChecks.disconnect();
       for (const request of archiveRequests.current.values()) request.reject(new Error('连接已关闭。'));
@@ -1707,13 +1741,15 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     return { attachments, dispatched: batch.dispatched };
   }, [attachmentUploads, config, deleteAttachmentsAfterTurn]);
 
-  const sendMessage = useCallback(async (content: string, files: File[] = [], deliveryMode: PromptDeliveryMode = 'auto', waitForReceipt = false, inboxId?: string, onUpload?: (progress: AttachmentProgress) => void): Promise<boolean> => {
+  const sendMessage = useCallback(async (content: string, files: File[] = [], deliveryMode: PromptDeliveryMode = 'auto',
+    waitForReceipt = false, inboxId?: string, onUpload?: (progress: AttachmentProgress) => void,
+    question?: { requestId: string; turnId?: string }): Promise<boolean> => {
     const threadId = selectedThreadRef.current;
     const text = content.trim();
     if (!threadId || (!text && files.length === 0 && !inboxId)) return false;
     const antigravity = threadsRef.current.find(thread => thread.id === threadId)?.assistant === 'antigravity';
     if (!antigravity && usageSwitching.current) {
-      setLastError('正在切换 Codex 账号，连接恢复后即可发送。');
+      if (!question) setLastError('正在切换 Codex 账号，连接恢复后即可发送。');
       return false;
     }
     if (antigravity && (deliveryMode !== 'auto' || (!antigravityAttachments && (files.length || inboxId)))) {
@@ -1721,7 +1757,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       return false;
     }
     if (modelRequest.current?.threadId === threadId) {
-      setLastError('正在确认模型设置，请稍后再发送。');
+      if (!question) setLastError('正在确认模型设置，请稍后再发送。');
       return false;
     }
     const expectedTurnId = deliveryMode === 'steer' ? turnIdsRef.current[threadId] : undefined;
@@ -1840,10 +1876,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
     const socket = socketRef.current;
     if (!socket) {
-      setLastError('当前未连接，消息没有发送');
+      if (!question) setLastError('当前未连接，消息没有发送');
       return false;
     }
-    const requestId = createRequestId('turn');
+    const requestId = question?.requestId ?? createRequestId('turn');
     const clientUserMessageId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : createRequestId('message');
     const localId = `local_${requestId}`;
     const attachmentCount = files.length + Number(Boolean(inboxId));
@@ -1891,6 +1927,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         return false;
       }
     }
+    const answerReceipt = question ? sendReceipts.wait(requestId, 30_000) : undefined;
     const sent = socketRef.current === socket && socket.send({
       type: 'turn.start',
       requestId,
@@ -1899,6 +1936,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       clientUserMessageId,
       deliveryMode,
       ...(expectedTurnId ? { expectedTurnId } : {}),
+      ...(question?.turnId ? { questionTurnId: question.turnId } : {}),
       ...(sharedControl ? { sharedControl: true } : {}),
       ...(!antigravity && !desktopOnly && selectedModel ? { model: selectedModel } : {}),
       ...(!antigravity && !desktopOnly && selectedEffort ? { effort: selectedEffort } : {}),
@@ -1910,8 +1948,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       } : {}),
     });
     if (!sent) {
+      if (question) sendReceipts.settle(requestId, false);
       updateLocalMessage(() => undefined);
-      if (selectedThreadRef.current === threadId) setLastError('当前未连接，消息没有发送');
+      if (!question && selectedThreadRef.current === threadId) setLastError('当前未连接，消息没有发送');
       return false;
     }
     dispatched?.();
@@ -1924,14 +1963,32 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (showInChat) updateThreadState(threadId, 'running');
       return true;
     }
-    const accepted = await sendReceipts.wait(requestId, 30_000, () => {
+    const accepted = await (answerReceipt ?? sendReceipts.wait(requestId, 30_000, () => {
       if (selectedThreadRef.current === threadId) setLastError('未收到电脑发送回执，草稿已保留。请先查看对话再重发。');
-    });
+    }));
+    if (question && !accepted) {
+      updateLocalMessage(item => item.deliveryAcknowledged ? item : undefined);
+      return false;
+    }
     updateLocalMessage(item => item.deliveryState === 'sending'
       ? { ...item, deliveryState: accepted ? undefined : 'unconfirmed' }
       : item);
     return accepted;
   }, [antigravityAttachments, changeModelSettings, desktopOnly, config, models, reportCompactionFailure, selectedEffort, selectedModel, selectedPermissionMode, skills, threads, updateCompactionStatus, updateThreadState, uploadAttachments, sendReceipts]);
+
+  const answerQuestions = useCallback<AnswerQuestions>((group, answers, custom, checkOnly) => {
+    const threadId = selectedThreadRef.current;
+    const thread = threadsRef.current.find(item => item.id === threadId);
+    if (!threadId || !thread || thread.assistant === 'antigravity') return;
+    const turnId = turnIdsRef.current[threadId];
+    const id = questionReplies.begin(threadId, group, answers, custom, messagesByThreadRef.current[threadId] ?? [], turnId, checkOnly);
+    if (!id) return;
+    const running = ['running', 'waiting_input', 'waiting_approval'].includes(thread.state);
+    const steer = thread.mobileManaged ? thread.mobileRuntimeActive === true && codexReady : !(desktopOnly && desktopIpcReady === false);
+    const mode = running && turnId && steer && !thread.sharedTurnId ? 'steer' : 'auto';
+    void sendMessage(encodeAsyncAnswers(group, answers), [], mode, true, undefined, undefined,
+      { requestId: id, turnId: group[0]?.turnId }).then(ok => questionReplies.finish(id, ok), () => questionReplies.finish(id, false));
+  }, [questionReplies, sendMessage, codexReady, desktopOnly, desktopIpcReady]);
 
   const refreshGitDiff = useCallback(() => {
     const threadId = selectedThreadRef.current;
@@ -2110,6 +2167,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   }, [config]);
 
   const resetRemoteCacheState = useCallback(() => {
+    questionReplies.reset();
     setThreads([]);
     threadsRef.current = [];
     setMessagesByThread({});
@@ -2210,10 +2268,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {
     const target = attentionForThread(thread, approvals, promptQueueByThread[thread.id] ?? [],
-      thread.assistant !== 'antigravity' ? pendingAsyncQuestions(messagesByThread[thread.id] ?? [])[0]?.id : undefined,
+      thread.assistant !== 'antigravity' ? openQuestionGroups(messagesByThread[thread.id] ?? [], questionOutcomes)[0]?.[0]?.id : undefined,
       thread.assistant !== 'antigravity' && desktopOnly && !thread.mobileManaged && desktopIpcReady === false);
     return target ? [[thread.id, target]] : [];
-  })), [threads, approvals, promptQueueByThread, messagesByThread, desktopOnly, desktopIpcReady]);
+  })), [threads, approvals, promptQueueByThread, messagesByThread, desktopOnly, desktopIpcReady, questionOutcomes]);
 
   const ready = config != null && hydratedConfig === config;
   return {
@@ -2261,6 +2319,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     selectThread,
     loadOlderHistory,
     sendMessage,
+    answerQuestions,
+    questionOutcomes,
     discardLocalMessage,
     cancelQueuedPrompt,
     promoteQueuedPrompt,

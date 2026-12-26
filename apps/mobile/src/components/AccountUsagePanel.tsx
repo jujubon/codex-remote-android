@@ -1,4 +1,5 @@
-import type { AccountUsage, Assistant } from '../types/protocol';
+import type { AttentionTarget } from '../lib/attention';
+import type { AccountUsage, Assistant, RemoteThread } from '../types/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { codexWeeklyPercent, formatQuotaTime, isCodexPro, usageWindowGroups, usageWindowName, visibleQuotaWindows } from '../lib/usageDisplay';
 import { GaugeIcon, UpdateIcon } from './Icons';
@@ -7,8 +8,10 @@ import { CockpitAccountSwitch } from './CockpitAccountSwitch';
 
 const groupLabels: Record<string, string> = { 'Gemini Models': 'Gemini', 'Claude and GPT models': 'Claude / GPT' };
 
-export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset, assistant = 'codex' }: {
+export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset, switchThreads, switchAttention, assistant = 'codex' }: {
   assistant?: Assistant;
+  switchThreads?: RemoteThread[];
+  switchAttention?: Record<string, AttentionTarget>;
   usage: AccountUsage | null; status: string; refresh: () => void;
   resetConfig?: RemoteConfig; onReset?: () => void;
 }) {
@@ -46,6 +49,6 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
     </div>
     {resetConfig && usage?.resetCredits && <UsageResetCards resets={usage.resetCredits} config={resetConfig} refresh={onReset ?? refresh} />}
     {resetConfig && usage && !usage.resetCredits && <p className="usage-note">当前额度接口未返回重置卡信息。</p>}
-    {resetConfig && <CockpitAccountSwitch key={resetConfig.serverUrl} config={resetConfig} onVerified={onReset ?? refresh} />}
+    {resetConfig && <CockpitAccountSwitch switchThreads={switchThreads} switchAttention={switchAttention} key={resetConfig.serverUrl} config={resetConfig} onVerified={onReset ?? refresh} />}
   </section>;
 }

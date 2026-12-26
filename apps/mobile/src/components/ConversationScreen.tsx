@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
-import { encodeAsyncAnswers, pendingTranscript, questionGroups } from '../lib/asyncQuestions';
+import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
+import { closedQuestion, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
 import { CompactionStatusBar } from './CompactionStatusBar';
 import { isContextCompactionItem } from '../hooks/remote-thread-state';
 import { orderConversationTurns } from '../hooks/remote-message-sync';
@@ -27,6 +28,8 @@ import { readMessageBookmarks, setMessageBookmark } from '../lib/messageBookmark
 
 interface ConversationScreenProps extends MessageToolOptions {
   onNotificationSettings?: (threadId: string) => void;
+  onAnswerQuestions: AnswerQuestions;
+  questionOutcomes: QuestionOutcomes;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
@@ -428,7 +431,7 @@ export function visibleConversationContentKey(
 // Store row IDs and offsets for this session only.
 const readingPositions = new Map<string, { key: string; offset: number }>();
 
-export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const readingKey = JSON.stringify([draftKey, selectedAgentId]);
   const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
@@ -480,8 +483,12 @@ export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft
     setBookmarks(setMessageBookmark(messageScope, { assistant, threadId: thread.id, messageId }, save));
   }
   const focusedId = jump?.found ? jump.id : undefined;
-  const questions = useMemo(() => !antigravity && !selectedAgentId ? questionGroups(messages) : [],
+  const candidates = useMemo(() => !antigravity && !selectedAgentId ? questionGroups(messages) : [],
     [antigravity, selectedAgentId, messages]);
+  const questions = useMemo(() => candidates.map(group => group.filter(item =>
+    !closedQuestion(questionOutcomes.get(questionKey(item))?.state))).filter(group => group.length), [candidates, questionOutcomes]);
+  const expired = candidates.flat().find(item => questionOutcomes.get(questionKey(item))?.state === 'expired');
+  const [dismissedExpiry, setDismissedExpiry] = useState<string>();
   const questionIds = useMemo(() => new Set(questions.flatMap(group => group.map(item => item.id))), [questions]);
   const visibleMessages = useMemo(() => withCompletedCompaction(
     messages.filter(message => (message.status === 'failed' || !isContextMessage(message) || (message.turnId && message.content.trim()))
@@ -1177,7 +1184,7 @@ export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft
           </div>
         </div>
       </dialog>
-      {(phase !== 'connected' || thread.state === 'waiting_input' || thread.state === 'waiting_approval' ||
+      {(phase !== 'connected' || (thread.state === 'waiting_input' && !candidates.length) || thread.state === 'waiting_approval' ||
         (!running && !['idle', 'not_loaded'].includes(thread.state))) && <div className="composer-status" role="status">
         {phase !== 'connected' ? '连接中断，等待恢复' :
           thread.state === 'waiting_input' ? (questions.length || approvals.some(approval => approval.method === 'item/tool/requestUserInput') ? '等待输入' : '等待在电脑端回答') :
@@ -1188,6 +1195,10 @@ export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft
           </span> : thread.state === 'error' ? '执行异常' : '等待同步'}
       </div>}
       {!settingsOpen && notice}
+      {expired && dismissedExpiry !== questionKey(expired) && <div className="composer-status question-expired" role="status">
+        <span>原问题已过期，请查看最新对话。</span>
+        <button type="button" className="nav-icon-button" aria-label="关闭问题过期提示" onClick={() => setDismissedExpiry(questionKey(expired))}><CloseIcon /></button>
+      </div>}
       {(questions.length > 0 || approvals.length > 0) && (
         <section className="conversation-attention" aria-label="待处理事项">
           {approvals.map(approval => (
@@ -1197,9 +1208,9 @@ export function ConversationScreen({ messageScope, focusMessageId, onReviewDraft
             </div>
           ))}
           {questions.map(group => (
-            <div key={group[0]!.id} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
-              <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected'}
-                onAnswer={answers => onSend(encodeAsyncAnswers(group, answers), undefined, running && canSteer && currentTurnId && !thread.sharedTurnId ? 'steer' : 'auto', true)} />
+            <div key={questionGroupKey(group[0]!)} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
+              <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected' || !!loginPending || modelPending}
+                outcomes={questionOutcomes} onAnswer={onAnswerQuestions} />
             </div>
           ))}
         </section>

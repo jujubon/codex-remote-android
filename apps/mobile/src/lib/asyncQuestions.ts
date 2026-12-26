@@ -5,6 +5,9 @@ const replyClose = '</send_user_message_question_reply>';
 
 export interface AsyncQuestion {
   id: string;
+  threadId?: string;
+  turnId?: string;
+  itemId?: string;
   title: string;
   options: string[];
 }
@@ -74,25 +77,56 @@ export function optionLabels(options: unknown): string[] {
     .filter((label): label is string => typeof label === 'string' && !!label.trim());
 }
 
+export function questionGroupKey(question: AsyncQuestion) {
+  return JSON.stringify([question.threadId, question.turnId, question.itemId ?? question.id]);
+}
+
+export function questionKey(question: AsyncQuestion) {
+  return JSON.stringify([question.threadId, question.turnId, question.id, question.title, question.options]);
+}
+
+export function confirmedAnswer(message: RemoteMessage) {
+  return message.role === 'user' && message.status === 'complete' && !!message.asyncAnswerIds?.length
+    && (!message.id.startsWith('local_') || message.deliveryAcknowledged === true);
+}
+
 export function questionGroups(messages: RemoteMessage[]): AsyncQuestion[][] {
-  const answered = new Set(messages.flatMap(message => message.role === 'user' && message.status === 'complete'
-    && (!message.id.startsWith('local_') || message.deliveryAcknowledged === true) ? message.asyncAnswerIds ?? [] : []));
   const groups = new Map<string, Map<string, AsyncQuestion>>();
+  const versions = new Map<string, Set<string>>();
   for (const message of messages) {
     if (message.status !== 'complete') continue;
     const item = asyncQuestionDetail(message);
     if (!item) continue;
     item.questions.forEach((question, index) => {
       const id = JSON.stringify(['request_user_input_async', item.id, index]);
-      if (!question || typeof question.title !== 'string' || !question.title.trim() || answered.has(id)
+      if (!question || typeof question.title !== 'string' || !question.title.trim()
           || new TextEncoder().encode(id).length > 512) return;
       const options = optionLabels(question.options);
-      const group = groups.get(item.id) ?? new Map<string, AsyncQuestion>();
-      group.set(id, { id, title: question.title, options });
-      groups.set(item.id, group);
+      const part = { id, title: question.title, options, threadId: message.threadId, turnId: message.turnId, itemId: item.id };
+      const key = questionGroupKey(part);
+      const group = groups.get(key) ?? new Map<string, AsyncQuestion>();
+      group.set(id, part);
+      groups.set(key, group);
+      const wire = JSON.stringify([message.threadId, id]);
+      const owners = versions.get(wire) ?? new Set<string>();
+      owners.add(key);
+      versions.set(wire, owners);
     });
   }
-  return Array.from(groups.values(), group => [...group.values()]);
+  if (!groups.size) return [];
+  for (const message of messages) {
+    if (!confirmedAnswer(message)) continue;
+    for (const id of message.asyncAnswerIds!) {
+      const owners = versions.get(JSON.stringify([message.threadId, id]));
+      // A normal reply may be delivered in a later turn. Only use its turn ID
+      // to disambiguate a repeated question ID, never to match unrelated text.
+      if (owners) for (const key of owners) {
+        const group = groups.get(key);
+        if (owners.size === 1 || group?.get(id)?.turnId === message.turnId) group?.delete(id);
+      }
+    }
+  }
+  return Array.from(groups.values(), group => [...group.values()]).filter(group => group.length > 0);
 }
 
 export function pendingAsyncQuestions(messages: RemoteMessage[]): AsyncQuestion[] {

@@ -211,6 +211,7 @@ export type ClientMessage =
       clientUserMessageId?: string;
       deliveryMode?: PromptDeliveryMode;
       expectedTurnId?: string;
+      questionTurnId?: string;
       model?: string;
       effort?: string;
       summary?: "auto" | "concise" | "detailed" | "none";

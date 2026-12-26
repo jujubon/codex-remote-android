@@ -7,6 +7,8 @@ import type { AssistantPage } from './AssistantSwitcher';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ChevronRightIcon, CloseIcon, MoreIcon, SearchIcon } from './Icons';
 import { messageFilters, messageText, reviewDraft, reviewLimit, searchMessages, type MessageFilter } from './messageSearch';
+import { customPrompts, reviewPrompts, reviewSelection } from '../lib/promptTemplates';
+import { Capacitor } from '@capacitor/core';
 import { SearchField } from './SearchField';
 import './message-tools.css';
 
@@ -135,7 +137,7 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
   onClose: () => void;
 }) {
   const dialog = useSheet();
-  const [mode, setMode] = useState<'menu' | 'todo' | 'review'>('menu');
+  const [mode, setMode] = useState<'menu' | 'todo' | 'review' | 'note'>('menu');
   const [title, setTitle] = useState('跟进 ' + assistants[assistant] + ' 对话');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -145,14 +147,31 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
   const targets = reviewTargets?.filter(id => id !== assistant) ?? [];
   const [choice, setChoice] = useState(targets[0]);
   const target = targets.includes(choice) ? choice : targets[0];
-  const draft = reviewDraft(excerpt);
+  const templates = useMemo(() => [...reviewPrompts, ...customPrompts()], []);
+  const [instruction, setInstruction] = useState(templates[0]!.text);
+  const available = 4000 - instruction.trim().length - 2;
+  const draft = reviewDraft(excerpt, instruction);
+  const [noteText, setNoteText] = useState('');
   const [done, setDone] = useState(false);
   function chooseText() {
     const field = original.current;
     const selection = field?.value.slice(field.selectionStart, field.selectionEnd).trim();
     if (!selection) { setFeedback('请先长按原文，选中要复核的部分。'); return; }
-    setExcerpt(selection);
+    setExcerpt(reviewSelection(selection));
     setFeedback('');
+  }
+  async function saveNote() {
+    if (busy || done || !noteText.trim() || noteText.length > 8000 || !title.trim()) return;
+    setBusy(true);
+    try {
+      const { privateJournal } = await import('../lib/privateNotes');
+      const { trainingDateKey } = await import('../lib/training');
+      await privateJournal.save({ note: { id: crypto.randomUUID(), kind: 'note', title: title.trim(), text: noteText,
+        date: trainingDateKey(new Date()), editedAt: Date.now(), pinned: false, photos: [] }, images: [], insertOnly: true });
+      setDone(true);
+      setFeedback('已保存到本机备忘录');
+    } catch { setFeedback('备忘录未保存，请检查本机存储后重试。'); }
+    finally { setBusy(false); }
   }
   async function saveTodo() {
     if (!title.trim() || busy || done) return;
@@ -166,7 +185,7 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
     finally { setBusy(false); }
   }
   return <AssistantSettingsSheet dialogRef={dialog} titleId={useId()} locked={busy} onClosed={onClose} closeLabel="关闭消息操作"
-    title={mode === 'todo' ? '建立待办' : mode === 'review' ? '交给其他助手复核' : '消息操作'}>
+    title={mode === 'note' ? '存入备忘录' : mode === 'todo' ? '建立待办' : mode === 'review' ? '交给其他助手复核' : '消息操作'}>
     <div className="message-tools">
       {mode === 'menu' && <>
         <button type="button" className="secondary-button" onClick={() => {
@@ -174,8 +193,19 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
           catch { setFeedback('收藏未更新，请检查手机存储后重试。'); }
         }}>{bookmarked ? '取消收藏' : '收藏消息'}</button>
         <button type="button" className="secondary-button" onClick={() => { setFeedback(''); setMode('todo'); }}>建立待办</button>
+        {source && Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('PrivateJournal') && <button type="button" className="secondary-button" onClick={() => {
+          setFeedback(''); setNoteText(source); setTitle(assistants[assistant] + ' 对话摘录'); setMode('note');
+        }}>存入备忘录</button>}
         {onReviewDraft && target && source && <button type="button" className="secondary-button"
           onClick={() => { setFeedback(''); setMode('review'); }}>选段交给其他助手复核</button>}
+      </>}
+      {mode === 'note' && <>
+        <label>标题<input value={title} maxLength={120} disabled={busy || done} onChange={e => setTitle(e.target.value)} /></label>
+        <label>正文 · {noteText.length} / 8000<textarea rows={6} value={noteText} disabled={busy || done}
+          onChange={e => setNoteText(e.target.value)} /></label>
+        <p>{noteText.length > 8000 ? '请缩短至 8000 字以内。' : '仅保存此处的文字，不包含附件。'}</p>
+        <button type="button" className="primary-button" disabled={busy || !title.trim() || !noteText.trim() || noteText.length > 8000}
+          onClick={() => done ? dialog.current?.close() : void saveNote()}>{done ? '完成' : busy ? '保存中…' : '保存到本机'}</button>
       </>}
       {mode === 'todo' && <>
         <label>待办标题<input value={title} maxLength={160} disabled={busy || done} enterKeyHint="done"
@@ -188,15 +218,23 @@ export function MessageActionsSheet({ messageScope, message, assistant, bookmark
         <label>选择接收助手<select value={target} onChange={event => setChoice(event.target.value as AssistantPage)}>
           {targets.map(id => <option value={id} key={id}>{assistants[id]}</option>)}
         </select></label>
+        <label>复核指令<select value={templates.find(t => t.text === instruction)?.id ?? ''} onChange={e => {
+          const prompt = templates.find(t => t.id === e.target.value);
+          if (prompt) setInstruction(prompt.text);
+        }}>
+          <option value="" disabled>已自定义</option>
+          {templates.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+        </select></label>
+        <label>编辑指令<textarea rows={2} maxLength={3000} value={instruction} onChange={e => setInstruction(e.target.value)} /></label>
         <label>长按原文选择片段<textarea ref={original} readOnly rows={4} value={source} /></label>
         <div className="message-review-pick">
           <button className="secondary-button" type="button" onClick={chooseText}>使用选段</button>
           {source.length <= reviewLimit && <button className="secondary-button" type="button"
-            onClick={() => { setFeedback(''); setExcerpt(source); }}>使用全文</button>}
+            onClick={() => { setFeedback(''); setExcerpt(reviewSelection(source)); }}>使用全文</button>}
         </div>
-        <label>检查选段 · {excerpt.length} / {reviewLimit}<textarea rows={3} placeholder="选段后可在这里编辑" value={excerpt}
+        <label>检查选段 · {excerpt.length} / {available}<textarea rows={3} placeholder="选段后可在这里编辑" value={excerpt}
           onChange={event => { setFeedback(''); setExcerpt(event.target.value); }} /></label>
-        <p>{excerpt.length > reviewLimit ? '请缩短选段。' : ''}请移除隐私信息。只将选段和复核提示放入 {assistants[target]} 新草稿，附件不会带入，需你确认发送。</p>
+        <p>{excerpt.length > available ? '请缩短选段。' : ''}已尝试隐藏常见本地路径，请再核对隐私信息。只将选段和复核提示放入 {assistants[target]} 新草稿，附件不会带入，需你确认发送。</p>
         <button type="button" className="primary-button" disabled={!draft} onClick={() => {
           closeDialogForHandoff(dialog.current);
           onReviewDraft(target, draft);

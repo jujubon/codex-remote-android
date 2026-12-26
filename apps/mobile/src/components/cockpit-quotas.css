@@ -18,3 +18,68 @@
   color: var(--ink);
   font: inherit;
 }
+
+.cockpit-account-list li[data-recommended] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+}
+
+.cockpit-account-list .cockpit-suggestion {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  line-height: 1.5;
+  font-size: .75rem;
+}
+
+.cockpit-suggestion strong { margin-right: 6px; }
+.cockpit-account-identity [data-expiring] { color: #933d1c; font-weight: 650; }
+.cockpit-quota-window[data-low] {
+  --accent: #8b4d00;
+  --accent-soft: #f8e2bd;
+  background: #fff6e7;
+}
+
+.cockpit-quota-window[data-low=empty] {
+  --accent: #9b304c;
+  --accent-soft: #f8d2dc;
+  background: #fff0f3;
+}
+
+.cockpit-quota-alert {
+  font-size: .75rem;
+  color: var(--accent);
+}
+
+.cockpit-switch-impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: .8125rem;
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.cockpit-switch-impact > div {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+
+.cockpit-switch-impact b { flex: none; font-variant-numeric: tabular-nums; }
+.cockpit-switch-impact small { flex: none; color: var(--muted); font-size: .75rem; }
+.cockpit-switch-impact span {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.confirmation-dialog:has(.cockpit-switch-impact) .startup-update-sheet {
+  max-height: 90dvh;
+  overflow-y: auto;
+}

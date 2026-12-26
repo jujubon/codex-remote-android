@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { ModelOption, SkillOption } from '../types/protocol';
 import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
-import { CloseIcon, SendIcon, StopIcon } from './Icons';
+import { PromptSheet } from './PromptSheet';
+import { CloseIcon, SendIcon, StopIcon, ClipboardIcon } from './Icons';
 import { AttachmentPicker } from './AttachmentPicker';
 import type { AttachmentProgress } from '../lib/attachmentUpload';
 import './attachment-transfer.css';
@@ -64,6 +65,7 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
   const subscribeToSend = useCallback((update: () => void) => onComposerSendChange(draftKey, update), [draftKey]);
   const readSending = useCallback(() => composerDraftSending(draftKey), [draftKey]);
   const sending = useSyncExternalStore(subscribeToSend, readSending, readSending);
+  const [prompts, setPrompts] = useState(false);
   const displayedContent = sending ? '' : content;
   const [selectedDeliveryMode, setSelectedDeliveryMode] = useState<DeliveryMode>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -302,12 +304,15 @@ export function Composer({ draftKey, reviewMemory, connected, running, onSend, o
           ))}
         </div>
       )}
+      {prompts && !sending && <PromptSheet value={content} onChange={chooseCommand} onClose={() => setPrompts(false)} />}
       {preview && <AttachmentDraftPreview draft={preview} onClose={() => setPreview(null)} />}
-      <form className={`composer${multiline ? ' composer-multiline' : ''}${allowAttachments ? '' : ' composer-text-only'}`}
+      <form className={`composer${multiline ? ' composer-multiline' : ''}`}
         aria-busy={sending} onSubmit={(event) => void submit(event)}>
         <textarea ref={measureRef} className="composer-measure" aria-hidden="true" tabIndex={-1} rows={1}
           value={displayedContent} readOnly />
-        {allowAttachments && <AttachmentPicker composer disabled={!connected || sending || !draftReady}
+        {!allowAttachments || !connected ? <button className="attach-button" type="button" aria-label="常用指令"
+          disabled={sending || !draftReady || (!connected && !allowDisconnectedDraft)} onClick={() => setPrompts(true)}><ClipboardIcon /></button>
+          : <AttachmentPicker composer onPrompts={() => setPrompts(true)} disabled={sending || !draftReady}
           onFiles={selected => updateAttachments({ files: [...files, ...selected], inbox: inboxFile })} />}
         <textarea
           ref={textareaRef}

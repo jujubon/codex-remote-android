@@ -1,0 +1,5 @@
+.async-question-fields input { font-size: max(16px, 1rem); }
+.async-question small[role="status"] { color: var(--muted); line-height: 1.5; }
+.async-question small:empty { display: none; }
+.async-question button { touch-action: manipulation; user-select: none; }
+.conversation-screen .question-expired { color: var(--muted); overflow-wrap: anywhere; display: flex; align-items: center; justify-content: space-between; }

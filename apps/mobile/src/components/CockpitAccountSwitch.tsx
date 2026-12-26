@@ -2,24 +2,48 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DisclosurePanel } from './DisclosurePanel';
 import type { RemoteConfig } from '../lib/configStore';
+import type { AttentionTarget } from '../lib/attention';
+import type { RemoteThread } from '../types/protocol';
 import { deviceRequest } from '../lib/deviceTools';
 import { formatQuotaTime, isCodexPro, usageWindowName } from '../lib/usageDisplay';
-import { accountWindows, quotaSortOptions, sortCockpitAccounts, type QuotaSort,
+import { accountWindows, lowQuota, quotaCountdown, quotaSortOptions, recommendCockpitAccount,
+  sortCockpitAccounts, subscriptionInfo, type QuotaSort,
   type CockpitAccount as Account, type CockpitQuota as Quota } from '../lib/cockpitQuota';
 import { ChevronDownIcon, UpdateIcon } from './Icons';
 import './cockpit-quotas.css';
 
 type Operation = { id: string; stage: 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; connection?: 'shared' | 'normal'; message?: string };
 
-const subscriptionDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
-
-function subscriptionLabel(account: Account) {
-  const until = account.subscriptionUntil;
-  if (!until) return account.plan?.toLowerCase() === 'free' ? '免费版' : '有效期未知';
-  return `${until <= Date.now() ? '已到期' : '有效至'} ${subscriptionDate.format(until)}`;
+interface SwitchActivity {
+  switchThreads?: RemoteThread[];
+  switchAttention?: Record<string, AttentionTarget>;
 }
 
-export function AccountQuota({ account, error, loading }: { account: Account; error?: string; loading: boolean }) {
+export function SwitchImpact({ switchThreads, switchAttention }: SwitchActivity) {
+  if (!switchThreads) return <p>暂时无法核对电脑上的 Codex 任务。</p>;
+  const seen = new Set<string>();
+  const groups: Record<string, string[]> = { 待审批: [], 运行中: [], 待回复: [] };
+  for (const t of switchThreads) {
+    if ((t.assistant ?? 'codex') !== 'codex' || t.modelProvider === 'github-copilot' || t.id.startsWith('copilot:') || seen.has(t.id)) continue;
+    const attention = switchAttention?.[t.id]?.kind;
+    const activity = attention === 'approval' || t.state === 'waiting_approval' ? '待审批'
+      : attention === 'input' || t.state === 'waiting_input' ? '待回复' : t.state === 'running' ? '运行中' : undefined;
+    if (!activity) continue;
+    seen.add(t.id);
+    groups[activity].push(t.title.trim() || '未命名对话');
+  }
+  return <section className="cockpit-switch-impact" aria-label="切换影响">
+    <strong>手机可见的 Codex 对话</strong>
+    {Object.entries(groups).map(([state, titles]) => state === '待回复' && !titles.length ? null :
+      <div key={state}><b>{state} {titles.length}</b>
+        {!!titles.length && <span>{titles.slice(0, 2).join('、')}</span>}
+        {titles.length > 2 && <small>另 {titles.length - 2} 条</small>}
+      </div>)}
+    <small>无法确认账号归属，电脑上可能还有其他任务。</small>
+  </section>;
+}
+
+export function AccountQuota({ account, error, loading, now = Date.now() }: { account: Account; error?: string; loading: boolean; now?: number }) {
   const { quota } = account;
   const windows = accountWindows(account);
   const pro = isCodexPro(account.plan ?? quota?.plan);
@@ -27,15 +51,22 @@ export function AccountQuota({ account, error, loading }: { account: Account; er
   return <>
     {!!windows.length && <div className="cockpit-quota-grid">{windows.map(window => {
       const name = window.minutes === 10080 ? '周额度' : usageWindowName(window.minutes, window.kind === 'weekly' ? '周额度' : '短期额度');
-      return <div className="cockpit-quota-window" key={window.minutes ?? window.kind}>
+      const reset = window.resetsAt;
+      const passed = reset != null && reset <= now;
+      const low = window.remainingPercent <= lowQuota && !passed;
+      const empty = window.remainingPercent === 0;
+      return <div className="cockpit-quota-window" key={window.minutes ?? window.kind} data-low={low ? empty ? 'empty' : 'low' : undefined}>
         <div><span>{name}</span><strong>{window.remainingPercent}%</strong></div>
         <progress max={100} value={window.remainingPercent} aria-label={`${account.label} ${name}剩余`} />
-        {window.resetsAt && <small>{formatQuotaTime(window.resetsAt)} 重置</small>}
+        {low && <b className="cockpit-quota-alert">{empty ? '已用完' : '额度偏低'}</b>}
+        {passed ? <small>{quotaCountdown(reset, now)}</small> : reset
+          ? <small>{low && <>{quotaCountdown(reset, now)}{empty ? '预计恢复' : '重置'}<br /></>}{formatQuotaTime(reset)}{!low && ' 重置'}</small>
+          : low && <small>重置时间未知</small>}
       </div>;
     })}</div>}
     <p className="usage-note" role="status">
       {pro && '无 5 小时限制 · '}
-      {loading ? '正在刷新额度…' : error || (quota?.status === 'stale' && windows.length ? `上次刷新失败${checked ? ` · ${checked} 的额度` : ''}` :
+      {loading ? '正在刷新额度…' : error || (quota?.status !== 'available' && windows.length ? `上次刷新失败${checked ? ` · ${checked} 的额度` : ''}` :
         windows.length ? (checked ? `更新于 ${checked}` : 'Cockpit Tools 缓存') :
           pro ? '暂无周额度记录' :
           quota?.status === 'failed' ? '上次读取额度失败' : '暂无可用额度记录')}
@@ -43,13 +74,16 @@ export function AccountQuota({ account, error, loading }: { account: Account; er
   </>;
 }
 
-export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVerified }: { config: RemoteConfig; onVerified: () => void }) {
+export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVerified, switchThreads, switchAttention }:
+  { config: RemoteConfig; onVerified: () => void } & SwitchActivity) {
   const config = useMemo(() => ({ serverUrl, pairingToken }), [serverUrl, pairingToken]);
   const [expanded, setExpanded] = useState(true);
   const panelId = useId();
   const [accounts, setAccounts] = useState<Account[]>();
   const [sort, setSort] = useState<QuotaSort>('original');
-  const ordered = useMemo(() => accounts && sortCockpitAccounts(accounts, sort), [accounts, sort]);
+  const [now, setNow] = useState(Date.now);
+  const ordered = useMemo(() => accounts && sortCockpitAccounts(accounts, sort, now), [accounts, sort, now]);
+  const recommendation = useMemo(() => accounts && accounts.length > 1 && recommendCockpitAccount(accounts, now), [accounts, now]);
   const [selected, setSelected] = useState<Account>();
   const [job, setJob] = useState<Operation>();
   const [busy, setBusy] = useState(true);
@@ -62,6 +96,15 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   latestOnVerified.current = onVerified;
   const switching = job?.stage === 'switching';
 
+  useEffect(() => {
+    if (!expanded) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [expanded]);
+
   const refresh = useCallback(async (startIfOffline = false) => {
     setBusy(true);
     setConnecting(startIfOffline);
@@ -69,6 +112,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setQuotaError(undefined);
     try {
       const list = await deviceRequest<{ accounts: Account[]; operation?: Operation }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
+      setNow(Date.now());
       setAccounts(list.accounts);
       setJob(list.operation);
       if (list.operation?.stage === 'verified' && confirmedOperation.current !== list.operation.id) {
@@ -101,10 +145,13 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setQuotaError(undefined);
     try {
       const quota = await deviceRequest<Quota>(config, 'cockpit/quota', { key: account.key });
+      setNow(Date.now());
       setAccounts(current => current?.map(row => row.key === account.key ? { ...row, quota, plan: quota.plan ?? row.plan } : row));
       if (account.current) latestOnVerified.current();
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '暂时无法刷新额度。';
+      setAccounts(current => current?.map(row => row.key === account.key && row.quota
+        ? { ...row, quota: { ...row.quota, status: 'stale' } } : row));
       setQuotaError({ key: account.key, message: accountWindows(account).length ? `${message} 已保留上次记录。` : message });
     } finally { setQuotaReading(undefined); }
   }
@@ -168,28 +215,39 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
             {Object.entries(quotaSortOptions).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select>
         </label>}
-        {ordered?.length ? <ul className="cockpit-account-list">{ordered.map(account => <li key={account.key}>
-          <div className="cockpit-account-heading">
-            <div className="cockpit-account-identity"><strong>{account.label}</strong>
-              <small>{account.plan && account.plan.toLowerCase() !== 'free' && account.plan.toUpperCase() + ' · '}{subscriptionLabel(account)}</small>
+        {ordered && ordered.length > 1 && !recommendation && !controlsDisabled &&
+          <p className="usage-note">暂无推荐。请刷新额度，确认订阅有效且近 1 小时内各项剩余均高于 {lowQuota}%。</p>}
+        {ordered?.length ? <ul className="cockpit-account-list">{ordered.map(account => {
+          const subscription = subscriptionInfo(account, now);
+          const plan = account.plan ?? account.quota?.plan;
+          const recommended = !controlsDisabled && recommendation && recommendation.key === account.key;
+          return <li key={account.key} data-recommended={recommended || undefined}>
+            <div className="cockpit-account-heading">
+              <div className="cockpit-account-identity"><strong>{account.label}</strong>
+                <small>{plan && plan.toLowerCase() !== 'free' && plan.toUpperCase() + ' · '}
+                  <span data-expiring={subscription.warning || undefined}>{subscription.label}</span></small>
+                {subscription.date && <small>到期日 {subscription.date}</small>}
+              </div>
+              <div className="cockpit-actions">
+                <button className="nav-icon-button usage-icon-button" type="button" aria-label={`刷新 ${account.label} 的额度`}
+                  disabled={controlsDisabled} onClick={() => void refreshAccountQuota(account)}><UpdateIcon aria-hidden="true" /></button>
+                {account.current ? <small className="computer-status-pill" data-tone="success">当前</small>
+                  : <button className="secondary-button" type="button" disabled={controlsDisabled} onClick={() => {
+                    setError('');
+                    setSelected(account);
+                  }}>选用</button>}
+              </div>
             </div>
-            <div className="cockpit-actions">
-              <button className="nav-icon-button usage-icon-button" type="button" aria-label={`刷新 ${account.label} 的额度`}
-                disabled={controlsDisabled} onClick={() => void refreshAccountQuota(account)}><UpdateIcon aria-hidden="true" /></button>
-              {account.current ? <small className="computer-status-pill" data-tone="success">当前</small>
-                : <button className="secondary-button" type="button" disabled={controlsDisabled} onClick={() => {
-                  setError('');
-                  setSelected(account);
-                }}>选用</button>}
-            </div>
-          </div>
-          <AccountQuota account={account} error={quotaError?.key === account.key ? quotaError.message : undefined} loading={quotaReading === account.key} />
-        </li>)}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'
+            {recommended && <p className="cockpit-suggestion"><strong>{account.current ? '建议保留' : '推荐'}</strong>{recommendation.reason}</p>}
+            <AccountQuota account={account} error={quotaError?.key === account.key ? quotaError.message : undefined} loading={quotaReading === account.key} now={now} />
+          </li>;
+        })}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'
           : busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
     </div></DisclosurePanel>
     {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="立即切换" pendingLabel="正在请求切换…"
       disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
       <p>切换到 <strong>{selected.label}</strong>，有任务也会立即切换。请先保存草稿。</p>
+      <SwitchImpact switchThreads={switchThreads} switchAttention={switchAttention} />
       <p>旧窗口关闭后若仅驻留托盘，将结束旧桌面主进程。独立执行服务会保留，但任务可能中断或暂时无法控制，未保存的草稿可能丢失。</p>
     </ConfirmationDialog>}
   </section>;

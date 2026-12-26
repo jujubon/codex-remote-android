@@ -57,13 +57,83 @@ class DesktopQuestionTests(unittest.TestCase):
                         {**context, 'items': [{**history, 'text': text + '!'}]},
                         {**context, 'items': [{**history, 'id': 'other'}]}):
             result = self.tools.send_text('chat', prompt, 'identity', 'op', question_context=invalid)
-            self.assertEqual(result['code'], 'desktop_state_unconfirmed')
+            self.assertEqual(result['code'], 'question_unverified')
         self.tools.call.assert_not_called()
         result = self.tools.send_text('chat', prompt, 'identity', 'op', question_context=context)
         self.assertTrue(result['answered_active'])
         self.tools.call.assert_called_once()
         self.turn['items'].append({'type': 'userMessage', 'text': prompt})
         self.assertFalse(matches_active_question(prompt, self.turn, context))
+
+    def test_just_finished_allows_a_matching_card_but_never_a_stale_or_malformed_envelope(self):
+        self.turn['status'] = 'completed'
+        self.tools.thread_snapshot.return_value['thread']['status']['type'] = 'idle'
+        for prompt, turn_id, expected in (
+                (envelope(answer()), 'other', 'question_expired'),
+                (envelope(answer(title='Different')), 'turn', 'question_expired'),
+                (envelope(answer()) + ' extra', None, 'question_unverified'),
+                ('ordinary text', 'turn', 'question_unverified')):
+            result = self.tools.send_text('chat', prompt, 'id', 'op', question_turn_id=turn_id)
+            self.assertEqual(result['code'], expected)
+        self.tools.call.assert_not_called()
+        result = self.tools.send_text('chat', envelope(answer()), 'id', 'op', question_turn_id='turn')
+        self.assertEqual(result['state'], 'confirmed')
+        self.assertNotIn('answered_active', result)
+        self.tools.call.assert_called_once()
+
+    def test_compacted_same_turn_mirror_and_transport_formatting(self):
+        mirror = {'turnId': 'turn', 'items': [{'id': 'ask', 'text': 'First\n- A\n- B',
+                                               'questions': [{'title': 'First'}]}]}
+        for items in ([{'type': 'agentMessage', 'id': 'ask', 'text': ' First\r\n • A\r\n • B  '}],
+                      [{'type': 'agentMessage', 'id': 'ask'}],
+                      [{'type': 'contextCompaction'}], [{'type': 'agentMessage', 'id': 'progress', 'text': 'busy'}], []):
+            self.turn['items'] = items
+            result = self.tools.send_text('chat', envelope(answer()), 'id', 'op',
+                                          question_context=mirror, question_turn_id='turn')
+            self.assertTrue(result['answered_active'])
+        self.assertEqual(self.tools.call.call_count, 5)
+        self.turn['items'] = [{'type': 'agentMessage', 'id': 'changed', 'questions': [{'title': 'Other question'}]}]
+        self.assertEqual(self.tools.send_text('chat', envelope(answer()), 'id', 'op', question_context=mirror,
+                                              question_turn_id='turn')['code'], 'question_unverified')
+        self.turn['items'] = [{'type': 'agentMessage', 'id': 'ask', 'text': 'First\n- A\n- C'}]
+        result = self.tools.send_text('chat', envelope(answer()), 'id', 'op',
+                                      question_context=mirror, question_turn_id='turn')
+        self.assertEqual(result['code'], 'question_unverified')
+        self.assertEqual(self.tools.call.call_count, 5)
+
+    def test_idle_compaction_requires_both_history_and_live_evidence(self):
+        mirror = {'turnId': 'turn', 'items': self.turn['items'], 'compactionTurnIds': ['maintenance']}
+        self.tools.thread_snapshot.return_value = {'thread': {'status': {'type': 'idle'}}, 'turns': [
+            {'id': 'maintenance', 'status': 'completed', 'items': [{'type': 'contextCompaction'}]}]}
+        def send():
+            return self.tools.send_text('chat', envelope(answer()), 'id', 'op',
+                                        question_context=mirror, question_turn_id='turn')
+        self.assertEqual(send()['state'], 'confirmed')
+        self.tools.thread_snapshot.return_value['turns'][0]['items'].append({'type': 'userMessage', 'text': 'next'})
+        self.assertEqual(send()['code'], 'question_expired')
+        self.tools.call.assert_called_once()
+
+    def test_same_thread_delegation_acknowledges_only_a_fully_answered_batch(self):
+        import html
+        output = {'type': 'functionCallOutput', 'namespace': 'codex_app', 'name': 'send_message_to_thread'}
+        self.turn['items'].append(output)
+        def delegated(source):
+            output['output'] = ('<codex_delegation><source_thread_id>' + source + '</source_thread_id><input>'
+                                + html.escape(envelope(answer())) + '</input></codex_delegation>')
+        delegated('chat')
+        for prompt, code in ((envelope(answer()), 'question_already_answered'),
+                             (envelope(answer(), answer(1, 'Second')), 'question_unverified')):
+            result = self.tools.send_text('chat', prompt, 'id', 'op')
+            self.assertEqual(result['code'], code)
+        self.tools.call.assert_not_called()
+        delegated('different')
+        self.assertTrue(self.tools.send_text('chat', envelope(answer()), 'id', 'op')['answered_active'])
+
+    def test_unavailable_snapshot_does_not_send_or_retry(self):
+        self.tools.thread_snapshot.side_effect = TimeoutError()
+        result = self.tools.send_text('chat', envelope(answer()), 'id', 'op')
+        self.assertEqual(result['code'], 'question_unverified')
+        self.tools.call.assert_not_called()
 
 
 if __name__ == '__main__':

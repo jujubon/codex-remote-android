@@ -1,54 +1,61 @@
 import type { ApprovalDecision, ApprovalRequest, PermissionMode } from '../types/protocol';
 import { AlertIcon } from './Icons';
 import { useState } from 'react';
-import type { AsyncQuestion } from '../lib/asyncQuestions';
+import { questionKey, type AsyncQuestion } from '../lib/asyncQuestions';
+import type { AnswerQuestions, QuestionOutcomes } from '../lib/questionReplies';
+import './async-questions.css';
 
 function stringDecision(decision: ApprovalDecision): string | null {
   return typeof decision === 'string' ? decision : null;
 }
 
-export function AsyncQuestionCard({ questions, disabled, onAnswer }: {
+export function AsyncQuestionCard({ questions, disabled, outcomes, onAnswer }: {
   questions: AsyncQuestion[];
   disabled: boolean;
-  onAnswer: (answers: Record<string, string>) => Promise<boolean> | boolean;
+  outcomes: QuestionOutcomes;
+  onAnswer: AnswerQuestions;
 }) {
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [custom, setCustom] = useState<Record<string, boolean>>({});
-  const [sending, setSending] = useState(false);
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const complete = questions.every(question => answers[question.id]?.trim());
+  const [choices, setChoices] = useState<Record<string, { answer: string; custom: boolean }>>({});
+  const fields = questions.map(question => {
+    const key = questionKey(question);
+    const result = outcomes.get(key);
+    const selection = choices[key] ?? result;
+    return { question, key, answer: selection?.answer ?? '', custom: !!selection?.custom, state: result?.state };
+  });
+  const sending = fields.some(item => item.state === 'sending');
+  const checking = fields.some(item => item.state === 'checking');
+  const checkFirst = fields.some(item => item.state === 'unverified');
+  const verified = fields.some(item => item.state === 'retry');
+  const busy = disabled || sending || checking;
+  const complete = fields.every(item => item.answer.trim());
+  const choose = (key: string, answer: string, custom: boolean) => {
+    setChoices(current => ({ ...current, [key]: { answer, custom } }));
+  };
   return (
-    <form className="approval-card new-thread-form async-question" onSubmit={async event => {
+    <form className="approval-card new-thread-form async-question" onSubmit={event => {
       event.preventDefault();
-      if (!complete || disabled || sending) return;
-      setSending(true);
-      setUnconfirmed(false);
-      try { setUnconfirmed(!await onAnswer(answers)); }
-      catch { setUnconfirmed(true); }
-      finally { setSending(false); }
+      if (busy || !complete) return;
+      onAnswer(questions, Object.fromEntries(fields.map(item => [item.question.id, item.answer])),
+        Object.fromEntries(fields.map(item => [item.question.id, item.custom])), checkFirst);
     }}>
-      {questions.map((question, questionIndex) => (
-        <div className="async-question-fields" key={question.id}>
+      {fields.map(({ question, key, answer, custom }, questionIndex) => (
+        <div className="async-question-fields" key={key}>
           <h3>{questions.length > 1 && `${questionIndex + 1}. `}{question.title}</h3>
           {question.options.map((option, index) => (
-            <button key={index} type="button" className="secondary-button" aria-pressed={!custom[question.id] && option === answers[question.id]}
-              disabled={disabled || sending} onClick={() => {
-                setCustom(current => ({ ...current, [question.id]: false }));
-                setAnswers(current => ({ ...current, [question.id]: option }));
-              }}>{option}</button>
+            <button key={index} type="button" className="secondary-button" aria-pressed={!custom && option === answer}
+              disabled={busy} onClick={() => choose(key, option, false)}>{option}</button>
           ))}
-          <input aria-label={`自行撰写答复 · ${question.title}`} value={custom[question.id] ? answers[question.id] ?? '' : ''}
-            onChange={event => {
-              setCustom(current => ({ ...current, [question.id]: true }));
-              setAnswers({ ...answers, [question.id]: event.target.value });
-            }}
-            placeholder="自行撰写答复…" disabled={disabled || sending} maxLength={4000} />
+          <input aria-label={`自行撰写答复 · ${question.title}`} value={custom ? answer : ''}
+            onChange={event => choose(key, event.target.value, true)}
+            placeholder="自行撰写答复…" disabled={busy} maxLength={4000} />
         </div>
       ))}
-      <button className="primary-button" type="submit" disabled={!complete || disabled || sending}>
-        {sending ? '正在提交' : unconfirmed ? '未确认，核对后重试' : '提交回答'}
+      {!sending && <small role="status">{checking ? '正在读取原问题，未重新提交。'
+        : checkFirst ? '暂未同步到原问题，已保留选择。请重新核对。'
+        : verified ? '原问题仍在等待回答，已保留选择。' : ''}</small>}
+      <button className="primary-button" type="submit" disabled={!complete || busy}>
+        {sending ? '正在提交' : checking ? '正在核对' : checkFirst ? '重新核对' : verified ? '重试提交' : '提交回答'}
       </button>
-      {unconfirmed && <small role="status">电脑尚未确认回答，已保留选择。请先核对对话再重试。</small>}
     </form>
   );
 }

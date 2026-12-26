@@ -8,6 +8,8 @@ import { ChevronDownIcon, CloseIcon } from './Icons';
 import { AttachmentDraftPreview } from './AttachmentDraftPreview';
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
+import { PromptSheet } from './PromptSheet';
+import { ClipboardIcon } from './Icons';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { SheetGrip } from './SheetGrip';
 import { AttachmentPicker } from './AttachmentPicker';
@@ -33,6 +35,7 @@ interface NewThreadSheetProps {
 
 export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [prompts, setPrompts] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const usingAntigravity = assistant === 'antigravity';
   const projectMenus = !usingAntigravity && codexProjectMenus;
@@ -104,6 +107,8 @@ export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, a
             <option value="codex" disabled={!!initialPrompt && !desktopOnly}>Codex</option>
             <option value="antigravity" disabled={!canUseAntigravity}>Antigravity</option>
           </AssistantSelect></label>
+          {(desktopOnly || usingAntigravity || initialPrompt) && <button type="button" className="template-entry"
+            onClick={() => setPrompts(true)} disabled={sending}><ClipboardIcon />常用指令</button>}
           {(desktopOnly || usingAntigravity || initialPrompt) && <label><span>首条消息</span><textarea required={!(useAttachments && files.length)} disabled={sending} placeholder={`给 ${usingAntigravity ? 'Antigravity' : 'Codex'} 发消息…`} rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} enterKeyHint="enter" /></label>}
           {useAttachments && <div className="new-thread-attachments">
             <AttachmentPicker disabled={sending} onFiles={added => {
@@ -172,6 +177,7 @@ export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, a
           </div>
         </form>
       </div>
+      {prompts && !sending && <PromptSheet value={prompt} onChange={setPrompt} onClose={() => setPrompts(false)} />}
     </dialog>
     {preview && <AttachmentDraftPreview draft={{ name: preview.name, size: preview.size, file: preview }} onClose={() => setPreview(undefined)} />}
   </>;

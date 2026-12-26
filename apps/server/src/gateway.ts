@@ -14,6 +14,7 @@ import { desktopProjects, standaloneWorkspace } from "./desktop-projects.js";
 import { GatewayTransport } from "./gateway-transport.js";
 import { GatewayAppServerTurns } from "./gateway-app-server-turns.js";
 import { MobileDispatch, type PendingLogin } from "./mobile-dispatch.js";
+import { inspectQuestions, isQuestionError, questionBatch, questionError, QuestionReceipts, type QuestionBatch, type QuestionContext } from './async-questions.js';
 import { GatewayTurnSubmissions } from "./gateway-turn-submissions.js";
 import type { MailAlert } from "./campus-mail.js";
 import {
@@ -189,6 +190,7 @@ export class MobileGateway {
   private readonly turnDiffs = new Map<string, string>();
   private readonly desktopThreads = new Map<string, Record<string, unknown>>();
   private readonly threadCwds = new Map<string, string>();
+  private readonly questionReceipts = new QuestionReceipts();
   private readonly turnSubmissions = new GatewayTurnSubmissions();
   private readonly appServerTurns = new GatewayAppServerTurns();
   private readonly recentMobileStarts = new Map<string, MobileThreadStart>();
@@ -1157,6 +1159,9 @@ export class MobileGateway {
             throw new Error("对话已归档或正在更改归档状态，请刷新后再发送。");
           const threadId = requiredString(message.threadId, "threadId");
           const text = requiredString(message.text, "text");
+          const question = questionBatch(text, message.questionTurnId);
+          if (question && (isAntigravityThread(threadId) || message.deliveryMode === "queue" || message.attachments?.length || message.skill))
+            throw questionError();
           if (isAntigravityThread(threadId)) {
             if (message.deliveryMode && message.deliveryMode !== "auto")
               throw new Error("请等当前轮结束后再发送 Antigravity 消息。");
@@ -1189,7 +1194,7 @@ export class MobileGateway {
             const queued = message.deliveryMode === "queue";
             const receipt = await this.submitNativeDesktopPrompt(threadId, text,
               requiredString(message.clientUserMessageId, "clientUserMessageId"),
-              [...new Set(message.attachments?.map(attachment => requiredString(attachment.uploadId, "attachment.uploadId")) ?? [])], queued);
+              [...new Set(message.attachments?.map(attachment => requiredString(attachment.uploadId, "attachment.uploadId")) ?? [])], queued, question);
             if (queued && receipt.queueId) {
               this.send(socket, { type: "prompt.desktopQueued", requestId: message.requestId, threadId, queueId: receipt.queueId });
             } else {
@@ -1289,18 +1294,22 @@ export class MobileGateway {
             this.scheduleQueueDrain(threadId);
             break;
           }
-          let result: unknown;
-          if (shared && this.shared) {
-            const service = this.shared;
-            const clientId = requiredString(clientUserMessageId, "clientUserMessageId");
-            const turnId = requiredString(turnParams.expectedTurnId, "expectedTurnId");
-            result = await this.turnSubmissions.submit(threadId, clientId, JSON.stringify(turnParams), async () => {
-              await service.control(threadId, turnId, { input, clientUserMessageId: clientId });
-              return { turnId };
-            });
-          } else {
-            result = await this.submitPreparedTurn(threadId, turnParams, deliveryMode);
-          }
+          const result = await this.questionReceipts.submit(threadId, question, async () => {
+            const verified = question ? await this.latestQuestionContext(threadId, question, false) : undefined;
+            if (question && !verified) throw questionError();
+            if (verified && turnParams.expectedTurnId && verified.turnId !== turnParams.expectedTurnId)
+              throw questionError("question_expired");
+            if (shared && this.shared) {
+              const service = this.shared;
+              const clientId = requiredString(clientUserMessageId, "clientUserMessageId");
+              const turnId = requiredString(turnParams.expectedTurnId, "expectedTurnId");
+              return this.turnSubmissions.submit(threadId, clientId, JSON.stringify(turnParams), async () => {
+                await service.control(threadId, turnId, { input, clientUserMessageId: clientId });
+                return { turnId };
+              });
+            }
+            return this.submitPreparedTurn(threadId, turnParams, deliveryMode, verified);
+          });
           const turnId = attachmentTurnId(result, turnParams.expectedTurnId);
           await Promise.all(queuedUploadIds.map((uploadId) => this.files?.commitUpload(uploadId, threadId, turnId)));
           const turnResult = asRecord(result);
@@ -1864,21 +1873,32 @@ export class MobileGateway {
 
   // Desktop read_thread may flatten async questions into an ordinary agentMessage.
   // Only the paired App Server supplies metadata. Never take it from the phone.
-  private async latestQuestionContext(threadId: string) {
-    const page = await this.readTurnsPage(threadId, null, 1, undefined, 1, 3500);
-    const latest = page.turns.at(-1);
-    if (typeof latest?.id !== "string" || !Array.isArray(latest.items)) return;
-    const items = latest.items.flatMap(raw => {
-      const item = asRecord(raw);
-      if (item?.type !== "agentMessage" || typeof item.id !== "string" || typeof item.text !== "string"
-          || !Array.isArray(item.questions) || !item.questions.length) return [];
-      return [{ id: item.id, text: item.text, questions: item.questions.map(q => ({ title: asRecord(q)?.title })) }];
-    });
-    if (items.length) return { turnId: latest.id, items };
+  private async latestQuestionContext(threadId: string, batch: QuestionBatch, native: boolean) {
+    // Read-only evidence. History can trail an actively compacting desktop;
+    // never use a read failure as a reason to re-dispatch a mutation.
+    const page = await this.readTurnsPage(threadId, null, 8, undefined, 8, 3500).catch(() => undefined);
+    const history = page?.turns.slice(-8) ?? [];
+    const context = inspectQuestions(threadId, batch, history, true);
+    if (!native && this.desktopIpc?.hasOwner(threadId)) {
+      const live = canonicalTurns(this.desktopIpc.getConversation(threadId) ?? {}).slice(-8)
+        .map(raw => asRecord(raw)).filter((turn): turn is Record<string, unknown> => !!turn);
+      const mirror = inspectQuestions(threadId, batch, live, true);
+      if (mirror && batch.answers.every(answer => mirror.items.some(item => item.id === answer.itemId))) return mirror;
+    }
+    if (context && batch.answers.every(answer => context.items.some(item => item.id === answer.itemId))) return context;
+    if (this.shared && !this.desktopIpc?.ready && !this.mobileThreads.has(threadId)) {
+      const shared = await this.shared.read(threadId).catch(() => undefined);
+      if (shared?.thread.id === threadId) {
+        const verified = inspectQuestions(threadId, batch, shared.turns, true);
+        if (verified && batch.answers.every(answer => verified.items.some(item => item.id === answer.itemId))) return verified;
+      }
+    }
+    if (native) return context; // Python still verifies every answer against the live turn.
+    return inspectQuestions(threadId, batch, history);
   }
 
-  private async submitNativeDesktopPrompt(threadId: string, text: string, messageId: string, uploadIds: string[], queued: boolean) {
-    const receipt = await this.turnSubmissions.submit(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds]), async () => {
+  private async submitNativeDesktopPrompt(threadId: string, text: string, messageId: string, uploadIds: string[], queued: boolean, question?: QuestionBatch) {
+    const receipt = await this.turnSubmissions.submit(threadId, messageId, JSON.stringify(["native-desktop", queued, text, uploadIds, question?.turnId]), async () => {
       if (!queued && (this.nativeDesktopTurns.has(threadId) || this.desktopSync.hasPending(threadId)))
         throw new GatewayRequestError("desktop_turn_pending", "上次发送还在确认，请稍候。");
       if (!queued) this.nativeDesktopTurns.add(threadId);
@@ -1907,11 +1927,14 @@ export class MobileGateway {
           return { queueId: result.queue_id };
         }
         const selected = this.nativeDesktopModelOverrides.get(threadId);
-        const questionContext = prompt.trimStart().startsWith("<send_user_message_question_reply>")
-          ? await this.latestQuestionContext(threadId).catch(() => undefined) : undefined;
-        const result = await this.runDesktopAction({ action: "native-send", threadId, prompt,
-          ...(questionContext ? { questionContext } : {}),
-          ...(selected ? { model: selected.model } : {}), ...(selected?.effort ? { thinking: selected.effort } : {}) });
+        const result = await this.questionReceipts.submit(threadId, question, async () => {
+          const questionContext = question ? await this.latestQuestionContext(threadId, question, true) : undefined;
+          return this.runDesktopAction({ action: "native-send", threadId, prompt,
+            ...(questionContext ? { questionContext } : {}),
+            ...(question?.turnId ? { questionTurnId: question.turnId } : {}),
+            ...(!question && selected ? { model: selected.model } : {}),
+            ...(!question && selected?.effort ? { thinking: selected.effort } : {}) });
+        });
         retainUploads = true;
         submittedTurnId = result.turn_id;
         this.nativeDesktopTurns.delete(threadId);
@@ -1925,6 +1948,7 @@ export class MobileGateway {
             ? "桌面未确认排队结果，请先核对桌面队列。"
             : "桌面未确认发送结果，请核对对话后再试。");
         }
+        if (error instanceof DesktopActionError && isQuestionError(error.code)) throw questionError(error.code);
         if (error instanceof DesktopActionError && (error.code === "desktop_turn_active" || error.code === "desktop_state_unconfirmed")) {
           void this.refreshNativeSenderSnapshot(threadId);
           throw new GatewayRequestError(error.code, error.message);
@@ -1990,6 +2014,7 @@ export class MobileGateway {
     threadId: string,
     turnParams: Record<string, unknown>,
     deliveryMode: "auto" | "steer",
+    question?: QuestionContext,
   ): Promise<unknown> {
     const clientUserMessageId = typeof turnParams.clientUserMessageId === "string" ? turnParams.clientUserMessageId : undefined;
     if (this.mobileThreads.has(threadId)) {
@@ -2018,6 +2043,24 @@ export class MobileGateway {
     const desktopOwned = this.desktopIpc?.hasOwner(threadId) === true;
     const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
       if (this.config.desktopOnly && !this.desktopIpc?.hasOwner(threadId)) throw new Error("桌面对话已断开，请重新打开。");
+      if (question && desktopOwned && this.desktopIpc) {
+        const conversation = this.desktopIpc.getConversation(threadId);
+        const latest = asRecord(canonicalTurns(conversation ?? {}).at(-1));
+        const id = latest?.id ?? latest?.turnId;
+        if (typeof id !== "string") throw questionError();
+        if (id !== question.turnId && !question.compactionTurnIds?.includes(id)) throw questionError("question_expired");
+        if (conversationIsActive(conversation)) {
+          if (id !== question.turnId) throw questionError();
+          return this.steerCurrentTurn(threadId, { ...turnParams, expectedTurnId: question.turnId });
+        }
+        if (deliveryMode === "steer") throw questionError();
+        try { return await this.desktopIpc.startTurn(threadId, turnParams); }
+        catch (error) {
+          if (isUncertainDesktopSubmissionError(error))
+            throw new GatewayRequestError("submission_state_unknown", "未收到桌面回答回执，请核对对话，不要重复发送。");
+          throw error;
+        }
+      }
       if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
       if (!desktopOwned) {
         this.mobileDispatch.requireReady();

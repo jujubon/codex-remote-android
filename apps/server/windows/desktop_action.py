@@ -11,6 +11,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'native'))
 from desktop_control import DesktopControlError, WindowsDesktopPipe, pipe_server_identity
 from native_app_tools import NativeAppTools
+from async_questions import OPEN, rejected_question
 from endpoint_hint import discover_native_endpoints
 
 
@@ -142,9 +143,13 @@ def run(request):
             if request['action'] == 'native-model-check':
                 return tools.check_model_override(thread, identity, request['model'], request.get('thinking'))
         except Exception:
+            if request['action'] == 'native-send' and (request.get('questionTurnId') is not None
+                                                       or str(request.get('prompt', '')).lstrip().startswith(OPEN)):
+                return rejected_question()
             return {'state': 'rejected', 'reply': '新版桌面接口暂不可用，请检查 Codex Desktop。'}
         return tools.send_text(thread, request['prompt'], identity, uuid.uuid4().hex,
                                question_context=request.get('questionContext'),
+                               question_turn_id=request.get('questionTurnId'),
                                model=request.get('model'), thinking=request.get('thinking'))
     thread = request['threadId']
     operation = uuid.uuid4().hex

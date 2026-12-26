@@ -39,7 +39,9 @@ export function searchMessages(messages: readonly RemoteMessage[], query: string
 
 const reviewPrefix = '请独立复核以下选段，指出需要核实的假设、遗漏和可能的错误。\n\n';
 export const reviewLimit = 4000 - reviewPrefix.length;
-export function reviewDraft(excerpt: string) {
+export function reviewDraft(excerpt: string, instruction = reviewPrefix) {
   const text = excerpt.trim();
-  return !text || text.length > reviewLimit ? '' : reviewPrefix + text;
+  const prefix = instruction.trim();
+  const draft = prefix + '\n\n' + text;
+  return !text || !prefix || draft.length > 4000 ? '' : draft;
 }

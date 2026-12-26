@@ -1,0 +1,14 @@
+.prompt-library,.prompt-library label { display:grid; min-width:0; gap:12px; font-size:14px; }
+.prompt-library label {gap:6px}
+.prompt-library :is(input,textarea) { border:1px solid var(--line); border-radius:12px; background:var(--surface); color:inherit; padding:11px; min-width:0; width:100%; font-size:16px; }
+.prompt-actions,.prompt-row { display:flex; align-items:center; gap:8px; min-width:0 }
+.prompt-actions button { flex:1; white-space:normal; min-height:44px; padding-inline:7px }
+.prompt-actions svg { width:16px; height:16px; vertical-align:middle }
+.prompt-row { border-top:1px solid var(--line); padding-top:10px; }
+.prompt-row > button:first-child { flex:1; display:grid; text-align:left; color:inherit; min-width:0; padding:4px; gap:6px; line-height:1.45; overflow-wrap:anywhere; background:transparent; border:0 }
+.prompt-row span,.prompt-library small { font-size:13px; color:var(--muted); }
+.prompt-row span { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.prompt-library [role=alert],.prompt-remove { color:var(--danger,#b13830) }
+.prompt-remove { background:transparent; border:0; min-height:44px }
+.template-entry { align-self:flex-start; min-height:42px; display:inline-flex; align-items:center; justify-content:center; gap:6px; font-weight:650; font-size:14px; color:var(--accent); background:transparent; border:0 }
+.template-entry svg { width:18px; height:18px }

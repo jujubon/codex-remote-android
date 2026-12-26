@@ -1,8 +1,8 @@
 import { useId, useRef } from 'react';
-import { CameraIcon, FolderIcon, PlusIcon } from './Icons';
+import { CameraIcon, FolderIcon, PlusIcon, ClipboardIcon } from './Icons';
 
-export function AttachmentPicker({ disabled = false, composer = false, onFiles }: {
-  disabled?: boolean; composer?: boolean; onFiles: (files: File[]) => void;
+export function AttachmentPicker({ disabled = false, composer = false, onPrompts, onFiles }: {
+  disabled?: boolean; composer?: boolean; onPrompts?: () => void; onFiles: (files: File[]) => void;
 }) {
   const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -17,7 +17,7 @@ export function AttachmentPicker({ disabled = false, composer = false, onFiles }
 
   return <>
     <button ref={trigger} className={composer ? 'attach-button' : 'secondary-button'} type="button" disabled={disabled}
-      aria-label="添加附件" popoverTarget={menuId}>{composer ? <PlusIcon /> : '添加附件'}</button>
+      aria-label={onPrompts ? '添加附件或常用指令' : '添加附件'} popoverTarget={menuId}>{composer ? <PlusIcon /> : '添加附件'}</button>
     <div id={menuId} className="attachment-source-menu" ref={popup} popover="auto" role="group" aria-label="选择附件来源"
       onBeforeToggle={event => {
         const anchor = trigger.current?.getBoundingClientRect();
@@ -28,6 +28,8 @@ export function AttachmentPicker({ disabled = false, composer = false, onFiles }
       }}>
       <button type="button" disabled={disabled} onClick={() => choose('photo')}><CameraIcon />拍照</button>
       <button type="button" disabled={disabled} onClick={() => choose('file')}><FolderIcon />选择文件</button>
+      {onPrompts && <button type="button" disabled={disabled}
+        onClick={() => { popup.current?.hidePopover(); onPrompts(); }}><ClipboardIcon />常用指令</button>}
     </div>
     <input ref={photos} className="file-picker-input" type="file" accept="image/*" capture="environment" aria-label="拍照附件" tabIndex={-1}
       disabled={disabled} onChange={event => {
