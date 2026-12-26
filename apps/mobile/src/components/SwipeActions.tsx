@@ -2,7 +2,7 @@ import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 
 interface SwipeAction {
   label: string;
-  tone: 'hide' | 'archive' | 'delete';
+  tone: 'hide' | 'archive' | 'delete' | 'pin';
   icon: ReactNode;
   onSelect: () => void;
 }

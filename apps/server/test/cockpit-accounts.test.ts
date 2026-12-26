@@ -150,6 +150,8 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(restart).toHaveBeenCalledOnce();
     expect((await cockpit.list()).accounts.map(item => item.current)).toEqual([false, true]);
     expect(cockpit.status().operation?.message).toContain("手机托管任务");
+    expect(releaseIdle).toHaveBeenCalledWith(expect.any(Function), true,
+      { deferred: true, verify: expect.any(Function) });
     activeEmail = target.email;
     expect((await cockpit.list()).operation?.stage).toBe("verified");
     expect(cockpit.status().operation?.message).toBeUndefined();

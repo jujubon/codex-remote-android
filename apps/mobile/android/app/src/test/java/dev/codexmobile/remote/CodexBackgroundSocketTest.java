@@ -6,6 +6,14 @@ import org.junit.Test;
 
 public class CodexBackgroundSocketTest {
     @Test
+    public void approvalKeysSeparateNumbersAndStringsAndEscapePrefixes() {
+        assertEquals("7", CodexBackgroundSocket.approvalKey(7));
+        assertEquals("~7", CodexBackgroundSocket.approvalKey("7"));
+        assertEquals("~~7", CodexBackgroundSocket.approvalKey("~7"));
+        assertEquals("desktop:thread:7", CodexBackgroundSocket.approvalKey("desktop:thread:7"));
+    }
+
+    @Test
     public void notificationIdsMatchWebViewHashForAsciiAndUnicode() {
         assertEquals(223193211, CodexBackgroundSocket.notificationId("approval:123"));
         assertEquals(2017451920, CodexBackgroundSocket.notificationId("turn:thread:turn"));

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
@@ -8,10 +8,12 @@ import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DisclosurePanel } from './DisclosurePanel';
-import { AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import { ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
-type Quota = { percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
+const Backup = lazy(() => import('./PersonalBackupSheet').then(m => ({ default: m.PersonalBackupSheet })));
+
+type Quota = { checkedAt?: number; percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
 const assistants = { codex: 'Codex', antigravity: 'Antigravity', copilot: 'Copilot' };
@@ -51,6 +53,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
 }) {
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
+  const [backup, setBackup] = useState(false);
+  const [showRunning, setShowRunning] = useState(false);
+  const runningId = useId();
   const pendingId = useId();
   const [quotaAssistant, setQuotaAssistant] = useState<keyof typeof assistants>('codex');
   const [quotaOpen, setQuotaOpen] = useState(false);
@@ -92,10 +97,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const { pending, recent } = useMemo(() => {
     const ordered = threads.filter(thread => !thread.parentThreadId || attention[thread.id])
       .sort((left, right) => right.updatedAt - left.updatedAt);
-    const needsAttention = (thread: RemoteThread) => attention[thread.id] || thread.state === 'error' || thread.state === 'quota_limited';
+    const needsAttention = (thread: RemoteThread) => attention[thread.id] || ['error', 'quota_limited', 'waiting_input', 'waiting_approval'].includes(thread.state);
     const pending = ordered.filter(needsAttention);
-    const recent = ordered.filter(thread => !needsAttention(thread))
-      .sort((left, right) => Number(right.state === 'running') - Number(left.state === 'running')).slice(0, 3);
+    const recent = ordered.filter(thread => !needsAttention(thread));
     return { pending, recent };
   }, [threads, attention]);
   const dueTodos = personalTodos.flatMap(todo => {
@@ -140,7 +144,8 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   function taskRow(thread: RemoteThread) {
     const target = attention[thread.id];
     const status = target?.kind === 'input' ? '待回复' : target?.kind === 'approval' ? '待审批' : target?.kind === 'queue' ? '队列待处理'
-      : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'running' ? '进行中' : '';
+      : thread.state === 'error' ? '执行异常' : thread.state === 'quota_limited' ? '额度受限' : thread.state === 'waiting_input' ? '待回复'
+      : thread.state === 'waiting_approval' ? '待审批' : thread.state === 'running' ? phase === 'connected' ? '进行中' : '上次运行中' : '';
     const project = !thread.projectless && (thread.projectLabel || thread.cwd.split(/[/\\]/).filter(Boolean).at(-1));
     return <button key={thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onThread(thread.id, target)}>
       <span className="dock-row-icon">{target ? <AlertIcon /> : <ChatIcon />}</span>
@@ -151,7 +156,18 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     </button>;
   }
 
+  type CopilotItem = NonNullable<CopilotOverview['threads']>[number];
+  function copilotRow(thread: CopilotItem) {
+    return <button key={'copilot:' + thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
+      <span className="dock-row-icon"><ChatIcon /></span>
+      <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot</small></span>
+      {thread.state === 'failed' ? <span className="dock-task-status" data-attention="true">回复失败</span>
+        : thread.state === 'running' ? <span className="dock-task-status">回复中</span> : <ChevronRightIcon />}
+    </button>;
+  }
+
   const pendingRows = [
+    ...(copilotThreads ?? []).filter(t => t.state === 'failed').map(copilotRow),
     ...pending.map(taskRow),
     ...dueTodos.map(({ todo, due }) => <button key={'todo:' + todo.id} className="dock-list-row dock-task-row" type="button" onClick={() => onTodos(todo.id)}>
       <span className="dock-row-icon"><ClipboardIcon /></span>
@@ -164,20 +180,19 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <span className="dock-task-status" data-attention="true">{item.state === 'review' ? '待审核' : '需处理'}</span>
     </button>),
   ];
-  const recentRows = [
-    ...recent.map(thread => ({
-      running: thread.state === 'running', at: thread.updatedAt < 1e12 ? thread.updatedAt * 1000 : thread.updatedAt, row: taskRow(thread),
-    })),
-    ...(copilotThreads ?? []).map(thread => ({
-      running: thread.state === 'running', at: thread.updatedAt,
-      row: <button key={'copilot:' + thread.id} className="dock-list-row dock-task-row" type="button" onClick={() => onCopilot(thread.id)}>
-        <span className="dock-row-icon"><ChatIcon /></span>
-        <span className="dock-row-copy"><strong>{taskTitle({ title: thread.title, preview: '' })}</strong><small>Copilot</small></span>
-        {thread.state === 'running' ? <span className="dock-task-status">进行中</span> : <ChevronRightIcon />}
-      </button>,
-    })),
-  ].sort((left, right) => Number(right.running) - Number(left.running) || right.at - left.at).slice(0, 3);
+  const activity = [
+    ...recent.map(t => ({ running: t.state === 'running', at: t.updatedAt < 1e12 ? t.updatedAt * 1000 : t.updatedAt, item: t, copilot: false as const })),
+    ...(copilotThreads ?? []).filter(t => t.state !== 'failed').map(t => ({ running: t.state === 'running', at: t.updatedAt, item: t, copilot: true as const })),
+  ].sort((a, b) => b.at - a.at);
+  const activityRow = (entry: (typeof activity)[number]) => entry.copilot ? copilotRow(entry.item) : taskRow(entry.item);
+  const running = activity.filter(t => t.running);
+  const recentRows = activity.filter(t => !t.running).slice(0, 3).map(activityRow);
 
+  const checked = quotas[quotaAssistant]?.checkedAt;
+  const stale = (Object.keys(assistants) as (keyof typeof assistants)[]).filter(key => {
+    const at = quotas[key]?.checkedAt;
+    return at && now.getTime() - at > 300_000;
+  });
   return <main className="app-screen dock-screen">
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
@@ -209,15 +224,33 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         {pendingRows.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
           onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
+      {running.length > 0 && <section className="dock-group" aria-labelledby="dock-running">
+        <div className="dock-section-heading">
+          <h2 id="dock-running">{phase === 'connected' ? '正在运行' : '断线前运行'} <small>{running.length}</small></h2>
+          {running.length > 3 && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
+            onClick={() => setShowRunning(v => !v)}>{showRunning ? '收起' : '查看全部'} <ChevronRightIcon /></button>}
+        </div>
+        <div className="dock-list">
+          {running.slice(0, 3).map(activityRow)}
+          {running.length > 3 && <DisclosurePanel id={runningId} open={showRunning} className="dock-extra-tasks">
+            {running.slice(3).map(activityRow)}
+          </DisclosurePanel>}
+        </div>
+      </section>}
       <section className="dock-group" aria-labelledby="dock-continue">
         <div className="dock-section-heading"><h2 id="dock-continue">继续任务</h2>
           {recentRows.length > 0 && <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>}
         </div>
-        {recentRows.length ? <div className="dock-list">{recentRows.map(item => item.row)}</div>
-          : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>}
+        {recentRows.length ? <div className="dock-list">{recentRows}</div>
+          : running.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>}
       </section>
       <section className="dock-group" aria-labelledby="dock-usage">
-        <h2 id="dock-usage">剩余额度</h2>
+        <div className="dock-section-heading">
+          <h2 id="dock-usage">剩余额度</h2>
+          {phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
+            {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
+          </small>}
+        </div>
         <div className="dock-quota-grid">
           <div className="dock-quota-card">
             {quotaButton('codex')}
@@ -243,6 +276,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           {onMail && <button type="button" className="dock-list-row" onClick={() => onMail()}>
             <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
           </button>}
+          {onNotes && <button type="button" className="dock-list-row" onClick={() => setBackup(true)}>
+            <span className="dock-row-icon"><ArchiveIcon /></span>
+            <span className="dock-row-copy"><strong>备份与恢复</strong><small>加密导出 · 换机导入</small></span>
+            <ChevronRightIcon />
+          </button>}
           {onNotes && <button type="button" className="dock-list-row" onClick={onNotes}>
             <span className="dock-row-icon"><EditIcon /></span>
             <span className="dock-row-copy"><strong>备忘录</strong><small>笔记和密码箱</small></span>
@@ -251,7 +289,14 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         </div>
       </section>
     </div>
+    {backup && <Suspense fallback={<p role="status">正在打开备份…</p>}><Backup onClose={() => setBackup(false)}
+      onImported={() => {
+        void loadPersonalTodos().then(setPersonalTodos).catch(() => undefined);
+        void loadTraining().then(setTraining).catch(() => undefined);
+      }} /></Suspense>}
     <AssistantSettingsSheet dialogRef={quotaSheet} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
-      onClosed={() => setQuotaOpen(false)}>{quotaOpen && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
+      onClosed={() => setQuotaOpen(false)}>
+      {checked && <p className="utility-muted">上次更新 {new Date(checked).toLocaleString()}{now.getTime() - checked > 300_000 ? ' · 数据可能已过期' : ''}</p>}
+      {quotaOpen && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
   </main>;
 }

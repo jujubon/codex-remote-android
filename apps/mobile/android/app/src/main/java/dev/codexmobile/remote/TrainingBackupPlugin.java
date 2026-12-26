@@ -21,7 +21,7 @@ public class TrainingBackupPlugin extends Plugin {
     public void save(PluginCall call) {
         String name = call.getString("name", "");
         String data = call.getString("data", "");
-        if (!name.matches("RoveDock-Training-\\d{4}-\\d{2}-\\d{2}\\.json") || data.isEmpty() || data.length() > 8_000_000) {
+        if (!name.matches("RoveDock-(?:Training|Personal)-\\d{4}-\\d{2}-\\d{2}(?:-\\d{1,4})?\\.json") || data.isEmpty() || data.length() > 8_000_000) {
             call.reject("备份文件无效。");
             return;
         }

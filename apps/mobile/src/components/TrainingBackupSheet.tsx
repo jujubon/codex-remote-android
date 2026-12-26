@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { saveBackup } from '../lib/saveBackup';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
@@ -7,18 +7,9 @@ import { decryptTrainingBackup, encryptTrainingBackup, maxTrainingBackupBytes, t
 import { readTrainingBackup, restoreTrainingBackup } from '../lib/trainingStore';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 
-const nativeBackup = registerPlugin<{ save(options: { name: string; data: string }): Promise<{ saved: boolean }> }>('TrainingBackup');
-
 async function saveFile(data: string) {
   const name = `RoveDock-Training-${trainingDateKey(new Date())}.json`;
-  if (Capacitor.getPlatform() === 'android') return (await nativeBackup.save({ name, data })).saved;
-  const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  return saveBackup(name, data);
 }
 
 export function TrainingBackupSheet({ computer, onImported, onClose }: {

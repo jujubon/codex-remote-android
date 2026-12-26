@@ -46,6 +46,14 @@ Windows 启动器优先使用 Codex 附带的 Node.js。提示找不到 `node.ex
 
 设备默认可以查看对话。可单独授权聊天、审批、文件或电脑控制。Windows 的「已配对设备」可修改权限或撤销单台手机或平板，「操作日志」可查看各设备提交的操作。邮件、Codex 切号、额度重置和 Windows 配套服务更新仍由主连接管理。旧版手动连接可以继续使用。
 
+## 更新与本地恢复
+
+在「电脑」页检查更新。手机和 Windows 服务都要更新到 1.34.0 才能使用完整功能。工作台可查看待处理、运行中和最近对话，点额度卡查看刷新时间。Codex 项目菜单可置顶，搜索旁可按项目、日期或失败状态筛选。
+
+若自动下载受阻，可从正式发布页面获取 Windows ZIP 并核对该附件的 SHA-256。已启用自动启停、运行中的 Windows 服务支持从本机安装。在可信的配套服务目录中使用 PowerShell 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-LocalUpdate.ps1 -Archive "所下载的 ZIP 路径" -Sha256 "发布页的 64 位摘要"`。追加 `-VerifyOnly` 只做校验。此入口沿用手机更新的忙碌保护和版本检查。
+
+在工作台「备份与恢复」选择要导出的分类。备忘录和身材记录包含照片，需主动勾选。请保管全部加密分卷和口令。恢复时逐份预览并确认，已有记录不覆盖。导出不含账号、聊天草稿和密码箱。密码箱请在独立验证后备份。原健身备份文件请从健身页导入。
+
 ## 在手机上引导或停止桌面任务
 
 1.31.1 支持从原来的 ChatGPT 桌面快捷方式启动共享模式。Windows 开启随行台自动启停后，在当前配套服务目录用 Windows PowerShell 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Set-CodexShortcut.ps1` 即可启用。仅处理已核实的 ChatGPT.lnk，保留原件。加上 `-Restore` 可恢复。开始菜单和任务栏不变。

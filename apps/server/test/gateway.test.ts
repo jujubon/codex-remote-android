@@ -363,6 +363,43 @@ it("allows only a manual priority switch during work and keeps the mobile worker
   gateway.resumeAfterHostUpdate();
 });
 
+it("blocks service replacement during login confirmation without blocking reload or priority switches", async () => {
+  const { gateway } = await start();
+  expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+  gateway.resumeAfterAccountSwitch(undefined, true, { deferred: true, verify: async () => false });
+  expect(gateway.canReloadCodexBridge()).toBe(true);
+  expect(gateway.pauseForHostUpdate()).toBe(false);
+  expect(gateway.pauseForAccountSwitch()).toBe(true);
+  gateway.resumeAfterLoginReload(true);
+  expect(gateway.pauseForHostUpdate()).toBe(false);
+  expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+  gateway.resumeAfterAccountSwitch(undefined, true);
+  expect(gateway.pauseForHostUpdate()).toBe(true);
+  gateway.resumeAfterHostUpdate();
+});
+
+it("does not compact on the old login when a priority switch interrupts thread resume", async () => {
+  const { gateway, bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async () => ({}));
+  const request = bridge.request.bind(bridge);
+  let switched = false;
+  bridge.request = async (method, params) => {
+    if (method === "thread/read") return { thread: { id: "thread-1", threadSource: "codex-remote-mobile" } };
+    if (method === "thread/resume") switched = gateway.pauseForAccountSwitch(true);
+    return request(method, params);
+  };
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+  const messages: Record<string, unknown>[] = [];
+  ws.on("message", data => messages.push(JSON.parse(data.toString())));
+  await waitFor(() => messages.some(m => m.type === "welcome"));
+  ws.send(JSON.stringify({ type: "thread.compact", requestId: "compact", threadId: "thread-1" }));
+  await waitFor(() => messages.some(m => m.requestId === "compact"));
+  expect(switched).toBe(true);
+  expect(messages.find(m => m.requestId === "compact")?.code).toBe("account_unverified");
+  expect(bridge.calls.some(c => c.method === "thread/compact/start")).toBe(false);
+  gateway.resumeAfterAccountSwitch(undefined, true);
+  ws.close();
+});
+
 it("drops an old quota response across an account switch and waits for account verification", async () => {
   const { bridge, gateway } = await start();
   let resolveOld!: (value: unknown) => void;
@@ -1081,6 +1118,8 @@ describe("MobileGateway", () => {
     await f.scan();
     f.pages(() => { throw new Error("offline"); });
     expect((await f.sync("offline")).threads).toHaveLength(2);
+    expect(f.messages).toContainEqual(expect.objectContaining({ type: "codex.compatibility",
+      status: expect.objectContaining({ diagnostics: expect.objectContaining({ archiveCheck: expect.objectContaining({ state: "unavailable" }) }) }) }));
     f.pages(() => ({ data: f.rows }));
     await f.scan();
     f.bridge.emit("notification", { method: "turn/started", params: { threadId: "agent-1", turn: { id: "busy" } } });
@@ -1373,6 +1412,30 @@ describe("MobileGateway", () => {
       params: { threadId: "thread-1", turnId: "turn-1", item: { id: "command-1", status: "failed" } },
     });
     await waitFor(() => !approvals.has(91));
+  });
+
+  it("rejects an outdated approval scope and preserves number and string wire IDs", async () => {
+    const { bridge, port } = await start();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(m => m.type === "welcome"));
+    const method = "item/commandExecution/requestApproval";
+    const scope = { method, threadId: "B", turnId: "new", itemId: "item" };
+    bridge.emit("serverRequest", { id: 7, method, params: { threadId: "A" } });
+    bridge.emit("serverRequest", { id: "7", method, params: scope });
+    await waitFor(() => messages.filter(m => m.type === "approval").length === 2);
+    const send = (expected: typeof scope) => ws.send(JSON.stringify({
+      type: "approval.resolve", approvalRequestId: "7", decision: "decline", scope: expected,
+    }));
+    send({ ...scope, turnId: "old" });
+    send({ ...scope, threadId: "A" });
+    await waitFor(() => messages.filter(m => m.code === "approval_changed").length === 2);
+    expect(bridge.responses).toEqual([]);
+    send(scope);
+    await waitFor(() => bridge.responses.length === 1);
+    expect(bridge.responses[0]?.id).toBe("7");
+    ws.close();
   });
 
   it("routes command approvals back to app-server", async () => {
@@ -1803,6 +1866,81 @@ describe("MobileGateway", () => {
     expect(desktop.calls).toHaveLength(0);
     expect(queue.list("thread-1")).toMatchObject([{ status: "queued", error: expect.stringContaining("不会自动启动") }]);
     ws.close();
+  });
+
+  it("keeps steering the old login's turn but dispatches new queued work only after reload and target confirmation", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cmr-switch-queue-"));
+    closers.push(async () => rm(directory, { recursive: true, force: true }));
+    const queue = await PromptQueueStore.create(join(directory, "queue.json"));
+    const shared: SharedTurns = {
+      async probe() { return true; }, async read() { return undefined; },
+      async control() { throw new Error("unused"); }, close() {},
+    };
+    const { bridge, gateway, port } = await start(undefined, queue, { desktopOnly: true }, async () => ({}), undefined, undefined, undefined, shared);
+    const request = bridge.request.bind(bridge);
+    const starts: string[] = [];
+    let login = "old";
+    bridge.request = async (method, params) => {
+      if (method === "thread/read") return { thread: { id: "thread-1", threadSource: "codex-remote-mobile" } };
+      if (method === "turn/start") { starts.push(login); return { turn: { id: "new" } }; }
+      return request(method, params);
+    };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Record<string, unknown>[] = [];
+    ws.on("message", raw => messages.push(JSON.parse(raw.toString())));
+    await waitFor(() => messages.some(m => m.type === "welcome"));
+    const send = (mode: string) => ws.send(JSON.stringify({
+      type: "turn.start", requestId: mode, clientUserMessageId: "dispatch-" + mode,
+      threadId: "thread-1", text: mode, deliveryMode: mode, ...(mode === "steer" ? { expectedTurnId: "old-turn" } : {}),
+    }));
+    bridge.emit("notification", { method: "turn/started", params: { threadId: "thread-1", turn: { id: "old-turn" } } });
+    expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+    let verify!: (result: boolean) => void;
+    const check = () => new Promise<boolean>(resolve => { verify = resolve; });
+    gateway.resumeAfterAccountSwitch(check, true, { deferred: true, verify: check });
+    send("steer");
+    await waitFor(() => bridge.calls.some(c => c.method === "turn/steer"));
+    send("queue");
+    await waitFor(() => messages.some(m => m.type === "prompt.queued"));
+    bridge.emit("notification", { method: "turn/completed", params: { threadId: "thread-1", turn: { id: "old-turn", status: "completed" } } });
+    send("auto");
+    await waitFor(() => messages.some(m => m.requestId === "auto" && m.code === "account_unverified"));
+    expect(messages).toContainEqual(expect.objectContaining({ type: "codex.compatibility",
+      status: expect.objectContaining({ diagnostics: expect.objectContaining({ sharedControl: "available", loginPending: true }) }) }));
+    expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+    gateway.resumeAfterLoginReload(false);
+    expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+    gateway.resumeAfterLoginReload(true);
+    expect(starts).toEqual([]);
+    expect(queue.list("thread-1")).toMatchObject([{ status: "queued" }]);
+    login = "new";
+    verify(true);
+    await waitFor(() => messages.some(m => m.type === "prompt.queue.updated" && Array.isArray(m.items) && !m.items.length));
+    expect(starts).toEqual(["new"]);
+    expect(bridge.calls.some(c => c.method === "turn/interrupt")).toBe(false);
+    ws.close();
+  });
+
+  it("returns a claimed prompt to the queue when switching during owner lookup and reuses its ID once confirmed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cmr-gateway-switch-lookup-"));
+    closers.push(async () => rm(directory, { recursive: true, force: true }));
+    const queue = await PromptQueueStore.create(join(directory, "queue.json"));
+    const { gateway, bridge } = await start(undefined, queue);
+    const api = gateway as unknown as { drainPromptQueue(id: string): Promise<void>; ensureDesktopOwner(): Promise<void> };
+    const threadId = "thread-1", clientUserMessageId = "switch-during-lookup";
+    const item = await queue.enqueue({ threadId, clientUserMessageId, text: "wait", turnParams: {
+      threadId, clientUserMessageId, input: [{ type: "text", text: "wait" }],
+    } });
+    let switched = false;
+    api.ensureDesktopOwner = async () => { if (!switched) switched = gateway.pauseForAccountSwitch(true); };
+    await api.drainPromptQueue(threadId);
+    expect(switched).toBe(true);
+    expect(queue.list(threadId)).toMatchObject([{ id: item.id, status: "queued" }]);
+    expect(bridge.calls.some(c => c.method === "turn/start")).toBe(false);
+    gateway.resumeAfterAccountSwitch(undefined, true);
+    await api.drainPromptQueue(threadId);
+    expect(queue.list(threadId)).toEqual([]);
+    expect(bridge.calls.filter(c => c.method === "turn/start")).toHaveLength(1);
   });
 
   it("auto-drains through app-server when no Desktop owner exists", async () => {

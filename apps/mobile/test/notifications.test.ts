@@ -170,6 +170,15 @@ describe('Android task and attention alerts', () => {
     }));
   });
 
+  it('isolates notification IDs and links for number and string approval IDs', async () => {
+    for (const requestId of [7, '7']) {
+      await notifyApprovalRequested({ requestId, threadId: 'thread', method: 'item/tool/requestUserInput' });
+    }
+    const calls = mocks.notifyApproval.mock.calls;
+    expect(calls.map(([item]) => item.action)).toEqual(['openInput:7', 'openInput:~7']);
+    expect(calls[0][0].notificationId).not.toBe(calls[1][0].notificationId);
+  });
+
   it('uses the exact question and queue item in notification actions', async () => {
     await notifyApprovalRequested({ requestId: 31, threadId: 'thread-3', method: 'item/tool/requestUserInput' });
     await notifyQueueProblem({ id: 'item-1', threadId: 'thread-3', status: 'uncertain',

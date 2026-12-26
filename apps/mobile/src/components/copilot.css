@@ -30,7 +30,9 @@
 .copilot-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .copilot-device-code { border-radius: 12px; padding: 6px 8px; background: var(--surface-subtle); }
 .copilot-device-code code { font-size: 1.05rem; letter-spacing: .06em; }
-.copilot-feed { flex: 1 1 auto; min-height: 0; padding-top: 12px; }
+.copilot-feed { flex: 1 1 auto; min-height: 0; padding-top: 12px; overflow-anchor: none; }
+.copilot-feed .copilot-earlier { display: block; margin: 0 auto 12px; min-height: 44px; }
+.copilot-turn > .copilot-save-warning { color: var(--red); }
 .copilot-feed > .copilot-card { margin-inline: 12px; }
 .copilot-top.conversation-top-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
 .copilot-turn, .copilot-user-message { min-width: 0; overflow-wrap: anywhere; }

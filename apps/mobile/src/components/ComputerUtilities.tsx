@@ -88,6 +88,14 @@ export function ConnectionDiagnostics({ config, sync, endpoint, routeLabel, phas
   </div>;
 }
 
+const failureLabels = {
+  metadata: '读取版本信息失败，请检查网络后重试。',
+  download: '电脑下载安装包时中断，请重试或在电脑使用本地包。',
+  integrity: '电脑安装包校验失败，已阻止安装。请重新下载。',
+  extract: '电脑安装包解压失败，请检查磁盘空间和目录权限。',
+  activation: '新版服务未能就绪，请检查电脑上的服务和更新日志。',
+};
+
 const hostUpdateLabels: Record<HostUpdate['stage'], string> = {
   pending: '电脑已收到更新请求。',
   downloading: '正在下载电脑更新…',
@@ -303,7 +311,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     : phoneDownloading ? '正在更新手机…'
     : installing === 'host' ? '正在请求电脑更新…' : undefined;
   const message = updateProgress || (watchingHost && hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined) || error
-    || phoneStatus || (hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined)
+    || phoneStatus || (hostUpdate?.stage === 'failed' && hostUpdate.failure ? failureLabels[hostUpdate.failure] :
+      hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined)
     || (release && (available ? `发现新版本 ${release.version}` : upToDate));
   const pending = Boolean(installing) || watchingHost || phoneDownloading;
   const tone: UpdateTone = pending ? 'info' : error || hostUpdate?.stage === 'failed' ? 'error'

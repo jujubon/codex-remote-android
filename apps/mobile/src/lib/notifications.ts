@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { CodexBackground } from './background';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { PromptQueueItem, WireApprovalRequest } from '../types/protocol';
-import { approvalAttention, attentionAction } from './attention';
+import { approvalAttention, approvalKey, attentionAction } from './attention';
 
 const COMPLETION_CHANNEL = 'codex_completions_v4';
 const TASK_RESULT_CHANNEL = 'codex_task_results';
@@ -176,8 +176,8 @@ export async function notifyApprovalRequested(approval: WireApprovalRequest): Pr
         ? 'Codex 请求额外权限'
         : 'Codex 等待命令确认';
   const body = approval.command || approval.reason || approval.detail || '打开 App 查看详情并确认。';
-  const id = notificationId(`approval:${String(approval.requestId)}`);
-  const target = approvalAttention(approval.method, String(approval.requestId));
+  const id = notificationId(`approval:${approvalKey(approval.requestId)}`);
+  const target = approvalAttention(approval.method, approvalKey(approval.requestId));
   const action = attentionAction(target);
   if (Capacitor.isNativePlatform()) {
     try {
@@ -274,7 +274,7 @@ export function cancelQueueNotification(itemId: string) {
 }
 
 export async function cancelApprovalNotification(requestId: string | number): Promise<void> {
-  await cancelNotificationById(notificationId(`approval:${String(requestId)}`));
+  await cancelNotificationById(notificationId(`approval:${approvalKey(requestId)}`));
 }
 
 export async function cancelThreadAttentionNotification(threadId: string, kind: 'approval' | 'input'): Promise<void> {

@@ -47,6 +47,7 @@ export interface PhoneUpdateProgress extends DownloadBytes {
 
 export interface HostUpdate extends DownloadBytes {
   version: string;
+  failure?: 'metadata' | 'download' | 'integrity' | 'extract' | 'activation';
   stage: 'pending' | 'downloading' | 'switching' | 'completed' | 'failed';
 }
 
@@ -62,20 +63,28 @@ export function compareReleaseVersions(current: string, expected: string): numbe
 }
 
 export async function checkLatestRelease(): Promise<RemoteRelease> {
-  const url = `https://api.github.com/repos/${repository}/releases/latest`;
+  try {
+    return await readRelease('https://api.github.com/repos/' + repository + '/releases/latest', false);
+  } catch {
+    // A public release asset is still accessible when the anonymous API quota is exhausted.
+    return readRelease(releasePage + '/download/RoveDock-release.json', true);
+  }
+}
+
+async function readRelease(url: string, fallback: boolean): Promise<RemoteRelease> {
   let status: number;
   let data: unknown;
   if (Capacitor.isNativePlatform()) {
-    const response = await CapacitorHttp.get({ url, connectTimeout: 8000, readTimeout: 8000, responseType: 'json', disableRedirects: true });
+    const response = await CapacitorHttp.get({ url, connectTimeout: 8000, readTimeout: 8000, responseType: 'json', disableRedirects: !fallback });
     ({ status, data } = response);
   } else {
     const response = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     status = response.status;
     data = await response.json();
   }
-  const release = data as { tag_name?: unknown; body?: unknown; assets?: { name?: string; state?: string; digest?: unknown; size?: unknown }[] } | null;
+  const release = data as { draft?: boolean; prerelease?: boolean; tag_name?: unknown; body?: unknown; assets?: { name?: string; state?: string; digest?: unknown; size?: unknown }[] } | null;
   const tag = release?.tag_name;
-  if (status !== 200 || typeof tag !== 'string' || !tag.startsWith('v') || !versionPattern.test(tag.slice(1))) {
+  if (status !== 200 || release?.draft || release?.prerelease || typeof tag !== 'string' || !tag.startsWith('v') || !versionPattern.test(tag.slice(1))) {
     throw new Error('暂时无法读取 GitHub 发布版本。');
   }
   const version = tag.slice(1);
@@ -89,6 +98,7 @@ export async function checkLatestRelease(): Promise<RemoteRelease> {
   const size = asset(android)?.size;
   const androidBytes = typeof size === 'number' && Number.isSafeInteger(size) && size > 0 && size <= 100 * 1024 * 1024 ? size : undefined;
   const androidSha256 = typeof digest === 'string' && /^sha256:[0-9a-f]{64}$/i.test(digest) ? digest.slice(7).toLowerCase() : undefined;
+  if (fallback && (!androidSha256 || !androidBytes || !asset(windows))) throw new Error('发布清单不完整，请稍后重试。');
   const minimumHost = typeof release?.body === 'string'
     ? release.body.match(/<!-- codex-remote:min-host=(\d{1,5}\.\d{1,5}\.\d{1,5}) -->/)?.[1] : undefined;
   return { version, minimumHost, android: download(android), androidSha256, androidBytes, windows: download(windows), url: `https://github.com/${repository}/releases/tag/${tag}` };

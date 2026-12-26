@@ -35,7 +35,13 @@ export class GatewayTurnSubmissions {
       }
       return existing.promise;
     }
-    const promise = Promise.resolve().then(submit);
+    const promise: Promise<unknown> = Promise.resolve().then(submit).catch(error => {
+      // An account gate rejects before dispatch. A requeued item must be able
+      // to reuse its ID after confirmation. Never retry an uncertain delivery.
+      if (error instanceof GatewayRequestError && error.code === "account_unverified" &&
+          this.entries.get(key)?.promise === promise) this.entries.delete(key);
+      throw error;
+    });
     this.entries.set(key, {
       fingerprint,
       createdAt: Date.now(),

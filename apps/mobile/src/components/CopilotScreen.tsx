@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AssistantSelect } from './AssistantSelect';
 import type { AssistantPage } from './AssistantSwitcher';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, EditIcon, GaugeIcon, MoreIcon, TrashIcon, UpdateIcon } from './Icons';
@@ -15,7 +15,7 @@ import { ThreadList, type ThreadListPosition } from './ThreadList';
 import { deviceRequest, writePhoneClipboard } from '../lib/deviceTools';
 import { cacheScope } from '../lib/remoteCache';
 import { encodeCopilotFiles } from '../lib/copilotAttachments';
-import { composerDraftKey } from '../lib/composerDraft';
+import { copilotDraftKey, copilotSubmission, mergeLatestPage, prependPage } from '../lib/copilotChat';
 import { useHiddenProjects, useHiddenThreads, useRemovedProjects } from '../lib/hiddenProjects';
 import { formatQuotaTime } from '../lib/usageDisplay';
 import type { RemoteConfig } from '../lib/configStore';
@@ -25,14 +25,14 @@ import './copilot.css';
 const githubDevice = 'https://github.com/login/device';
 const nativeBrowser = registerPlugin<{ openGitHubAuthorization(): Promise<void> }>('AntigravityRemote');
 interface Authorization { code: string; expiresAt: number }
-interface Account { state: 'connected' | 'pending' | 'signedOut' | 'unconfigured'; login?: string; message?: string; authorization?: Authorization }
+interface Account { state: 'connected' | 'pending' | 'signedOut' | 'unconfigured'; login?: string; message?: string; authorization?: Authorization; supportsReceipts?: boolean }
 interface Quota { id: string; remaining?: number; reset?: string; unlimited: boolean; entitlement?: number }
 interface Thread { id: string; title: string; project?: string; updatedAt: number; state?: Turn['state'] }
 type Model = { id: string; name: string };
 const autoModel: Model = { id: 'auto', name: '自动' };
 export interface CopilotOverview { account: Account; threads?: Thread[]; quotas?: Quota[]; models?: Model[] }
-interface Turn { id: string; text: string; files?: string[]; response: string; state: 'running' | 'completed' | 'stopped' | 'failed'; error?: string }
-interface Conversation extends Thread { model?: string; turns: Turn[] }
+interface Turn { id: string; text: string; files?: string[]; response: string; state: 'running' | 'completed' | 'stopped' | 'failed'; error?: string; saveFailed?: boolean }
+interface Conversation extends Thread { model?: string; turns: Turn[]; beforeTurnId?: string | null }
 const quotaLabels: Record<string, string> = { chat: '聊天', completions: '代码补全', premium_interactions: '高级请求', ai_credits: 'AI 积分' };
 const quotaHelp: Record<string, string> = {
   chat: '在 Copilot Chat 中提问、解释代码或排查问题。',
@@ -63,8 +63,9 @@ function listThread(thread: Thread): RemoteThread {
 function failure(error: unknown) { return error instanceof Error ? error.message : '操作失败，请稍后重试。'; }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  initialOverview, onOverviewChange, manageConversations, allowAttachments }: {
+  initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope }: {
   config: RemoteConfig;
+  draftScope?: string;
   phase: ConnectionPhase;
   phaseDetail: string;
   pairedDevice: boolean;
@@ -81,7 +82,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const [overview, setOverview] = useState(() => initialOverview);
   const { account, threads, quotas, models } = overview ?? {};
   const [conversation, setConversation] = useState<Conversation>();
-  const [statusChecked, setStatusChecked] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [error, setError] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
@@ -95,8 +96,8 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const [renameTarget, setRenameTarget] = useState<Pick<Thread, 'id' | 'title'>>();
   const [deleteTarget, setDeleteTarget] = useState<Pick<Thread, 'id' | 'title'>>();
   const [copied, setCopied] = useState(false);
-  const requestId = useRef<{ fingerprint: string; files: File[]; id: string } | undefined>(undefined);
   const feed = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ thread: string; before: string; height: number } | undefined>(undefined);
   const follow = useRef(true);
   const modelSheet = useRef<HTMLDialogElement>(null);
   const actionSheet = useRef<HTMLDialogElement>(null);
@@ -108,22 +109,43 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const hiddenThreads = useHiddenThreads(listScope);
   const removed = useRemovedProjects(listScope);
   const online = phase === 'connected' && !pairedDevice;
+  // A delayed status reply from a previous connection must not unlock a new
+  // one, even when the app reconnects to exactly the same URL.
+  const connection = useMemo(() => ({ online, config }), [online, config]);
+  const activeConnection = useRef(connection);
+  useLayoutEffect(() => { activeConnection.current = connection; }, [connection]);
+  const [verifiedConnection, setVerifiedConnection] = useState<typeof connection>();
+  const statusChecked = online && verifiedConnection === connection;
+  const draftKey = copilotDraftKey(draftScope ?? cacheScope(config.serverUrl, config.pairingToken),
+    account?.login ?? '', conversationId ?? '', project);
+  const activeDraft = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    activeDraft.current = draftKey;
+    return () => { activeDraft.current = undefined; anchor.current = undefined; };
+  }, [draftKey]);
   const request = useCallback(<T,>(action: string, body?: object) =>
     deviceRequest<T>(config, 'copilot/' + action, body), [config]);
   const selected = conversation?.id === conversationId ? conversation : undefined;
   const running = selected?.turns.at(-1)?.state === 'running';
-  const hasAccount = account?.state === 'connected';
+  const hasAccount = account?.state === 'connected' && Boolean(account.login);
   const canOpenChat = online && hasAccount;
   const canChat = canOpenChat && statusChecked;
   const model = conversationId === 'new' ? draftModel : selected?.model ?? 'auto';
   const modelLabel = models?.find(option => option.id === model)?.name ?? (model === 'auto' ? '自动' : model);
 
   const setAccount = useCallback((next: Account) => {
+    if (activeConnection.current !== connection) return;
     setOverview(current => next.state === 'connected' && current?.account.state === 'connected' && next.login === current.account.login
       ? { ...current, account: next } : { account: next });
-    setStatusChecked(true);
+    setVerifiedConnection(connection);
     setStatusError('');
-  }, []);
+  }, [connection]);
+
+  useEffect(() => {
+    setConversation(undefined);
+    setError('');
+    setModelError('');
+  }, [account?.login]);
 
   useEffect(() => {
     if (overview && overview.account.state !== 'pending') onOverviewChange(overview);
@@ -192,9 +214,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     async function read(initial: boolean) {
       try {
         if (initial) {
-          const result = await request<Conversation>('thread', { threadId: conversationId });
+          const result = await request<Conversation>('thread', { threadId: conversationId, paged: true });
           if (!live) return;
-          setConversation(result);
+          setConversation(current => mergeLatestPage(current, result));
           if (result.turns.at(-1)?.state !== 'running') return;
         } else {
           const progress = await request<{ updatedAt: number; turn: Turn }>('progress', { threadId: conversationId });
@@ -214,7 +236,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     }
     void read(true);
     return () => { live = false; clearTimeout(timer); };
-  }, [canChat, conversationId, running, request]);
+  }, [canChat, conversationId, running, request, account?.login]);
 
   const quotaRequest = useRef(0);
   const refreshQuotas = useCallback(async () => {
@@ -239,10 +261,29 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     return () => { quotaRequest.current++; };
   }, [conversationId, refreshQuotas]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = feed.current;
-    if (element && follow.current) element.scrollTop = element.scrollHeight;
+    const pending = anchor.current;
+    if (element && pending && pending.thread === selected?.id && selected.beforeTurnId !== pending.before) {
+      element.scrollTop += element.scrollHeight - pending.height;
+      anchor.current = undefined;
+    } else if (element && follow.current) element.scrollTop = element.scrollHeight;
   }, [selected]);
+
+  async function loadEarlier() {
+    const before = selected?.beforeTurnId;
+    if (!before || !selected || !canChat || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const page = await request<Conversation>('thread', { threadId: selected.id, beforeTurnId: before, paged: true });
+      if (activeDraft.current !== draftKey || !feed.current || page.id !== selected.id) return;
+      follow.current = false;
+      anchor.current = { thread: selected.id, before, height: feed.current.scrollHeight };
+      setConversation(current => current?.id === page.id ? prependPage(current, before, page) : current);
+      setError('');
+    } catch (error) { if (activeDraft.current === draftKey) setError(failure(error)); }
+    finally { setLoadingEarlier(false); }
+  }
 
   async function connect() {
     if (accountBusy) return;
@@ -278,7 +319,6 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     if (id === 'new') { setProject(project); setDraftModel('auto'); }
     setError('');
     follow.current = true;
-    requestId.current = undefined;
     onConversation(id);
   }
 
@@ -302,14 +342,14 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     setModelSaving(true);
     setModelError('');
     try {
-      const result = await request<Conversation>('model', { threadId: selected.id, model: value });
+      const result = await request<Conversation>('model', { threadId: selected.id, model: value, paged: true });
       setConversation(current => current?.id === result.id ? { ...current, model: result.model } : current);
     } catch (error) { setModelError(failure(error)); }
     finally { setModelSaving(false); }
   }
 
   async function renameChat(id: string, title: string) {
-    const updated = await request<Conversation>('rename', { threadId: id, title });
+    const updated = await request<Conversation>('rename', { threadId: id, title, paged: true });
     listRevision.current++;
     setConversation(current => current?.id === id ? { ...current, title: updated.title } : current);
     setOverview(current => current && { ...current, threads: current.threads?.map(thread =>
@@ -342,26 +382,38 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   </>;
 
   async function send(text: string, files: File[] = []) {
-    if (!canChat || running || modelSaving) return false;
+    if (!canChat || running || modelSaving || !conversationId || !account.login) return false;
     try {
       if (files.length && !allowAttachments) throw new Error('请先更新电脑端到 1.30.0 或更高版本。');
-      const fingerprint = JSON.stringify([account.login, conversationId, project, model, text]);
-      const previous = requestId.current;
-      const id = previous?.fingerprint === fingerprint && previous.files.length === files.length &&
-        files.every((file, i) => file === previous.files[i]) ? previous.id : crypto.randomUUID();
-      requestId.current = { id, fingerprint, files };
       const attachments = files.length ? await encodeCopilotFiles(files) : undefined;
-      const result = await request<Conversation>('send', {
-        id, text, attachments, login: attachments ? account.login : undefined,
+      const submission = await copilotSubmission(draftKey, text, attachments);
+      if (activeDraft.current !== draftKey || activeConnection.current !== connection) return false;
+      const threadId = conversationId === 'new' ? undefined : conversationId;
+      if (!account.supportsReceipts && (await request<Account>('status')).login !== account.login)
+        throw new Error('Copilot 账号已变化，请核对后再发送。');
+      // Only a deliberate retry may submit again. A failed receipt check never
+      // creates a second turn, and a recovered receipt skips file re-upload.
+      let found: Conversation | null = null;
+      if (submission.retry && account.supportsReceipts) {
+        const reply = await request<{ receipt: Conversation | null }>('thread', { login: account.login, threadId, receiptId: submission.id });
+        if (reply.receipt !== null && !Array.isArray(reply.receipt?.turns)) throw new Error('电脑未能核实回执，请稍后再试。');
+        found = reply.receipt;
+      }
+      if (activeDraft.current !== draftKey || activeConnection.current !== connection) return false;
+      const result = found ?? await request<Conversation>('send', {
+        id: submission.id, text, attachments, login: account.login, paged: true,
         ...(conversationId === 'new' ? { project, model } : { threadId: conversationId }),
       });
+      if (result.id !== (threadId ?? submission.id) || !Array.isArray(result.turns)) throw new Error('对话回执不匹配，请重新核对。');
+      submission.acknowledge();
+      if (activeDraft.current !== draftKey || activeConnection.current !== connection) return true;
       setError('');
-      setConversation(result);
-      requestId.current = undefined;
+      setConversation(current => mergeLatestPage(current, result));
       if (conversationId === 'new') onConversation(result.id);
       follow.current = true;
       return true;
     } catch (error) {
+      if (activeDraft.current !== draftKey || activeConnection.current !== connection) return false;
       setError(failure(error));
       void refreshStatus().catch(() => {});
       return false;
@@ -371,7 +423,10 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   async function stop() {
     const turn = selected?.turns.at(-1);
     if (!selected || !turn || turn.state !== 'running') return;
-    try { setConversation(await request<Conversation>('stop', { threadId: selected.id, turnId: turn.id })); }
+    try {
+      const page = await request<Conversation>('stop', { threadId: selected.id, turnId: turn.id, paged: true });
+      if (activeDraft.current === draftKey) setConversation(current => mergeLatestPage(current, page));
+    }
     catch (error) { setError(failure(error)); }
   }
 
@@ -405,6 +460,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
           {online && statusChecked && !hasAccount && <p role="status">请返回助手页连接 GitHub Copilot 后再发送。</p>}
         </section>}
         {conversationId !== 'new' && !selected && <p role="status">{online ? '正在读取对话…' : '电脑离线，连接恢复后读取对话。'}</p>}
+        {selected?.beforeTurnId && <button type="button" className="secondary-button copilot-earlier"
+          disabled={!canChat || loadingEarlier} onClick={() => void loadEarlier()}>
+          {loadingEarlier ? '正在加载…' : '加载更早的对话'}</button>}
         {selected?.turns.map(turn => <div className="copilot-turn" key={turn.id}>
           <article className="message-row role-user"><div className="message-column">
             <div className="message-bubble copilot-user-message">{turn.text}
@@ -419,11 +477,13 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
           {turn.state === 'running' && <small role="status">Copilot 正在回复…</small>}
           {turn.state === 'stopped' && <small>{turn.error || '已停止回复'}</small>}
           {turn.state === 'failed' && <small role="alert">{turn.error}</small>}
+          {(turn.saveFailed || (turn.state === 'completed' && turn.error)) && <small className="copilot-save-warning" role="alert">
+            {turn.saveFailed ? '电脑未能保存本轮回复，请先复制需要保留的内容。' : turn.error}</small>}
         </div>)}
       </div>
       {(error || statusError) && <p className="copilot-inline-error" role="alert">{error || statusError}</p>}
       {retryStatus}
-      <Composer key={account?.login + ':' + conversationId} draftKey={composerDraftKey(cacheScope(config.serverUrl, config.pairingToken), 'copilot:' + (account?.login ?? '') + ':' + conversationId)}
+      <Composer key={draftKey} draftKey={draftKey}
         assistantName="Copilot" connected={Boolean(canChat && (selected || conversationId === 'new'))}
         allowDisconnectedDraft={conversationId === 'new' && hasAccount}
         modelSwitchPending={modelSaving}

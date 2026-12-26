@@ -5,6 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 import { codexLoginIdentity, CodexLoginWatch } from "../src/codex-login-watch.js";
 
 describe("desktop Codex account changes", () => {
+  it("settles an explicit deferral even if the login still matches the first file read", async () => {
+    const restart = vi.fn(async () => undefined);
+    const watch = new CodexLoginWatch(async () => "same", () => true, restart, vi.fn());
+    await watch.start();
+    watch.stop();
+    watch.deferReload("same");
+    await watch.check();
+    await watch.check();
+    await watch.check();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
   it("identifies account changes without treating routine token refresh as a switch", async () => {
     const home = await mkdtemp(join(tmpdir(), "cmr-login-"));
     const auth = join(home, "auth.json");

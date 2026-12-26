@@ -4,8 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
-import { ConversationScreen } from './components/ConversationScreen';
-import { ComputerScreen, type ComputerSection } from './components/ComputerScreen';
+import type { ComputerSection } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
@@ -14,15 +13,12 @@ import { CloseIcon } from './components/Icons';
 import { projectCatalog } from './lib/hostPath';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
 import { NewThreadSheet } from './components/NewThreadSheet';
-import { NotesScreen } from './components/NotesScreen';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
 import { AssistantSwitchOrigin, type AssistantPage } from './components/AssistantSwitcher';
 import { CopilotScreen, CopilotUsage, copilotQuotaSummary, type CopilotOverview } from './components/CopilotScreen';
-import { TrainingScreen } from './components/TrainingScreen';
-import { TodoScreen } from './components/TodoScreen';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
 import { projectPathKey, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
@@ -52,6 +48,12 @@ import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
+const screenLoading = <main className="app-screen loading-screen" role="status">正在打开…</main>;
+const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
+const TodoScreen = lazy(() => import('./components/TodoScreen').then(module => ({ default: module.TodoScreen })));
+const ConversationScreen = lazy(() => import('./components/ConversationScreen').then(module => ({ default: module.ConversationScreen })));
+const NotesScreen = lazy(() => import('./components/NotesScreen').then(module => ({ default: module.NotesScreen })));
+const ComputerScreen = lazy(() => import('./components/ComputerScreen').then(module => ({ default: module.ComputerScreen })));
 const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
 function savedAssistantPage(): AssistantPage {
   try {
@@ -439,20 +441,20 @@ export function App() {
       ? (deviceConfig?.serverUrl.startsWith('https://') ? deviceConfig : config) : undefined} />;
 
   if (!config && homePage === 'notes' && !showSettings) {
-    return <div className="home-shell training-offline-shell">{notesScreen}</div>;
+    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>{notesScreen}</Suspense></div>;
   }
 
   if (!config && homePage === 'training' && !showSettings) {
-    return <div className="home-shell training-offline-shell">
+    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>
       <TrainingScreen onBack={() => goToPage('workbench')} onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis} />
-    </div>;
+    </Suspense></div>;
   }
 
   if (!config && homePage === 'todos' && !showSettings) {
-    return <div className="home-shell training-offline-shell">
+    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>
       <TodoScreen canLoadMail={false} mailRevision={0} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
         onBack={() => goToPage('workbench')} onOpenMail={openMail} />
-    </div>;
+    </Suspense></div>;
   }
 
   if (!config && preview) return <WorkbenchPreview onClose={() => setPreview(false)} />;
@@ -524,9 +526,10 @@ export function App() {
   return (
     <>
       {remote.selectedThread ? (
-        <ConversationScreen
+        <Suspense fallback={screenLoading}><ConversationScreen
           key={draftKey}
           draftKey={draftKey}
+          loginPending={remote.compatibility?.diagnostics?.loginPending}
           readOnly={!canWriteChat}
           canTransfer={canTransfer}
           canChangePermissionMode={!pairedDevice}
@@ -586,22 +589,23 @@ export function App() {
           onLoadAttachment={canTransfer ? remote.loadHostAttachment : undefined}
           onDownloadAttachment={canTransfer ? remote.downloadHostAttachment : undefined}
           onDiscardLocalMessage={remote.discardLocalMessage}
-        />
+        /></Suspense>
       ) : <div className="home-shell">
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
+        <Suspense fallback={screenLoading}>
         {visiblePage === 'workbench' ? (
           <WorkbenchScreen phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
               copilot: copilotSupported ? {
-                ...copilotQuotaSummary(copilotUsage?.quotas),
+                ...copilotQuotaSummary(copilotUsage?.quotas), checkedAt: copilotUsage?.checkedAt,
                 refresh: copilotUsage?.status.startsWith('正在') ? undefined : refreshCopilot,
                 panel: <CopilotUsage login={copilotUsage?.login} quotas={copilotUsage?.quotas} canChat={connected}
                   status={connected ? copilotUsage?.status ?? '正在读取额度…' : '请先连接电脑。'} refresh={refreshCopilot} />,
               } : undefined,
-              codex: { percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
+              codex: { checkedAt: codexUsage.usage?.checkedAt, percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
                 panel: <AccountUsagePanel {...codexUsage} />, refresh: codexUsage.refresh },
-              antigravity: { percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
+              antigravity: { checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
                 panel: <AccountUsagePanel {...antigravityUsage} />, refresh: antigravityUsage.refresh },
             }}
             canCreate={canCreate} mail={connected ? workbenchActivity.mail?.summary : undefined}
@@ -688,7 +692,7 @@ export function App() {
             onToggleUpdates={() => setUpdatesExpanded(value => !value)} requestedUpdate={requestedUpdate}
             onUpdateStarted={() => setRequestedUpdate(undefined)} />
         ) : visiblePage === 'copilot' ? (
-          <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
+          <CopilotScreen key={cacheScope(config.serverUrl, config.pairingToken)} draftScope={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
             allowAttachments={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.30.0') ?? -1) >= 0}
             manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
@@ -699,6 +703,7 @@ export function App() {
             conversationId={copilotConversation} onConversation={id => id === undefined ? closeCopilot() : setCopilotConversation(id)} />
         ) : (
           <ThreadList
+            accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
             assistant={visiblePage}
             onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
             returningFromThread={returningToList}
@@ -725,6 +730,7 @@ export function App() {
             onReconnect={remote.reconnect}
           />
         )}
+        </Suspense>
         </AssistantSwitchOrigin.Provider>
         </HomeNoticeStack>
         {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}

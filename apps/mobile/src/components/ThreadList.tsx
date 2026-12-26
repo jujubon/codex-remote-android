@@ -15,6 +15,15 @@ import { SheetGrip } from './SheetGrip';
 import { projectPathKey, type useHiddenProjects } from '../lib/hiddenProjects';
 import { projectCatalog } from '../lib/hostPath';
 import type { AttentionTarget } from '../lib/attention';
+import { clearFilters, matchesProjectFilters, periodStart, projectPeriods, readProjectPreferences, saveProjectPreferences,
+  togglePin, type ProjectPeriod } from '../lib/projectPreferences';
+import './projectFilters.css';
+
+function PinIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <path d="M7 3h10m-9 0v7l-3 4v1h14v-1l-3-4V3M12 15v7" />
+  </svg>;
+}
 
 export const PROJECT_COLLAPSE_STORAGE_KEY = 'codex-mobile.project-collapse.v1';
 export const PROJECT_AUTO_COLLAPSE_THRESHOLD = 6;
@@ -376,7 +385,7 @@ export function ThreadList(props: ThreadListProps) {
   </main>;
 }
 
-function ThreadListContent({ assistant, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
+function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
   quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
@@ -384,6 +393,13 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
   const [visibility, setVisibility] = useState(readHistoryVisibility);
   const listRef = useRef<HTMLElement>(null);
   const manageRef = useRef<HTMLDialogElement>(null);
+  const filtersRef = useRef<HTMLDialogElement>(null);
+  const scope = assistant === 'codex' ? accountKey : undefined;
+  const [preferences, setPreferences] = useState(() => readProjectPreferences(scope));
+  const { project, period, failed, pinned } = preferences;
+  const narrowed = Boolean(project || failed || period !== 'all');
+  const start = periodStart(period);
+  useEffect(() => { saveProjectPreferences(scope, preferences); }, [scope, preferences]);
   const quotaRef = useRef<HTMLDialogElement>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [query, setQuery] = useState(position.current.query);
@@ -417,6 +433,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
 
   const updateFilter = (next: string) => {
     setSwipe(null);
+    if (failed && (next === '进行中' || next === '待处理')) setPreferences(prev => ({ ...prev, failed: false }));
     position.current.filter = next;
     setFilter(next);
     position.current.scrollTop = 0;
@@ -441,25 +458,46 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
   const labels = useMemo(() => projectCatalog(threads.flatMap(thread => !thread.projectless && thread.projectLabel
     ? [{ path: thread.projectRoot || thread.cwd, name: thread.projectLabel }] : [])), [threads]);
   const projectName = (path: string) => labels.get(projectPathKey(path)) || directoryName(path);
+  const visible = useMemo(() => threads.filter(thread => {
+    if (!visibleInHistory(thread, visibility)) return false;
+    if (hiddenThreads.isHidden(thread.id)) return false;
+    if (!thread.projectless && (hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
+    return true;
+  }), [threads, hidden, hiddenThreads, visibility]);
+  const groups = useMemo(() => {
+    const list = groupThreadsByCwd(visible, removed.isHidden);
+    if (!pinned.length) return list;
+    const order = new Map(pinned.map((id, index) => [id, index]));
+    const rank = (group: ProjectThreadGroup) => order.get(projectKey(group.cwd, group.items[0])) ?? pinned.length;
+    return list.sort((a, b) => rank(a) - rank(b));
+  }, [visible, removed, pinned]);
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
-    return threads.filter(thread => {
-      if (!visibleInHistory(thread, visibility)) return false;
-      if (hiddenThreads.isHidden(thread.id)) return false;
-      if (!thread.projectless && (hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
+    return visible.filter(thread => {
+      if (narrowed && !matchesProjectFilters(thread, projectKey(projectDirectory(thread, removed.isHidden), thread), preferences, start)) return false;
       if (filter === '进行中' && thread.state !== 'running') return false;
       if (filter === '待处理' && !attention[thread.id]) return false;
       return !term || [thread.title, thread.projectLabel, thread.projectRoot, thread.cwd, thread.preview, thread.agentNickname].some(value => value?.toLocaleLowerCase().includes(term));
     });
-  }, [threads, query, filter, hidden, hiddenThreads, visibility, attention]);
-  const groups = useMemo(() => groupThreadsByCwd(filtered, removed.isHidden), [filtered, removed]);
+  }, [visible, query, filter, attention, narrowed, preferences, start, removed]);
   const titles = useMemo(() => new Map(threads.map(thread => [thread.id, thread.title])), [threads]);
-  const flatList = filter !== '全部项目' || Boolean(query.trim());
+  const flatList = narrowed || filter !== '全部项目' || Boolean(query.trim());
   const recent = useMemo(() => flatList ? [...filtered].sort((a, b) => b.updatedAt - a.updatedAt) : [], [filtered, flatList]);
+  const options = assistant === 'codex' ? groups.map(({ cwd, items }) => ({
+    id: projectKey(cwd, items[0]), title: cwd === NO_PROJECT ? NO_PROJECT : items[0].projectLabel || projectName(cwd), cwd,
+  })) : [];
+  const titleCounts = new Map<string, number>();
+  for (const option of options) titleCounts.set(option.title, (titleCounts.get(option.title) ?? 0) + 1);
+  const selected = options.find(option => option.id === project);
+  const summary = [project && (selected?.title || '项目暂无对话'), period !== 'all' && projectPeriods[period], failed && '失败'].filter(Boolean).join(' · ');
+  const changePreferences = (values: Partial<typeof preferences>) => {
+    setPreferences(prev => ({ ...prev, ...values }));
+    updateFilter(values.failed && (filter === '进行中' || filter === '待处理') ? '全部项目' : filter);
+  };
 
-  const collapseKey = (cwd: string) => assistant === 'copilot' ? `copilot:${cwd}` : cwd;
+  const collapseKey = (cwd: string) => scope ? `${scope}:${cwd}` : assistant === 'copilot' ? `copilot:${cwd}` : cwd;
   const collapsedFor = (cwd: string, items: RemoteThread[], preferences: ProjectCollapsePreferences) => {
-    const value = preferences[collapseKey(cwd)];
+    const value = preferences[collapseKey(cwd)] ?? (scope ? preferences[cwd] : undefined);
     return typeof value === 'boolean' ? value : projectCollapsed(cwd, items, {});
   };
   const toggleProject = (cwd: string, items: RemoteThread[]) => {
@@ -480,6 +518,13 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
       <div className="thread-browser">
         <div className="project-search-row">
           <SearchField label="搜索项目或对话" placeholder="搜索项目、对话或消息" value={query} onChange={updateQuery} />
+          {assistant === 'codex' && <button type="button" className="nav-icon-button project-management-button codex-filter-open"
+            data-active={narrowed} aria-label={narrowed ? `筛选对话，${summary}` : '筛选对话'} aria-haspopup="dialog"
+            onClick={() => filtersRef.current?.showModal()}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M3 7h4m5 0h9M3 17h9m5 0h4" /><circle cx="9.5" cy="7" r="2.5" /><circle cx="14.5" cy="17" r="2.5" />
+            </svg>
+          </button>}
           <button type="button" className="nav-icon-button project-management-button" title="管理项目与对话"
             aria-label="管理项目与对话" aria-haspopup="dialog" onClick={() => manageRef.current?.showModal()}><MoreIcon /></button>
         </div>
@@ -488,10 +533,13 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           <button key={label} type="button" aria-pressed={label === filter} onClick={() => { if (label !== filter) updateFilter(label); }}>{label}</button>
         )}</nav>
         <div className="project-list-toolbar">
-          <div className="project-counts">
+          {narrowed ? <button type="button" className="codex-clear-filter" aria-label={`清除筛选，${summary}，${filtered.length} 个对话`}
+            onClick={() => changePreferences(clearFilters)}>
+            <span>{summary}</span> · {filtered.length} <CloseIcon />
+          </button> : <div className="project-counts">
             {!flatList && <span>{groups.filter(group => group.cwd !== NO_PROJECT).length} 个项目</span>}
             <span>{filtered.length} 个对话</span>
-          </div>
+          </div>}
           <div className="project-list-actions">
             {desktopAction}
             {quota && <button type="button" className="nav-icon-button quota-button" aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 5 小时' : '5 小时')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '额度暂不可用' : `剩余 ${quotaPercent}%`}`}
@@ -505,6 +553,32 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
         {listNotice}
       </div>
 
+      {assistant === 'codex' && <AssistantSettingsSheet dialogRef={filtersRef} titleId="project-filters-title"
+        title="筛选对话" closeLabel="关闭筛选" onClosed={() => {}}>
+        <div className="codex-filter-fields">
+          <label>项目
+            <select value={project} onChange={event => changePreferences({ project: event.target.value })}>
+              <option value="">全部项目</option>
+              {project && !selected && <option value={project}>所选项目暂无对话</option>}
+              {options.map(({ id, title, cwd }) => <option key={id} value={id}>{title}
+                {cwd !== NO_PROJECT && (titleCounts.get(title) ?? 0) > 1 ? ' · ' + compactPath(cwd) : ''}
+              </option>)}
+            </select>
+          </label>
+          <label>最后更新
+            <select value={period} onChange={event => changePreferences({ period: event.target.value as ProjectPeriod })}>
+              {Object.entries(projectPeriods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label>仅看失败的对话
+            <input type="checkbox" checked={failed} onChange={event => changePreferences({ failed: event.target.checked })} />
+          </label>
+          <div>
+            <button type="button" className="secondary-button" disabled={!narrowed} onClick={() => changePreferences(clearFilters)}>重置</button>
+            <button type="button" className="primary-button" onClick={() => filtersRef.current?.close()}>查看 {filtered.length} 个对话</button>
+          </div>
+        </div>
+      </AssistantSettingsSheet>}
       {quota && <AssistantSettingsSheet dialogRef={quotaRef} titleId="project-quota-title" title={quotaTitle} closeLabel="关闭额度"
         onClosed={() => setQuotaOpen(false)}>{quotaOpen && quota}</AssistantSettingsSheet>}
       <dialog className="session-dialog management-dialog" ref={manageRef} data-draggable-sheet aria-labelledby="project-management-title"
@@ -560,7 +634,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
             {emptyHint && <p>{emptyHint}</p>}
           </div>
         ) : !filtered.length ? (
-          <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); }}>查看全部项目</button></div>
+          <div className="empty-state"><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); setPreferences(prev => ({ ...prev, ...clearFilters })); }}>查看全部项目</button></div>
         ) : flatList ? recent.map(thread => (
           <div key={thread.id} className="recent-thread"><small>{projectDirectory(thread, removed.isHidden) === NO_PROJECT ? NO_PROJECT : thread.projectLabel || projectName(thread.projectRoot || thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
@@ -577,6 +651,7 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           }
           const roots = items.filter((thread) => !thread.parentThreadId || !ids.has(thread.parentThreadId));
           const key = projectKey(cwd, items[0]);
+          const isPinned = pinned.includes(key);
           const title = cwd === NO_PROJECT ? NO_PROJECT : items[0]?.projectLabel || projectName(cwd);
           const collapsed = collapsedFor(key, items, projectCollapsePreferences);
           const id = `project:${key}`;
@@ -589,9 +664,9 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
                   onClick={() => toggleProject(key, items)}
                   aria-expanded={!collapsed}
                   aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft' : undefined}
-                  aria-label={`${title}，${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
+                  aria-label={`${title}，${isPinned ? '已置顶，' : ''}${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
                 >
-                  <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : <FolderIcon />}</span>
+                  <span className="project-symbol">{cwd === NO_PROJECT ? <ChatIcon /> : isPinned ? <PinIcon /> : <FolderIcon />}</span>
                   <span className="project-heading-copy">
                     <strong>{title}</strong>
                     {assistant !== 'copilot' && cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
@@ -613,6 +688,8 @@ function ThreadListContent({ assistant, canCreate, desktopAction, position, onAr
           );
           return cwd === NO_PROJECT ? <div key={cwd}>{group}</div> :
             <SwipeActions key={id} id={id} open={swipe === id} onChange={setSwipe} project actions={[
+              ...(assistant === 'codex' ? [{ label: isPinned ? '取消置顶' : '置顶', tone: 'pin' as const, icon: <PinIcon />,
+                onSelect: () => changePreferences({ pinned: togglePin(pinned, key) }) }] : []),
               { label: '隐藏', tone: 'hide', icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(cwd, true); setHiddenAction({ kind: 'project', id: cwd }); } },
               { label: '移除', tone: 'archive', icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(cwd) },
             ]}>{group}</SwipeActions>;

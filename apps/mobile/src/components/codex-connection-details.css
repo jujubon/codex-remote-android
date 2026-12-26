@@ -1,0 +1,10 @@
+.codex-connection-details { width: 100%; min-width: 0; }
+.codex-connection-details > details > summary {
+  min-height: 44px;
+  padding: 12px 4px;
+  color: var(--muted);
+  font-size: .8125rem;
+  cursor: pointer;
+}
+.codex-connection-details small { line-height: 1.5; overflow-wrap: anywhere; }
+.codex-connection-details > details dd { color: var(--muted); }

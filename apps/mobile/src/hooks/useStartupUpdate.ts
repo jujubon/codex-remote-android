@@ -13,13 +13,20 @@ export function useStartupUpdate(enabled: boolean, hostVersion: string): Startup
   useEffect(() => {
     if (!enabled || Capacitor.getPlatform() !== 'android') return;
     let mounted = true;
-    once.current ??= Promise.all([
-      checkLatestRelease(),
-      CapacitorApp.getInfo().then(info => info.version).catch(() => ''),
-    ]).then(([release, mobileVersion]) => ({ release, mobileVersion }));
-    void once.current.then(result => { if (mounted) setProbe(result); }).catch(() => undefined);
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function check(retried = false) {
+      const request = once.current ??= Promise.all([
+        checkLatestRelease(),
+        CapacitorApp.getInfo().then(info => info.version).catch(() => ''),
+      ]).then(([release, mobileVersion]) => ({ release, mobileVersion }));
+      void request.then(result => { if (mounted) setProbe(result); }).catch(() => {
+        if (once.current === request) once.current = undefined;
+        if (mounted && !retried) retry = setTimeout(() => check(true), 30_000);
+      });
+    }
+    check();
     const timer = setTimeout(() => setWaitedForHost(true), 4000);
-    return () => { mounted = false; clearTimeout(timer); };
+    return () => { mounted = false; clearTimeout(timer); clearTimeout(retry); };
   }, [enabled]);
 
   if (!probe || (!hostVersion && !waitedForHost)) return;

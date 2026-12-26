@@ -16,10 +16,8 @@ import { ClashControlsPanel } from './ClashControlsPanel';
 import { EmqxDiagnostics } from './EmqxDiagnostics';
 import type { Mode, RouteStats } from '../lib/routePolicy';
 import { NotificationDiagnostics } from './NotificationDiagnostics';
+import { CodexConnectionDetails } from './CodexConnectionDetails';
 
-const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
-const desktopReadLabels = { native: '正在跟随', standby: '跟随就绪', history: '历史补同步', unavailable: '正在重试' } as const;
-const ipcIssues = { missing: '未检测到旧版推送接口', denied: '旧版推送接口访问受限', timeout: '旧版推送握手超时', disconnected: '旧版推送已断开' } as const;
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
 export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
 const computerSections = { transfer: '文件与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
@@ -139,33 +137,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         {deviceAccess && <p className="computer-feedback">
           {deviceAccess.label} · {deviceAccess.permissions.map(permission => permissionLabels[permission]).join(' · ') || '只读'}
         </p>}
-        {connected && codexCompatibility && <dl className="computer-check-results" aria-label="Codex 通道">
-          <div>
-            <dt>Codex App Server</dt>
-            <dd className="computer-status-pill" data-tone={codexCompatibility.appServer === 'ready' ? 'success' : 'error'}>
-              {codexCompatibility.appServer === 'ready' ? '已就绪' : '未就绪'}
-            </dd>
-            {codexCompatibility.cliVersion && <small>CLI {codexCompatibility.cliVersion}</small>}
-            {codexCompatibility.readCheck && <small>{codexCompatibility.readCheck === 'passed' ? '基础只读协议通过'
-              : codexCompatibility.readCheck === 'checking' ? '正在检查只读协议' : '基础只读协议检查失败'}</small>}
-          </div>
-          <div>
-            <dt>Codex 桌面同步</dt>
-            <dd className="computer-status-pill" data-tone={codexCompatibility.desktopReadMode === 'native' || codexCompatibility.desktopReadMode === 'standby' ? 'success'
-              : codexCompatibility.desktopReadMode ? undefined : codexCompatibility.desktopIpc === 'ready' ? 'success'
-              : codexCompatibility.desktopIpc === 'incompatible' ? 'error' : undefined}>
-              {codexCompatibility.desktopReadMode ? desktopReadLabels[codexCompatibility.desktopReadMode]
-                : desktopProtocolLabels[codexCompatibility.desktopIpc]}
-            </dd>
-            {codexCompatibility.desktopReadMode === 'standby' && <small>打开对话后自动同步进度</small>}
-            {codexCompatibility.desktopReadMode === 'native' && <small>正在同步桌面对话进度</small>}
-            {codexCompatibility.desktopIpcIssue
-              ? <small>{ipcIssues[codexCompatibility.desktopIpcIssue]}</small>
-              : codexCompatibility.desktopReadMode && <small>旧版推送{desktopProtocolLabels[codexCompatibility.desktopIpc]}</small>}
-            {codexCompatibility.desktopVersion && <small>桌面 {codexCompatibility.desktopVersion}</small>}
-            {codexCompatibility.streamVersion !== undefined && <small>IPC {codexCompatibility.streamVersion}</small>}
-          </div>
-        </dl>}
+        {connected && codexCompatibility && <CodexConnectionDetails status={codexCompatibility} />}
         {config.emqxHost && routeStats && onMode && onOptimize &&
           <EmqxDiagnostics key={config.emqxHost} mode={config.routeMode ?? 'smart'} stats={routeStats}
             connected={connected} backup={!!config.backupUrl} onMode={onMode} onOptimize={onOptimize} />}

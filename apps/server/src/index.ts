@@ -30,6 +30,7 @@ import { AntigravitySessions, findAntigravityCli } from "./antigravity.js";
 import { antigravityUsageReader } from "./antigravity-usage.js";
 import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
+import { HostUpdateWork, startsDeviceWork } from "./host-update-work.js";
 import { CockpitAccounts } from "./cockpit-accounts.js";
 import { codexLoginIdentity, CodexLoginWatch } from "./codex-login-watch.js";
 import { Mailboxes } from "./mailboxes.js";
@@ -106,8 +107,11 @@ const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue
 const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(dirname(config.promptQueueFile), "copilot"))
   .catch(() => { console.warn("[copilot] could not open the local conversation store"); return undefined; }) : undefined;
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
-const routeAntigravity = createAntigravityMailRouter();
-const askCopilot = copilot?.generateText.bind(copilot);
+const hostWork = new HostUpdateWork(() => !copilot?.busy && gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
+const handleDeviceWork = hostWork.guard(handleDevice);
+const receiveUpload = hostWork.guard(files.receiveUpload.bind(files));
+const routeAntigravity = hostWork.guard(createAntigravityMailRouter());
+const askCopilot = copilot && hostWork.guard(copilot.generateText.bind(copilot));
 const reviewTraining = trainingReviewHandler(dirname(config.promptQueueFile), routeAntigravity, undefined, askCopilot);
 const reviewBody = bodyReviewHandler(process.env.CMR_BODY_MODEL, fetch, {
   antigravity: antigravityCli ? {
@@ -126,7 +130,7 @@ if (campusMail) {
   gateway.mailAlerts = routine => campusMail.alerts(routine);
   campusMail.start();
 }
-const updates = new CompanionUpdates(() => !copilot?.busy && gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
+const updates = new CompanionUpdates(() => hostWork.begin(), () => hostWork.end());
 await updates.restoreGuard().catch(error => console.warn("[updates] Could not restore update guard", error));
 const heartbeat = gateway.startHeartbeat();
 const device = new DeviceTools(
@@ -170,7 +174,7 @@ const readCodexLogin = () => codexLoginIdentity(config.codexHome);
 const loginWatch = new CodexLoginWatch(readCodexLogin, deferred =>
   deferred ? gateway.canReloadCodexBridge() && gateway.pauseForAccountSwitch(true) : gateway.pauseForAccountSwitch(),
   () => bridge.restart(),
-  applied => gateway.resumeAfterAccountSwitch(undefined, applied));
+  applied => gateway.resumeAfterLoginReload(applied));
 const cockpitBridge = {
   request: bridge.request.bind(bridge),
   async restart() {
@@ -185,7 +189,7 @@ const cockpitBridge = {
   },
 };
 const switchDesktop = sharedTurns ? new WindowsSwitchDesktop(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")) : undefined;
-const cockpit = new CockpitAccounts(cockpitBridge, priority => gateway.pauseForAccountSwitch(priority), (verify, applied) => gateway.resumeAfterAccountSwitch(verify, applied),
+const cockpit = new CockpitAccounts(cockpitBridge, priority => gateway.pauseForAccountSwitch(priority), (verify, applied, pending) => gateway.resumeAfterAccountSwitch(verify, applied, pending),
   wait => device.ensureCodexDesktopOpen(wait, switchDesktop), () => device.openCockpitTools(), config.codexHome, undefined, switchDesktop);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
@@ -308,7 +312,8 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
     try {
       if (actor.kind === "device" && request.method === "POST") await pairedDevices?.record(actor, request.url!);
       if (isDevice) {
-        await handleDevice(request, response, actor);
+        const handle = startsDeviceWork(request.method, request.url) ? handleDeviceWork : handleDevice;
+        await handle(request, response, actor);
         return;
       }
       if (request.method === "POST" && request.url === "/api/files/upload") {
@@ -316,7 +321,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
         let fileName = "file";
         try { fileName = decodeURIComponent(encodedName); } catch { fileName = encodedName; }
         const contentLength = Number.parseInt(String(request.headers["content-length"] ?? ""), 10);
-        const upload = await files.receiveUpload({
+        const upload = await receiveUpload({
           stream: request,
           fileName,
           mimeType: request.headers["content-type"],

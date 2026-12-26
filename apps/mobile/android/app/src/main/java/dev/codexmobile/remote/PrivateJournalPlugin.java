@@ -157,6 +157,10 @@ public final class PrivateJournalPlugin extends Plugin {
             if (note == null) throw new IllegalArgumentException();
             String noteId = id(note.getString("id"));
             File file = record(noteId);
+            if (Boolean.TRUE.equals(call.getBoolean("insertOnly")) && file.exists()) {
+                call.resolve(new JSObject().put("skipped", true));
+                return;
+            }
             File[] current = records();
             if (!file.exists() && current.length >= MAX_NOTES) { call.reject("备忘录已达 500 条。"); return; }
             byte[] metadata = note.toString().getBytes(StandardCharsets.UTF_8);

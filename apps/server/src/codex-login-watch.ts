@@ -29,6 +29,7 @@ export class CodexLoginWatch {
   private candidate?: string;
   private loaded?: string;
   private deferred?: string;
+  private reloadRequested = false;
   private retryAfter = 0;
 
   constructor(private readonly read: () => Promise<string | undefined>,
@@ -49,7 +50,7 @@ export class CodexLoginWatch {
     try {
       const current = await this.read();
       if (current && current !== this.deferred) this.deferred = undefined;
-      if (!current || current === this.loaded) { this.candidate = undefined; return; }
+      if (!current || (current === this.loaded && !this.reloadRequested)) { this.candidate = undefined; return; }
       if (this.candidate !== current) { this.candidate = current; return; }
       if (Date.now() < this.retryAfter || !this.acquire(current === this.deferred)) return;
       let reloaded = false;
@@ -64,10 +65,14 @@ export class CodexLoginWatch {
   }
 
   deferReload(identity: string | undefined) {
-    this.deferred = identity === this.loaded ? undefined : identity;
+    // The receipt can precede the auth file replacement, including a switch
+    // back to the currently loaded login. Always settle an explicit deferral.
+    this.reloadRequested = true;
+    this.deferred = identity;
   }
 
   markLoaded(identity: string | undefined) {
+    this.reloadRequested = false;
     this.deferred = undefined;
     if (identity) this.loaded = identity;
   }

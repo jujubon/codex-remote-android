@@ -13,6 +13,7 @@ import type { SharedTurns } from "./shared-turns.js";
 import { desktopProjects, standaloneWorkspace } from "./desktop-projects.js";
 import { GatewayTransport } from "./gateway-transport.js";
 import { GatewayAppServerTurns } from "./gateway-app-server-turns.js";
+import { MobileDispatch, type PendingLogin } from "./mobile-dispatch.js";
 import { GatewayTurnSubmissions } from "./gateway-turn-submissions.js";
 import type { MailAlert } from "./campus-mail.js";
 import {
@@ -49,7 +50,7 @@ import { isUsageLimitError, USAGE_LIMIT_MESSAGE } from "./usage-limit.js";
 import { isAntigravityApproval, isAntigravityThread, type AntigravitySessions } from "./antigravity.js";
 import { GatewayRequestError, asRecord, isAbsoluteHostPath, requiredAbsolutePath, requiredString } from './gateway-values.js';
 import { accountUsage, flattenSkills, permissionSettings, toModelOption, type SkillsListResult } from './gateway-model-options.js';
-import { approvalResult, isApprovalMethod, normalizeApproval, type RpcEnvelope } from './gateway-approvals.js';
+import { approvalResult, desktopApprovalKey, isApprovalMethod, normalizeApproval, sameApprovalScope, type RpcEnvelope } from './gateway-approvals.js';
 import { MOBILE_PROJECTLESS_SOURCE, MOBILE_THREAD_SOURCE, activeFlags, attachmentTurnId, boundedHistoryLimit, canonicalContentImagePaths, completedAttachmentTurn, desktopAttachmentPaths, isFinishedAttachmentTurn, isLoadedStatus, isMethodUnavailable, isMobileHistoryPending, isMobileThreadSource, isThreadContentEvent, mergeTurns, nativeSnapshotStatus, projectDesktopLiveThread, statusType, threadMetadataFromPayload, toThreadSummary, turnInProgress, turnKey, turnReferencesAttachment, turnTimestamp } from './gateway-thread-projection.js';
 
 export { isAbsoluteHostPath } from './gateway-values.js';
@@ -173,6 +174,9 @@ export class MobileGateway {
   private readonly desktopApprovalKeys = new Set<number | string>();
   private readonly archivedIds = new Set<string>();
   private archiveScan?: Promise<void>;
+  private archiveCheck?: { at: number; state: "ok" | "unavailable" };
+  private sharedControl: "available" | "unavailable" | "unknown" = "unknown";
+  private sharedProbe?: Promise<void>;
   private archiveRevision = 0;
   private readonly changingArchive = new Set<string>();
   private readonly renamingThreads = new Set<string>();
@@ -203,6 +207,10 @@ export class MobileGateway {
   private cleaningAttachments = false;
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
+  private readonly mobileDispatch = new MobileDispatch(() => {
+    this.drainMobileQueues();
+    this.publishCodexCompatibility();
+  }, () => this.accountSwitching);
   private readonly subscribedMobileThreads = new Set<string>();
   private readonly releaseRetries = new Map<string, NodeJS.Timeout>();
   private readonly compactingMobileThreads = new Set<string>();
@@ -598,12 +606,14 @@ export class MobileGateway {
   disconnectDevice(id: string, revoked: boolean): void { this.transport.disconnectDevice(id, revoked); }
 
   close(): void {
+    this.mobileDispatch.replace();
     this.codexReadCheckEpoch++;
     this.subscribedMobileThreads.clear();
     this.clearReleaseTimers();
     this.antigravity?.close();
     if (this.config.desktopOnly) unwatchFile(this.projectMembershipPath, this.onProjectMembershipChange);
     this.desktopSync.close();
+    this.sharedProbe = undefined;
     this.shared?.close();
     this.nativeDesktopTurns.clear();
     this.transport.close();
@@ -613,6 +623,7 @@ export class MobileGateway {
     const actor = this.transport.actor(socket)!;
     this.socketThreads.set(socket, new Set());
     void this.checkStandbyReader();
+    if (actor.kind === "owner") void this.checkSharedControl();
     socket.on("error", () => undefined);
     socket.on("message", (data, isBinary) => {
       if (isBinary || Buffer.byteLength(data.toString()) > 1_000_000) {
@@ -647,7 +658,7 @@ export class MobileGateway {
       serverId: this.config.serverId,
       codexReady: this.bridge.ready,
       codexAccountSwitching: actor.kind === "owner" ? this.accountSwitching : undefined,
-      codexCompatibility: this.codexCompatibilityStatus(),
+      codexCompatibility: this.codexCompatibilityStatus(actor.kind === "owner"),
       completionReplay: Boolean(this.completions),
       syncVersion: this.syncJournal.version,
       latestCursor: this.syncJournal.latestCursor,
@@ -683,6 +694,7 @@ export class MobileGateway {
       if (this.transport.clients.size) void this.reconcileDesktopArchives();
       if (this.transport.clients.size && this.config.desktopOnly && !this.desktopIpc?.ready) {
         void this.checkStandbyReader();
+        if ([...this.transport.clients].some(socket => this.transport.actor(socket)?.kind === "owner")) void this.checkSharedControl();
         void this.refreshRecentDesktopThreads().catch(() => { /* Retry on the next heartbeat. */ });
       }
       for (const socket of this.transport.clients) {
@@ -724,12 +736,16 @@ export class MobileGateway {
       return;
     }
     const startsWork = ["thread.start", "thread.handoff", "thread.compact", "thread.settings", "turn.start",
-      "prompt.queue.resume", "prompt.queue.promote"].includes(message.type);
+      "prompt.queue.resume", "prompt.queue.promote", "archive.set"].includes(message.type);
     if (startsWork) this.taskRequests++;
     try {
       const action = auditSocketAction(message);
       if (actor.kind === "device" && action) await this.devices?.record(actor, action);
-      if (startsWork && this.hostUpdating) throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
+      const steeringExistingTurn = this.accountSwitching && message.type === "turn.start"
+        && message.deliveryMode === "steer" && message.expectedTurnId
+        && this.mobileThreads.has(message.threadId) && this.appServerTurns.currentId(message.threadId) === message.expectedTurnId;
+      if (startsWork && this.hostUpdating && !steeringExistingTurn)
+        throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
       switch (message.type) {
         case "ping":
           this.send(socket, { type: "pong", id: message.id, emqxTraffic: emqxTraffic() });
@@ -926,6 +942,7 @@ export class MobileGateway {
             break;
           }
           const cwd = requiredAbsolutePath(message.cwd, "cwd");
+          this.mobileDispatch.requireReady();
           const result = await this.bridge.request("thread/start", {
             cwd,
             ...(message.model ? { model: message.model } : {}),
@@ -967,9 +984,11 @@ export class MobileGateway {
           if (isAntigravityThread(threadId)) throw new Error("请在电脑端管理 Antigravity 的上下文。");
           if (await this.isMobileThread(threadId)) {
             await this.withMobileThread(threadId, async () => {
+              this.mobileDispatch.requireReady();
               await this.loadMobileThread(threadId);
-              this.compactingMobileThreads.add(threadId);
               try {
+                this.mobileDispatch.requireReady();
+                this.compactingMobileThreads.add(threadId);
                 await this.bridge.request("thread/compact/start", { threadId });
               } catch (error) {
                 this.compactingMobileThreads.delete(threadId);
@@ -1117,6 +1136,7 @@ export class MobileGateway {
           if (this.desktopIpc?.hasOwner(stored.threadId) && !this.isThreadActive(stored.threadId)) {
             throw new GatewayRequestError("desktop_queue_coordination_required", "电脑端 GUI 正在管理该空闲会话；当前协议没有共享队列锁，不能安全地从手机强制启动下一轮。请在任务执行中使用立即引导，或关闭电脑端会话后再发送。");
           }
+          if (!this.isThreadActive(stored.threadId)) this.mobileDispatch.requireReady();
           const item = await this.promptQueue.claim(itemId);
           if (!item) throw new GatewayRequestError("queue_item_not_found", "排队提示词不存在或已经投递。");
           this.broadcastQueue(item.threadId);
@@ -1322,6 +1342,18 @@ export class MobileGateway {
           break;
         }
         case "approval.resolve":
+          // Older clients send only the wire ID. New clients bind their decision
+          // to the exact card, including the turn to which the user responded.
+          if (message.scope !== undefined) {
+            const id = message.approvalRequestId;
+            const pending = this.approvals.get(id);
+            const current = isAntigravityApproval(id)
+              ? this.antigravitySessionStore().approvals().find(entry => entry.requestId === id)
+              : pending && normalizeApproval(pending);
+            if (!sameApprovalScope(current, message.scope)) {
+              throw new GatewayRequestError("approval_changed", "审批已变更，请核对当前对话和轮次后再操作。");
+            }
+          }
           if (isAntigravityApproval(message.approvalRequestId)) {
             this.antigravitySessionStore().resolveApproval(message.approvalRequestId, message.decision);
             break;
@@ -1364,6 +1396,12 @@ export class MobileGateway {
   }
 
   pauseForHostUpdate(): boolean {
+    // Only a service replacement would lose the pending login guard. The
+    // bridge reload that resolves it and a new manual switch must remain usable.
+    return !this.mobileDispatch.blocked && this.pauseIdleBridge();
+  }
+
+  private pauseIdleBridge(): boolean {
     if (this.hostUpdating || !this.canReloadCodexBridge() || this.antigravity?.hasActiveTurns) return false;
     this.hostUpdating = true;
     return true;
@@ -1378,7 +1416,7 @@ export class MobileGateway {
     } else {
       if (this.nativeDesktopTurns.size || this.desktopSync.activeIds().length || this.approvals.size ||
         [...this.desktopThreads.values()].some(conversationIsActive)) return false;
-      if (!this.pauseForHostUpdate()) return false;
+      if (!this.pauseIdleBridge()) return false;
     }
     this.accountSwitching = true;
     this.pendingUsage = undefined;
@@ -1386,7 +1424,17 @@ export class MobileGateway {
     return true;
   }
 
-  resumeAfterAccountSwitch(verifyUsageAccount?: () => Promise<boolean>, applied = false): void {
+  resumeAfterAccountSwitch(verifyUsageAccount?: () => Promise<boolean>, applied = false, pending?: PendingLogin): void {
+    if (applied) this.mobileDispatch.replace(pending);
+    this.finishLoginChange(verifyUsageAccount ?? (applied ? undefined : this.verifyUsageAccount), applied);
+  }
+
+  resumeAfterLoginReload(applied: boolean): void {
+    if (applied) this.mobileDispatch.reloaded();
+    this.finishLoginChange(this.mobileDispatch.blocked ? this.verifyUsageAccount : undefined, applied);
+  }
+
+  private finishLoginChange(verifyUsageAccount: (() => Promise<boolean>) | undefined, applied: boolean) {
     this.accountSwitching = false;
     this.verifyUsageAccount = verifyUsageAccount;
     if (applied) this.desktopIpc?.reconnect();
@@ -1395,11 +1443,19 @@ export class MobileGateway {
   }
 
   private announceAccountSwitch(switching: boolean, applied = false) {
+    this.sharedControl = "unknown";
+    this.sharedProbe = undefined;
+    this.publishCodexCompatibility();
+    if (!switching && this.transport.clients.size) void this.checkSharedControl();
     for (const socket of this.transport.clients) this.send(socket, { type: "event", method: "codex/accountSwitch", params: { switching, applied } });
   }
 
   resumeAfterHostUpdate(): void {
     this.hostUpdating = false;
+    this.drainMobileQueues();
+  }
+
+  private drainMobileQueues(): void {
     for (const threadId of this.mobileThreads) this.scheduleQueueDrain(threadId);
   }
 
@@ -1669,10 +1725,12 @@ export class MobileGateway {
   });
 
   private async startMobileThread(socket: WebSocket, message: Extract<ClientMessage, { type: "thread.start" }>): Promise<void> {
+    this.mobileDispatch.requireReady();
     const prompt = requiredString(message.prompt, "首条任务");
     if (prompt.length > 4000) throw new Error("首条消息最多 4000 个字符。");
     const { cwd, projectId } = await this.mobileWorkspace(message);
     const projectless = message.destination === "projectless";
+    this.mobileDispatch.requireReady();
     const first = asRecord(await this.bridge.request("thread/start", {
       cwd, ...(message.model ? { model: message.model } : {}),
       ...(projectId ? { projectId } : {}),
@@ -1692,6 +1750,7 @@ export class MobileGateway {
     try {
       const clientUserMessageId = randomUUID();
       const result = await this.withMobileThread(id, async () => {
+        this.mobileDispatch.requireReady();
         const started = asRecord(await this.bridge.request("turn/start", {
           threadId: id,
           clientUserMessageId,
@@ -1932,10 +1991,12 @@ export class MobileGateway {
         this.withMobileThread(threadId, async () => {
           if (this.archivedIds.has(threadId)) throw new GatewayRequestError("thread_archived", "请恢复这段已归档对话后再发送。");
           if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
+          this.mobileDispatch.requireReady();
           if (this.appServerTurns.isActive(threadId)) throw new GatewayRequestError("turn_active", "当前任务正在执行，请选择引导或排队。");
           await this.loadMobileThread(threadId);
-          const selected = this.mobileModelOverrides.get(threadId);
           try {
+            this.mobileDispatch.requireReady();
+            const selected = this.mobileModelOverrides.get(threadId);
             const result = await this.bridge.request("turn/start", {
               ...turnParams, ...(selected ? { model: selected.model, effort: selected.effort ?? undefined } : {}),
             });
@@ -1952,7 +2013,10 @@ export class MobileGateway {
     const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
       if (this.config.desktopOnly && !this.desktopIpc?.hasOwner(threadId)) throw new Error("桌面对话已断开，请重新打开。");
       if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
-      if (!desktopOwned) return this.bridge.request("turn/start", turnParams);
+      if (!desktopOwned) {
+        this.mobileDispatch.requireReady();
+        return this.bridge.request("turn/start", turnParams);
+      }
       try {
         return await this.desktopIpc.steerTurn(threadId, turnParams);
       } catch (error) {
@@ -2056,7 +2120,7 @@ export class MobileGateway {
   }
 
   private scheduleQueueDrain(threadId: string): void {
-    if (this.hostUpdating || !this.promptQueue || this.queueDrains.has(threadId)) return;
+    if (this.hostUpdating || this.mobileDispatch.blocked || !this.promptQueue || this.queueDrains.has(threadId)) return;
     const drain = Promise.resolve().then(() => this.drainPromptQueue(threadId)).catch((error) => {
       console.warn("[prompt-queue] drain", threadId, error);
     }).finally(() => {
@@ -2067,7 +2131,7 @@ export class MobileGateway {
 
   private async drainPromptQueue(threadId: string): Promise<void> {
     if (this.config.desktopOnly && !await this.isMobileThread(threadId)) return;
-    if (!this.promptQueue || this.isThreadActive(threadId)) return;
+    if (!this.promptQueue || this.hostUpdating || this.mobileDispatch.blocked || this.isThreadActive(threadId)) return;
     // Strict single-owner rule: Desktop native queue and Host queue cannot share
     // an atomic lock. Never auto-start while Desktop owns the conversation.
     if (this.desktopIpc?.hasOwner(threadId)) return;
@@ -2095,9 +2159,11 @@ export class MobileGateway {
       this.broadcastQueue(item.threadId);
       return result;
     } catch (error) {
-      if (mode === "queue" && error instanceof GatewayRequestError && ["queue_turn_active", "desktop_owns_thread"].includes(error.code)) {
+      if (error instanceof GatewayRequestError && (error.code === "account_unverified"
+          || (mode === "queue" && ["queue_turn_active", "desktop_owns_thread"].includes(error.code)))) {
         await this.promptQueue.requeue(item.id, error.message);
         this.broadcastQueue(item.threadId);
+        if (mode === "promote") throw error;
         return {};
       }
       const uncertain = error instanceof GatewayRequestError && error.code === "submission_state_unknown";
@@ -2109,11 +2175,13 @@ export class MobileGateway {
 
   private async startQueuedTurn(threadId: string, turnParams: Record<string, unknown>): Promise<unknown> {
     if (await this.isMobileThread(threadId)) return this.submitPreparedTurn(threadId, turnParams, "auto");
+    this.mobileDispatch.requireReady();
     await this.ensureDesktopOwner(threadId);
     if (this.isThreadActive(threadId)) throw new GatewayRequestError("queue_turn_active", "检测到新的活动 turn，队列继续等待，未创建竞争 turn。");
     const clientUserMessageId = typeof turnParams.clientUserMessageId === "string" ? turnParams.clientUserMessageId : undefined;
     const desktopOwned = this.desktopIpc?.hasOwner(threadId) === true;
     const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
+      this.mobileDispatch.requireReady();
       try {
         return desktopOwned
           ? await this.desktopIpc!.startTurn(threadId, turnParams)
@@ -2185,12 +2253,12 @@ export class MobileGateway {
 
   private async reconcileDesktopArchives(): Promise<void> {
     if (!this.config.desktopOnly || !this.bridge.ready || !this.threadIndex.isInitialized || this.accountSwitching) return;
+    const epoch = this.codexReadCheckEpoch;
     return this.archiveScan ??= (async () => {
-      const epoch = this.codexReadCheckEpoch;
       const revision = this.archiveRevision;
       const deadline = Date.now() + 4000;
       const archived = await this.persistedThreads(true, deadline);
-      if (!archived) return;
+      if (!archived) return false;
       const missing = [...this.archivedIds].filter(id => !archived.has(id));
       // Verify a restore independently before releasing the archive guard.
       const restored = missing.length ? await this.persistedThreads(false, deadline) : undefined;
@@ -2213,8 +2281,11 @@ export class MobileGateway {
         const summary = toThreadSummary(row);
         this.upsertThreadSummary({ ...summary, status: this.mergedThreadStatus(id, summary.status) });
       }
-    })().catch(() => {
-      // A failed optional check must not break list sync. Retry on the next heartbeat.
+      return !missing.length || !!restored;
+    })().catch(() => false).then(ok => {
+      if (ok === undefined || epoch !== this.codexReadCheckEpoch || this.accountSwitching) return;
+      this.archiveCheck = { at: Date.now(), state: ok ? "ok" : "unavailable" };
+      this.publishCodexCompatibility();
     }).finally(() => { this.archiveScan = undefined; });
   }
 
@@ -2777,7 +2848,7 @@ export class MobileGateway {
           ? request.id
           : null;
       if (originalId == null) continue;
-      const wireId = `desktop:${threadId}:${String(originalId)}`;
+      const wireId = `desktop:${threadId}:${desktopApprovalKey(originalId)}`;
       activeKeys.add(wireId);
       const params = {
         ...(asRecord(request.params) ?? {}),
@@ -2790,7 +2861,8 @@ export class MobileGateway {
         method: String(request.method),
         params,
       };
-      const wasPending = this.approvals.has(wireId);
+      const previous = this.approvals.get(wireId);
+      const wasPending = previous && sameApprovalScope(normalizeApproval(previous), normalizeApproval(envelope));
       this.approvals.set(wireId, envelope);
       this.desktopApprovalKeys.add(wireId);
       if (!wasPending)
@@ -2835,7 +2907,8 @@ export class MobileGateway {
     // when Desktop auto-approves it, which previously produced a phone-only card.
     // Native MCP elicitation is not exposed by Desktop IPC and must remain routed.
     if (desktopOwnsThread && message.method !== "mcpServer/elicitation/request") return;
-    const wasPending = this.approvals.has(message.id);
+    const previous = this.approvals.get(message.id);
+    const wasPending = previous && sameApprovalScope(normalizeApproval(previous), normalizeApproval(message));
     this.approvals.set(message.id, message);
     if (wasPending) return;
     const params = message.params ?? {};
@@ -2883,6 +2956,8 @@ export class MobileGateway {
         originalId,
         result,
       );
+      const current = this.approvals.get(approvalRequestId);
+      if (!current || !sameApprovalScope(normalizeApproval(current), normalizeApproval(pending))) return;
       this.desktopApprovalKeys.delete(approvalRequestId);
     } else {
       this.bridge.respond(approvalRequestId, result);
@@ -2960,9 +3035,28 @@ export class MobileGateway {
     }
   }
 
-  private codexCompatibilityStatus() {
+  private async checkSharedControl() {
+    if (!this.shared?.probe || this.accountSwitching || this.desktopIpc?.ready || this.sharedProbe) return;
+    const probe = this.shared.probe().catch(() => false).then(ready => {
+      if (this.sharedProbe !== probe) return;
+      this.sharedProbe = undefined;
+      const next = ready ? "available" : "unavailable";
+      if (this.sharedControl === next) return;
+      this.sharedControl = next;
+      this.publishCodexCompatibility();
+    });
+    this.sharedProbe = probe;
+    await probe;
+  }
+
+  private codexCompatibilityStatus(owner: boolean) {
     const status = codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion);
-    return { ...status, readCheck: this.codexReadCheck, desktopReadMode: this.desktopReadStatus() };
+    const diagnostics = owner && this.config.desktopOnly ? {
+      sharedControl: this.sharedControl,
+      loginPending: this.accountSwitching || this.mobileDispatch.blocked,
+      archiveCheck: this.archiveCheck,
+    } : undefined;
+    return { ...status, readCheck: this.codexReadCheck, desktopReadMode: this.desktopReadStatus(), diagnostics };
   }
 
   desktopReadStatus() {
@@ -2970,8 +3064,11 @@ export class MobileGateway {
   }
 
   private publishCodexCompatibility(): void {
-    const payload = JSON.stringify({ type: "codex.compatibility", status: this.codexCompatibilityStatus() } satisfies ServerMessage);
-    for (const socket of this.transport.clients) this.transport.sendPayload(socket, payload);
+    for (const socket of this.transport.clients) {
+      const owner = this.transport.actor(socket)?.kind === "owner";
+      const payload = JSON.stringify({ type: "codex.compatibility", status: this.codexCompatibilityStatus(owner) } satisfies ServerMessage);
+      this.transport.sendPayload(socket, payload);
+    }
   }
 
   private async recordCompletion(threadId: string, turn?: Record<string, unknown> | null, summary?: ThreadSummary): Promise<void> {

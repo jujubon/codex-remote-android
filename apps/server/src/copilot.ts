@@ -19,7 +19,6 @@ interface Turn {
   createdAt: number;
   error?: string;
 }
-function publicTurn({ attachmentHash: _hash, ...turn }: Turn) { return turn; }
 
 interface Conversation {
   id: string;
@@ -37,11 +36,14 @@ const validModelId = /^[a-z0-9][a-z0-9._/:-]{0,159}$/i;
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const clientIdPattern = /^[a-zA-Z0-9_-]{8,80}$/;
-const keepTurns = 120;
+// A response window is not a retention policy. Older clients expect 120 turns.
+const legacyPageSize = 120;
+const pageSize = 20;
 const githubTokenVars = /^(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GITHUB_COPILOT_API_TOKEN|COPILOT_.*|CMR_.*)$/i;
 
 export class CopilotCompanion {
   private readonly history = new Map<string, Conversation>();
+  private readonly unsaved = new Set<Turn>();
   private readonly auth: CopilotAuth;
   private readonly workspace: string;
   private writes = Promise.resolve();
@@ -91,7 +93,10 @@ export class CopilotCompanion {
   }
 
   private save() {
-    const write = this.writes.then(() => replaceCopilotFile(join(this.root, "threads.json"), JSON.stringify([...this.history.values()])));
+    const write = this.writes.then(async () => {
+      await replaceCopilotFile(join(this.root, "threads.json"), JSON.stringify([...this.history.values()]));
+      this.unsaved.clear();
+    });
     this.writes = write.catch(() => {});
     return write;
   }
@@ -287,9 +292,32 @@ export class CopilotCompanion {
     return thread;
   }
 
-  private snapshot(thread: Conversation) {
+  private publicTurn(source: Turn) {
+    const { attachmentHash: _hash, ...turn } = source;
+    // A polling client stops at the first terminal response. Wait until the
+    // final write has settled so any persistence warning reaches the phone.
+    if (this.active?.turn === source) turn.state = "running";
+    return this.unsaved.has(source) ? { ...turn, saveFailed: true } : turn;
+  }
+
+  private snapshot(thread: Conversation, paged = false, beforeTurnId?: unknown) {
     const { id, title, project, updatedAt, turns, model } = thread;
-    return { id, title, project, updatedAt, model: model ?? "auto", turns: turns.slice(-keepTurns).map(publicTurn) };
+    const end = beforeTurnId === undefined ? turns.length : turns.findIndex(t => t.id === beforeTurnId);
+    if (end < 0) throw new Error("历史位置已变化，请重新打开对话。");
+    const start = Math.max(0, end - (paged ? pageSize : legacyPageSize));
+    return { id, title, project, updatedAt, model: model ?? "auto",
+      beforeTurnId: start > 0 ? turns[start]!.id : null,
+      turns: turns.slice(start, end).map(turn => this.publicTurn(turn)) };
+  }
+
+  private async receipt(body: Record<string, unknown>, login: string) {
+    if (body.login !== login || this.changingAccount) throw new Error("Copilot 账号已变化，请重新核对。");
+    const { threadId, receiptId } = body;
+    if (typeof receiptId !== "string" || !idPattern.test(receiptId)) throw new Error("消息编号无效。");
+    const thread = threadId === undefined ? this.history.get(receiptId) : this.thread(threadId, login);
+    if (!thread || thread.login !== login || !thread.turns.some(turn => turn.id === receiptId)) return { receipt: null };
+    if (this.active?.thread === thread && this.active.turn.id === receiptId) await this.active.accepting;
+    return { receipt: this.snapshot(thread, true) };
   }
 
   private async changeThread(action: string, body: Record<string, unknown>, login: string, token: string) {
@@ -320,7 +348,7 @@ export class CopilotCompanion {
         thread.title = title;
       }
       await this.save();
-      return this.snapshot(thread);
+      return this.snapshot(thread, body.paged === true);
     } catch (error) {
       Object.assign(thread, previous);
       throw error;
@@ -335,19 +363,21 @@ export class CopilotCompanion {
     if (this.changingAccount) throw new Error("Copilot 正在切换登录状态。");
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const attachments = copilotAttachments(body.attachments);
-    if (attachments && body.login !== account.login) throw new Error("Copilot 账号已变化，请核对后再发送附件。");
+    // Legacy phones omitted login for plain text. New requests bind every send.
+    if ((attachments || body.paged === true || body.login !== undefined) && body.login !== account.login)
+      throw new Error("Copilot 账号已变化，请核对后再发送。");
     if ((!text && !attachments) || text.length > 20_000 || typeof body.id !== "string" || !idPattern.test(body.id)) {
       throw new Error("请添加附件或输入消息，正文最多 20,000 个字符。");
     }
     let thread = body.threadId ? this.thread(body.threadId, account.login) : undefined;
-    const duplicate = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, attachments?.digest);
+    const duplicate = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, body.paged === true, attachments?.digest);
     if (duplicate) return duplicate;
     if (this.active) throw new Error("Copilot 正在回复，请等待当前回复完成。");
     if (thread && this.editing.has(thread.id)) throw new Error("对话设置正在更新，请稍后发送。");
     const storedModel = thread?.model;
     const model = await this.selectModel(account.token, thread ? storedModel : body.model);
-    if (attachments && (await this.requireAccount()).login !== account.login) throw new Error("Copilot 账号已变化，请核对后再发送附件。");
-    const retry = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, attachments?.digest);
+    if ((await this.requireAccount()).login !== account.login) throw new Error("Copilot 账号已变化，请核对后再发送。");
+    const retry = this.retryTurn(thread ?? this.history.get(body.id), body.id, text, account.login, body.paged === true, attachments?.digest);
     if (retry) return retry;
     if (this.changingAccount || this.active ||
         (thread && (this.editing.has(thread.id) || this.history.get(thread.id) !== thread || thread.model !== storedModel))) {
@@ -377,15 +407,15 @@ export class CopilotCompanion {
       throw new Error("电脑未能保存消息，请重试。");
     }
     active.task = this.reply(active, account.token, model, attachments);
-    return this.snapshot(thread);
+    return this.snapshot(thread, body.paged === true);
   }
 
-  private retryTurn(thread: Conversation | undefined, id: string, text: string, login: string, attachmentHash?: string) {
+  private retryTurn(thread: Conversation | undefined, id: string, text: string, login: string, paged: boolean, attachmentHash?: string) {
     const turn = thread?.turns.find(item => item.id === id);
     if (!thread || !turn) return;
     if (thread.login !== login || turn.text !== text || turn.attachmentHash !== attachmentHash) throw new Error("这条消息编号已被使用。");
     const accepting = this.active?.turn === turn ? this.active.accepting : undefined;
-    return Promise.resolve(accepting).then(() => this.snapshot(thread));
+    return Promise.resolve(accepting).then(() => this.snapshot(thread, paged));
   }
 
   private async reply(active: NonNullable<CopilotCompanion["active"]>, token: string, model: ChatModel,
@@ -424,10 +454,9 @@ export class CopilotCompanion {
       if (active.cancelled) { turn.state = "stopped"; turn.error = undefined; }
       await active.session?.disconnect().catch(() => {});
       thread.updatedAt = Date.now();
-      if (thread.turns.length > keepTurns) thread.turns.splice(0, thread.turns.length - keepTurns);
       if (this.quota) this.quota.until = 0;
       try { await this.save(); }
-      catch { turn.error = "电脑未能保存本轮回复。"; }
+      catch { this.unsaved.add(turn); }
       this.active = undefined;
     }
   }
@@ -436,7 +465,7 @@ export class CopilotCompanion {
     const action = request.url?.slice("/api/device/copilot/".length);
     try {
       if (request.method === "GET" && action === "status") {
-        json(response, 200, await this.auth.status());
+        json(response, 200, { ...await this.auth.status(), supportsReceipts: true });
         return;
       }
       if (request.method === "GET" && action === "usage") {
@@ -491,18 +520,20 @@ export class CopilotCompanion {
         const body = await readJsonBody(request, action === "send" ? copilotSendLimit : 100_000);
         if (action === "send") {
           json(response, 200, await this.send(body));
+        } else if (action === "thread" && body.receiptId !== undefined) {
+          json(response, 200, await this.receipt(body, account.login));
         } else {
           const thread = this.thread(body.threadId, account.login);
           if (action === "progress") {
             const turn = thread.turns.at(-1);
-            json(response, 200, { updatedAt: thread.updatedAt, turn: turn && publicTurn(turn) });
+            json(response, 200, { updatedAt: thread.updatedAt, turn: turn && this.publicTurn(turn) });
             return;
           }
           if (action === "stop" && this.active?.thread === thread && this.active.turn.id === body.turnId) {
             this.active.cancelled = true;
             await this.active.session?.abort().catch(() => {});
           }
-          json(response, 200, this.snapshot(thread));
+          json(response, 200, this.snapshot(thread, body.paged === true, action === "thread" ? body.beforeTurnId : undefined));
         }
         return;
       }

@@ -8,6 +8,7 @@ import { sharedDescriptor } from "./shared-windows.js";
 
 export type Endpoint = { port: number; token: string };
 export interface SharedTurns {
+  probe?(): Promise<boolean>;
   read(id: string): Promise<DesktopSnapshot | undefined>;
   control(id: string, turnId: string, steer?: { input: unknown[]; clientUserMessageId: string }): Promise<void>;
   close(): void;
@@ -110,6 +111,13 @@ export class SharedTurnClient implements SharedTurns {
     if (rpc?.ready) return rpc;
     this.close();
     this.retryAfter = Date.now() + 3000;
+  }
+  async probe(): Promise<boolean> {
+    // No thread is opened or resumed. Each command still revalidates its turn.
+    const rpc = await this.get();
+    if (!rpc) return false;
+    const page = asRecord(await rpc.request("thread/loaded/list", { limit: 1 }));
+    return rpc.ready && Array.isArray(page?.data) && rpc === await this.connection;
   }
   async read(id: string) {
     const rpc = await this.get();

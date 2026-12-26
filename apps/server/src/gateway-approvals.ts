@@ -7,6 +7,17 @@ export interface RpcEnvelope {
   params?: Record<string, unknown>;
 }
 
+export function sameApprovalScope(current: ApprovalRequest | undefined,
+  expected: Pick<ApprovalRequest, 'threadId' | 'turnId' | 'itemId' | 'method'>): boolean {
+  return Boolean(current && expected && current.method === expected.method && current.threadId === expected.threadId
+    && current.turnId === expected.turnId && current.itemId === expected.itemId);
+}
+
+// Keep the wire format for numeric desktop IDs; escape strings that could collide.
+export function desktopApprovalKey(id: string | number): string {
+  return typeof id === 'string' && /^[~+0-9-]/.test(id) ? '~' + id : String(id);
+}
+
 export function isApprovalMethod(method: string): boolean {
   return [
     "item/tool/requestUserInput",

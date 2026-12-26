@@ -151,6 +151,11 @@ export type CodexCompatibility = {
   cliVersion?: string;
   streamVersion?: number;
   readCheck?: "checking" | "passed" | "failed";
+  diagnostics?: {
+    sharedControl: "available" | "unavailable" | "unknown";
+    loginPending: boolean;
+    archiveCheck?: { at: number; state: "ok" | "unavailable" };
+  };
 };
 
 export type DevicePermission = "chat" | "approvals" | "files" | "control";
@@ -197,7 +202,7 @@ export type ClientMessage =
       attachments?: MessageAttachment[];
     }
   | { type: "turn.interrupt"; sharedControl?: boolean; requestId?: string; threadId: string; turnId: string }
-  | { type: "approval.resolve"; requestId?: string; approvalRequestId: number | string; decision: ApprovalDecision };
+  | { type: "approval.resolve"; requestId?: string; approvalRequestId: number | string; scope?: Pick<WireApprovalRequest, 'threadId' | 'turnId' | 'itemId' | 'method'>; decision: ApprovalDecision };
 
 export type EmqxTraffic = { month: string; day: number; bytes: number; today: number };
 
@@ -325,6 +330,7 @@ export interface ApprovalRequest {
   questions?: { id: string; question: string; options: string[]; secret: boolean }[];
   id: string;
   wireId: number | string;
+  itemId?: string;
   threadId?: string;
   turnId?: string;
   title: string;

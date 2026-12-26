@@ -6,6 +6,12 @@ export interface AttentionTarget {
   handling?: 'phone' | 'desktop' | 'unknown';
 }
 
+// Preserve legacy IDs except for numeric-looking strings and our escape prefix.
+// Android's CodexBackgroundSocket uses the same key for alerts, reminders and deep links.
+export function approvalKey(id: string | number): string {
+  return typeof id === 'string' && /^[~+0-9-]/.test(id) ? '~' + id : String(id);
+}
+
 export function approvalAttention(method: string, id: string): AttentionTarget {
   return { kind: method === 'item/tool/requestUserInput' ? 'input' : 'approval', id, handling: 'phone' };
 }
@@ -17,7 +23,7 @@ export function queueNeedsAttention(item: Pick<PromptQueueItem, 'status'>): bool
 export function attentionForThread(thread: RemoteThread, approvals: ApprovalRequest[], queue: PromptQueueItem[],
   questionId: string | undefined, desktopBlocked: boolean): AttentionTarget | undefined {
   const approval = approvals.find(request => request.threadId === thread.id);
-  if (approval) return approvalAttention(approval.method, String(approval.wireId));
+  if (approval) return approvalAttention(approval.method, approvalKey(approval.wireId));
   if (questionId) return { kind: 'input', id: questionId, handling: 'phone' };
   if (thread.state === 'waiting_input' || thread.state === 'waiting_approval') {
     return { kind: thread.state === 'waiting_input' ? 'input' : 'approval', handling: desktopBlocked ? 'desktop' : 'unknown' };

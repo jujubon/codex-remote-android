@@ -74,7 +74,7 @@ export async function serveCockpit(bin: string, file: string, args: string[]) {
     ws?.terminate();
     await publishEndpoint(file, undefined, cli.pid).catch(() => undefined);
     if (!committed) { monitor.close(); cli.kill(); }
-    else await releaseWhenIdle(cli, monitor);
+    else await releaseWhenIdle(cli, monitor, endpoint);
   }
   return committed;
 }

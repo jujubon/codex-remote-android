@@ -265,3 +265,11 @@
 .todo-editor-actions > button { flex: 1; min-height: 44px; }
 .todo-delete { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .todo-delete svg { width: 16px; height: 16px; }
+
+/* Native-size controls keep backup selections easy to tap and avoid input zoom. */
+.personal-backup .backup-category { display:flex; gap:12px; align-items:center; min-height:48px; }
+.personal-backup .backup-category input { width:20px; height:20px; accent-color:var(--accent); }
+.personal-backup input:not([type=checkbox]) { width:100%; min-height:44px; font-size:16px; }
+.personal-backup .segmented-controls button,.personal-backup .primary-button,.personal-backup .secondary-button { min-height:44px; }
+.personal-backup { padding-bottom:env(safe-area-inset-bottom, 0px); }
+.dock-usage-age { font-size: .75rem; color: var(--muted); }

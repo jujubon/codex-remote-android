@@ -482,7 +482,7 @@ final class CodexBackgroundSocket {
                 handleApprovalSnapshot(message.optJSONArray("approvals"));
                 break;
             case "approval.resolved":
-                handleApprovalResolved(String.valueOf(message.opt("approvalRequestId")));
+                handleApprovalResolved(approvalKey(message.opt("approvalRequestId")));
                 break;
             case "prompt.queue":
                 handleQueue("", message.optJSONArray("items"));
@@ -670,9 +670,18 @@ final class CodexBackgroundSocket {
         handler.postDelayed(timer, 5 * 60_000L);
     }
 
+    // Must agree with approvalKey() in lib/attention.ts, including numeric strings.
+    static String approvalKey(Object id) {
+        String value = String.valueOf(id);
+        if (id instanceof String && !value.isEmpty() && "~+-0123456789".indexOf(value.charAt(0)) >= 0) {
+            return "~" + value;
+        }
+        return value;
+    }
+
     private synchronized void handleApproval(JSONObject approval) {
         if (approval == null) return;
-        String requestId = String.valueOf(approval.opt("requestId"));
+        String requestId = approvalKey(approval.opt("requestId"));
         if (requestId.isEmpty() || "null".equals(requestId)) return;
         markRecoveredApprovalCurrent(requestId);
         String threadId = approval.optString("threadId", "global");
@@ -713,7 +722,7 @@ final class CodexBackgroundSocket {
             for (int index = 0; index < approvals.length(); index += 1) {
                 JSONObject approval = approvals.optJSONObject(index);
                 if (approval == null) continue;
-                String requestId = String.valueOf(approval.opt("requestId"));
+                String requestId = approvalKey(approval.opt("requestId"));
                 if (requestId.isEmpty() || "null".equals(requestId)) continue;
                 activeIds.add(requestId);
                 handleApproval(approval);

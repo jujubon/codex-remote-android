@@ -26,6 +26,20 @@ function session() {
 }
 
 describe("Shared Windows execution", () => {
+  it("probes the shared service without reading, resuming or steering a thread", async () => {
+    const calls: unknown[] = [];
+    const rpc = { ready: true, close() {}, async request(method: string, params: unknown) {
+      calls.push([method, params]);
+      return { data: [] };
+    } };
+    const client = new SharedTurnClient(fileURLToPath(import.meta.url), async () => rpc as unknown as SharedRpc);
+    expect(await client.probe()).toBe(true);
+    rpc.ready = false;
+    expect(await client.probe()).toBe(false);
+    expect(calls).toEqual([["thread/loaded/list", { limit: 1 }]]);
+    client.close();
+  });
+
   it("does not claim an independent service's history or inactive turns", async () => {
     const { rpc, state } = session();
     state.loaded = false;

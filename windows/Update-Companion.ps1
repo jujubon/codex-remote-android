@@ -6,6 +6,7 @@ $updatePath = Join-Path $root 'update.json'
 $repository = 'jujubon/codex-remote-android'
 $archive = $null
 $marker = $null
+$failureStage = 'metadata'
 
 function Read-Json([string]$Path) {
     Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -59,10 +60,10 @@ function Read-Health([string]$Address) {
     }
 }
 
-function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update) {
+function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]$Metadata) {
     $allowedHosts = @('github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com')
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    for ($redirect = 0; $redirect -le 3; $redirect++) {
+    for ($redirect = 0; $redirect -le 4; $redirect++) {
         if ($Uri.Scheme -ne 'https' -or !$Uri.IsDefaultPort -or $Uri.UserInfo -or $Uri.Host -notin $allowedHosts) {
             throw 'The release download URL is invalid.'
         }
@@ -77,6 +78,13 @@ function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update) {
             if ($status -ge 300 -and $status -lt 400 -and $response.Headers['Location']) {
                 $Uri = [uri]::new($Uri, $response.Headers['Location'])
                 continue
+            }
+            if ($Metadata) {
+                if ($status -ne 200 -or $response.ContentLength -lt 1 -or $response.ContentLength -gt 65536) {
+                    throw 'Invalid release manifest size.'
+                }
+                $reader = [IO.StreamReader]::new($response.GetResponseStream(), [Text.Encoding]::UTF8)
+                try { return ($reader.ReadToEnd() | ConvertFrom-Json) } finally { $reader.Dispose() }
             }
             if ($status -ne 200 -or ($response.ContentLength -ge 0 -and $response.ContentLength -ne $ExpectedBytes)) {
                 throw 'The release download size is invalid.'
@@ -139,7 +147,11 @@ try {
         Save-Json $updatePath $marker
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $api = "https://api.github.com/repos/$repository/releases/latest"
-        $release = Invoke-RestMethod -Uri $api -MaximumRedirection 0 -TimeoutSec 20 -UserAgent 'Codex-Remote-Updater'
+        try {
+            $release = Invoke-RestMethod -Uri $api -MaximumRedirection 0 -TimeoutSec 12 -UserAgent 'Codex-Remote-Updater'
+        } catch {
+            $release = Save-ReleaseDownload -Uri "https://github.com/$repository/releases/latest/download/RoveDock-release.json" -Metadata
+        }
         $tag = "v$($marker.version)"
         if ($release.tag_name -cne $tag -or $release.draft -or $release.prerelease) { throw 'Requested version is not the latest release.' }
         $name = "Codex-Remote-Windows-$($marker.version).zip"
@@ -148,11 +160,19 @@ try {
             $assets[0].size -le 0 -or $assets[0].size -gt 150MB) { throw 'Update asset metadata is invalid.' }
         $asset = $assets[0]
         $url = "https://github.com/$repository/releases/download/$tag/$name"
-        Save-ReleaseDownload -Uri $url -ExpectedBytes $asset.size -Update $marker
+        $failureStage = 'download'
+        try {
+            Save-ReleaseDownload -Uri $url -ExpectedBytes $asset.size -Update $marker
+        } catch [Net.WebException], [IO.IOException] {
+            Start-Sleep -Seconds 2
+            Save-ReleaseDownload -Uri $url -ExpectedBytes $asset.size -Update $marker
+        }
+        $failureStage = 'integrity'
         if ((Get-Item -LiteralPath $archive).Length -ne $asset.size -or
             (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
             throw 'The release checksum did not match.'
         }
+        $failureStage = 'extract'
         $stageDir = Join-Path $versions ("Windows-$($marker.version)-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
         New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
         Expand-Archive -LiteralPath $archive -DestinationPath $stageDir
@@ -173,6 +193,7 @@ try {
         Save-Json $updatePath $marker
     }
 
+    $failureStage = 'activation'
     $config = Read-Json $configPath
     if (!$config.enabled -or $config.companion -notin @($marker.previousCompanion, $marker.nextCompanion)) {
         throw 'The Windows lifecycle settings changed before activation.'
@@ -202,10 +223,10 @@ try {
     throw 'The updated companion did not respond.'
 } catch {
     if ($marker -and $marker.stage -in @('pending', 'downloading', 'switching')) {
-        $failure = $_.Exception.Message
+        $failure = $_.Exception.GetType().Name
         Restore-Companion $marker
-        Save-Json $updatePath @{ version = $marker.version; stage = 'failed' }
-        Add-Content -LiteralPath (Join-Path $root 'watch.log') -Value "$(Get-Date -Format o) Companion update failed. $failure"
+        Save-Json $updatePath @{ version = $marker.version; stage = 'failed'; failure = $failureStage }
+        Add-Content -LiteralPath (Join-Path $root 'watch.log') -Value "$(Get-Date -Format o) Companion update failed. $failureStage ($failure)"
     } else { throw }
 } finally {
     try {

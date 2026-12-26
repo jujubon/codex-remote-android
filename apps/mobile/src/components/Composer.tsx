@@ -3,6 +3,8 @@ import type { ModelOption, SkillOption } from '../types/protocol';
 import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
 import { CloseIcon, SendIcon, StopIcon } from './Icons';
 import { AttachmentPicker } from './AttachmentPicker';
+import type { AttachmentProgress } from '../lib/attachmentUpload';
+import './attachment-transfer.css';
 import type { InboxFile } from '../lib/deviceTools';
 import { AttachmentDraftPreview, isImageFile, type AttachmentDraft } from './AttachmentDraftPreview';
 import { emptyAttachmentDraft, onAttachmentDraftChange, readAttachmentDraft, saveAttachmentDraft } from '../lib/attachmentDrafts';
@@ -41,7 +43,7 @@ interface ComposerProps {
   inboxFile?: InboxFile;
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
-  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string) => Promise<boolean> | boolean;
+  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string, onUpload?: (progress: AttachmentProgress) => void) => Promise<boolean> | boolean;
   onInterrupt: () => void;
 }
 
@@ -49,6 +51,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   const [content, setContent] = useState(() => readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(false);
+  const [upload, setUpload] = useState<AttachmentProgress>();
   const [draftError, setDraftError] = useState('');
   const { files, inbox: inboxFile } = attachmentDraft;
   const [preview, setPreview] = useState<AttachmentDraft | null>(null);
@@ -65,6 +68,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
   useEffect(() => onComposerDraftSent(draftKey, () => setContent(readComposerDraft(draftKey))), [draftKey]);
   useEffect(() => {
     let active = true;
+    setUpload(undefined);
     const stop = onAttachmentDraftChange(draftKey, setAttachmentDraft);
     void readAttachmentDraft(draftKey).then(draft => { if (active) setAttachmentDraft(draft); })
       .catch(() => { if (active) setDraftError('暂时无法读取附件草稿。'); })
@@ -79,6 +83,7 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
 
   function updateAttachments(draft: typeof attachmentDraft) {
     setDraftError('');
+    setUpload(undefined);
     void saveAttachmentDraft(draftKey, draft).catch(() => setDraftError('附件暂时只能保留在本次打开的 App 里。'));
   }
 
@@ -161,8 +166,9 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
     if (!connected || waitingForTurn || modelSwitchPending || !draftReady || (!content.trim() && !hasAttachments)) return;
     const finish = beginComposerSend(draftKey);
     if (!finish) return;
+    setUpload(undefined);
     try {
-      if (await onSend(content, files, deliveryMode, true, inboxFile?.id)) {
+      if (await onSend(content, files, deliveryMode, true, inboxFile?.id, setUpload)) {
         clearSentComposerDraft(draftKey, content);
         setContent(current => current === content ? '' : current);
         if (hasAttachments) {
@@ -220,6 +226,26 @@ export function Composer({ draftKey, connected, running, onSend, onInterrupt, ca
           <button className="interrupt-button" type="button" onClick={onInterrupt} disabled={!connected || !canInterrupt || sending}>
             <StopIcon /> <span>停止</span>
           </button>
+        </div>
+      )}
+      {upload && hasAttachments && (sending || upload.stage === 'failed') && (
+        <div className="attachment-draft-status attachment-transfer">
+          <div role="status">
+            {upload.stage === 'uploaded' ? '附件已就绪，等待电脑回执…' : <>
+              <span>{upload.stage === 'failed' ? '上传失败' : '上传中'} {upload.index}/{upload.count}</span>
+              <bdi>{upload.name}</bdi>
+              {upload.stage === 'uploading' && upload.percent !== undefined && <span>{upload.percent}%</span>}
+            </>}
+            {upload.reused > 0 && <span>已复用 {upload.reused} 个</span>}
+          </div>
+          {upload.stage === 'uploading' && (
+            <progress max={100} value={upload.percent} aria-label={`附件 ${upload.index} 上传进度`} />
+          )}
+          {upload.stage === 'failed' && (
+            <button type="button" disabled={!readyToSend || waitingForTurn} onClick={() => void submit()}>
+              重试并{sendLabel}
+            </button>
+          )}
         </div>
       )}
       {draftError && <p className="attachment-draft-status" role="status">{draftError}</p>}

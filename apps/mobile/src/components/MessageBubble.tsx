@@ -130,6 +130,7 @@ function AttachmentGallery({ message, onLoad, onDownload }: {
 }
 
 interface MessageBubbleProps {
+  readingKey?: string;
   assistantName?: string;
   onDiscardLocalMessage?: (threadId: string, messageId: string) => void;
   message: RemoteMessage;
@@ -180,7 +181,7 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
     && previous.onDownloadAttachment === next.onDownloadAttachment;
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ message, readingKey, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const renderLocalImage = useCallback((path: string, label: string) => <AttachmentView key={path}
     attachment={{ type: 'image', path, name: label }} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} loadOnRequest />,
@@ -229,7 +230,7 @@ export const MessageBubble = memo(function MessageBubble({ message, agentTargets
   </>;
 
   return (
-    <article className={`message-row role-${message.role} ${isProgress ? 'is-progress' : ''} ${isSubagent ? 'is-subagent' : ''} ${message.status === 'failed' ? 'is-failed' : ''}`}
+    <article data-reading-key={readingKey} className={`message-row role-${message.role} ${isProgress ? 'is-progress' : ''} ${isSubagent ? 'is-subagent' : ''} ${message.status === 'failed' ? 'is-failed' : ''}`}
       data-sending={sending || undefined}>
       <div className="message-column">
         {inspectable ? (

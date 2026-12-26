@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import type { AppServerBridge } from "./app-server-bridge.js";
 import type { SwitchDesktop } from "./switch-desktop.js";
+import type { PendingLogin } from "./mobile-dispatch.js";
 import { FileTransferError } from "./file-transfer.js";
 
 type Operation = { operation: "list"; platform: "codex" } |
@@ -176,7 +177,8 @@ export class CockpitAccounts {
   private readonly home: string;
 
   constructor(private readonly bridge: Pick<AppServerBridge, "request"> & { restart(): Promise<void | "deferred"> },
-    private readonly acquireSwitch: (switchDuringTasks: boolean) => boolean, private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean) => void,
+    private readonly acquireSwitch: (switchDuringTasks: boolean) => boolean,
+    private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean, pending?: PendingLogin) => void,
     private readonly ensureDesktopOpen: (waitForLauncher: boolean) => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
     codexHome: string, home = homedir(), private readonly desktop?: SwitchDesktop) {
@@ -305,6 +307,7 @@ export class CockpitAccounts {
   private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean, switchDuringTasks: boolean) {
     const verifyUsageAccount = async () => identifiable && await this.currentEmail() === target.email;
     let quotaGuard: VerifyAccount | undefined;
+    let pending: PendingLogin | undefined;
     let applied = false;
     try {
       const previous = await this.desktop?.prepare(allowTrayExit, switchDuringTasks);
@@ -316,6 +319,9 @@ export class CockpitAccounts {
         this.bridge.restart().then(result => result === "deferred" ? "deferred" as const : true, () => false),
         usesSharedLauncher(this.home).then(wait => this.ensureDesktopOpen(wait)).catch(() => false),
       ]);
+      if (reloaded === "deferred" || identifiable) {
+        pending = { deferred: reloaded === "deferred", verify: identifiable ? verifyUsageAccount : undefined };
+      }
       let verified = false;
       if (identifiable && reloaded !== "deferred") {
         for (let attempt = 0; attempt < 6 && !verified; attempt++) {
@@ -325,6 +331,7 @@ export class CockpitAccounts {
           if (!verified && attempt === (reloaded ? 2 : 1)) await this.bridge.restart().catch(() => undefined);
         }
       }
+      if (verified) pending = undefined;
       const connection = this.desktop && previous !== undefined
         ? (opened && identifiable && target.email
             ? await this.desktop.confirm(previous, target.email).catch(() => "unconfirmed" as const)
@@ -344,6 +351,9 @@ export class CockpitAccounts {
     } catch (error) {
       this.operation = { id: operation.id, stage: "failed", message: error instanceof FileTransferError
         ? error.message : "暂未确认切换，请在电脑上核对当前账号。" };
-    } finally { this.releaseIdle(quotaGuard, applied); }
+    } finally {
+      if (pending) this.releaseIdle(quotaGuard, applied, pending);
+      else this.releaseIdle(quotaGuard, applied);
+    }
   }
 }

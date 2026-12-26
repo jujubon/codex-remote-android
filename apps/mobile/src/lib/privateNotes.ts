@@ -28,7 +28,7 @@ export const privateJournal = registerPlugin<{
   list(): Promise<{ notes: Note[] }>;
   photo(input: { noteId: string; photoId: string }): Promise<{ data: string }>;
   exportPhoto(input: { noteId: string; photoId: string }): Promise<void>;
-  save(input: { note: Note; images: { id: string; data: string }[] }): Promise<void>;
+  save(input: { note: Note; images: { id: string; data: string }[]; insertOnly?: boolean }): Promise<{ skipped?: boolean } | void>;
   remove(input: { id: string }): Promise<void>;
   openVault(): Promise<void>;
 }>('PrivateJournal');

@@ -17,7 +17,7 @@ import { GitDiffPanel } from './GitDiffPanel';
 import { PromptQueuePanel } from './PromptQueuePanel';
 import { TransientActivity } from './TransientActivity';
 import type { InboxFile } from '../lib/deviceTools';
-import { approvalAttention, type AttentionTarget } from '../lib/attention';
+import { approvalKey, approvalAttention, type AttentionTarget } from '../lib/attention';
 import { afterDialogClose, closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSelect } from './AssistantSelect';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
@@ -27,6 +27,7 @@ interface ConversationScreenProps {
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
+  loginPending?: boolean;
   inboxFile?: InboxFile;
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
@@ -67,7 +68,8 @@ interface ConversationScreenProps {
   onBack: () => void;
   onLoadOlderHistory: () => boolean;
   onReconnect: () => void;
-  onSend: (content: string, files: File[] | undefined, deliveryMode: PromptDeliveryMode, waitForReceipt?: boolean, inboxId?: string) => Promise<boolean> | boolean;
+  onSend: (content: string, files: File[] | undefined, deliveryMode: PromptDeliveryMode, waitForReceipt?: boolean, inboxId?: string,
+    onUpload?: (progress: import('../lib/attachmentUpload').AttachmentProgress) => void) => Promise<boolean> | boolean;
   onCancelQueuedPrompt: (itemId: string) => void;
   onPromoteQueuedPrompt: (itemId: string) => void;
   onResumePromptQueue: () => void;
@@ -420,7 +422,12 @@ export function visibleConversationContentKey(
   return `${entryKey}::${approvalKey}`;
 }
 
-export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+// Store row IDs and offsets for this session only.
+const readingPositions = new Map<string, { key: string; offset: number }>();
+
+export function ConversationScreen({ draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+  const readingKey = JSON.stringify([draftKey, selectedAgentId]);
+  const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
   const focusedAttention = useRef<AttentionTarget | undefined>(undefined);
   const streamRef = useRef<HTMLElement>(null);
@@ -463,6 +470,11 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
     compaction,
   ), [messages, compaction, questionIds]);
   const executing = phase === 'connected' && thread.state === 'running';
+  const controlHint = !antigravity && phase === 'connected' && !readOnly && !selectedAgentId
+    ? loginPending ? '正在核对新账号' : executing
+      ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? '桌面共享' : thread.mobileManaged ? '手机托管' : '桌面运行',
+          canSteer && canInterrupt ? '可引导、停止' : canSteer ? '可引导' : canInterrupt ? '可停止' : '仅查看进度'].join(' · ')
+      : undefined : undefined;
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
   const conversationEntries = useMemo(
     () => resolveConversationEntryAgentNames(groupConversationMessages(
@@ -547,7 +559,28 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
     }
   }, [thread.id]);
 
+  useLayoutEffect(() => {
+    const stream = streamRef.current;
+    const content = contentRef.current;
+    return () => {
+      if (!stream || !content || restore.current) return;
+      readingPositions.delete(readingKey);
+      if (followingRef.current || nearBottom(stream)) return;
+      const top = stream.getBoundingClientRect().top;
+      for (const row of Array.from(content.children)) {
+        const key = row.getAttribute('data-reading-key');
+        if (!key) continue;
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom <= top) continue;
+        readingPositions.set(readingKey, { key, offset: rect.top - top });
+        if (readingPositions.size > 32) readingPositions.delete(readingPositions.keys().next().value!);
+        break;
+      }
+    };
+  }, [readingKey]);
+
   const scrollToBottom = () => {
+    restore.current = undefined;
     const stream = streamRef.current;
     if (!stream) return;
     historyAnchorRef.current = null;
@@ -639,6 +672,25 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
     }
 
     if (!initializedRef.current) {
+      const saved = restore.current;
+      if (saved && !attention) {
+        if (!conversationEntries.length) return;
+        const index = conversationEntries.findIndex(entry => conversationEntryKey(entry) === saved.key);
+        if (index >= 0 && index < renderedWindow.start && conversationEntries.length - index <= 500) {
+          setRenderedEntryLimit(conversationEntries.length - index + 5);
+          return;
+        }
+        const row = Array.from(contentRef.current?.children ?? []).find(el => el.getAttribute('data-reading-key') === saved.key);
+        if (row) {
+          restore.current = undefined;
+          initializedRef.current = true;
+          pauseFollowing();
+          stream.scrollTop += row.getBoundingClientRect().top - stream.getBoundingClientRect().top -
+            Math.max(saved.offset, 1 - row.getBoundingClientRect().height);
+          scrollTopRef.current = stream.scrollTop;
+          return;
+        }
+      }
       initializedRef.current = true;
       scrollToBottom();
       return;
@@ -703,7 +755,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
           <h1>{thread.title}</h1>
           <div className="session-controls">
             <span className="session-project">
-              {thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1)}
+              {controlHint ?? (thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1))}
             </span>
           <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
               <b>{antigravity ? antigravityModelLabel : activeModel?.displayName || selectedModel || '模型未读取'}</b>
@@ -831,13 +883,14 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
               </div>
             )}
             {renderedWindow.entries.map((entry) => entry.type === 'message' ? (
-              <MessageBubble key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName} agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
+              <MessageBubble readingKey={conversationEntryKey(entry)} key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName} agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
             ) : entry.messages.length === 0 ? (
-              <div key={entry.id} className="process-label" data-active>{processLabel(entry, currentTurnId, thread.state)}</div>
+              <div key={entry.id} data-reading-key={conversationEntryKey(entry)} className="process-label" data-active>{processLabel(entry, currentTurnId, thread.state)}</div>
             ) : (
               <details
                 className={`tool-call-group${entry.type === 'process' ? ' turn-process' : ''}${entry.messages.some((message) => message.status === 'streaming') ? ' is-streaming' : ''}`}
                 key={entry.id}
+                data-reading-key={conversationEntryKey(entry)}
                 open={expandedToolGroupIds.has(entry.id)}
                 onToggle={(event) => {
                   if (event.target !== event.currentTarget) return;
@@ -1009,7 +1062,7 @@ export function ConversationScreen({ draftKey, inboxFile, loadInboxPreview, onCl
         <section className="conversation-attention" aria-label="待处理事项">
           {approvals.map(approval => (
             <div key={approval.id} className="attention-target" tabIndex={-1}
-              data-attention-kind={approvalAttention(approval.method, String(approval.wireId)).kind} data-attention-id={String(approval.wireId)}>
+              data-attention-kind={approvalAttention(approval.method, approvalKey(approval.wireId)).kind} data-attention-id={approvalKey(approval.wireId)}>
               <ApprovalCard approval={approval} permissionMode={selectedPermissionMode} onResolve={onResolveApproval} />
             </div>
           ))}

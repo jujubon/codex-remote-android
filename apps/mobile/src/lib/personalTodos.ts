@@ -75,7 +75,7 @@ export function duePersonalTodo(todo: PersonalTodo, now: Date): string | undefin
   if (due.length) return due.join('、');
 }
 
-async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
+async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo, batch = false) {
   if (!supportsTodoReminders()) return '';
   const daily = !todo.done && Boolean(todo.dailyTimes?.length);
   const once = !todo.done && !!todo.remindAt && todo.remindAt > Date.now() && !daily;
@@ -83,6 +83,10 @@ async function updateReminder(todo: PersonalTodo, previous?: PersonalTodo) {
     await dailyReminders.update({ id: todo.id, previousTimes: previous?.dailyTimes ?? [], previousOnce: !!previous?.remindAt });
   }
   if (!daily && !once) return '';
+  return batch ? 'scheduled' : reminderPermission();
+}
+
+async function reminderPermission() {
   let permission = await LocalNotifications.checkPermissions();
   if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions();
   if (permission.display !== 'granted') return '已保存待办。请开启系统通知权限，才能收到提醒。';
@@ -141,4 +145,22 @@ function updateTodos<T>(update: (todos: PersonalTodo[]) => Promise<T>): Promise<
   });
   pending = operation.then(() => undefined, () => undefined);
   return operation;
+}
+
+// Use the same serial queue as edits. Re-importing never replaces local changes.
+export function importPersonalTodos(todos: PersonalTodo[]) {
+  return updateTodos(async current => {
+    const ids = new Set(current.map(item => item.id));
+    const extra = todos.filter(item => !ids.has(item.id) && ids.add(item.id));
+    if (extra.length) await Preferences.set({ key: storageKey, value: JSON.stringify([...extra, ...current]) });
+    let scheduled = false;
+    let failed = 0;
+    for (const item of extra) {
+      try {
+        if (await updateReminder(item, undefined, true)) scheduled = true;
+      } catch { failed++; }
+    }
+    const notice = scheduled ? await reminderPermission().catch(() => '请检查待办通知权限。') : '';
+    return { added: extra.length, warning: (failed ? failed + ' 条提醒需要在待办中重新设置。' : '') + notice };
+  });
 }

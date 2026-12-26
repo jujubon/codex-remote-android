@@ -7,6 +7,7 @@ import { FileTransferError } from "./file-transfer.js";
 type UpdateState = {
   version: string;
   stage: "pending" | "downloading" | "switching" | "completed" | "failed";
+  failure?: 'metadata' | 'download' | 'integrity' | 'extract' | 'activation';
   downloadedBytes?: number;
   totalBytes?: number;
 };
@@ -34,7 +35,9 @@ export class CompanionUpdates {
       throw error;
     });
     if (!content) return;
-    const { version, stage, downloadedBytes, totalBytes } = JSON.parse(content.replace(/^\uFEFF/, "")) as UpdateState;
+    const { version, stage, downloadedBytes, totalBytes, failure } = JSON.parse(content.replace(/^\uFEFF/, "")) as UpdateState;
+    if (stage === 'failed' && failure && ['metadata', 'download', 'integrity', 'extract', 'activation'].includes(failure))
+      return { version, stage, failure };
     if (stage !== "downloading" || typeof downloadedBytes !== "number" || typeof totalBytes !== "number" ||
         !Number.isSafeInteger(downloadedBytes) || !Number.isSafeInteger(totalBytes) ||
         downloadedBytes < 0 || totalBytes <= 0 || downloadedBytes > totalBytes) return { version, stage };
