@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { configureAppViewport } from './lib/appViewport';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
@@ -8,6 +10,7 @@ import './appearance.css';
 import './interaction-feedback.css';
 import { initAppearance } from './lib/appearance';
 
+configureAppViewport(Capacitor.getPlatform());
 const stopAppearance = initAppearance();
 if (import.meta.hot) import.meta.hot.dispose(stopAppearance);
 

@@ -1,4 +1,5 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { PreviewImage } from './PreviewImage';
 import { useEffect, useId, useRef, useState } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import type { RemoteConfig } from '../lib/configStore';
@@ -84,7 +85,7 @@ function ImagePreview({ config, file, initialUrl, onClose, onUse }: {
       {remote.error || decodeFailed ? <div role="status">
         <p>{remote.error || '无法显示这张图片。'}</p>
         <button type="button" className="secondary-button" onClick={() => { setDecodeFailed(false); setAttempt(attempt + 1); }}>重试</button>
-      </div> : url ? <img src={url} alt="收件箱图片" onError={() => setDecodeFailed(true)} /> : <p role="status">正在读取原图…</p>}
+      </div> : url ? <PreviewImage src={url} alt="收件箱图片" onError={() => setDecodeFailed(true)} /> : <p role="status">正在读取原图…</p>}
     </div>
     <div className="inbox-preview-controls">
       <details><summary>文件信息</summary><small>{file.fileName}</small><small>{file.path}</small></details>

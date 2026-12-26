@@ -214,6 +214,12 @@
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
 }
+/* Preserve one-finger scrolling and row swipes without scaling Android app chrome.
+   Top-layer sheets and popovers can be separate gesture targets in WebView. */
+html[data-android-app],
+html[data-android-app] :is(body, #root, dialog, [popover]) { touch-action: pan-x pan-y; }
+html[data-android-app] .swipe-shell { touch-action: pan-y; }
+
 .swipe-shell:has(> .swipe-options > button:nth-child(2)) { --swipe-reveal: calc(2 * var(--swipe-action-width)); }
 .swipe-content {
   position: relative;

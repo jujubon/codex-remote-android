@@ -1,0 +1,15 @@
+html[data-android-app] .local-image-viewport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 120px;
+  overflow: hidden;
+  overflow: clip;
+  border-radius: inherit;
+  touch-action: pan-x pan-y;
+  user-select: none;
+}
+html[data-android-app] .local-image-viewport[data-zoomed] { touch-action: none; }
+html[data-android-app] .local-image-viewport img { pointer-events: none; transform-origin: center; }

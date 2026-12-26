@@ -155,6 +155,16 @@ const capacitorConfig = readFileSync(new URL('../capacitor.config.ts', import.me
 const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const mainActivity = readFileSync(new URL('../android/app/src/main/java/dev/codexmobile/remote/MainActivity.java', import.meta.url), 'utf8');
 
+it('keeps the Android shell at a fixed page scale while retaining scroll and swipe gestures', () => {
+  expect(mainActivity).toContain('setSupportZoom(false)');
+  const entry = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+  const configure = entry.indexOf('configureAppViewport(Capacitor.getPlatform())');
+  expect(configure).toBeGreaterThan(0);
+  expect(configure).toBeLessThan(entry.indexOf('createRoot(document'));
+  expect(declarations('html[data-android-app] :is(body, #root, dialog, [popover])')).toContain('touch-action: pan-x pan-y;');
+  expect(declarations('html[data-android-app] .swipe-shell')).toContain('touch-action: pan-y;');
+});
+
 describe('Android system-bar safe areas', () => {
   it('uses Capacitor SystemBars as the single inset owner', () => {
     expect(capacitorConfig).toMatch(/SystemBars:\s*\{/);

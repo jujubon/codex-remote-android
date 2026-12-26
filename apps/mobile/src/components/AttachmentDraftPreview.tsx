@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { afterDialogClose } from '../lib/dialogMotion';
 import { CloseIcon } from './Icons';
+import { PreviewImage } from './PreviewImage';
 
 const previewBytes = 64 * 1024;
 
@@ -65,7 +66,7 @@ export function AttachmentDraftPreview({ draft, onClose }: { draft: AttachmentDr
       <button type="button" className="nav-icon-button" onClick={() => dialog.current?.close()} aria-label="关闭预览"><CloseIcon /></button>
     </div>
     <div className="inbox-preview-content">
-      {preview.kind === 'image' && <img src={preview.url} alt={draft.name} onError={unavailable} />}
+      {preview.kind === 'image' && <PreviewImage src={preview.url} alt={draft.name} onError={unavailable} />}
       {preview.kind === 'video' && <video src={preview.url} controls playsInline preload="metadata" onError={unavailable} />}
       {preview.kind === 'audio' && <audio src={preview.url} controls preload="metadata" onError={unavailable} />}
       {preview.kind === 'text' && <div className="attachment-draft-text"><pre tabIndex={0}>{preview.text || '空文件'}</pre>
