@@ -7,12 +7,17 @@ import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, typ
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
+import {
+  moduleNames, readWorkbenchLayout, setModuleMode, writeWorkbenchLayout,
+  type ModuleId, type WorkbenchLayout,
+} from '../lib/workbenchLayout';
 import { DisclosurePanel } from './DisclosurePanel';
 import type { AssistantPage } from './AssistantSwitcher';
 import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
 import { BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
+const LayoutSheet = lazy(() => import('./WorkbenchLayoutSheet').then(m => ({ default: m.WorkbenchLayoutSheet })));
 const Backup = lazy(() => import('./PersonalBackupSheet').then(m => ({ default: m.PersonalBackupSheet })));
 
 type Quota = { pro?: boolean; checkedAt?: number; percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
@@ -62,6 +67,20 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
   const [backup, setBackup] = useState(false);
+  const [layout, setLayout] = useState(readWorkbenchLayout);
+  const [editingLayout, setEditingLayout] = useState(false);
+  const layoutDialog = useRef<HTMLDialogElement>(null);
+  function openLayout() {
+    // A second tap can arrive while the native sheet is completing its exit.
+    const dialog = layoutDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    else setEditingLayout(true);
+  }
+  const [layoutFailed, setLayoutFailed] = useState(false);
+  function changeLayout(next: WorkbenchLayout) {
+    setLayout(next);
+    setLayoutFailed(!writeWorkbenchLayout(next));
+  }
   const [showRunning, setShowRunning] = useState(false);
   const runningId = useId();
   const pendingId = useId();
@@ -209,10 +228,77 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     const at = quotas[key]?.checkedAt;
     return at && now.getTime() - at > 300_000;
   });
+  const modules: Record<ModuleId, { title?: string; count?: number; action?: ReactNode; content: ReactNode }> = {
+    running: {
+      title: phase === 'connected' ? '正在运行' : '断线前运行',
+      count: running.length,
+      action: running.length > 3 && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
+            onClick={() => setShowRunning(v => !v)}>{showRunning ? '收起' : '查看全部'} <ChevronRightIcon /></button>,
+      content: <div className="dock-list">
+          {running.slice(0, 3).map(activityRow)}
+          {running.length > 3 && <DisclosurePanel id={runningId} open={showRunning} className="dock-extra-tasks">
+            {running.slice(3).map(activityRow)}
+          </DisclosurePanel>}
+        </div>,
+    },
+    continue: {
+      action: <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>,
+      content: recentRows.length ? <div className="dock-list">{recentRows}</div>
+          : running.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>,
+    },
+    usage: {
+      action: phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
+            {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
+          </small>,
+      content: <div className="dock-quota-grid">
+          <div className="dock-quota-card">
+            {quotaButton('codex')}
+            {quotaButton('codex', true)}
+          </div>
+          <div className="dock-quota-card">
+            {quotaButton('antigravity')}
+            {quotaButton('copilot')}
+          </div>
+        </div>,
+    },
+    shortcuts: {
+      content: <>
+        <div className="dock-list">
+          {!layout.hiddenTools.includes('todos') && <button type="button" className="dock-list-row" onClick={() => onTodos()}>
+            <span className="dock-row-icon"><ClipboardIcon /></span>
+            <span className="dock-row-copy"><strong>待办</strong><small>{todoSummary}</small></span>
+            <ChevronRightIcon />
+          </button>}
+          {!layout.hiddenTools.includes('training') && <button type="button" className="dock-list-row" onClick={onTraining}>
+            <span className="dock-row-icon"><DumbbellIcon /></span><span className="dock-row-copy"><strong>{trainingTitle}</strong><small>健身记录</small></span><ChevronRightIcon />
+          </button>}
+          {onMail && !layout.hiddenTools.includes('mail') && <button type="button" className="dock-list-row" onClick={() => onMail()}>
+            <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
+          </button>}
+          {onNotes && !layout.hiddenTools.includes('backup') && <button type="button" className="dock-list-row" onClick={() => setBackup(true)}>
+            <span className="dock-row-icon"><ArchiveIcon /></span>
+            <span className="dock-row-copy"><strong>备份与恢复</strong><small>加密导出 · 换机导入</small></span>
+            <ChevronRightIcon />
+          </button>}
+          {onNotes && !layout.hiddenTools.includes('notes') && <button type="button" className="dock-list-row" onClick={onNotes}>
+            <span className="dock-row-icon"><EditIcon /></span>
+            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记和密码箱</small></span>
+            <ChevronRightIcon />
+          </button>}
+        </div>
+        <button type="button" className="dock-link dock-empty-tools" onClick={openLayout}>选择常用工具 <ChevronRightIcon /></button>
+      </>,
+    },
+  };
   return <main className="app-screen dock-screen">
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <div className="dock-header-actions">
+        <button type="button" className="nav-icon-button" aria-label="自定义工作台布局" aria-haspopup="dialog" onClick={openLayout}>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M11 10v11" />
+          </svg>
+        </button>
         {onNotifications && <button type="button" className="nav-icon-button dock-bell" onClick={onNotifications}
           aria-label={'通知中心' + (unread ? '，' + unread + ' 条未读' : '')}>
           <BellIcon />{unread > 0 && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
@@ -254,71 +340,31 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         {pendingRows.length > 4 && <button className="dock-link" type="button" aria-expanded={showPending} aria-controls={pendingId}
           onClick={() => setShowPending(current => !current)}>{showPending ? '收起' : '查看全部待处理'} <ChevronRightIcon /></button>}
       </section>}
-      {running.length > 0 && <section className="dock-group" aria-labelledby="dock-running">
-        <div className="dock-section-heading">
-          <h2 id="dock-running">{phase === 'connected' ? '正在运行' : '断线前运行'} <small>{running.length}</small></h2>
-          {running.length > 3 && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
-            onClick={() => setShowRunning(v => !v)}>{showRunning ? '收起' : '查看全部'} <ChevronRightIcon /></button>}
-        </div>
-        <div className="dock-list">
-          {running.slice(0, 3).map(activityRow)}
-          {running.length > 3 && <DisclosurePanel id={runningId} open={showRunning} className="dock-extra-tasks">
-            {running.slice(3).map(activityRow)}
-          </DisclosurePanel>}
-        </div>
-      </section>}
-      <section className="dock-group" aria-labelledby="dock-continue">
-        <div className="dock-section-heading"><h2 id="dock-continue">继续任务</h2>
-          <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>
-        </div>
-        {recentRows.length ? <div className="dock-list">{recentRows}</div>
-          : running.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>}
-      </section>
-      <section className="dock-group" aria-labelledby="dock-usage">
-        <div className="dock-section-heading">
-          <h2 id="dock-usage">剩余额度</h2>
-          {phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
-            {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
-          </small>}
-        </div>
-        <div className="dock-quota-grid">
-          <div className="dock-quota-card">
-            {quotaButton('codex')}
-            {quotaButton('codex', true)}
+      {layout.modules.map(({ id, mode }) => {
+        if (mode === 'hidden' || (id === 'running' && !running.length)) return null;
+        const { title, count, action, content } = modules[id];
+        const expanded = mode === 'open';
+        const heading = 'dock-' + id;
+        const panel = heading + '-content';
+        return <section key={id} className={'dock-group dock-module ' + (id === 'shortcuts' ? 'dock-shortcuts' : '')} aria-labelledby={heading}>
+          <div className="dock-section-heading">
+            <h2 id={heading}>
+              <button type="button" className="dock-module-toggle" aria-controls={panel} aria-expanded={expanded}
+                onClick={() => changeLayout(setModuleMode(layout, id, expanded ? 'collapsed' : 'open'))}>
+                {title ?? moduleNames[id]}{count !== undefined && <small>{count}</small>}<ChevronDownIcon />
+              </button>
+            </h2>
+            {expanded && action}
           </div>
-          <div className="dock-quota-card">
-            {quotaButton('antigravity')}
-            {quotaButton('copilot')}
-          </div>
-        </div>
-      </section>
-      <section className="dock-group dock-shortcuts" aria-labelledby="dock-shortcuts">
-        <h2 id="dock-shortcuts">常用工具</h2>
-        <div className="dock-list">
-          <button type="button" className="dock-list-row" onClick={() => onTodos()}>
-            <span className="dock-row-icon"><ClipboardIcon /></span>
-            <span className="dock-row-copy"><strong>待办</strong><small>{todoSummary}</small></span>
-            <ChevronRightIcon />
-          </button>
-          <button type="button" className="dock-list-row" onClick={onTraining}>
-            <span className="dock-row-icon"><DumbbellIcon /></span><span className="dock-row-copy"><strong>{trainingTitle}</strong><small>健身记录</small></span><ChevronRightIcon />
-          </button>
-          {onMail && <button type="button" className="dock-list-row" onClick={() => onMail()}>
-            <span className="dock-row-icon"><MailIcon /></span><span className="dock-row-copy"><strong>邮件</strong><small>{mailLabel}</small></span><ChevronRightIcon />
-          </button>}
-          {onNotes && <button type="button" className="dock-list-row" onClick={() => setBackup(true)}>
-            <span className="dock-row-icon"><ArchiveIcon /></span>
-            <span className="dock-row-copy"><strong>备份与恢复</strong><small>加密导出 · 换机导入</small></span>
-            <ChevronRightIcon />
-          </button>}
-          {onNotes && <button type="button" className="dock-list-row" onClick={onNotes}>
-            <span className="dock-row-icon"><EditIcon /></span>
-            <span className="dock-row-copy"><strong>备忘录</strong><small>笔记和密码箱</small></span>
-            <ChevronRightIcon />
-          </button>}
-        </div>
-      </section>
+          <DisclosurePanel open={expanded} id={panel}>{content}</DisclosurePanel>
+        </section>;
+      })}
+      {layoutFailed && <p className="dock-empty" role="alert">暂时无法保留本次布局，更改仅本次有效。</p>}
     </div>
+    {editingLayout && <Suspense fallback={<p role="status">正在打开布局…</p>}>
+      <LayoutSheet dialog={layoutDialog} layout={layout} onChange={changeLayout} failed={layoutFailed} mail={Boolean(onMail)} notes={Boolean(onNotes)}
+        onClose={() => setEditingLayout(false)} />
+    </Suspense>}
     {backup && <Suspense fallback={<p role="status">正在打开备份…</p>}><Backup onClose={() => setBackup(false)}
       onImported={() => {
         void loadPersonalTodos().then(setPersonalTodos).catch(() => undefined);

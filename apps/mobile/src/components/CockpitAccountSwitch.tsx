@@ -5,6 +5,7 @@ import type { RemoteConfig } from '../lib/configStore';
 import type { AttentionTarget } from '../lib/attention';
 import type { RemoteThread } from '../types/protocol';
 import { deviceRequest } from '../lib/deviceTools';
+import { interactionFeedback } from '../lib/interactionFeedback';
 import { formatQuotaTime, isCodexPro, usageWindowName } from '../lib/usageDisplay';
 import { accountWindows, lowQuota, quotaCountdown, quotaSortOptions, recommendCockpitAccount,
   sortCockpitAccounts, subscriptionInfo, type QuotaSort,
@@ -93,8 +94,16 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const [quotaError, setQuotaError] = useState<{ key: string; message: string }>();
   const latestOnVerified = useRef(onVerified);
   const confirmedOperation = useRef<string>(undefined);
+  const initiatedSwitch = useRef<string>(undefined);
   latestOnVerified.current = onVerified;
   const switching = job?.stage === 'switching';
+
+  useEffect(() => {
+    // The server also returns the last operation on initial load and manual refresh.
+    if (!job || !initiatedSwitch.current || initiatedSwitch.current !== job.id || job.stage === 'switching') return;
+    initiatedSwitch.current = undefined;
+    if (job.stage === 'verified') interactionFeedback('switch');
+  }, [job]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -136,7 +145,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setBusy(true);
     setError('');
     try {
-      setJob(await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true, switchDuringTasks: true }));
+      const started = await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true, switchDuringTasks: true });
+      initiatedSwitch.current = started.id;
+      setJob(started);
     } finally { setBusy(false); }
   }
 

@@ -1,12 +1,11 @@
 import { App as CapacitorApp } from '@capacitor/app';
-import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
 import type { ComputerSection } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './components/CrossNetworkReader';
-import { DevicePowerDialog } from './components/DeviceTools';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
@@ -16,13 +15,12 @@ import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
 import { clearMessageBookmarks, copilotBookmarkScope } from './lib/messageBookmarks';
 import type { TodoSource } from './lib/personalTodos';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
-import { NewThreadSheet } from './components/NewThreadSheet';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
-import { SetupScreen } from './components/SetupScreen';
-import { ThreadList, type ThreadListPosition } from './components/ThreadList';
+import type { ThreadListPosition } from './components/ThreadList';
 import { AssistantSwitchOrigin, type AssistantPage } from './components/AssistantSwitcher';
-import { CopilotScreen, CopilotUsage, copilotQuotaSummary, type CopilotOverview } from './components/CopilotScreen';
+import type { CopilotOverview } from './components/CopilotScreen';
+import { CopilotUsage, copilotQuotaSummary } from './components/CopilotUsage';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
 import { projectPathKey, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
@@ -53,7 +51,14 @@ import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
-const screenLoading = <main className="app-screen loading-screen" role="status">正在打开…</main>;
+const screenLoading = <main className="app-screen load-placeholders" role="status" aria-label="正在打开">
+  <span /><div /><div /><div />
+</main>;
+const SetupScreen = lazy(() => import('./components/SetupScreen').then(module => ({ default: module.SetupScreen })));
+const ThreadList = lazy(() => import('./components/ThreadList').then(module => ({ default: module.ThreadList })));
+const CopilotScreen = lazy(() => import('./components/CopilotScreen').then(module => ({ default: module.CopilotScreen })));
+const DevicePowerDialog = lazy(() => import('./components/DeviceTools').then(module => ({ default: module.DevicePowerDialog })));
+const NewThreadSheet = lazy(() => import('./components/NewThreadSheet').then(module => ({ default: module.NewThreadSheet })));
 const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
 const TodoScreen = lazy(() => import('./components/TodoScreen').then(module => ({ default: module.TodoScreen })));
 const ConversationScreen = lazy(() => import('./components/ConversationScreen').then(module => ({ default: module.ConversationScreen })));
@@ -296,9 +301,6 @@ export function App() {
     void loadRemoteConfig().then(setConfig).catch(() => setConfig(null));
     void loadAttachmentCleanupPreference().then(setDeleteAttachmentsAfterTurn).catch(() => setDeleteAttachmentsAfterTurn(false));
     void initializeNotifications();
-    if (Capacitor.isNativePlatform()) {
-      void SystemBars.setStyle({ style: SystemBarsStyle.Light });
-    }
   }, []);
 
   useEffect(() => {
@@ -510,7 +512,7 @@ export function App() {
 
   if (!config || showSettings) {
     return (
-      <SetupScreen
+      <Suspense fallback={screenLoading}><SetupScreen
         initialConfig={config}
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
@@ -546,7 +548,7 @@ export function App() {
         } : undefined}
         onForget={config ? forgetConnection : undefined}
         onClearRemoteData={clearLocalRemoteData}
-      />
+      /></Suspense>
     );
   }
 
@@ -842,8 +844,14 @@ export function App() {
         </Suspense>
         </AssistantSwitchOrigin.Provider>
         </HomeNoticeStack>
-        {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav page={homePage === 'notes' ? notesOrigin.current : homePage}
-          onNavigate={tab => goToPage(tab === 'assistant' ? lastAssistantPage.current : tab)} />}
+        {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav canMail={!pairedDevice} canNotes={localNotes}
+          page={homePage === 'notes' && notesOrigin.current !== 'workbench' ? notesOrigin.current : homePage}
+          onNavigate={tab => {
+            if (tab === 'notes') openNotes('workbench');
+            else if (tab === 'todos') openPersonalTodo();
+            else if (tab === 'mail') openMail();
+            else goToPage(tab === 'assistant' ? lastAssistantPage.current : tab);
+          }} />}
       </div>}
 
       {hubOpen && visiblePage === 'workbench' && !remote.selectedThreadId && <Suspense fallback={null}>
@@ -865,7 +873,7 @@ export function App() {
           setUpdatesExpanded(true);
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
-        <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
+        <Suspense fallback={null}><DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} /></Suspense>}
       {inboxSelection && !inboxSelection.threadId && inboxSelection.scope === messageScope && canTransfer && canWriteChat &&
         <InboxDestination files={inboxSelection.files} threads={workbenchThreads} connected={connected}
           allowAntigravity={remote.antigravityAttachments} onClose={() => setInboxSelection(current => current?.threadId ? current : undefined)}
@@ -887,7 +895,7 @@ export function App() {
         }}
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
-        <NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
+        <Suspense fallback={null}><NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
           assistant={newAssistant}
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
@@ -905,7 +913,7 @@ export function App() {
             const started = await remote.startThread(...args);
             if (started) { returnToWorkbench.current = fromWorkbench; goToPage(newAssistant); }
             return started;
-          }} />
+          }} /></Suspense>
       )}
 
     </>

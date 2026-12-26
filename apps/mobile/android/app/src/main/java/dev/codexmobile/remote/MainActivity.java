@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CodexBackgroundPlugin.class);
         registerPlugin(CodexFileTransferPlugin.class);
         registerPlugin(DeviceClipboardPlugin.class);
+        registerPlugin(InteractionFeedbackPlugin.class);
         registerPlugin(LanDiscoveryPlugin.class);
         registerPlugin(DefaultNetworkPlugin.class);
         registerPlugin(CrossNetworkReaderPlugin.class);

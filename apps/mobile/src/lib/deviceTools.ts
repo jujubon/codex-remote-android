@@ -1,3 +1,4 @@
+import { interactionFeedback } from './interactionFeedback';
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { createRequestId } from '../types/protocol';
 import { preferHttpUsage, relayDeviceRequest } from './emqx';
@@ -75,6 +76,7 @@ export async function readPhoneClipboard() {
 export async function writePhoneClipboard(text: string) {
   if (Capacitor.isNativePlatform()) await nativeClipboard.write({ text });
   else await navigator.clipboard.writeText(text);
+  interactionFeedback('copy');
 }
 
 export async function shareFileToComputer(config: RemoteConfig, file: File, requestId = createRequestId('share-file')): Promise<{ fileName: string }> {

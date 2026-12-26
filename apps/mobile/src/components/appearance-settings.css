@@ -1,0 +1,10 @@
+.look-settings {display:grid;gap:10px;color:var(--ink);min-width:0;margin-block:8px;border-top:1px solid var(--line);padding-top:10px}
+.look-header,.look-settings label {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;font-size:15px}
+.look-settings h3 {font-size:16px;margin:0}
+.look-settings label {border-bottom:1px solid var(--line);padding:4px}
+.look-settings select {font-size:15px;max-width:55%;min-height:44px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding-inline:13px;color:var(--ink)}
+.look-settings input[type=checkbox] {width:21px;height:21px;accent-color:var(--accent)}
+.look-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--surface-subtle);padding:3px;border-radius:15px}
+.look-row button {color:var(--muted);border:none;background:transparent;min-height:44px;font-size:13px;font-weight:600;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:5px;padding:4px}
+.look-row button[aria-pressed=true] {color:var(--accent);background:var(--surface);box-shadow:var(--surface-shadow);outline:1px solid var(--line)}
+.look-row i {display:inline-block;flex:none;width:12px;height:12px;border-radius:50%}

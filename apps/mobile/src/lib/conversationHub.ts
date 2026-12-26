@@ -70,13 +70,14 @@ export function hubItems(threads: RemoteThread[], attention: Record<string, Atte
 }
 
 function excerpt(content: string, query: string) {
-  const at = content.toLowerCase().indexOf(query);
+  const at = query ? content.toLowerCase().indexOf(query) : 0;
   if (at < 0) return;
   const offset = Math.max(0, at - 12);
   return (offset ? '…' : '') + content.slice(offset, offset + 96).replace(/\s+/g, ' ');
 }
 
-export function filterHub(items: HubItem[], position: HubPosition, messages: Record<string, RemoteMessage[]>,
+type HubSearch = Omit<HubPosition, 'visible' | 'scroll'>;
+export function filterHub(items: HubItem[], position: HubSearch, messages: Record<string, RemoteMessage[]>,
   saved: Bookmark[], now: number): HubResult[] {
   const { assistant, project, period, filter } = position;
   const start = new Date(now);
@@ -84,33 +85,45 @@ export function filterHub(items: HubItem[], position: HubPosition, messages: Rec
   if (period) start.setDate(start.getDate() - period + 1);
   const q = position.query.trim().toLowerCase();
   const results: HubResult[] = [];
+  const savedByThread = new Map<string, Bookmark[]>();
+  if (filter === 'saved') for (const bookmark of saved) {
+    if (period && bookmark.savedAt < start.getTime()) continue;
+    const key = bookmark.assistant + ':' + bookmark.threadId;
+    const group = savedByThread.get(key);
+    if (group) group.push(bookmark);
+    else savedByThread.set(key, [bookmark]);
+  }
   for (const t of items) {
     if (assistant !== 'all' && t.assistant !== assistant || project && t.projectKey !== project ||
         filter === 'running' && !t.running || filter === 'attention' && !t.waiting) continue;
+    const bookmarks = filter === 'saved' ? savedByThread.get(t.assistant + ':' + t.id) : undefined;
+    if (filter === 'saved' ? !bookmarks : period && t.at < start.getTime()) continue;
+    if (!q && !bookmarks) { results.push(t); continue; }
     const labelMatch = !q || [t.title, t.project, assistantNames[t.assistant]].some(v => v.toLowerCase().includes(q));
     const rows = t.assistant === 'copilot' ? [] : messages[t.id] ?? [];
-    if (filter === 'saved') {
-      for (const bookmark of saved) {
-        if (bookmark.assistant !== t.assistant || bookmark.threadId !== t.id || period && bookmark.savedAt < start.getTime()) continue;
-        const message = rows.find(m => m.threadId === t.id && m.id === bookmark.messageId);
+    if (bookmarks) {
+      const byId = new Map<string, RemoteMessage>();
+      for (const row of rows) if (row.threadId === t.id && !byId.has(row.id)) byId.set(row.id, row);
+      for (const bookmark of bookmarks) {
+        const message = byId.get(bookmark.messageId);
         const text = message && excerpt(message.content, labelMatch ? '' : q);
         if (labelMatch || text) results.push({ ...t, at: bookmark.savedAt, messageId: bookmark.messageId, excerpt: text || '打开原对话查看收藏位置' });
       }
       continue;
     }
-    if (period && t.at < start.getTime()) continue;
-    if (!q) { results.push(t); continue; }
-    let hit: RemoteMessage | undefined;
+    let hit: HubResult | undefined;
     for (let i = rows.length - 1; i >= 0; --i) {
       const msg = rows[i]!;
-      if (msg.threadId === t.id && (msg.role === 'user' || msg.role === 'assistant') && msg.content.toLowerCase().includes(q)) {
-        hit = msg;
-        break;
-      }
+      if (msg.threadId !== t.id || (msg.role !== 'user' && msg.role !== 'assistant')) continue;
+      const text = excerpt(msg.content, q);
+      if (text) { hit = { ...t, messageId: msg.id, excerpt: text }; break; }
     }
-    if (hit) results.push({ ...t, messageId: hit.id, excerpt: excerpt(hit.content, q) });
+    if (hit) results.push(hit);
     else if (labelMatch) results.push(t);
-    else if (t.detail.toLowerCase().includes(q)) results.push({ ...t, excerpt: excerpt(t.detail, q) });
+    else {
+      const text = excerpt(t.detail, q);
+      if (text) results.push({ ...t, excerpt: text });
+    }
   }
   return filter === 'saved' ? results.sort((a, b) => b.at - a.at) : results;
 }

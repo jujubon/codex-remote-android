@@ -1,0 +1,313 @@
+/* Loaded after the mobile and workbench styles. The base palette remains violet. */
+html {
+  --surface-radius: 16px;
+  --control-radius: 12px;
+  --panel-title-size: .96875rem;
+  --panel-title-weight: 680;
+  --header-start: #fcfbfe;
+  --page-header: linear-gradient(180deg, var(--header-start), var(--bg));
+  --action-fill: var(--accent);
+  --focus-line: color-mix(in srgb, var(--accent) 66%, var(--surface));
+}
+html[data-accent="teal"] {
+  --bg: #f4f8f7;
+  --header-start: #fbfdfc;
+  --surface-subtle: #f0f6f5;
+  --surface-pressed: #e0eeec;
+  --line: #dbe7e5;
+  --line-strong: #c3d7d3;
+  --ink: #142d2b;
+  --muted: #536b68;
+  --muted-light: #617572;
+  --accent: #006e65;
+  --accent-soft: #d9f1ec;
+  --blue: #00675f;
+}
+html[data-accent="blue"] {
+  --bg: #f5f7fb;
+  --header-start: #fcfdff;
+  --surface-subtle: #eff4fb;
+  --surface-pressed: #e4edf8;
+  --line: #dee5f1;
+  --line-strong: #c5d3e8;
+  --ink: #192940;
+  --muted: #53667e;
+  --muted-light: #65738b;
+  --accent: #235cb4;
+  --accent-soft: #e1edff;
+  --blue: #1955ad;
+}
+
+/* Keep icon color and button fill independent so white glyphs retain contrast. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101218;
+  --header-start: #161820;
+  --surface: #1b1e27;
+  --surface-subtle: #242834;
+  --surface-pressed: #303544;
+  --line: #333947;
+  --line-strong: #495266;
+  --ink: #f2f3fa;
+  --muted: #bac1d0;
+  --muted-light: #a3aec3;
+  --accent: #c6b6ff;
+  --accent-soft: #373054;
+  --action-fill: #6d4cc2;
+  --blue: var(--accent);
+  --green: #78dfad;
+  --red: #ff9bad;
+  --amber: #ffcd82;
+  --danger: var(--red);
+  --danger-text: var(--red);
+  --positive-bg: #18392f;
+  --negative-bg: #432632;
+  --attention-bg: #3d3121;
+  --surface-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+}
+html[data-theme="dark"][data-accent="teal"] {
+  --accent: #6de1cf;
+  --accent-soft: #173d3b;
+  --action-fill: #057467;
+}
+html[data-theme="dark"][data-accent="blue"] {
+  --accent: #9bc6ff;
+  --accent-soft: #1f385a;
+  --action-fill: #2d63bd;
+}
+
+/* Page titles and panels share a type scale. Keep original hit areas and safe insets. */
+.top-bar, .top-bar.main-top-bar { background: var(--page-header); border-bottom-color: var(--line); }
+:is(.dock-identity, .home-title, .computer-top-bar) h1 {
+  color: var(--ink);
+  font-size: 1.21875rem;
+  font-weight: 720;
+  letter-spacing: -.015em;
+}
+:is(.computer-card-title, .dock-group, .assistant-sheet-header) h2,
+.project-heading strong {
+  color: var(--ink);
+  font-size: var(--panel-title-size);
+  font-weight: var(--panel-title-weight);
+  line-height: 1.4;
+}
+.project-heading strong { font-size: .90625rem; }
+.dock-quota-card { border-radius: var(--surface-radius); box-shadow: var(--surface-shadow); }
+.dock-row-icon, .computer-card-icon, .project-symbol { border-radius: var(--control-radius); }
+.computer-monitor p { color: var(--muted); font-size: .8125rem; line-height: 1.5; margin: 0; }
+.thread-meta .state-label { font-size: .6875rem; border-radius: 6px; }
+.thread-browser .project-filters { background: var(--surface-pressed); }
+.thread-card { border-bottom-color: var(--line); }
+.connection-status { color: var(--muted); }
+.secondary-button { color: var(--ink); }
+.role-user .message-bubble { color: var(--ink); }
+.conversation-top-bar .back-button,
+.computer-top-bar > .nav-icon-button:first-child {
+  border-radius: var(--control-radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.conversation-top-bar .back-button:active,
+.computer-top-bar > .nav-icon-button:first-child:active { background: var(--surface-pressed); }
+.composer:focus-within, .search-field:focus-within,
+.notes-sheet .notes-form :is(input:not([type=checkbox]), textarea):focus,
+.setup-connection :is(input:focus, input:focus-visible) { border-color: var(--focus-line); }
+.setup-pairing-button, .mail-account-option[aria-current=true] { border-color: var(--line-strong); }
+.setup-pairing-button:active { border-color: var(--accent); }
+.primary-button:not(.assistant-desktop-close):active:not(:disabled) { background: var(--action-fill); }
+.new-thread-button { box-shadow: 0 2px 7px color-mix(in srgb, var(--accent) 12%, transparent); }
+html[data-accent]:not([data-theme="dark"]) .home-nav { background: color-mix(in srgb, var(--header-start) 94%, transparent); }
+html[data-accent]:not([data-theme="dark"]) :is(.conversation-body, .message-stream, .activity-status-slot, .composer-shell, .session-dialog) {
+  background: var(--header-start);
+}
+
+/* Reduce whitespace without shrinking text fields or tap targets. */
+html[data-density="compact"] {
+  --surface-radius: 13px;
+  --panel-title-size: .9375rem;
+}
+html[data-density="compact"] .top-bar.main-top-bar { min-height: calc(var(--app-safe-top) + 64px); }
+html[data-density="compact"] .dock-scroll { gap: 10px; padding-block-start: 8px; }
+html[data-density="compact"] .dock-group { gap: 4px; }
+html[data-density="compact"] .dock-list-row { padding-block: 5px; min-height: 48px; }
+html[data-density="compact"] :is(.computer-scroll, .computer-scroll .device-tools) { gap: 8px; }
+html[data-density="compact"] :is(.computer-scroll .computer-utility, .device-tools section.computer-utility) { gap: 9px; padding: 10px 12px; }
+html[data-density="compact"] .project-heading-button { min-height: 52px; padding-block: 6px; }
+html[data-density="compact"] .thread-card { padding-block: 8px; min-height: 54px; }
+html[data-density="compact"] .thread-rename.nav-icon-button { margin-block: -8px; }
+html[data-density="compact"] .message-row { padding-block-start: 10px; }
+html[data-density="compact"] .message-row:not(:has(.message-copy-action)) { padding-block-end: 10px; }
+html[data-density="compact"] .role-user .message-bubble { padding: 8px 11px; }
+html[data-density="compact"] .home-nav button { min-height: 46px; gap: 3px; }
+
+/* App chrome, dialogs, and common controls. */
+html[data-theme="dark"] .home-nav { background: rgb(24 27 36 / 96%); }
+html[data-theme="dark"] .home-nav::after { background: transparent; }
+html[data-theme="dark"] .session-dialog { color: var(--ink); background: var(--surface); }
+html[data-theme="dark"] .session-dialog::backdrop,
+html[data-theme="dark"] .conversation-hub::backdrop { background: rgb(0 0 0 / 62%); }
+html[data-theme="dark"] .sheet-handle { background: var(--line-strong); }
+html[data-theme="dark"] :is(input, textarea)::placeholder { color: var(--muted-light); }
+html[data-theme="dark"] :where(input, textarea):focus { background-color: var(--surface); }
+html[data-theme="dark"] :is(.search-field input, .composer .composer-input):focus { background-color: transparent; }
+html[data-theme="dark"] :is(.primary-button:not(.assistant-desktop-close), .new-thread-button, .approve-button,
+  .send-button:not(.send-mode-stop, .send-mode-queue), .unread-badge, .dock-new-pair, .dock-bell span,
+  .notice-heading b, .route-actions button:first-child, .todo-daily-check[aria-pressed=true] > span,
+  .notes-photo-pick[aria-pressed=true] .notes-pick-check, .swipe-action-archive) {
+  background-color: var(--action-fill);
+  border-color: var(--action-fill);
+  color: #fff;
+}
+html[data-theme="dark"] .swipe-options:has(> .swipe-action-archive:first-child)::before { background-color: var(--action-fill); }
+html[data-theme="dark"] .computer-switch input:focus:not(:checked) { background-color: var(--muted-light); }
+html[data-theme="dark"] .computer-switch input:checked { background-color: var(--accent); }
+html[data-theme="dark"] :is(.segmented-controls, .management-segments)::before { background: var(--accent-soft); }
+html[data-theme="dark"] .segmented-controls > button[aria-pressed=true] { color: var(--accent); }
+html[data-theme="dark"] .agent-meta span,
+html[data-theme="dark"] :is(.state-label, .thread-card-agent, .state-scope-note, .state-label-unknown,
+  .command-kind, .agent-chip, .agent-overflow-toggle, .history-load-button, .subagent-toggle) {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
+}
+html[data-theme="dark"] .thread-card-agent .thread-title-row strong,
+html[data-theme="dark"] .agent-chip strong,
+html[data-theme="dark"] .state-scope-note > summary { color: var(--ink); }
+html[data-theme="dark"] :is(.chevron, .agent-chip small, .thread-meta code, .state-scope-note > p, .empty-glyph span,
+  .message-label time, .advanced-toggle, .session-summary svg) { color: var(--muted-light); }
+html[data-theme="dark"] .thread-card-agent::before { border-color: var(--line-strong); }
+html[data-theme="dark"] :is(.agent-state-running, .agent-state-active) small { color: var(--accent); }
+html[data-theme="dark"] :is(.agent-state-stopped, .agent-state-waiting) small { color: var(--amber); }
+html[data-theme="dark"] .agent-state-failed small { color: var(--red); }
+html[data-theme="dark"] .agent-detail-state { box-shadow: 0 0 0 3px var(--surface-pressed); }
+html[data-theme="dark"] .command-palette { background: var(--surface); }
+html[data-theme="dark"] .command-palette button:is(:active, :hover),
+html[data-theme="dark"] .subagent-toggle:active { background: var(--surface-pressed); }
+
+/* Messages, code, attachments and approval controls. */
+html[data-theme="dark"] :is(.conversation-body, .message-stream, .activity-status-slot, .composer-shell) { background: var(--bg); }
+html[data-theme="dark"] :is(.role-assistant, .role-tool, .role-system) .message-bubble,
+html[data-theme="dark"] .markdown-content :is(h1, h2, h3, h4),
+html[data-theme="dark"] .message-detail-content pre,
+html[data-theme="dark"] .diff-file > summary code { color: var(--ink); }
+html[data-theme="dark"] :is(.role-tool, .role-system) .message-bubble { border-color: var(--line-strong); }
+html[data-theme="dark"] .message-row.is-progress .message-bubble { color: var(--muted); }
+html[data-theme="dark"] .role-system .message-bubble { color: var(--muted); }
+html[data-theme="dark"] .markdown-content blockquote { color: var(--muted); border-color: var(--line-strong); }
+html[data-theme="dark"] .markdown-table-wrap,
+html[data-theme="dark"] .markdown-table-wrap :is(th, td),
+html[data-theme="dark"] .diff-file + .diff-file,
+html[data-theme="dark"] .message-detail-card[open] > summary,
+html[data-theme="dark"] .context-content,
+html[data-theme="dark"] .context-content section + section,
+html[data-theme="dark"] .tool-call-group,
+html[data-theme="dark"] .tool-call-group-items { border-color: var(--line); }
+html[data-theme="dark"] :is(.markdown-content code, .markdown-code, .code-block, .markdown-table-wrap th, .diff-header, .diff-file > summary,
+  .raw-event pre, .message-detail-content pre, .compaction-status, .diff-meta, .delivery-mode-picker, .event-kind,
+  .message-file-attachment, .message-image-attachment, .message-detail-card) {
+  color: var(--ink);
+  background-color: var(--surface-subtle);
+  border-color: var(--line);
+}
+html[data-theme="dark"] :is(.diff-view, .git-diff-scroll, .delivery-mode-picker button.is-selected, .agent-strip, .conversation-context) {
+  background-color: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-theme="dark"] .git-diff-scroll { scrollbar-color: var(--muted-light) var(--surface-subtle); }
+html[data-theme="dark"] .git-diff-scroll::-webkit-scrollbar-track { background: var(--surface-subtle); }
+html[data-theme="dark"] .git-diff-scroll::-webkit-scrollbar-thumb { background: var(--muted-light); border-color: var(--surface-subtle); }
+html[data-theme="dark"] .delivery-mode-picker button:not(.is-selected),
+html[data-theme="dark"] .markdown-content .diff-number,
+html[data-theme="dark"] :is(.turn-process > summary, .compaction-copy small, .compaction-status time, .compaction-status button, .compaction-symbol,
+  .event-summary small, .event-disclosure, .tool-group-disclosure, .tool-call-group > summary small, .tool-group-action,
+  .message-image-attachment figcaption span, .context-chevron, .context-heading small, .context-content h3) { color: var(--muted); }
+html[data-theme="dark"] .message-detail-card > summary span,
+html[data-theme="dark"] .event-summary > strong,
+html[data-theme="dark"] .context-heading strong,
+html[data-theme="dark"] .tool-call-group > summary strong,
+html[data-theme="dark"] .compaction-copy strong { color: var(--ink); }
+html[data-theme="dark"] .message-detail-card > summary:hover,
+html[data-theme="dark"] .context-toggle:is(:active, :hover) { background: var(--surface-pressed); }
+html[data-theme="dark"] .diff-hunk,
+html[data-theme="dark"] .is-subagent .event-kind,
+html[data-theme="dark"] .message-agent-button,
+html[data-theme="dark"] .is-reasoning .message-avatar {
+  color: var(--accent); background-color: var(--accent-soft); border-color: var(--line-strong);
+}
+html[data-theme="dark"] .approval-card { background: var(--surface); border-color: var(--line-strong); border-inline-start-color: var(--amber); }
+html[data-theme="dark"] .approval-mode-note { border-inline-start-color: var(--amber); }
+html[data-theme="dark"] .approval-command { background: var(--surface-subtle); border-color: var(--line); color: var(--ink); }
+html[data-theme="dark"] .once-button { background: var(--surface); color: var(--ink); }
+html[data-theme="dark"] .message-avatar:not(.tool-avatar) { background: var(--action-fill); color: white; }
+html[data-theme="dark"] .message-avatar.tool-avatar { color: var(--muted); }
+html[data-theme="dark"] .queue-coordination-note { color: var(--amber) !important; }
+
+/* Explicit status colors for both text and the accompanying background. */
+html[data-theme="dark"] :is(.computer-status-pill, .computer-feedback)[data-tone=success],
+html[data-theme="dark"] .update-toast[data-tone=success] .update-toast-icon,
+html[data-theme="dark"] .training-analysis-verdict[data-verdict=improved],
+html[data-theme="dark"] .message-detail-card.is-streaming .event-kind,
+html[data-theme="dark"] .error-toast.receipt-toast,
+html[data-theme="dark"] .diff-add,
+html[data-theme="dark"] .compaction-succeeded,
+html[data-theme="dark"] .state-label-running {
+  color: var(--green); background-color: var(--positive-bg); border-color: var(--positive-bg);
+}
+html[data-theme="dark"] .training-analysis-verdict[data-verdict=improved] strong,
+html[data-theme="dark"] .run-indicator.is-running,
+html[data-theme="dark"] .compaction-succeeded :is(.compaction-symbol, .compaction-copy strong),
+html[data-theme="dark"] .git-diff-counts i,
+html[data-theme="dark"] .diff-stat b { color: var(--green); }
+html[data-theme="dark"] :is(.state-label-waiting_input, .state-label-waiting_approval, .thread-screen .status-row,
+  .mail-classification, .mail-row-icon[data-priority=true], .approval-icon, .compaction-retrying,
+  .training-analysis-verdict[data-verdict=declined], .delivery-mode-picker .queue-mode-option.is-selected) {
+  color: var(--amber); background-color: var(--attention-bg); border-color: var(--attention-bg);
+}
+html[data-theme="dark"] :is(.queue-desktop-blocked .queue-order, .approval-heading p, .training-analysis-verdict[data-verdict=declined] strong,
+  .mail-row-meta strong, .dock-task-status[data-attention=true], .cockpit-account-identity [data-expiring],
+  .route-meter[data-tight=true] span, .compaction-retrying .compaction-symbol, .compaction-retrying .compaction-copy strong) { color: var(--amber); }
+html[data-theme="dark"] .cockpit-quota-window[data-low] {
+  --accent: var(--amber);
+  --accent-soft: #645033;
+  background: var(--attention-bg);
+}
+html[data-theme="dark"] .cockpit-quota-window[data-low=empty] {
+  --accent: var(--red);
+  --accent-soft: #683447;
+  background: var(--negative-bg);
+}
+html[data-theme="dark"] .composer .send-mode-stop:active:not(:disabled) { border-color: var(--red); }
+html[data-theme="dark"] :is(.computer-status-pill, .computer-feedback)[data-tone=error],
+html[data-theme="dark"] .update-toast[data-tone=error] .update-toast-icon,
+html[data-theme="dark"] .confirmation-dialog[data-tone=danger] .startup-update-icon,
+html[data-theme="dark"] .confirmation-dialog .confirmation-error,
+html[data-theme="dark"] .desktop-sheet-actions .secondary-button.assistant-desktop-close,
+html[data-theme="dark"] .interrupt-button,
+html[data-theme="dark"] .composer .send-mode-stop,
+html[data-theme="dark"] .composer .send-mode-stop:not(:disabled):active,
+html[data-theme="dark"] :is(.queue-status-failed, .queue-status-uncertain, .queue-status-paused) :is(.queue-order, .queue-copy strong),
+html[data-theme="dark"] .form-error,
+html[data-theme="dark"] .error-toast:not(.receipt-toast),
+html[data-theme="dark"] .queue-paused-banner button,
+html[data-theme="dark"] .diff-remove,
+html[data-theme="dark"] .state-label-error,
+html[data-theme="dark"] .message-detail-card.is-failed,
+html[data-theme="dark"] .message-bubble.is-failed,
+html[data-theme="dark"] .compaction-failed {
+  color: var(--red); background-color: var(--negative-bg); border-color: var(--negative-bg);
+}
+html[data-theme="dark"] :is(.computer-control-error, .computer-utility .computer-shutdown-button, .inbox-feedback, .inbox-list-actions .inbox-clear-button,
+  .computer-inbox .inbox-clear-button, .monitor-tasks [data-issue], .queue-paused-banner, .git-diff-counts em, .diff-stat i,
+  .todo-screen .todo-date-group[data-overdue], .message-row.is-failed .message-bubble, .compaction-failed .compaction-symbol,
+  .compaction-failed .compaction-copy strong) { color: var(--red); }
+
+.load-placeholders { display:flex; align-items:stretch; flex-direction:column; gap:14px; padding:calc(20px + env(safe-area-inset-top)) 16px 16px; background:var(--bg); }
+.load-placeholders span,.load-placeholders div { border-radius:var(--surface-radius); background:var(--surface-pressed); height:78px; }
+.load-placeholders span { width:36%; height:27px; margin:8px 0 14px; }
+.load-placeholders div:nth-child(3) { height:146px; }
+@media (prefers-reduced-motion:no-preference) {
+  .load-placeholders > * { animation:rove-loading 1050ms ease-in-out infinite alternate; }
+  @keyframes rove-loading { from {opacity:.46} to {opacity:.9} }
+}

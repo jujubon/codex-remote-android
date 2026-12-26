@@ -160,7 +160,14 @@ describe('Android system-bar safe areas', () => {
     expect(capacitorConfig).toMatch(/SystemBars:\s*\{/);
     expect(capacitorConfig).toMatch(/insetsHandling:\s*'css'/);
     expect(capacitorConfig).toMatch(/style:\s*'LIGHT'/);
-    expect(appSource).toMatch(/SystemBars\.setStyle\(\{ style: SystemBarsStyle\.Light \}\)/);
+    const appearance = readFileSync(new URL('../src/lib/appearance.ts', import.meta.url), 'utf8');
+    const entry = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+    expect(entry.indexOf('initAppearance();')).toBeGreaterThan(0);
+    expect(entry.indexOf('initAppearance();')).toBeLessThan(entry.indexOf('createRoot(document'));
+    expect(appearance.match(/SystemBars\.setStyle\(/g)).toHaveLength(1);
+    expect(appearance).toMatch(/style: mode === 'dark' \? SystemBarsStyle\.Dark : SystemBarsStyle\.Light/);
+    expect(appearance).not.toMatch(/StatusBar\.setOverlaysWebView/);
+    expect(appSource).not.toMatch(/SystemBars\.setStyle\(/);
     expect(appSource).not.toMatch(/StatusBar\.setOverlaysWebView/);
     expect(mainActivity).not.toMatch(/WindowInsets|setDecorFitsSystemWindows|setPadding/);
   });

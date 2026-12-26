@@ -1,0 +1,72 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  defaultWorkbenchLayout, moveModule, parseWorkbenchLayout, readWorkbenchLayout,
+  setModuleMode, toggleWorkbenchTool, workbenchModules, writeWorkbenchLayout,
+} from '../src/lib/workbenchLayout';
+import { WorkbenchScreen } from '../src/components/WorkbenchScreen';
+
+afterEach(() => vi.unstubAllGlobals());
+
+test('repairs malformed preferences, deduplicates known modules and appends missing modules', () => {
+  for (const value of [null, '{', 'false', '{"modules":null}']) {
+    expect(parseWorkbenchLayout(value)).toEqual(defaultWorkbenchLayout());
+  }
+  const repaired = parseWorkbenchLayout(JSON.stringify({
+    modules: [null, { id: 'attention', mode: 'hidden' }, { id: 'usage', mode: 'collapsed' },
+      { id: 'usage', mode: 'hidden' }, { id: 'continue', mode: 'other' }],
+    hiddenTools: ['mail', 'connection', 'mail', '__proto__'],
+  }));
+  expect(repaired.modules.map(item => item.id)).toEqual(['usage', 'continue', 'running', 'shortcuts']);
+  expect(repaired.modules.map(item => item.mode)).toEqual(['collapsed', 'open', 'open', 'open']);
+  expect(repaired.hiddenTools).toEqual(['mail']);
+});
+
+test('moves whole modules, retains their mode, saves locally and restores defaults', () => {
+  const memory = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (id: string) => memory.get(id), setItem: (id: string, value: string) => memory.set(id, value) });
+  const layout = defaultWorkbenchLayout();
+  expect(moveModule(layout, 'running', -1)).toBe(layout);
+  expect(moveModule(layout, 'shortcuts', 1)).toBe(layout);
+  const moved = moveModule(setModuleMode(layout, 'usage', 'collapsed'), 'usage', -1);
+  expect(moved.modules[1]).toEqual({ id: 'usage', mode: 'collapsed' });
+  expect(layout.modules.map(item => item.id)).toEqual(workbenchModules);
+  const custom = toggleWorkbenchTool(moved, 'backup');
+  expect(writeWorkbenchLayout(custom)).toBe(true);
+  expect(readWorkbenchLayout()).toEqual(custom);
+  expect(toggleWorkbenchTool(custom, 'backup')).toEqual(moved);
+  writeWorkbenchLayout(defaultWorkbenchLayout());
+  expect(readWorkbenchLayout()).toEqual(layout);
+});
+
+test('storage unavailability preserves a usable default and exposes failed writes', () => {
+  vi.stubGlobal('localStorage', { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('full'); } });
+  expect(readWorkbenchLayout()).toEqual(defaultWorkbenchLayout());
+  expect(writeWorkbenchLayout(defaultWorkbenchLayout())).toBe(false);
+});
+
+function render(layout = defaultWorkbenchLayout()) {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layout) });
+  const noop = () => {};
+  return renderToStaticMarkup(<WorkbenchScreen phase="connected" detail="" threads={[]} attention={{}}
+    mailTasks={[{ id: 'fake', title: '审批样例', state: 'pending', mailbox: 'qq', receivedAt: 1 }]}
+    quotas={{ codex: { panel: null }, antigravity: { panel: null } }} canCreate codexReady
+    scrollPosition={{ current: 0 }} onConnection={noop} onNew={noop} onSettings={noop} onReconnect={noop}
+    onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={noop} onTodos={noop} onNotes={noop} />);
+}
+
+test('even a fully hidden layout retains signposts, new conversation, actions and recovery entry', () => {
+  const layout = workbenchModules.reduce((current, id) => setModuleMode(current, id, 'hidden'), defaultWorkbenchLayout());
+  const html = render(layout);
+  for (const text of ['电脑已连接', '待你处理', '审批样例', '新建 Codex 对话', '自定义工作台布局']) expect(html).toContain(text);
+  expect(html).not.toContain('dock-module-toggle');
+});
+
+test('module order follows DOM focus order and collapsed panels become inert', () => {
+  const html = render(toggleWorkbenchTool(moveModule(setModuleMode(defaultWorkbenchLayout(), 'usage', 'collapsed'), 'usage', -1), 'backup'));
+  expect(html.indexOf('id="dock-usage"')).toBeLessThan(html.indexOf('id="dock-continue"'));
+  expect(html).toMatch(/aria-controls="dock-usage-content" aria-expanded="false"/);
+  expect(html).toMatch(/id="dock-usage-content" inert=""/);
+  expect(html).not.toContain('备份与恢复');
+  expect(html).toContain('备忘录');
+});

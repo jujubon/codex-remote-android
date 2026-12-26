@@ -1,3 +1,4 @@
+import { interactionFeedback } from '../lib/interactionFeedback';
 import { Capacitor } from '@capacitor/core';
 import type { CodexCompatibility, DeviceAccess } from '../types/protocol';
 import { isPairedDeviceToken } from '../lib/devicePairing';
@@ -1973,6 +1974,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     updateLocalMessage(item => item.deliveryState === 'sending'
       ? { ...item, deliveryState: accepted ? undefined : 'unconfirmed' }
       : item);
+    if (accepted && selectedThreadRef.current === threadId) interactionFeedback('send');
     return accepted;
   }, [antigravityAttachments, changeModelSettings, desktopOnly, config, models, reportCompactionFailure, selectedEffort, selectedModel, selectedPermissionMode, skills, threads, updateCompactionStatus, updateThreadState, uploadAttachments, sendReceipts]);
 

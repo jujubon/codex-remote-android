@@ -32,8 +32,12 @@ export function ConversationHub({ scope, threads, messages, attention, connected
     }
     return result;
   }, [items, options.assistant]);
-  const results = useMemo(() => filterHub(items, { ...options, query }, messages, bookmarks, Date.now()),
-    [items, options, query, messages, bookmarks]);
+  // A keystroke, a new streamed token outside search, or expanding the visible window
+  // must not synchronously re-scan all loaded messages.
+  const { assistant, filter, period, project } = options;
+  const searchable = query.trim() || filter === 'saved' ? messages : undefined;
+  const results = useMemo(() => filterHub(items, { assistant, filter, period, project, query },
+    searchable ?? {}, bookmarks, Date.now()), [items, assistant, filter, period, project, query, searchable, bookmarks]);
   useLayoutEffect(() => {
     dialog.current?.showModal();
   }, [position]);

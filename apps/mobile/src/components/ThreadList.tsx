@@ -318,14 +318,34 @@ function ThreadRow({
   );
 }
 
-function ProjectThreads({ collapsed, count, children }: { collapsed: boolean; count: number; children: React.ReactNode }) {
+function ProjectThreads({ collapsed, items, children }: {
+  collapsed: boolean; items: RemoteThread[];
+  children: (roots: RemoteThread[], childrenByParent: Map<string, RemoteThread[]>) => React.ReactNode;
+}) {
   // Large groups settle at their final height immediately to avoid laying out the whole list per frame.
-  const compact = count <= 8;
+  const compact = items.length <= 8;
   const [opened, setOpened] = useState(!collapsed);
   if (!collapsed && !opened) setOpened(true);
+  const mounted = !collapsed || (compact && opened);
+  // Don't allocate thread trees or thousands of React elements behind collapsed headings.
+  const family = useMemo(() => {
+    if (!mounted) return;
+    const ids = new Set(items.map(thread => thread.id));
+    const childrenByParent = new Map<string, RemoteThread[]>();
+    const roots: RemoteThread[] = [];
+    for (const thread of items) {
+      if (!thread.parentThreadId || !ids.has(thread.parentThreadId)) roots.push(thread);
+      else {
+        const list = childrenByParent.get(thread.parentThreadId) ?? [];
+        list.push(thread);
+        childrenByParent.set(thread.parentThreadId, list);
+      }
+    }
+    return { roots, childrenByParent };
+  }, [items, mounted]);
   return <div className={compact ? 'project-disclosure disclosure-motion' : 'project-disclosure'} data-compact={compact}
     inert={collapsed} aria-hidden={collapsed}>
-    <div className="project-threads">{!collapsed || (compact && opened) ? children : null}</div>
+    <div className="project-threads">{family && children(family.roots, family.childrenByParent)}</div>
   </div>;
 }
 
@@ -641,15 +661,6 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
               childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
           </div>
         )) : groups.map(({ cwd, items }) => {
-          const ids = new Set(items.map((thread) => thread.id));
-          const childrenByParent = new Map<string, RemoteThread[]>();
-          for (const thread of items) {
-            if (!thread.parentThreadId) continue;
-            const list = childrenByParent.get(thread.parentThreadId) ?? [];
-            list.push(thread);
-            childrenByParent.set(thread.parentThreadId, list);
-          }
-          const roots = items.filter((thread) => !thread.parentThreadId || !ids.has(thread.parentThreadId));
           const key = projectKey(cwd, items[0]);
           const isPinned = pinned.includes(key);
           const title = cwd === NO_PROJECT ? NO_PROJECT : items[0]?.projectLabel || projectName(cwd);
@@ -679,8 +690,8 @@ function ThreadListContent({ assistant, accountKey, canCreate, desktopAction, po
                 <button className="project-new nav-icon-button" type="button" aria-label={`在 ${title} 新建对话`} disabled={!canCreate} onClick={() => onCreate(cwd === NO_PROJECT ? undefined : cwd)}><PlusIcon /></button>
                 {cwd !== NO_PROJECT && <button className="project-hide nav-icon-button" type="button" data-swipe-toggle aria-label={`${title} 的项目菜单`} aria-expanded={swipe === id} onClick={() => setSwipe(swipe === id ? null : id)}><MoreIcon /></button>}
               </header>
-              <ProjectThreads collapsed={collapsed} count={items.length}>
-                {roots.map((thread) => (
+              <ProjectThreads collapsed={collapsed} items={items}>
+                {(roots, childrenByParent) => roots.map((thread) => (
                   <ThreadRow key={thread.id} thread={thread} childrenByParent={childrenByParent} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onRename={onRename} wrap={wrapThread} />
                 ))}
               </ProjectThreads>

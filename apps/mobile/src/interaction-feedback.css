@@ -1,0 +1,30 @@
+/* Explicit, unlayered component motion (dialogs, tabs, drag, swipe, handoff) takes precedence. */
+@layer rove-feedback {
+  @keyframes rove-confirm {
+    from { opacity: .55; transform: scale(.88); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes rove-reveal { from { opacity: .35; } to { opacity: 1; } }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* The current nav pill already glides on its own; only the newly active symbol changes. */
+    .home-nav button[aria-current=page] > svg,
+    .message-copy-button[data-copied] > svg {
+      transform-origin: center;
+      animation: rove-confirm 155ms var(--ease-out, ease-out) backwards;
+    }
+    /* Only the full-screen conversation picker lacks the shared bottom-sheet motion. */
+    .conversation-hub[open] > .hub-layout {
+      animation: home-tab-enter 160ms var(--ease-out, ease-out) backwards;
+    }
+    .conversation-hub[open]::backdrop {
+      animation: shade-in var(--motion-fade, 145ms) var(--ease-out, ease-out) backwards;
+    }
+    /* Reveal the container once. Filtering or loading more never animates individual rows. */
+    .message-find-list, .archive-thread-list,
+    .copilot-list-state, .codex-connection-details,
+    .thread-list > .empty-state, .training-saved {
+      animation: rove-reveal 130ms var(--ease-out, ease-out) backwards;
+    }
+  }
+}
