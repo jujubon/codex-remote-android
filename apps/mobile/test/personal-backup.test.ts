@@ -15,6 +15,22 @@ const note = { kind: 'note' as const, id: '64fd19bc-8200-4d8b-8daa-3704cd5201a1'
 const todo = { id: -1000000000, title: 'work', done: false, dailyTimes: ['09:30'] };
 const key = 'test-example';
 
+it('preserves new reminder rules and checklist but never imports note or conversation links', async () => {
+  const saved = { ...todo, repeat: { kind: 'weekly', weekdays: [2, 6] },
+    subtaskDay: '2026-12-25', subtasks: [{ title: '资料', done: true }] };
+  store.value = JSON.stringify([{ ...saved, noteId: note.id, source: { scope: 'private' } }]);
+  const encrypted = (await personalParts({ todos: true, training: false, note: false, body: false }, key).next()).value!;
+  store.value = '[]';
+  const preview = await previewPersonal(new File([encrypted], 'backup.json'), key);
+  expect(preview.todos).toEqual([saved]);
+  const parse = (extra: object) => parsePersonalPart({ createdAt: 1, entries: [], todos: [{ ...todo, ...extra }] });
+  expect(parse({ noteId: note.id }).todos).toEqual([todo]);
+  expect(() => parse({ repeat: { kind: 'weekly', weekdays: [] } })).toThrow();
+  expect(() => parse({ repeat: { kind: 'monthly', monthDay: 0 } })).toThrow();
+  expect(() => parse({ subtasks: [{ title: '', done: false }] })).toThrow();
+  expect(() => parse({ subtaskDay: '2026-02-29' })).toThrow();
+});
+
 it('previews personal backups without writes and restores missing records without replacing local edits', async () => {
   vi.mocked(privateJournal.list).mockResolvedValueOnce({ notes: [note] }).mockResolvedValue({ notes: [] });
   store.value = JSON.stringify([todo]);

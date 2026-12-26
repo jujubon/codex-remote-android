@@ -1,0 +1,40 @@
+.todo-repeat-grid, .todo-weekdays {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.todo-weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.todo-repeat-grid button, .todo-weekdays button, .todo-month-day select {
+  min-height: 44px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-size: .875rem;
+  padding: 4px;
+}
+.todo-month-day select { padding-inline: 12px; }
+.todo-editor .todo-month-day { align-items: center; }
+.todo-repeat-grid [aria-pressed=true], .todo-weekdays [aria-pressed=true] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+.todo-checklist { margin: 0 12px 6px 44px; font-size: .8125rem; }
+.todo-checklist summary { cursor: pointer; line-height: 44px; color: var(--accent); }
+.todo-checklist label, .todo-step-editor > div {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.todo-checklist input { appearance: auto; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.todo-checklist input:checked + span { text-decoration: line-through; color: var(--muted); }
+.todo-date-group small, .todo-checklist small { color: var(--muted); font-weight: 500; }
+.todo-screen .todo-date-group[data-overdue] { color: #8b3045; }
+.todo-step-editor { display: grid; min-width: 0; gap: 8px; }
+.todo-step-editor .todo-delete { flex: none; width: 44px; height: 44px; }

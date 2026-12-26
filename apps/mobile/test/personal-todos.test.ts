@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { todoSteps, toggleTodoStep } from '../src/lib/personalTodos';
+import { nextTodoDay, todoAgenda, validRepeat } from '../src/lib/todoCalendar';
 import { duePersonalTodo, loadPersonalTodos, localTodoDay, orderedDailyTimes, personalTodoDone, savePersonalTodo, setDailyTodoCompleted } from '../src/lib/personalTodos';
 
 const storage = vi.hoisted(() => new Map<string, string>());
@@ -22,6 +24,58 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 afterEach(() => vi.useRealTimers());
+
+test('workdays and selected weekdays suppress inactive dates, including expired slots', async () => {
+  vi.useFakeTimers();
+  const sunday = new Date(2026, 11, 6, 20);
+  vi.setSystemTime(sunday);
+  const result = await savePersonalTodo({ title: '检查', done: false, dailyTimes: ['09:00', '18:00'], repeat: { kind: 'weekdays' } });
+  const todo = result.todos[0]!;
+  expect(result.id).toBe(todo.id);
+  expect(duePersonalTodo(todo, sunday)).toBeUndefined();
+  await expect(setDailyTodoCompleted(todo.id, '09:00', true)).rejects.toThrow('今天没有');
+  const monday = new Date(2026, 11, 7, 20);
+  expect(duePersonalTodo(todo, monday)).toBe('09:00、18:00');
+  const weekly = await savePersonalTodo({ ...todo, repeat: { kind: 'weekly', weekdays: [5, 7] } });
+  expect(duePersonalTodo(weekly.todos[0]!, sunday)).toBe('09:00、18:00');
+  expect(duePersonalTodo(weekly.todos[0]!, monday)).toBeUndefined();
+  expect(updateDaily).toHaveBeenLastCalledWith({ id: todo.id, previousTimes: ['09:00', '18:00'], previousOnce: false });
+});
+
+test('monthly reminders clamp each month independently and reject malformed repeat data', () => {
+  const repeat = { kind: 'monthly' as const, monthDay: 31 };
+  expect(localTodoDay(nextTodoDay(repeat, '2028-02-01'))).toBe('2028-02-29');
+  expect(localTodoDay(nextTodoDay(repeat, '2027-02-01'))).toBe('2027-02-28');
+  expect(localTodoDay(nextTodoDay(repeat, '2027-03-01'))).toBe('2027-03-31');
+  expect(validRepeat({ kind: 'weekly', weekdays: [1, 1] })).toBe(false);
+  expect(validRepeat({ kind: 'monthly', monthDay: 32 })).toBe(false);
+});
+
+test('agenda separates dates by local calendar day, week starts Monday and tomorrow wins over week boundary', () => {
+  const todo = { title: '日期', done: false, id: -1 };
+  const rows = [6, 7, 8, 13, 14].map(day => ({ ...todo, id: -day, remindAt: new Date(2026, 11, day, 9).getTime() }));
+  expect(todoAgenda([...rows, todo], '2026-12-07').map(group => group.key))
+    .toEqual(['overdue', 'today', 'tomorrow', 'week', 'later', 'undated']);
+  const weekly = { ...todo, dailyTimes: ['09:00'], repeat: { kind: 'weekly' as const, weekdays: [1] } };
+  expect(todoAgenda([weekly], '2026-12-06')[0]?.key).toBe('tomorrow');
+  expect(todoAgenda([weekly], '2026-12-05')[0]?.key).toBe('later');
+});
+
+test('subtasks do not dismiss alarms or finish the main todo and roll over for recurring items', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 7, 10));
+  const subtasks = [{ title: '材料', done: false }];
+  const { id } = await savePersonalTodo({ title: '准备', noteId: 'note', dailyTimes: ['10:00'], done: false, subtasks });
+  const [updated] = await toggleTodoStep(id, 0, localTodoDay());
+  expect(todoSteps(updated!, '2026-12-07')[0]?.done).toBe(true);
+  expect(todoSteps(updated!, '2026-12-08')[0]?.done).toBe(false);
+  expect(duePersonalTodo(updated!, new Date())).toBe('10:00');
+  expect(updateDaily).toHaveBeenCalledTimes(1);
+  expect(dismissDaily).not.toHaveBeenCalled();
+  const result = await savePersonalTodo({ id, title: '修改标题', done: false, subtasks: updated?.subtasks });
+  expect(result.todos[0]?.noteId).toBe('note');
+  expect(todoSteps(result.todos[0]!, '2026-12-09')[0]?.done).toBe(true);
+});
 
 test('edits a reminder in place, cancels it on completion and deletes the completed todo', async () => {
   const remindAt = Date.now() + 60_000;

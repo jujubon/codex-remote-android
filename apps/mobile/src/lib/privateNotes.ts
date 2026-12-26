@@ -16,6 +16,8 @@ export type Note = {
   date: string;
   editedAt: number;
   pinned: boolean;
+  folder?: string;
+  tags?: string[];
   photos: NotePhoto[];
 };
 export type BodyReview = { observations: string; limits: string; next: string };
@@ -24,6 +26,7 @@ export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; t
 export type BodyReviewPart = { angle: PhotoAngle; start: string; end: string; report: BodyReview };
 
 export const privateJournal = registerPlugin<{
+  dictate(): Promise<{ text: string }>;
   trainingObservation(input: { scope: string; clear?: boolean; evidence?: TrainingPhotoEvidence; noteIds?: string[] }): Promise<{ evidence?: TrainingPhotoEvidence }>;
   list(): Promise<{ notes: Note[] }>;
   photo(input: { noteId: string; photoId: string }): Promise<{ data: string }>;

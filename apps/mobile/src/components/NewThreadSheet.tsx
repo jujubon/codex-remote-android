@@ -17,6 +17,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 interface NewThreadSheetProps {
   initialDirectory?: string;
   initialPrompt?: string;
+  initialPhoto?: File;
   desktopOnly: boolean;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
@@ -33,7 +34,7 @@ interface NewThreadSheetProps {
   onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
 }
 
-export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
+export function NewThreadSheet({ initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels, assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories, projectLabels, models, defaultModel, onClose, onStart }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [prompts, setPrompts] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
@@ -49,7 +50,7 @@ export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, a
   const [model, setModel] = useState(usingAntigravity ? '' : defaultModel);
   const [modelProvider, setModelProvider] = useState('');
   const [error, setError] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(() => initialPhoto ? [initialPhoto] : []);
   const [preview, setPreview] = useState<File>();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -65,6 +66,7 @@ export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, a
       setError('请输入电脑上的绝对路径');
       return;
     }
+    if (initialPhoto && (!useAttachments || !files.length)) { setError('请确认支持图片的助手并附上照片。'); return; }
     const attachments = useAttachments ? files : [];
     if ((desktopOnly || usingAntigravity || initialPrompt) && !prompt.trim() && !attachments.length) { setError('请输入首条消息或添加附件'); return; }
     if (mode === 'newProject' && !projectName.trim()) { setError('请输入项目名称'); return; }
@@ -95,7 +97,7 @@ export function NewThreadSheet({ initialDirectory, initialPrompt, desktopOnly, a
           <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => dialog.current?.close()} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
-          <label><span>助手</span><AssistantSelect aria-label="助手" value={assistant} disabled={sending} onValueChange={value => {
+          <label><span>助手</span><AssistantSelect aria-label="助手" value={assistant} disabled={sending || !!initialPhoto} onValueChange={value => {
             const next = value as Assistant;
             setCwd('');
             setMode(next === 'antigravity' || codexProjectMenus ? 'projectless' : 'existing');

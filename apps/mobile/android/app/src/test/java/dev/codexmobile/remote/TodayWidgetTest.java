@@ -28,6 +28,18 @@ public class TodayWidgetTest {
     private final Application context = ApplicationProvider.getApplicationContext();
 
     @Test
+    public void widgetSkipsDaysOutsideTheSelectedSchedule() {
+        Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
+        now.clear();
+        now.set(2026, Calendar.DECEMBER, 6, 13, 0); // Sunday
+        context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE).edit().putString("codex.remote.personal-todos",
+                "[{\"id\":-1000000041,\"dailyTimes\":[\"12:00\",\"18:00\"],\"repeat\":{\"kind\":\"weekdays\"}}]").apply();
+        assertEquals(0, TodayWidget.pendingTodos(context, now).size());
+        now.add(Calendar.DATE, 1);
+        assertEquals(2, TodayWidget.pendingTodos(context, now).size());
+    }
+
+    @Test
     public void expandedRowsKeepSeparateClickTargetsAndSkipCompletedTimes() {
         Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
         now.clear();

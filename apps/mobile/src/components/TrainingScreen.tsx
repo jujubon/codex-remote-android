@@ -14,9 +14,12 @@ import { TrainingBackupSheet } from './TrainingBackupSheet';
 import { publishWidgetTraining } from '../lib/todayWidget';
 import { TrainingCalendar } from './TrainingHistory';
 import { TrainingReview } from './TrainingReview';
+import { SessionTrends } from './TrainingProgress';
+import { changeRest, personalBests } from '../lib/workoutProgress';
 import { TrainingTemplateSheet } from './TrainingTemplateSheet';
 import { previousTrainingExercises, WorkoutRestPanel, WorkoutSession, type SetEdits } from './WorkoutSession';
 import './training.css';
+import './training-progress.css';
 
 type TrainingData = Awaited<ReturnType<typeof loadTraining>>;
 const trainingViews = [{ id: 'today', title: '今天' }, { id: 'calendar', title: '日历' }, { id: 'review', title: '分析' }] as const;
@@ -49,6 +52,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
   useHomeNoticeClearance(footer);
   const notificationSupported = supportsTrainingNotifications();
   const latest = useMemo(() => previousTrainingExercises(data?.history ?? []), [data?.history]);
+  const records = useMemo(() => personalBests(data?.history ?? []), [data?.history]);
 
   const receive = useCallback((next: TrainingData) => { current.current = next; setData(next); }, []);
   useEffect(() => {
@@ -63,6 +67,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
     try {
       await trainingWrites;
       const next = await loadTraining();
+      setSaved(false);
       receive(next);
       const rest = next.active?.rest;
       if (rest && rest.endsAt > Date.now()) notify(rest);
@@ -111,7 +116,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
     return next;
   }
 
-  function saveChange(change: (workout: Workout) => Workout) {
+  function persistChange(change: (workout: Workout) => Workout) {
     return enqueue(async value => {
       const active = value.active;
       if (!active) return;
@@ -121,7 +126,11 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       await saveActiveTraining(next, active);
       receive({ ...value, active: next });
       if (next.rest !== active.rest) notify(next.rest);
-    }).catch(() => undefined);
+    });
+  }
+
+  function saveChange(change: (workout: Workout) => Workout) {
+    return persistChange(change).catch(() => undefined);
   }
 
   function patchSet(exerciseId: string, setId: string, change: SetEdits) {
@@ -168,6 +177,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       notify(null);
       selectPart(undefined);
       setSaved(hasSets);
+      scroller.current?.scrollTo({ top: 0 });
     });
   }
 
@@ -176,15 +186,6 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       const templates = { ...value.templates, [part]: exercises };
       await saveTrainingTemplates(templates);
       receive({ ...value, templates });
-    });
-  }
-
-  function adjustRest(seconds: number) {
-    saveChange(workout => {
-      if (!workout.rest) return workout;
-      const now = Date.now();
-      const endsAt = Math.min(now + 3600_000, workout.rest.endsAt + seconds * 1000);
-      return { ...workout, rest: { ...workout.rest, endsAt, seconds: Math.max(1, Math.ceil((endsAt - now) / 1000)) } };
     });
   }
 
@@ -230,6 +231,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       {loading && <div className="training-card"><p className="training-muted" role="status">正在读取训练记录…</p></div>}
       {view === 'today' && data && (data.active ? <>
         <WorkoutSession workout={data.active} previous={latest} onChange={saveChange} onPatchSet={patchSet}
+          templates={data.templates} records={records} onReplace={persistChange}
           onToggleSet={toggleSet} onFinish={() => setConfirming(true)} />
         {notificationSupported && (!notificationStatus?.display || !notificationStatus.exact || notificationError) &&
           <div className="training-reminder">
@@ -242,6 +244,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       </> : <>
         {saved && <div className="training-saved" role="status"><CheckIcon />训练已保存
           <button type="button" onClick={() => { setView('calendar'); setSaved(false); }}>查看日历</button></div>}
+        {saved && lastWorkout && <SessionTrends history={data.history} onReview={() => setView('review')} />}
         <section className="training-today">
           <div className="training-today-heading">
             <h2>{todayTitle}</h2>
@@ -282,7 +285,8 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
           开始{trainingPartLabel[part]}日训练<ChevronRightIcon />
         </button>
       </div>}
-      {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest} onAdjust={adjustRest}
+      {view === 'today' && rest && <WorkoutRestPanel key={rest.setId} rest={rest}
+        onAdjust={seconds => saveChange(workout => changeRest(workout, rest.setId, seconds, Date.now()))}
         onDismiss={() => saveChange(workout => workout.rest?.setId === rest.setId ? { ...workout, rest: null } : workout)} />}
     </footer>
     {backupOpen && <TrainingBackupSheet computer={backupComputer} onImported={read} onClose={() => setBackupOpen(false)} />}

@@ -3,18 +3,21 @@ import type { MailTodo } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { allowExactTodoReminders, dailyCompletedTimes, loadPersonalTodos, localTodoDay, maxDailyReminderTimes, orderedDailyTimes, personalTodoDone,
+  maxTodoSteps, todoSteps, toggleTodoStep, type TodoStep,
   savePersonalTodo, setDailyTodoCompleted, setTodoClockMode, supportsTodoReminders, todoReminderStatus, type PersonalTodo, type TodoReminderStatus } from '../lib/personalTodos';
 import { CodexBackground } from '../lib/background';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, ClipboardIcon, MailIcon, PlusIcon, TrashIcon, UpdateIcon } from './Icons';
 import { SwipeActions } from './SwipeActions';
+import { nextTodoDay, occursOn, repeatLabel, todoAgenda, weekdayNames, type TodoRepeat } from '../lib/todoCalendar';
+import './todo-schedule.css';
 
 const filters = [
   ['pending', '待处理'], ['review', '待确认'], ['done', '已完成'],
 ] as const;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const reminderModes = [['none', '不提醒'], ['once', '单次'], ['daily', '每天']] as const;
+const reminderModes = [['none', '不提醒'], ['once', '单次'], ['daily', '每天'], ['weekdays', '工作日'], ['weekly', '每周'], ['monthly', '每月']] as const;
 type ReminderMode = typeof reminderModes[number][0];
 type DeleteTarget = { kind: 'personal'; todo: PersonalTodo } | { kind: 'mail'; todo: MailTodo };
 
@@ -24,7 +27,8 @@ function dateInputValue(at?: number) {
   return new Date(at - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filter, onFilter, onBack, onOpenMail, onOpenSource, canOpenSource }: {
+export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filter, onFilter, onBack, onOpenMail, onOpenSource, canOpenSource, onOpenNote }: {
+  onOpenNote?: (noteId: string) => void;
   onOpenSource?: (source: NonNullable<PersonalTodo['source']>) => void;
   canOpenSource?: (source: NonNullable<PersonalTodo['source']>) => boolean;
   mailConfig?: RemoteConfig; canLoadMail: boolean; mailRevision: number; target?: number;
@@ -47,6 +51,11 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const [reminder, setReminder] = useState('');
   const [mode, setMode] = useState<ReminderMode>('none');
   const [daily, setDaily] = useState<string[]>(['']);
+  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [monthDay, setMonthDay] = useState(1);
+  const [steps, setSteps] = useState<TodoStep[]>([]);
+  const [editedDay, setEditedDay] = useState(day);
+  const repeats = mode !== 'none' && mode !== 'once';
   const [formError, setFormError] = useState('');
   const [reminderStatus, setReminderStatus] = useState<TodoReminderStatus>();
   const editor = useRef<HTMLDialogElement>(null);
@@ -132,7 +141,12 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     setEditing(todo);
     setTitle(todo?.title ?? '');
     setReminder(dateInputValue(todo?.remindAt));
-    setMode(todo?.dailyTimes?.length ? 'daily' : todo?.remindAt ? 'once' : 'none');
+    setMode(todo?.dailyTimes?.length ? todo.repeat?.kind ?? 'daily' : todo?.remindAt ? 'once' : 'none');
+    const today = new Date();
+    setEditedDay(localTodoDay(today));
+    setWeekdays(todo?.repeat?.kind === 'weekly' ? todo.repeat.weekdays : [today.getDay() || 7]);
+    setMonthDay(todo?.repeat?.kind === 'monthly' ? todo.repeat.monthDay : today.getDate());
+    setSteps(todo ? todoSteps(todo, localTodoDay(today)) : []);
     setDaily(todo?.dailyTimes?.length ? todo.dailyTimes : ['']);
     setFormError('');
     editor.current?.showModal();
@@ -143,7 +157,12 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     if (busy) return;
     const trimmed = title.trim();
     const remindAt = mode === 'once' && reminder ? new Date(reminder).getTime() : undefined;
-    const dailyTimes = mode === 'daily' ? orderedDailyTimes(daily) : undefined;
+    const dailyTimes = repeats ? orderedDailyTimes(daily) : undefined;
+    const repeat: TodoRepeat | undefined = mode === 'weekdays' ? { kind: mode }
+      : mode === 'weekly' ? { kind: mode, weekdays } : mode === 'monthly' ? { kind: mode, monthDay } : undefined;
+    if (mode === 'weekly' && !weekdays.length) { setFormError('请至少选择一周中的一天。'); return; }
+    const subtasks = steps.map(step => ({ ...step, title: step.title.trim() }));
+    if (subtasks.some(step => !step.title)) { setFormError('请填写子任务内容或移除空白行。'); return; }
     if (!trimmed) { setFormError('请输入待办名称。'); return; }
     if (mode === 'once' && (remindAt === undefined || !Number.isFinite(remindAt) ||
         (remindAt <= Date.now() && reminder !== dateInputValue(editing?.remindAt)))) {
@@ -151,17 +170,18 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       return;
     }
     if (dailyTimes && (!dailyTimes.length || dailyTimes.length !== daily.length)) {
-      setFormError('请填写每天的提醒时间，每个时间只需添加一次。');
+      setFormError('请填写提醒时间，每个时间只需添加一次。');
       return;
     }
     setBusy(true);
     try {
-      const done = mode !== 'daily' && (editing?.done ?? false);
-      const result = await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done });
+      const done = !repeats && (editing?.done ?? false);
+      const result = await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done, repeat,
+        subtasks: subtasks.length ? subtasks : undefined, subtaskDay: editedDay });
       setLocal(result.todos);
       setNotice(result.notice || '已保存待办。');
       if (supportsTodoReminders()) void todoReminderStatus().then(setReminderStatus).catch(() => undefined);
-      const saved = result.todos.find(todo => todo.id === editing?.id);
+      const saved = result.todos.find(todo => todo.id === result.id);
       onFilter(saved && personalTodoDone(saved, localTodoDay()) ? 'done' : 'pending');
       editor.current?.close();
     } catch {
@@ -190,11 +210,20 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       const result = await setDailyTodoCompleted(todo.id, time, done, day);
       setLocal(result.todos);
       const saved = result.todos.find(item => item.id === todo.id);
-      setNotice(done ? (saved && personalTodoDone(saved, day) ? '今天的待办已全部完成，明天会自动重置。' : `${time} 已完成。`) : `已撤销 ${time} 的完成记录。`);
+      setNotice(result.notice || (done ? (saved && personalTodoDone(saved, day) ? '今天的提醒已全部完成，下个提醒日会自动重置。' : `${time} 已完成。`) : `已撤销 ${time} 的完成记录。`));
     } catch (error) {
       setDay(localTodoDay());
       setLocalError(error instanceof Error ? error.message : '暂时无法更新待办，请重试。');
     } finally { setBusy(false); }
+  }
+
+  async function toggleStep(id: number, index: number) {
+    if (busy) return;
+    setBusy(true);
+    setLocalError('');
+    try { setLocal(await toggleTodoStep(id, index, day)); }
+    catch { setLocalError('未能更新子任务，请重新打开待办。'); }
+    finally { setBusy(false); }
   }
 
   async function updateMail(todo: MailTodo) {
@@ -237,6 +266,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   }
 
   const personalRows = local?.filter(todo => filter === (personalTodoDone(todo, day) ? 'done' : 'pending')) ?? [];
+  const groups = filter === 'pending' ? todoAgenda(personalRows, day)
+    : personalRows.length ? [{ key: 'done', label: '已完成', todos: personalRows }] : [];
   const mailRows = mail?.filter(todo => todo.state === filter) ?? [];
   const reviewCount = mail?.filter(todo => todo.state === 'review').length ?? 0;
   return <main className="app-screen computer-screen todo-screen" data-computer-transition="push">
@@ -268,12 +299,15 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
           } catch { setNotice('无法切换，请检查精确定时权限。'); }
         }}>锁屏提醒延迟？开启系统闹钟模式<ChevronRightIcon /></button>}
       {localError && <p role="alert" className="computer-feedback" data-tone="error">{localError}</p>}
-      {personalRows.length > 0 && <section className="dock-group" aria-label="个人待办">
-        <h2>个人待办</h2>
+      {groups.map(group => <section className="dock-group" key={group.key} aria-label={`个人待办 · ${group.label}`}>
+        <h2 className="todo-date-group" data-overdue={group.key === 'overdue' || undefined}>{group.label} <small>{group.todos.length}</small></h2>
         <ul className="dock-list todo-list">
-          {personalRows.map(todo => {
+          {group.todos.map(todo => {
             const times = todo.dailyTimes;
             const completed = dailyCompletedTimes(todo, day);
+            const scheduled = !times?.length || occursOn(todo.repeat, new Date(day + 'T12:00:00'));
+            const next = !scheduled && nextTodoDay(todo.repeat, day);
+            const checklist = todoSteps(todo, day);
             return row(String(todo.id), { kind: 'personal', todo }, <div>
               <div className="todo-row" id={`todo-${todo.id}`} data-done={personalTodoDone(todo, day)}
                 data-highlighted={target === todo.id || undefined}>
@@ -282,17 +316,21 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
                 onClick={() => void toggleTodo(todo)}><span>{todo.done && <CheckIcon aria-hidden="true" />}</span></button>}
             <button className="todo-title" type="button" disabled={busy} onClick={() => openEditor(todo)}>
               <span><strong>{todo.title}</strong>
-                {times?.length ? <small>每天 · 今天已完成 {completed.length}/{times.length}</small>
+                {times?.length ? <small>{repeatLabel(todo.repeat)} · {next
+                  ? `${next.getMonth() + 1}/${next.getDate()} ${times.join('、')}`
+                  : `今天已完成 ${completed.length}/${times.length}`}</small>
                   : todo.remindAt && !todo.done && <small>单次提醒 · {dateFormat.format(todo.remindAt)}</small>}
               </span><ChevronRightIcon aria-hidden="true" />
             </button>
               </div>
+              {todo.noteId && onOpenNote && <button type="button" className="dock-link todo-source-link"
+                onClick={() => todo.noteId && onOpenNote(todo.noteId)}>回到原笔记</button>}
               {todo.source && <button type="button" className="dock-link todo-source-link"
                 disabled={!canOpenSource?.(todo.source)}
                 onClick={() => todo.source && onOpenSource?.(todo.source)}>
                 {canOpenSource?.(todo.source) ? '回到对话原文' : '原对话暂不可用'}
               </button>}
-              {times?.length ? <div className="todo-daily-checks" role="group" aria-label={`${todo.title}今天的提醒`}>
+              {scheduled && times?.length ? <div className="todo-daily-checks" role="group" aria-label={`${todo.title}今天的提醒`}>
                 {times.map(time => {
                   const checked = completed.includes(time);
                   return <button key={time} className="todo-daily-check" type="button" disabled={busy} aria-pressed={checked}
@@ -301,10 +339,18 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
                   </button>;
                 })}
               </div> : null}
+              {!!checklist.length && <details className="todo-checklist">
+                <summary>子任务 {checklist.filter(step => step.done).length}/{checklist.length}</summary>
+                {!scheduled && <small>可在提醒当天勾选</small>}
+                {checklist.map((step, i) => <label key={i}>
+                  <input type="checkbox" checked={step.done} disabled={busy || !scheduled} onChange={() => void toggleStep(todo.id, i)} />
+                  <span>{step.title}</span>
+                </label>)}
+              </details>}
             </div>);
           })}
         </ul>
-      </section>}
+      </section>)}
       {mailConfig && <section className="dock-group" aria-label="邮件待办">
         <div className="dock-section-heading"><h2>邮件待办</h2>
           {canLoadMail && mailError && <button className="dock-link" type="button" onClick={() => void loadMail()}>重试</button>}
@@ -341,14 +387,30 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
         <label>待办名称<input type="text" value={title} placeholder="例如：吃药" maxLength={160} required autoFocus
           enterKeyHint="done" onChange={event => setTitle(event.target.value)} /></label>
         {supportsTodoReminders() && <div className="todo-reminder-fields">
-          <div className="segmented-controls todo-filters" role="group" aria-label="提醒频率"
-            data-selected={reminderModes.findIndex(([value]) => value === mode)}>
+          <div className="todo-repeat-grid" role="group" aria-label="提醒频率">
             {reminderModes.map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value}
               onClick={() => { setMode(value); setFormError(''); }}>{label}</button>)}
           </div>
           {mode === 'once' && <label>提醒时间<input type="datetime-local" value={reminder}
             onChange={event => setReminder(event.target.value)} /></label>}
-          {mode === 'daily' && <>
+          {mode === 'weekdays' && <p className="todo-filter-note">周一至周五提醒，不按法定节假日调休。</p>}
+          {mode === 'weekly' && <div className="todo-weekdays" role="group" aria-label="每周提醒日期">
+            {weekdayNames.map((name, index) => {
+              const weekday = index + 1;
+              const selected = weekdays.includes(weekday);
+              return <button key={weekday} type="button" aria-pressed={selected} aria-label={'周' + name}
+                onClick={() => setWeekdays(selected ? weekdays.filter(n => n !== weekday) : [...weekdays, weekday].sort())}>{name}</button>;
+            })}
+          </div>}
+          {mode === 'monthly' && <>
+            <label className="todo-month-day">每月提醒日期
+              <select value={monthDay} onChange={e => setMonthDay(Number(e.target.value))}>
+                {Array.from({ length: 31 }, (_, index) => <option key={index} value={index + 1}>{index + 1} 日</option>)}
+              </select>
+            </label>
+            {monthDay >= 29 && <p className="todo-filter-note">当月没有这一天时，在当月最后一天提醒。</p>}
+          </>}
+          {repeats && <>
             {daily.map((time, index) => <div className="todo-daily-time" key={index}>
               <label>第 {index + 1} 个时间<input type="time" value={time}
                 onChange={event => setDaily(daily.map((current, slot) => slot === index ? event.target.value : current))} /></label>
@@ -360,6 +422,18 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
           </>}
           {mode !== 'none' && reminderSettings}
         </div>}
+        {!!steps.length && <div className="todo-step-editor">
+          <strong>子任务清单</strong>
+          <p className="todo-filter-note">子任务独立勾选，不会自动完成待办或取消提醒。{repeats && '每个提醒日重新开始。'}</p>
+          {steps.map((step, i) => <div key={i}>
+            <input type="text" value={step.title} placeholder={'子任务 ' + (i + 1)} aria-label={'子任务 ' + (i + 1)} maxLength={160}
+              onChange={e => setSteps(steps.map((value, j) => i === j ? { ...value, title: e.target.value } : value))} />
+            <button type="button" className="nav-icon-button todo-delete" aria-label={'移除子任务 ' + (i + 1)}
+              onClick={() => setSteps(steps.filter((_, j) => i !== j))}><TrashIcon aria-hidden="true" /></button>
+          </div>)}
+        </div>}
+        {steps.length < maxTodoSteps && <button type="button" className="dock-link" onClick={() => setSteps([...steps, { title: '', done: false }])}>
+          <PlusIcon />添加子任务</button>}
         {formError && <p className="computer-feedback" data-tone="error" role="alert">{formError}</p>}
         <div className="todo-editor-actions">
           {editing && <button className="secondary-button todo-delete" type="button" disabled={busy} onClick={() => confirmDelete({ kind: 'personal', todo: editing })}>
@@ -374,7 +448,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       onConfirm={() => removeTodo(deleting)}>
       <p>{deleting.todo.title}</p>
       {deleting.kind === 'mail' ? <p>原邮件仍可在收件箱查看。</p>
-        : deleting.todo.dailyTimes?.length ? <p>删除后，所有每天重复的提醒都会停止。</p> : null}
+        : deleting.todo.dailyTimes?.length ? <p>删除后，这条待办的所有重复提醒都会停止。</p> : null}
     </ConfirmationDialog>}
   </main>;
 }

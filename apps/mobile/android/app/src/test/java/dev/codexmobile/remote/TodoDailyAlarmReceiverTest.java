@@ -20,6 +20,28 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 28)
 public class TodoDailyAlarmReceiverTest {
     @Test
+    public void recurringRulesPreserveIndividualTimesAndClampShortMonths() throws Exception {
+        Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
+        now.clear();
+        now.set(2028, Calendar.FEBRUARY, 25, 10, 0); // Friday
+        var task = new org.json.JSONObject("{\"repeat\":{\"kind\":\"weekdays\"},"
+                + "\"dailyCompletion\":{\"day\":\"2028-02-25\",\"times\":[\"12:00\"]}}");
+        Calendar expected = (Calendar) now.clone();
+        expected.set(2028, Calendar.FEBRUARY, 28, 12, 0);
+        assertEquals(expected.getTimeInMillis(), TodoDailyAlarmReceiver.nextAt(task, now, "12:00"));
+        assertEquals(TodoDailyAlarmReceiver.nextAt(now, "18:00"), TodoDailyAlarmReceiver.nextAt(task, now, "18:00"));
+        task = new org.json.JSONObject("{\"repeat\":{\"kind\":\"weekly\",\"weekdays\":[1,7]}}");
+        expected.set(2028, Calendar.FEBRUARY, 27, 12, 0);
+        assertEquals(expected.getTimeInMillis(), TodoDailyAlarmReceiver.nextAt(task, now, "12:00"));
+        task = new org.json.JSONObject("{\"repeat\":{\"kind\":\"monthly\",\"monthDay\":31}}");
+        expected.set(2028, Calendar.FEBRUARY, 29, 12, 0);
+        assertEquals(expected.getTimeInMillis(), TodoDailyAlarmReceiver.nextAt(task, now, "12:00"));
+        now.setTimeInMillis(expected.getTimeInMillis());
+        expected.set(2028, Calendar.MARCH, 31, 12, 0);
+        assertEquals(expected.getTimeInMillis(), TodoDailyAlarmReceiver.nextAt(task, now, "12:00"));
+    }
+
+    @Test
     public void alarmClockSurvivesLostScheduleAndDoesNotAlertAgainAfterDelivery() {
         Context context = ApplicationProvider.getApplicationContext();
         var alarms = context.getSystemService(AlarmManager.class);

@@ -11,6 +11,8 @@ import { cacheScope } from '../lib/remoteCache';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardIcon, MailIcon, MonitorIcon, PowerIcon, SettingsIcon, UpdateIcon } from './Icons';
 import { SearchField } from './SearchField';
+import { MailPersonalReminder, MailReplyDigest } from './MailFocus';
+import { mailRows, type MailFilter } from '../lib/mailPriority';
 import { MailReplyDraft } from './MailReplyDraft';
 
 type Importance = 'important' | 'normal' | 'promotion';
@@ -61,7 +63,17 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [inbox, setInbox] = useState<Inbox>();
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'important'>('all');
+  const [filter, setFilter] = useState<MailFilter>('all');
+  const [today, setToday] = useState(() => new Date());
+  useEffect(() => {
+    const checkDay = () => {
+      const now = new Date();
+      setToday(day => day.toDateString() === now.toDateString() ? day : now);
+    };
+    const timer = window.setInterval(checkDay, 60_000);
+    document.addEventListener('visibilitychange', checkDay);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', checkDay); };
+  }, []);
   const [bodyVersion, setBodyVersion] = useState<'original' | 'translated'>('original');
   const [selected, setSelected] = useState<string>();
   const [detail, setDetail] = useState<Detail>();
@@ -232,11 +244,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
     } finally { setActionBusy(false); }
   }
 
-  const rows = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return inbox?.rows.filter(row => (filter === 'all' || row.importance === filter || (filter === 'important' && !row.importance && row.priority)) &&
-      (!term || `${row.subject} ${row.sender} ${row.summary ?? ''} ${row.action ?? ''}`.toLowerCase().includes(term))) ?? [];
-  }, [inbox, filter, query]);
+  const rows = useMemo(() => mailRows(inbox?.rows ?? [], filter, query, today), [inbox, filter, query, today]);
   const canChange = connected && !actionBusy;
   const mailboxLabel = inbox?.mailbox ? mailboxName(inbox.mailbox) : '邮件';
   const accounts = inbox?.mailboxes ?? [];
@@ -275,11 +283,13 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         <button className="primary-button" type="button" onClick={openSettings}>查看连接方法</button>
       </section>}
       {inbox?.configured && <>
+        {connected && inbox.smartMail && <MailReplyDigest key={accountKey} endpoint={endpoint} snapshot={inbox} now={today} onOpen={showMail} />}
         <SearchField label="搜索邮件" placeholder="搜索主题、发件人或摘要" value={query} onChange={setQuery} />
         <div className="mail-list-controls">
-          <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : 1}>
+          <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : filter === 'important' ? 1 : 2}>
             <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
             <button type="button" aria-pressed={filter === 'important'} onClick={() => setFilter('important')}>{inbox.smartMail ? '重要' : '重点'}</button>
+            <button type="button" aria-pressed={filter === 'deadline'} onClick={() => setFilter('deadline')}>截止</button>
           </div>
           <small role="status">{inbox.syncing || syncRequested ? '同步中…' : inbox.pendingAnalysis ? `${inbox.pendingAnalysis} 封待分析`
             : inbox.lastSyncAt ? `${dateLabel(inbox.lastSyncAt)} 同步` : ''}</small>
@@ -287,13 +297,14 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         {inbox.smartMail && inbox.provider === 'off' && <button type="button" className="secondary-button mail-enable-ai"
           onClick={openSettings}>开启自动摘要与分类<ChevronRightIcon aria-hidden="true" /></button>}
         {rows.length === 0 && <p className="mail-empty">{query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
-        <ul className="mail-list">{rows.map(row => <li key={row.id}>
+        <ul className="mail-list">{rows.map(({ row, deadline, important }) => <li key={row.id}>
           <button className="mail-row" type="button" onClick={() => showMail(row.id)}>
-            <span className="mail-row-icon" data-priority={row.importance === 'important' || row.priority}><MailIcon /></span>
+            <span className="mail-row-icon" data-priority={important}><MailIcon /></span>
             <span className="mail-row-copy">
               <span className="mail-row-meta"><span>{row.sender}</span>{row.importance === 'important' && <strong>重要</strong>}
                 {!row.importance && row.priority && <strong>重点</strong>}<time>{dateLabel(row.receivedAt)}</time></span>
               <strong className="mail-subject">{row.subject}</strong>
+              {deadline && row.task?.state !== 'done' && <span className="mail-deadline">{deadline.source} · {deadline.text}</span>}
               {row.summary && <span className="mail-preview">{row.summary}</span>}
             </span>
             <ChevronRightIcon className="mail-row-arrow" />
@@ -357,6 +368,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
+        <MailPersonalReminder key={detail.id} mail={detail} />
         {detail.importance !== 'promotion' && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} />}
         <section className="mail-body" aria-label="邮件正文">
           {detail.translation

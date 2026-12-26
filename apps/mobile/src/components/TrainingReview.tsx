@@ -9,6 +9,7 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { ChevronDownIcon, ChevronRightIcon, EditIcon } from './Icons';
 import { TrainingAnalysisPanel } from './TrainingAnalysisPanel';
 import { TrainingProfileSheet } from './TrainingPersonalSheets';
+import { MuscleProgress } from './TrainingProgress';
 
 const periods = [
   { id: 'day', label: '日', current: '今日', historical: '单日训练', previous: '前一天', next: '后一天' },
@@ -142,6 +143,7 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
       input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable}
       photoEvidence={photoEvidence} onRemovePhotos={onRemovePhotoEvidence}
       onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
+    <MuscleProgress key={'muscles:' + reportKey} history={history} end={statistics.end > today ? today : statistics.end} />
     {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
     {personal && profileOpen && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setProfileOpen(false)}
       onSave={async profile => { await saveTrainingProfile(profile); setPersonal(current => current && { ...current, profile }); }} />}

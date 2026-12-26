@@ -11,18 +11,27 @@ import { NotesComparison } from './NotesComparison';
 import { NotesCamera } from './NotesCamera';
 import { BodyMeasurements } from './BodyMeasurements';
 import { SearchField } from './SearchField';
+import { MoreIcon } from './Icons';
+import { Markdown } from './Markdown';
+import { appendDictation, noteMatches, noteTags } from '../lib/noteActions';
+import { NoteActions, type NoteHandoff } from './NoteActions';
 import './private-notes.css';
 
 const angles = Object.keys(photoAngles) as PhotoAngle[];
 const byDate = (a: Note, b: Note) => b.date.localeCompare(a.date) || b.editedAt - a.editedAt;
 const failureMessage = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
 
-export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTraining }: {
+export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTraining, initialNote, ...handoff }: NoteHandoff & {
+  initialNote?: string;
   body: boolean; onBack: () => void; backLabel: string; reviewConfig?: RemoteConfig;
   onUseForTraining?: (evidence: TrainingPhotoEvidence, noteIds: string[]) => Promise<void>;
 }) {
   const [notes, setNotes] = useState<Note[]>();
   const [search, setSearch] = useState('');
+  const [folder, setFolder] = useState('');
+  const [tag, setTag] = useState('');
+  const [action, setAction] = useState<Note>();
+  const opened = useRef<string | undefined>(undefined);
   const [editing, setEditing] = useState<Note>();
   const [deleting, setDeleting] = useState<Note>();
   const [compare, setCompare] = useState(false);
@@ -39,10 +48,21 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
     return () => { live = false; };
   }, [supported, loadAttempt]);
 
+  useEffect(() => {
+    if (!notes || body || !initialNote || opened.current === initialNote) return;
+    opened.current = initialNote;
+    const target = notes.find(item => item.kind === 'note' && item.id === initialNote);
+    if (target) setEditing(target);
+    else setError('原备忘录已删除或不在这台手机上。');
+  }, [notes, body, initialNote]);
+  const entries = (notes ?? []).filter(n => n.kind === 'note');
+  const folders = [...new Set(entries.flatMap(n => n.folder ? [n.folder] : []))];
+  const tags = [...new Set(entries.flatMap(n => Array.isArray(n.tags) ? n.tags : []))];
+  const activeFolder = folders.includes(folder) ? folder : '';
+  const activeTag = tags.includes(tag) ? tag : '';
   const records = (notes ?? []).filter(note => note.kind === 'body').sort(byDate);
   const query = search.trim().toLocaleLowerCase();
-  const normalNotes = (notes ?? []).filter(note => note.kind === 'note' &&
-    (!query || (note.title + '\n' + note.text).toLocaleLowerCase().includes(query)))
+  const normalNotes = entries.filter(note => noteMatches(note, query, activeFolder, activeTag))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt);
   const visible = body ? records : normalNotes;
   const comparable = records.filter(note => note.photos.length > 0);
@@ -81,7 +101,15 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
             <span className="dock-row-icon"><ShieldIcon /></span>
             <span className="dock-row-copy"><strong>密码箱</strong><small>独立加密 · 验证后查看</small></span><ChevronRightIcon />
           </button>
-          <SearchField label="搜索备忘录" placeholder="搜索标题或正文" value={search} onChange={setSearch} />
+          <SearchField label="搜索备忘录" placeholder="搜索标题、正文、文件夹或标签" value={search} onChange={setSearch} />
+          {(folders.length > 0 || tags.length > 0) && <div className="notes-category">
+            <select aria-label="文件夹筛选" value={activeFolder} onChange={e => setFolder(e.target.value)}>
+              <option value="">全部文件夹</option>{folders.map(f => <option value={f} key={f}>{f}</option>)}
+            </select>
+            <select aria-label="标签筛选" value={activeTag} onChange={e => setTag(e.target.value)}>
+              <option value="">全部标签</option>{tags.map(t => <option value={t} key={t}>#{t}</option>)}
+            </select>
+          </div>}
         </> : <div className="notes-body-heading">
           <h2>照片记录</h2>
           <div className="notes-photo-heading-actions">
@@ -100,11 +128,14 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
                   <strong>{note.title || (note.kind === 'body' ? note.date : '无标题备忘')}</strong>
                   {note.pinned && note.kind === 'note' && <span className="notes-pin">置顶</span>}
                 </span>
+                {!body && (note.folder || note.tags?.length) ? <small>{[note.folder, ...(note.tags ?? []).map(t => '#' + t)].filter(Boolean).join(' · ')}</small> : null}
                 <small>{note.kind === 'body'
                   ? [note.title && note.date, note.photos.map(photo => photoAngles[photo.angle]).join(' · ')].filter(Boolean).join(' · ')
                   : note.text.trim().replace(/\s+/g, ' ') || (note.photos.length ? note.photos.length + ' 张照片' : note.date)}</small>
               </span>
             </button>
+            {!body && <button type="button" className="nav-icon-button" aria-label={'使用备忘 ' + (note.title || note.date)}
+              onClick={() => setAction(note)}><MoreIcon /></button>}
             <button type="button" className="nav-icon-button notes-delete" aria-label={`删除 ${note.title || note.date}`}
               onClick={() => setDeleting(note)}><TrashIcon /></button>
           </div>)}
@@ -115,6 +146,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
         </section> : !error && <p className="utility-muted" role="status">正在读取{body ? '身材记录' : '本机备忘录'}…</p>}
       </>}
     </div>
+    {action && <NoteActions note={action} {...handoff} onClose={() => setAction(undefined)} />}
     {editing && <NoteEditor key={editing.id} note={editing} onSave={save} onClose={() => setEditing(undefined)} />}
     {compare && <NotesComparison notes={comparable} config={reviewConfig} onClose={() => setCompare(false)} onUseForTraining={onUseForTraining} />}
     {deleting && <ConfirmationDialog title={body ? '删除这条身材记录？' : '删除这条备忘？'} icon={<TrashIcon />} confirmLabel="删除"
@@ -133,6 +165,8 @@ function NoteEditor({ note, onSave, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(note);
+  const [tagText, setTagText] = useState((note.tags ?? []).join(' '));
+  const [previewText, setPreviewText] = useState(false);
   const [images, setImages] = useState<Record<string, string>>({});
   const [sources, setSources] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -185,13 +219,15 @@ function NoteEditor({ note, onSave, onClose }: {
 
   async function save() {
     if (busy) return;
+    const tags = noteTags(tagText);
+    if (!isBody && (tags.length > 12 || tags.some(t => t.length > 24))) { setError('最多 12 个标签，每个不超过 24 字。'); return; }
     if (!draft.title.trim() && !draft.text.trim() && !draft.photos.length) { setError('先写点内容或选择一张照片。'); return; }
     if (isBody && !draft.photos.length) { setError('身材记录至少需要一张照片。'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) { setError('请选一个有效日期。'); return; }
     setBusy(true);
     setError('');
     try {
-      await onSave({ ...draft, title: draft.title.trim(), editedAt: Date.now() },
+      await onSave({ ...draft, ...(!isBody ? { tags, folder: draft.folder?.trim() } : {}), title: draft.title.trim(), editedAt: Date.now() },
         draft.photos.flatMap(({ id }) => images[id] ? [{ id, data: images[id] }] : []));
       dialog.current?.close();
     } catch (failure) { setError(failureMessage(failure, '备忘未保存，请重试。')); }
@@ -207,8 +243,32 @@ function NoteEditor({ note, onSave, onClose }: {
         maxLength={120} placeholder={isBody ? '可选，例如「11 月对比」' : '给备忘录起个名字'} enterKeyHint="next" /></label>
       {isBody && <label>拍摄日期<input type="date" value={draft.date} max={trainingDateKey(new Date())}
         onChange={event => setDraft({ ...draft, date: event.target.value })} /></label>}
+      {!isBody && <>
+        <div className="notes-category">
+          <label>文件夹<input value={draft.folder ?? ''} maxLength={36} placeholder="未分类" onChange={e => setDraft({ ...draft, folder: e.target.value })} /></label>
+          <label>标签<input value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>
+        </div>
+        <div className="notes-category">
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => setPreviewText(!previewText)}>
+            {previewText ? '继续编辑' : 'Markdown 预览'}</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
+            setBusy(true); setError('');
+            try {
+              const result = await privateJournal.dictate();
+              if (result.text) {
+                const text = appendDictation(draft.text, result.text);
+                if (text === undefined) setError('追加后超过 8000 字，请缩短原文再试。');
+                else { setDraft(current => ({ ...current, text })); setPreviewText(false); }
+              }
+            } catch { setError('系统听写不可用，请使用键盘语音输入。'); }
+            finally { setBusy(false); }
+          }}>系统听写</button>
+        </div>
+        <small>听写使用手机的语音服务，可能需要联网。</small>
+      </>}
+      {previewText ? <div className="note-markdown"><Markdown content={draft.text || '还没有正文'} /></div> :
       <label>{isBody ? '备注' : '正文'}<textarea rows={4} value={draft.text} maxLength={8000}
-        onChange={event => setDraft({ ...draft, text: event.target.value })} placeholder="写点什么…" /></label>
+        onChange={event => setDraft({ ...draft, text: event.target.value })} placeholder="写点什么…" disabled={busy} /></label>}
       {!isBody && <label className="notes-check"><input type="checkbox" checked={draft.pinned}
         onChange={event => setDraft({ ...draft, pinned: event.target.checked })} />置顶这条备忘</label>}
       <section className="notes-attachments" aria-label="照片附件">

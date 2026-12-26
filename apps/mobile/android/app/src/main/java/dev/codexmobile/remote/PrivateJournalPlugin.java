@@ -2,6 +2,10 @@ package dev.codexmobile.remote;
 
 import android.content.ContentValues;
 import android.content.Intent;
+import android.app.Activity;
+import android.speech.RecognizerIntent;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
@@ -115,6 +119,28 @@ public final class PrivateJournalPlugin extends Plugin {
             call.resolve(new JSObject().put("data", Base64.encodeToString(
                     read(file, PrivateFile.deviceKey(KEY, false, false)), Base64.NO_WRAP)));
         } catch (Exception failure) { call.reject("照片无法读取。"); }
+    }
+
+    // User-initiated system dictation. No microphone permission, recording or background listener.
+    @PluginMethod
+    public void dictate(PluginCall call) {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "说出要追加到备忘录的内容");
+        try { startActivityForResult(call, intent, "finishDictation"); }
+        catch (RuntimeException ex) { call.reject("当前手机没有可用的系统听写服务，请使用键盘语音输入。"); }
+    }
+
+    @ActivityCallback
+    private void finishDictation(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        var data = result.getData();
+        var words = result.getResultCode() == Activity.RESULT_OK && data != null
+                ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        String text = words == null || words.isEmpty() || words.get(0) == null ? "" : words.get(0);
+        call.resolve(new JSObject().put("text", text));
     }
 
     @PluginMethod

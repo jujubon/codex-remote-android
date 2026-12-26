@@ -1,0 +1,31 @@
+.campus-mail-screen .mail-list-controls { flex-wrap: wrap; }
+.campus-mail-screen .mail-filters { --segments: 3; }
+.mail-deadline { font-size: .79rem; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-digest, .mail-personal-reminder { padding-inline: 12px; border-radius: 14px; background: var(--surface-subtle); min-width: 0; }
+.mail-digest.mail-detail-disclosure > summary, .mail-personal-reminder .mail-detail-disclosure > summary {
+  color: var(--accent); font-size: .875rem; font-weight: 600;
+}
+.mail-digest summary span { font-size: .75rem; color: var(--muted); font-weight: 400; margin-inline-start: auto; }
+.mail-digest p, .mail-reminder-fields small, .mail-digest button small { font-size: .77rem; line-height: 1.5; color: var(--muted); }
+.mail-digest p { margin: 0 0 10px; }
+.mail-digest button {
+  display: grid; gap: 3px; min-height: 44px; width: 100%; padding: 10px 0; border-top: 1px solid var(--line);
+  color: var(--ink); text-align: start; overflow-wrap: anywhere; font-size: .875rem;
+}
+.mail-digest button:active { background: var(--surface-pressed); }
+.mail-personal-reminder > small { padding-top: 8px; color: var(--accent); }
+.mail-personal-reminder > p { padding-block: 10px; }
+.mail-personal-reminder .mail-detail-disclosure > summary svg:first-child { transform: none; width: 16px; height: 16px; }
+.mail-personal-reminder .mail-detail-disclosure > summary svg:last-child { margin-inline-start: auto; }
+.mail-reminder-fields, .mail-reminder-fields label { display: grid; gap: 6px; min-width: 0; }
+.mail-reminder-fields { gap: 10px; padding-bottom: 12px; }
+.mail-reminder-fields input {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; background: var(--surface);
+  color: var(--ink); border-radius: 10px; border: 1px solid var(--line); padding: 8px; font-size: 1rem;
+}
+.mail-reminder-fields [role=group] { display: flex; flex-wrap: wrap; gap: 6px; }
+.mail-reminder-fields [role=group] button {
+  flex: 1 0 auto; padding: 4px 7px; min-height: 44px; font-size: .8125rem; border-radius: 10px;
+  color: var(--ink); background: var(--surface);
+}
+.mail-reminder-fields [role=group] button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 650; }

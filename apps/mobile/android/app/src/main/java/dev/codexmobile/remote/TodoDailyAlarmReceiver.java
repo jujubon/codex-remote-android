@@ -80,12 +80,12 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
             if (at <= 0 || at != onceAt(todo) || at > now.getTimeInMillis()) return;
         } else {
             if (!validTime(time) || !hasTime(todo, time)) return;
-            if (at > now.getTimeInMillis()) {
-                schedule(context, id, time, at);
-                return;
-            }
-            schedule(context, id, time, nextAt(now, time));
-            if ((at > 0 && !localDay(now).equals(localDay(at))) || completedToday(todo, now, time)) return;
+            // Re-read the current rule. A delivery already queued before an edit
+            // must not notify on the old weekday or overwrite the new schedule.
+            long next = nextAt(todo, now, time);
+            if (next > 0) schedule(context, id, time, next);
+            if (at > now.getTimeInMillis() || !occursOn(todo, now)
+                    || (at > 0 && !localDay(now).equals(localDay(at))) || completedToday(todo, now, time)) return;
         }
         var receipt = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
         String key = "received:" + id + ":" + time;
@@ -206,23 +206,43 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         for (int index = 0; index < times.length(); index++) {
             String time = times.optString(index);
             if (validTime(time)) {
-                long next = nextAt(now, time);
-                if (completedToday(todo, now, time) && localDay(now).equals(localDay(next))) {
-                    next = nextAt(atOnDay(now, time), time);
-                }
-                schedule(context, id, time, next);
+                long next = nextAt(todo, now, time);
+                if (next > 0) schedule(context, id, time, next);
             }
         }
     }
 
-    static long nextAt(Calendar now, String time) {
-        Calendar next = atOnDay(now, time);
-        if (!next.after(now)) {
-            next.add(Calendar.DATE, 1);
-            next.set(Calendar.HOUR_OF_DAY, Integer.parseInt(time.substring(0, 2)));
-            next.set(Calendar.MINUTE, Integer.parseInt(time.substring(3, 5)));
+    static boolean occursOn(JSONObject todo, Calendar date) {
+        JSONObject repeat = todo.optJSONObject("repeat");
+        if (repeat == null) return !todo.has("repeat");
+        int weekday = (date.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1;
+        switch (repeat.optString("kind")) {
+            case "weekdays": return weekday <= 5;
+            case "weekly":
+                JSONArray days = repeat.optJSONArray("weekdays");
+                if (days == null) return false;
+                for (int index = 0; index < Math.min(7, days.length()); index++) {
+                    if (days.optInt(index) == weekday) return true;
+                }
+                return false;
+            case "monthly":
+                int day = repeat.optInt("monthDay");
+                return day >= 1 && day <= 31
+                        && date.get(Calendar.DATE) == Math.min(day, date.getActualMaximum(Calendar.DATE));
+            default: return false;
         }
-        return next.getTimeInMillis();
+    }
+
+    static long nextAt(Calendar now, String time) { return nextAt(new JSONObject(), now, time); }
+
+    static long nextAt(JSONObject todo, Calendar now, String time) {
+        Calendar day = (Calendar) now.clone();
+        for (int offset = 0; offset <= 31; offset++, day.add(Calendar.DATE, 1)) {
+            if (!occursOn(todo, day) || (offset == 0 && completedToday(todo, now, time))) continue;
+            Calendar at = atOnDay(day, time);
+            if (at.after(now)) return at.getTimeInMillis();
+        }
+        return 0;
     }
 
     static Calendar atOnDay(Calendar now, String time) {
@@ -315,7 +335,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, "待办提醒", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("单次和每天重复的待办提醒");
+            channel.setDescription("单次、每天、工作日、每周和每月待办提醒");
             channel.enableVibration(false);
             manager.createNotificationChannel(channel);
         }

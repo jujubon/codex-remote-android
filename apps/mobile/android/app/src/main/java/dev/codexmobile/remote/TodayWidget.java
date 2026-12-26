@@ -152,6 +152,7 @@ public final class TodayWidget extends AppWidgetProvider {
                     pending.add(new Todo(id, at, title, at <= clock ? "已到点 · " + label : label));
                 }
             } else {
+                if (!TodoDailyAlarmReceiver.occursOn(todo, now)) continue;
                 for (int j = 0; j < times.length(); j++) {
                     String time = times.optString(j);
                     if (!TodoDailyAlarmReceiver.validTime(time)) continue;

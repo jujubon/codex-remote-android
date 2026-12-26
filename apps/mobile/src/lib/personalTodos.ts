@@ -2,10 +2,19 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
 import { refreshTodayWidget } from './todayWidget';
+import { occursOn, validRepeat, type TodoRepeat } from './todoCalendar';
 
 export type TodoSource = { scope: string; assistant: 'codex' | 'antigravity' | 'copilot'; threadId: string; messageId: string };
 export type PersonalTodo = { source?: TodoSource; id: number; title: string; done: boolean; remindAt?: number; dailyTimes?: string[];
+  noteId?: string; repeat?: TodoRepeat; subtasks?: TodoStep[]; subtaskDay?: string;
   dailyCompletion?: { day: string; times: string[] } };
+export type TodoStep = { title: string; done: boolean };
+export const maxTodoSteps = 24;
+
+export function todoSteps(todo: PersonalTodo, day: string) {
+  const steps = todo.subtasks ?? [];
+  return todo.dailyTimes?.length && todo.subtaskDay !== day ? steps.map(step => ({ ...step, done: false })) : steps;
+}
 
 const storageKey = 'codex.remote.personal-todos';
 export type TodoReminderStatus = { display: boolean; exact: boolean; banner: boolean; testAt?: number; testReceived?: number;
@@ -60,11 +69,13 @@ export function dailyCompletedTimes(todo: PersonalTodo, day: string): string[] {
 
 export function personalTodoDone(todo: PersonalTodo, day: string) {
   if (!todo.dailyTimes?.length) return todo.done;
+  if (!occursOn(todo.repeat, new Date(day + 'T12:00:00'))) return false;
   const completed = dailyCompletedTimes(todo, day);
   return todo.dailyTimes.every(time => completed.includes(time));
 }
 
 export function duePersonalTodo(todo: PersonalTodo, now: Date): string | undefined {
+  if (todo.dailyTimes?.length && !occursOn(todo.repeat, now)) return;
   if (personalTodoDone(todo, localTodoDay(now))) return;
   if (!todo.dailyTimes?.length) {
     if (todo.remindAt !== undefined && todo.remindAt <= now.getTime()) return '提醒已到点';
@@ -107,8 +118,14 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
         id = -1_000_000_000 - crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000_000;
       } while (todos.some(item => item.id === id));
     }
+    if (!remove && change.repeat && (!validRepeat(change.repeat) || !change.dailyTimes?.length || change.remindAt != null)) {
+      throw new Error('请检查重复日期和提醒时间。');
+    }
     const completion = previous?.dailyCompletion;
-    const todo = { ...change, source: previous?.source ?? change.source, id, dailyCompletion: completion && change.dailyTimes?.length ? {
+    const keep = completion && change.dailyTimes?.length && occursOn(change.repeat, new Date(completion.day + 'T12:00:00'));
+    const todo = { ...change, source: previous?.source ?? change.source, noteId: previous?.noteId ?? change.noteId, id,
+      subtaskDay: change.dailyTimes?.length && change.subtasks?.length ? change.subtaskDay ?? localTodoDay() : undefined,
+      dailyCompletion: keep ? {
       day: completion.day, times: completion.times.filter(time => change.dailyTimes?.includes(time)),
     } : undefined };
     const next = remove ? todos.filter(item => item.id !== id)
@@ -116,7 +133,7 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
     await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
     const notice = await updateReminder(remove ? { ...todo, done: true } : todo, previous)
       .catch(() => '待办已更新，但系统未能更新提醒通知。');
-    return { todos: next, notice };
+    return { todos: next, notice, id };
   });
 }
 
@@ -125,6 +142,7 @@ export function setDailyTodoCompleted(id: number, time: string, done: boolean, d
     if (day !== localTodoDay()) throw new Error('日期已变更，请重新勾选。');
     const todo = todos.find(item => item.id === id);
     if (!todo?.dailyTimes?.includes(time)) throw new Error('这条提醒已不存在。');
+    if (!occursOn(todo.repeat, new Date(day + 'T12:00:00'))) throw new Error('今天没有这条提醒。');
     const times = dailyCompletedTimes(todo, day).filter(item => item !== time);
     if (done) times.push(time);
     const next = todos.map(item => item.id === id ? { ...item, dailyCompletion: { day, times } } : item);
@@ -135,6 +153,23 @@ export function setDailyTodoCompleted(id: number, time: string, done: boolean, d
       catch { return { todos: next, notice: '已记录完成状态，但提醒未能重新安排。' }; }
     }
     return { todos: next, notice: '' };
+  });
+}
+
+export function toggleTodoStep(id: number, index: number, day: string) {
+  return updateTodos(async todos => {
+    const todo = todos.find(item => item.id === id);
+    if (!todo?.subtasks?.[index]) throw new Error('子任务已变更，请重新打开待办。');
+    if (todo.dailyTimes?.length && (day !== localTodoDay() || !occursOn(todo.repeat, new Date(day + 'T12:00:00')))) {
+      throw new Error('请在提醒当天勾选子任务。');
+    }
+    const subtasks = todoSteps(todo, day).map((step, i) => i === index ? { ...step, done: !step.done } : step);
+    const next = todos.map(item => item.id !== id ? item : {
+      ...item, subtasks, subtaskDay: item.dailyTimes?.length ? day : undefined,
+    });
+    // Checklist progress is independent from reminders and never cancels alarms.
+    await Preferences.set({ key: storageKey, value: JSON.stringify(next) });
+    return next;
   });
 }
 

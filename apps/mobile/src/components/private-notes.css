@@ -265,3 +265,11 @@
   text-align: center;
 }
 .notes-camera-status svg { width: 24px; height: 24px; }
+
+.notes-category { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.notes-category :is(select,button,input,label) { min-width:0; max-width:100%; }
+.notes-category select { color:inherit; background:var(--surface); border-radius:12px; border:1px solid var(--line); padding-inline:9px; min-height:44px; }
+.note-markdown { padding:12px; border-radius:14px; border:1px solid var(--line); overflow-wrap:anywhere; min-width:0; overflow:auto; }
+.note-preview-photo { max-width:100%; max-height:240px; object-fit:contain; justify-self:center; }
+.note-photo-choices { display:flex; flex-wrap:wrap; gap:8px; }
+.note-photo-choices [aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }

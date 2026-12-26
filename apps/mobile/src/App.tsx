@@ -92,9 +92,11 @@ export function App() {
   const [hubOpen, setHubOpen] = useState(false);
   const [messageFocus, setMessageFocus] = useState<TodoSource>();
   const [notificationTarget, setNotificationTarget] = useState<{ id?: string }>();
+  const [notePhoto, setNotePhoto] = useState<File>();
+  const [initialNote, setInitialNote] = useState<string>();
   const [reviewPrompt, setReviewPrompt] = useState<string>();
   const [copilotReview, setCopilotReview] = useState<{ login: string; text: string; id: string }>();
-  const notesOrigin = useRef<'workbench' | 'training'>('workbench');
+  const notesOrigin = useRef<'workbench' | 'training' | 'todos'>('workbench');
   const [startTrainingInAnalysis, setStartTrainingInAnalysis] = useState(false);
   const [trainingPhotoEvidence, setTrainingPhotoEvidence] = useState<{ scope: string; evidence: TrainingPhotoEvidence }>();
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
@@ -213,7 +215,8 @@ export function App() {
     }
   }, []);
 
-  const openNotes = useCallback((from: 'workbench' | 'training') => {
+  const openNotes = useCallback((from: 'workbench' | 'training' | 'todos', noteId?: string) => {
+    setInitialNote(from === 'todos' ? noteId : undefined);
     if (from === 'training') setTrainingPhotoEvidence(undefined);
     notesOrigin.current = from;
     goToPage('notes');
@@ -393,7 +396,7 @@ export function App() {
     workbenchScroll.current = 0;
     hubPosition.current = emptyHub();
     returnToHub.current = false;
-    setReviewPrompt(undefined);
+    setReviewPrompt(undefined); setNotePhoto(undefined);
     goToPage('workbench');
   }
 
@@ -470,7 +473,15 @@ export function App() {
   const quotaPercent = assistantQuotaPercent(activeUsage.usage, activeAssistant);
   const photoEvidence = trainingPhotoEvidence?.scope === trainingScope ? trainingPhotoEvidence?.evidence : undefined;
   const notesScreen = <NotesScreen key={notesOrigin.current} body={notesOrigin.current === 'training'} onBack={closeNotes}
-    backLabel={notesOrigin.current === 'training' ? '返回健身' : config ? '返回工作台' : '返回连接设置'}
+    initialNote={initialNote}
+    canCodex={remote.desktopOnly && remote.codexReady}
+    canPhoto={canTransfer && remote.antigravityAvailable && remote.antigravityAttachments}
+    onDraft={config && canWriteChat && remote.phase === 'connected' ? (assistant, prompt, file) => {
+      openNewThread(assistant);
+      setReviewPrompt(prompt);
+      setNotePhoto(file);
+    } : undefined}
+    backLabel={notesOrigin.current === 'training' ? '返回健身' : notesOrigin.current === 'todos' ? '返回待办' : config ? '返回工作台' : '返回连接设置'}
     onUseForTraining={trainingScope && !pairedDevice && notesOrigin.current === 'training' ? async (evidence, noteIds) => {
       await privateJournal.trainingObservation({ scope: trainingScope, evidence, noteIds });
       setTrainingPhotoEvidence({ scope: trainingScope, evidence });
@@ -490,7 +501,7 @@ export function App() {
 
   if (!config && homePage === 'todos' && !showSettings) {
     return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>
-      <TodoScreen canLoadMail={false} mailRevision={0} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
+      <TodoScreen onOpenNote={localNotes ? id => openNotes('todos', id) : undefined} canLoadMail={false} mailRevision={0} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
         onBack={() => goToPage('workbench')} onOpenMail={openMail} />
     </Suspense></div>;
   }
@@ -517,7 +528,7 @@ export function App() {
             setHubOpen(false);
             setNotificationTarget(undefined);
             setMessageFocus(undefined);
-            setReviewPrompt(undefined);
+            setReviewPrompt(undefined); setNotePhoto(undefined);
             setCopilotReview(undefined);
             setAttention(undefined);
           }
@@ -607,7 +618,7 @@ export function App() {
   }
 
   function openNewThread(assistant: Assistant, directory?: string) {
-    setReviewPrompt(undefined);
+    setReviewPrompt(undefined); setNotePhoto(undefined);
     setNewDirectory(directory);
     setNewAssistant(assistant);
     setShowNewThread(true);
@@ -737,7 +748,7 @@ export function App() {
             !connected ? '等待电脑连接，恢复后自动分析。' : !canWriteChat ? '此设备需要聊天权限才能生成训练分析。' : undefined
           } />
         ) : visiblePage === 'todos' ? (
-          <TodoScreen mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}
+          <TodoScreen onOpenNote={localNotes ? id => openNotes('todos', id) : undefined} mailConfig={pairedDevice ? undefined : deviceConfig ?? undefined} canLoadMail={connected && !pairedDevice}
             mailRevision={remote.mailRevision} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
             onBack={() => goToPage('workbench')}
             canOpenSource={canOpenSource}
@@ -876,7 +887,7 @@ export function App() {
         }}
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
-        <NewThreadSheet initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
+        <NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
           assistant={newAssistant}
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
@@ -889,7 +900,7 @@ export function App() {
             ...(newAssistant === 'antigravity' || !remote.desktopProjectMenus
               ? remote.threads.filter(thread => !thread.projectless && (thread.assistant ?? 'codex') === newAssistant).map(thread => thread.cwd) : []),
           ].filter(path => showDirectory(path, newAssistant === 'antigravity' ? 'antigravity:' + listHost : listHost)))]}
-          models={remote.models} defaultModel={remote.selectedModel} onClose={() => { setShowNewThread(false); setReviewPrompt(undefined); }} onStart={async (...args) => {
+          models={remote.models} defaultModel={remote.selectedModel} onClose={() => { setShowNewThread(false); setReviewPrompt(undefined); setNotePhoto(undefined); }} onStart={async (...args) => {
             const fromWorkbench = homePage === 'workbench';
             const started = await remote.startThread(...args);
             if (started) { returnToWorkbench.current = fromWorkbench; goToPage(newAssistant); }

@@ -1,7 +1,8 @@
 import { decryptBackup, encryptBackup, maxBackupBytes } from './backupFile';
 import { parseBackup, type TrainingBackup } from './trainingBackup';
 import { readTrainingBackup, restoreTrainingBackup } from './trainingStore';
-import { importPersonalTodos, loadPersonalTodos, orderedDailyTimes, type PersonalTodo } from './personalTodos';
+import { importPersonalTodos, loadPersonalTodos, maxTodoSteps, orderedDailyTimes, type PersonalTodo } from './personalTodos';
+import { validRepeat } from './todoCalendar';
 import { privateJournal, type Note } from './privateNotes';
 
 const format = 'rovedock-personal';
@@ -24,7 +25,7 @@ export function parsePersonalPart(input: unknown): Part {
     check(Array.isArray(part.todos) && part.todos.length <= 10000);
     for (const todo of part.todos) {
       // Source links are specific to a pairing. Never restore a link supplied by a file.
-      if (todo && typeof todo === 'object') delete todo.source;
+      if (todo && typeof todo === 'object') { delete todo.source; delete todo.noteId; }
       check(todo && Number.isInteger(todo.id) && todo.id <= -1_000_000_000 && todo.id > -2_000_000_000
         && typeof todo.title === 'string' && todo.title.length <= 1000 && typeof todo.done === 'boolean'
         && (todo.remindAt === undefined || timestamp(todo.remindAt) && todo.remindAt > 0));
@@ -32,6 +33,10 @@ export function parsePersonalPart(input: unknown): Part {
         check(Array.isArray(todo.dailyTimes) && todo.dailyTimes.length <= 6 &&
           todo.dailyTimes.every(t => typeof t === 'string') && orderedDailyTimes(todo.dailyTimes).length === todo.dailyTimes.length);
       }
+      if (todo.repeat !== undefined) check(todo.dailyTimes?.length && !todo.remindAt && validRepeat(todo.repeat));
+      if (todo.subtasks !== undefined) check(Array.isArray(todo.subtasks) && todo.subtasks.length <= maxTodoSteps
+        && todo.subtasks.every(step => step && typeof step.title === 'string' && !!step.title.trim() && step.title.length <= 160 && typeof step.done === 'boolean'));
+      if (todo.subtaskDay !== undefined) check(date(todo.subtaskDay));
       const completion = todo.dailyCompletion;
       if (completion !== undefined) check(completion && date(completion.day) && Array.isArray(completion.times)
         && completion.times.every(t => todo.dailyTimes?.includes(t)));
@@ -44,6 +49,9 @@ export function parsePersonalPart(input: unknown): Part {
     check(note && typeof note.id === 'string' && uuid.test(note.id) && !ids.has(note.id)
       && (note.kind === 'note' || note.kind === 'body') && typeof note.title === 'string' && note.title.length <= 120
       && typeof note.text === 'string' && note.text.length <= 8000 && typeof note.pinned === 'boolean'
+      && (note.folder === undefined || typeof note.folder === 'string' && note.folder.length <= 36)
+      && (note.tags === undefined || Array.isArray(note.tags) && note.tags.length <= 12
+        && note.tags.every(t => typeof t === 'string' && t.length <= 24))
       && typeof note.date === 'string' && date(note.date) && timestamp(note.editedAt)
       && Array.isArray(note.photos) && note.photos.length <= 3 && Array.isArray(entry.images)
       && entry.images.length === note.photos.length && new Set(note.photos.map(p => p.id)).size === note.photos.length);
@@ -64,7 +72,7 @@ export async function* personalParts(selection: Categories, password: string) {
   const createdAt = Date.now();
   let part: Part = { createdAt, entries: [] };
   if (selection.training) part.training = await readTrainingBackup();
-  if (selection.todos) part.todos = (await loadPersonalTodos()).map(({ source: _source, ...item }) => item);
+  if (selection.todos) part.todos = (await loadPersonalTodos()).map(({ source: _source, noteId: _noteId, ...item }) => item);
   const encode = (item: Part) => encryptBackup(parsePersonalPart(item), password, format);
   const bytes = (item: unknown) => new TextEncoder().encode(JSON.stringify(item)).length;
   const chunkLimit = maxBackupBytes * .73;
