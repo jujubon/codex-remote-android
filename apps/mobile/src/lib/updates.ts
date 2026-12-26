@@ -20,12 +20,13 @@ export interface StartupUpdate {
   host: boolean;
 }
 
-type PhoneInstallResult = { state: 'permission' | 'installer' | 'inProgress' };
+type PhoneInstallResult = { state: 'permission' | 'installer' | 'inProgress' | 'cancelled' };
 
 export const CompanionUpdate = registerPlugin<{
   install(options: { version: string; sha256: string; bytes?: number }): Promise<PhoneInstallResult>;
-  getProgress(): Promise<PhoneUpdateProgress | { stage: 'idle' }>;
-  addListener(eventName: 'downloadProgress', listener: (progress: PhoneUpdateProgress | { stage: 'idle' }) => void): Promise<PluginListenerHandle>;
+  cancel(options: { attemptId: string }): Promise<{ cancelled: boolean }>;
+  getProgress(): Promise<PhoneUpdateProgress | { stage: 'idle'; attemptId?: string }>;
+  addListener(eventName: 'downloadProgress', listener: (progress: PhoneUpdateProgress | { stage: 'idle'; attemptId?: string }) => void): Promise<PluginListenerHandle>;
 }>('CompanionUpdate');
 
 let phoneInstall: Promise<PhoneInstallResult> | undefined;
@@ -41,14 +42,26 @@ export interface DownloadBytes {
 }
 
 export interface PhoneUpdateProgress extends DownloadBytes {
+  attemptId: string;
   version: string;
   stage: 'preparing' | 'downloading' | 'verifying';
 }
 
 export interface HostUpdate extends DownloadBytes {
+  attemptId?: string;
   version: string;
   failure?: 'metadata' | 'download' | 'integrity' | 'extract' | 'activation';
-  stage: 'pending' | 'downloading' | 'switching' | 'completed' | 'failed';
+  stage: 'pending' | 'downloading' | 'switching' | 'completed' | 'failed' | 'cancelled';
+}
+
+export function cancellableAttempt(update?: HostUpdate | PhoneUpdateProgress): string | undefined {
+  if (!update?.attemptId || !['pending', 'downloading', 'preparing', 'verifying'].includes(update.stage)) return;
+  return update.attemptId;
+}
+
+export function applyPhoneProgress(previous: PhoneUpdateProgress | undefined, next: PhoneUpdateProgress | { stage: 'idle'; attemptId?: string }) {
+  if (next.stage !== 'idle') return next;
+  return next.attemptId && next.attemptId !== previous?.attemptId ? previous : undefined;
 }
 
 export function hostUpdateRunning(update?: HostUpdate): boolean {

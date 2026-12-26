@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingNotice } from './HomeNoticeStack';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
-import { CompanionUpdate, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
+import { CompanionUpdate, applyPhoneProgress, cancellableAttempt, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
 import { AlertIcon, CheckIcon, CloseIcon, GaugeIcon, UpdateIcon } from './Icons';
 import type { ConnectionPhase } from '../types/protocol';
 import { defaultNetwork, type DefaultNetwork } from '../lib/defaultNetwork';
@@ -101,6 +101,7 @@ const hostUpdateLabels: Record<HostUpdate['stage'], string> = {
   downloading: '正在下载电脑更新…',
   switching: '配套服务正在切换版本，手机会自动重连。',
   completed: '电脑配套服务更新完成。',
+  cancelled: '已取消电脑更新。',
   failed: '电脑更新未完成，可重试或手动安装。',
 };
 
@@ -145,7 +146,24 @@ function downloadSize(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
-function DownloadProgress({ label, detail, bytes }: { label: string; detail: string; bytes?: DownloadBytes }) {
+export function DownloadProgress({ label, detail, bytes, onCancel }: {
+  label: string; detail: string; bytes?: DownloadBytes; onCancel?: () => Promise<void>;
+}) {
+  const lock = useRef(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [failure, setFailure] = useState(false);
+  async function cancel() {
+    if (!onCancel || lock.current) return;
+    lock.current = true;
+    setCancelling(true);
+    setFailure(false);
+    try { await onCancel(); }
+    catch { setFailure(true); }
+    finally {
+      lock.current = false;
+      setCancelling(false);
+    }
+  }
   const loaded = bytes?.downloadedBytes;
   const total = bytes?.totalBytes;
   const hasLoaded = typeof loaded === 'number' && Number.isSafeInteger(loaded) && loaded >= 0;
@@ -153,9 +171,9 @@ function DownloadProgress({ label, detail, bytes }: { label: string; detail: str
   const fraction = hasLoaded && hasTotal ? Math.min(1, loaded / total) : undefined;
   const percent = fraction === undefined ? undefined : Math.floor(fraction * 100);
   const sizes = hasLoaded ? (hasTotal ? `${downloadSize(loaded)} / ${downloadSize(total)}` : downloadSize(loaded)) : '';
-  return <div className="update-download">
+  return <div className="update-download" data-cancellable={Boolean(onCancel) || undefined}>
     <div className="update-download-caption">
-      <span><strong>{label}</strong><small>{detail}</small></span>
+      <span><strong>{label}</strong><small>{cancelling ? '正在取消…' : detail}</small></span>
       {percent !== undefined && <strong className="update-download-percent">{percent}%</strong>}
     </div>
     <div className="update-download-track" role="progressbar" aria-label={`${label}下载进度`}
@@ -164,6 +182,11 @@ function DownloadProgress({ label, detail, bytes }: { label: string; detail: str
       <span style={fraction === undefined ? undefined : { transform: `scaleX(${fraction})` }} />
     </div>
     {sizes && <small className="update-download-size">{sizes}</small>}
+    {onCancel && <button type="button" className="nav-icon-button update-download-cancel"
+      aria-label={'取消' + label + ' 下载'} disabled={cancelling} onClick={() => void cancel()}>
+      <CloseIcon aria-hidden="true" />
+    </button>}
+    {failure && onCancel && <small role="status" className="update-download-warning">取消尚未确认，请检查进度后重试。</small>}
   </div>;
 }
 
@@ -176,6 +199,9 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState<'phone' | 'host'>();
   const [hostUpdate, setHostUpdate] = useState<HostUpdate>();
+  // A response sampled before cancellation or a retry must not resurrect the previous download.
+  const hostRevision = useRef(0);
+  const phoneRevision = useRef(0);
   const [error, setError] = useState('');
   const [phoneStatus, setPhoneStatus] = useState('');
   const [phoneProgress, setPhoneProgress] = useState<PhoneUpdateProgress>();
@@ -192,7 +218,9 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     let receivedEvent = false;
     const listener = CompanionUpdate.addListener('downloadProgress', progress => {
       receivedEvent = true;
-      if (mounted) setPhoneProgress(progress.stage === 'idle' ? undefined : progress);
+      if (!mounted) return;
+      if (progress.stage !== 'idle') setDismissed(false);
+      setPhoneProgress(previous => applyPhoneProgress(previous, progress));
     });
     void listener.then(async () => {
       const progress = await CompanionUpdate.getProgress();
@@ -209,10 +237,16 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     let valid = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      const revision = hostRevision.current;
       const result = await deviceRequest<{ update?: HostUpdate }>(config, 'update/status').catch(() => undefined);
       if (!valid) return;
+      if (revision !== hostRevision.current) {
+        if (watchingHost) timer = setTimeout(() => void refresh(), 900);
+        return;
+      }
       const update = result?.update;
       if (update) {
+        if (hostUpdateRunning(update)) setDismissed(false);
         // A historical receipt is only relevant while following that update.
         setHostUpdate(previous => hostUpdateRunning(update) || previous?.version === update.version ? update : previous);
       }
@@ -225,6 +259,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   }, [config, hostUpdateSupported, watchingHost, connected, open]);
 
   async function check() {
+    hostRevision.current++;
     setBusy(true);
     setRelease(undefined);
     setHostUpdate(undefined);
@@ -242,12 +277,16 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
 
   async function updatePhone(target = release) {
     if (!target?.androidSha256) return;
+    phoneRevision.current++;
     setInstalling('phone');
     setError('');
     setPhoneStatus('');
     try {
       const result = await installPhoneRelease(target.version, target.androidSha256, target.androidBytes);
-      if (result.state === 'inProgress') {
+      if (result.state === 'cancelled') {
+        setPhoneProgress(undefined);
+        setPhoneStatus('已取消手机更新。');
+      } else if (result.state === 'inProgress') {
         const current = await CompanionUpdate.getProgress().catch(() => undefined);
         if (current && current.stage !== 'idle') setPhoneProgress(current);
         else setPhoneStatus('手机更新已提交，请查看系统安装界面。');
@@ -269,8 +308,13 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     setInstalling('host');
     setError('');
     try {
-      setHostUpdate(await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version }));
-      setPhoneStatus('');
+      const revision = ++hostRevision.current;
+      const started = await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version, cancellable: true });
+      if (revision === hostRevision.current) {
+        hostRevision.current++;
+        setHostUpdate(started);
+        setPhoneStatus('');
+      }
     } finally { setInstalling(undefined); }
   }
 
@@ -296,6 +340,25 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     void apply(requestedUpdate);
   }, [requestedUpdate, onUpdateStarted, config, connected, hostUpdateSupported, native, open]);
 
+  const phoneAttempt = cancellableAttempt(phoneProgress);
+  const hostAttempt = cancellableAttempt(hostUpdate);
+  async function cancelPhone(attemptId: string) {
+    const revision = phoneRevision.current;
+    const result = await CompanionUpdate.cancel({ attemptId });
+    if (!result.cancelled) throw new Error('Cancellation not confirmed');
+    if (phoneRevision.current !== revision) return;
+    setPhoneProgress(current => current?.attemptId === attemptId ? undefined : current);
+    setPhoneStatus('已取消手机更新。');
+  }
+  async function cancelHost(attemptId: string) {
+    const revision = ++hostRevision.current;
+    const result = await deviceRequest<HostUpdate>(config, 'update/cancel', { attemptId });
+    if (revision !== hostRevision.current) return;
+    if (result.stage !== 'cancelled') throw new Error('Cancellation not confirmed');
+    hostRevision.current++;
+    setHostUpdate(current => current?.attemptId === attemptId ? result : current);
+  }
+
   const mobileComparison = release ? compareReleaseVersions(mobileVersion, release.version) : undefined;
   const hostComparison = release ? compareReleaseVersions(hostVersion, release.version) : undefined;
   const phoneUpdate = mobileComparison !== undefined && mobileComparison < 0;
@@ -307,12 +370,16 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     : hostComparison !== undefined ? '电脑已是最新版本' : '暂时无法确认已安装版本';
   const phoneDownloading = installing === 'phone' || phoneProgress !== undefined;
   const hostDownloading = hostUpdate?.stage === 'pending' || hostUpdate?.stage === 'downloading';
-  const updateProgress = phoneDownloading && hostDownloading ? '正在下载手机和电脑更新…'
-    : phoneDownloading ? '正在更新手机…'
+  const cancelledPhone = phoneStatus === '已取消手机更新。';
+  const cancelledHost = hostUpdate?.stage === 'cancelled';
+  const updateProgress = phoneDownloading && hostDownloading ? '正在更新手机和电脑…'
+    : phoneDownloading ? cancelledHost ? '电脑更新已取消，手机仍在更新。' : '正在更新手机…'
+    : hostDownloading && cancelledPhone ? '手机更新已取消，电脑仍在更新。'
     : installing === 'host' ? '正在请求电脑更新…' : undefined;
   const message = updateProgress || (watchingHost && hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined) || error
-    || phoneStatus || (hostUpdate?.stage === 'failed' && hostUpdate.failure ? failureLabels[hostUpdate.failure] :
-      hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined)
+    || (cancelledHost && cancelledPhone ? '已取消手机和电脑更新。'
+      : hostUpdate?.stage === 'failed' ? (hostUpdate.failure ? failureLabels[hostUpdate.failure] : hostUpdateLabels.failed)
+      : phoneStatus || (hostUpdate ? hostUpdateLabels[hostUpdate.stage] : undefined))
     || (release && (available ? `发现新版本 ${release.version}` : upToDate));
   const pending = Boolean(installing) || watchingHost || phoneDownloading;
   const tone: UpdateTone = pending ? 'info' : error || hostUpdate?.stage === 'failed' ? 'error'
@@ -332,9 +399,11 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     {!dismissed && message && <UpdateToast text={message} tone={tone} transient={transient}
       dismissible={!pending && !transient} onDismiss={() => setDismissed(true)}
       progress={phoneDownloading || hostDownloading ? <>
-        {phoneDownloading && <DownloadProgress label="手机 APK" bytes={phoneProgress}
+        {phoneDownloading && <DownloadProgress key={'phone-' + phoneAttempt} label="手机 APK" bytes={phoneProgress}
+          onCancel={phoneAttempt ? () => cancelPhone(phoneAttempt) : undefined}
           detail={phoneProgress?.stage === 'verifying' ? '正在校验' : phoneProgress?.stage === 'downloading' ? '下载中' : '准备下载'} />}
-        {hostDownloading && <DownloadProgress label="电脑 ZIP" bytes={hostUpdate}
+        {hostDownloading && <DownloadProgress key={'host-' + hostAttempt} label="电脑 ZIP" bytes={hostUpdate}
+          onCancel={hostAttempt ? () => cancelHost(hostAttempt) : undefined}
           detail={hostUpdate.stage === 'pending' ? '等待电脑响应'
             : hostUpdate.totalBytes && hostUpdate.downloadedBytes === hostUpdate.totalBytes ? '正在校验和解压' : '下载中'} />}
       </> : undefined}>

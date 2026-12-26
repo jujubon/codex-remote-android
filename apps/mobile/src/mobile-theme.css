@@ -1987,6 +1987,21 @@ button.connection-status[data-explicit-reconnect] {
 .update-toast[data-actions] { width: min(360px, 100%); }
 .update-progress-list { grid-column: 1 / -1; display: grid; gap: 11px; margin-top: 5px; }
 .update-download { display: grid; gap: 6px; min-width: 0; }
+.update-download[data-cancellable] { grid-template-columns: minmax(0, 1fr) 44px; column-gap: 8px; align-items: center; }
+.update-download[data-cancellable] > :not(button) { grid-column: 1; }
+.update-download .update-download-cancel {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--muted);
+  background: radial-gradient(circle at center, var(--surface-pressed) 0 14px, transparent 15px);
+}
+.update-download .update-download-cancel svg { width: 16px; height: 16px; }
+.update-download .update-download-cancel:active { color: var(--accent); background: var(--accent-soft); }
+.update-download .update-download-cancel:disabled { opacity: .45; }
+.update-download-warning { color: var(--danger, #97344d); font-size: .75rem; }
 .update-download-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: .8125rem; }
 .update-download-caption > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
 .update-download-caption small, .update-download-size { color: var(--muted); font-size: .6875rem; }

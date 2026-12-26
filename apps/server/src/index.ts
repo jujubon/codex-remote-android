@@ -516,12 +516,17 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/update/status") {
-    json(response, 200, { update: await updates.status() });
+    json(response, 200, { update: await updates.status(actor.kind === "owner") });
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/update/start") {
-    const { version } = await readJsonBody(request, 1024);
-    json(response, 202, await updates.start(version));
+    const { version, cancellable } = await readJsonBody(request, 1024);
+    json(response, 202, await updates.start(version, cancellable === true));
+    return;
+  }
+  if (request.method === "POST" && request.url === "/api/device/update/cancel") {
+    const { attemptId } = await readJsonBody(request, 1024);
+    json(response, 200, await updates.cancel(attemptId));
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/usage") {
@@ -693,6 +698,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(fileCleanup);
   clearInterval(attachmentCleanup);
   clearInterval(localListenerTimer);
+  updates.close();
   loginWatch.stop();
   closeDiscovery?.();
   device.stopHold();

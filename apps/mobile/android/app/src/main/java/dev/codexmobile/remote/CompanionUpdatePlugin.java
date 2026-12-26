@@ -21,7 +21,6 @@ import java.io.InputStream;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
@@ -32,17 +31,35 @@ public class CompanionUpdatePlugin extends Plugin {
     private static final long MAX_BYTES = 100L * 1024 * 1024;
     private static final String VERSION_PATTERN = "\\d{1,5}\\.\\d{1,5}\\.\\d{1,5}";
     private static final Pattern RELEASE_APK = Pattern.compile("Codex-Remote-(" + VERSION_PATTERN + ")\\.apk");
-    private final AtomicBoolean updating = new AtomicBoolean();
+    private CompanionUpdateAttempt active;
+    private PluginCall installCall;
     private volatile JSObject progress;
 
     @PluginMethod
     public void getProgress(PluginCall call) {
-        JSObject active = progress;
-        call.resolve(active == null ? new JSObject().put("stage", "idle") : active);
+        JSObject snapshot = progress;
+        call.resolve(snapshot == null ? new JSObject().put("stage", "idle") : snapshot);
     }
 
     @PluginMethod
-    public void install(PluginCall call) {
+    public synchronized void cancel(PluginCall call) {
+        boolean cancelled = cancelActive(call.getString("attemptId", ""));
+        call.resolve(new JSObject().put("cancelled", cancelled));
+    }
+
+    private synchronized boolean cancelActive(String id) {
+        if (active == null || !active.cancel(id)) return false;
+        finishUpdate(active).resolve(new JSObject().put("state", "cancelled"));
+        return true;
+    }
+
+    @Override protected synchronized void handleOnDestroy() {
+        if (active != null) cancelActive(active.id);
+        super.handleOnDestroy();
+    }
+
+    @PluginMethod
+    public synchronized void install(PluginCall call) {
         String version = call.getString("version", "");
         String sha = call.getString("sha256", "");
         long expected = call.getInt("bytes", 0);
@@ -50,42 +67,48 @@ public class CompanionUpdatePlugin extends Plugin {
             call.reject("发布包缺少有效的校验值。");
             return;
         }
-        if (!updating.compareAndSet(false, true)) {
+        if (active != null) {
             call.resolve(new JSObject().put("state", "inProgress"));
             return;
         }
-        publishProgress(version, "preparing", 0, 0);
-        new Thread(() -> {
+        CompanionUpdateAttempt attempt = new CompanionUpdateAttempt();
+        active = attempt;
+        installCall = call;
+        publishProgress(attempt, version, "preparing", 0, 0);
+        attempt.start(() -> prepare(attempt, version, sha, expected));
+    }
+
+    private void prepare(CompanionUpdateAttempt attempt, String version, String sha, long expected) {
+        File part = null;
+        try {
+            attempt.check();
             File folder = updateCache(getContext());
             File apk = new File(folder, "Codex-Remote-" + version + ".apk");
-            File part = new File(folder, "download.part");
-            try {
-                if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("无法创建更新缓存。");
-                if (!apk.isFile() || apk.length() > MAX_BYTES || !sha.equals(fileDigest(apk))) {
-                    download(version, new URL(RELEASE + "v" + version + "/" + apk.getName()), part,
-                        expected > 0 && expected <= MAX_BYTES ? expected : 0);
-                    if (!sha.equals(fileDigest(part))) throw new IOException("APK 校验失败，请重试。");
-                    if (!part.renameTo(apk)) throw new IOException("无法保存已下载的 APK。");
-                }
-                PackageInfo info = getContext().getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
-                if (info == null || !getContext().getPackageName().equals(info.packageName) || !version.equals(info.versionName)) {
-                    apk.delete();
-                    throw new IOException("APK 的应用标识或版本不匹配。");
-                }
-                File[] cached = folder.listFiles();
-                if (cached != null) for (File file : cached) {
-                    if (!apk.equals(file) && file.getName().endsWith(".apk")) file.delete();
-                }
-                part.delete();
-                getActivity().runOnUiThread(() -> openInstaller(call, apk));
-            } catch (Exception error) {
-                part.delete();
-                finishUpdate();
-                call.reject(error instanceof IOException && error.getMessage() != null && error.getMessage().endsWith("。")
-                    ? error.getMessage() : "无法下载手机更新，请检查网络后重试。");
-                return;
+            part = attempt.partial(folder);
+            if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory()) throw new IOException("无法创建更新缓存。");
+            if (!apk.isFile() || apk.length() > MAX_BYTES || !sha.equals(fileDigest(attempt, apk))) {
+                download(attempt, version, new URL(RELEASE + "v" + version + "/" + apk.getName()), part,
+                    expected > 0 && expected <= MAX_BYTES ? expected : 0);
+                if (!sha.equals(fileDigest(attempt, part))) throw new IOException("APK 校验失败，请重试。");
+                attempt.keepVerified(apk);
+            } else {
+                publishProgress(attempt, version, "verifying", apk.length(), apk.length());
             }
-        }, "companion-update").start();
+            attempt.check();
+            PackageInfo info = getContext().getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+            if (info == null || !getContext().getPackageName().equals(info.packageName) || !version.equals(info.versionName)) {
+                attempt.discardInvalid(apk);
+                throw new IOException("APK 的应用标识或版本不匹配。");
+            }
+            attempt.check();
+            getActivity().runOnUiThread(() -> openInstaller(attempt, apk));
+        } catch (Exception error) {
+            PluginCall call = finishUpdate(attempt);
+            if (call != null) call.reject(error instanceof IOException && error.getMessage() != null && error.getMessage().endsWith("。")
+                ? error.getMessage() : "无法下载手机更新，请检查网络后重试。");
+        } finally {
+            if (part != null) part.delete();
+        }
     }
 
     private static File updateCache(Context context) {
@@ -106,7 +129,15 @@ public class CompanionUpdatePlugin extends Plugin {
         File[] cached = folder.listFiles();
         if (cached == null) return;
         String[] installed = installedVersion.split("\\.");
+        long abandonedBefore = System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(1);
         for (File file : cached) {
+            // Process death can bypass finally. Only remove our own stale partials,
+            // never the worker's current download or a verified future APK.
+            if (file.isFile() && file.getName().matches("download(?:-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?\\.part")
+                && file.lastModified() > 0 && file.lastModified() < abandonedBefore) {
+                file.delete();
+                continue;
+            }
             Matcher match = RELEASE_APK.matcher(file.getName());
             if (!file.isFile() || !match.matches()) continue;
             String[] candidate = match.group(1).split("\\.");
@@ -118,49 +149,56 @@ public class CompanionUpdatePlugin extends Plugin {
         }
     }
 
-    private void openInstaller(PluginCall call, File apk) {
+    private void openInstaller(CompanionUpdateAttempt attempt, File apk) {
         String state;
         try {
+            Intent intent;
             if (Build.VERSION.SDK_INT >= 26 && !getContext().getPackageManager().canRequestPackageInstalls()) {
-                getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getContext().getPackageName())));
+                intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getContext().getPackageName()));
                 state = "permission";
             } else {
                 Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", apk);
-                Intent install = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive");
-                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                getActivity().startActivity(install);
+                intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 state = "installer";
             }
+            if (!attempt.handoff()) return;
+            getActivity().startActivity(intent);
         } catch (RuntimeException error) {
-            finishUpdate();
-            call.reject("无法打开 Android 安装界面，请从发布页下载安装。");
+            PluginCall call = finishUpdate(attempt);
+            if (call != null) call.reject("无法打开 Android 安装界面，请从发布页下载安装。");
             return;
         }
-        finishUpdate();
-        call.resolve(new JSObject().put("state", state));
+        PluginCall call = finishUpdate(attempt);
+        if (call != null) call.resolve(new JSObject().put("state", state));
     }
 
-    private void finishUpdate() {
-        clearProgress();
-        updating.set(false);
+    // Only the owner can clear its progress and settle its original install call.
+    // The old worker may return after cancellation, including after a retry.
+    private synchronized PluginCall finishUpdate(CompanionUpdateAttempt attempt) {
+        if (active != attempt) return null;
+        PluginCall call = installCall;
+        active = null;
+        installCall = null;
+        progress = null;
+        notifyListeners("downloadProgress", new JSObject().put("stage", "idle").put("attemptId", attempt.id));
+        return call;
     }
 
-    private void publishProgress(String version, String stage, long downloaded, long total) {
-        JSObject next = new JSObject().put("version", version).put("stage", stage).put("downloadedBytes", downloaded);
+    private synchronized void publishProgress(CompanionUpdateAttempt attempt, String version, String stage, long downloaded, long total) {
+        if (active != attempt) return;
+        JSObject next = new JSObject().put("version", version).put("stage", stage)
+            .put("attemptId", attempt.id).put("downloadedBytes", downloaded);
         if (total > 0) next.put("totalBytes", total);
         progress = next;
         notifyListeners("downloadProgress", next);
     }
 
-    private void clearProgress() {
-        progress = null;
-        notifyListeners("downloadProgress", new JSObject().put("stage", "idle"));
-    }
-
-    private void download(String version, URL url, File destination, long expected) throws IOException {
+    private void download(CompanionUpdateAttempt attempt, String version, URL url, File destination, long expected) throws IOException {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(4);
         for (int redirects = 0; redirects < 4; redirects++) {
+            attempt.check();
             String host = url.getHost().toLowerCase(Locale.ROOT);
             if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null ||
                 (url.getPort() != -1 && url.getPort() != 443) ||
@@ -171,7 +209,9 @@ public class CompanionUpdatePlugin extends Plugin {
             connection.setConnectTimeout(12000);
             connection.setReadTimeout(20000);
             try {
+                attempt.connected(connection::disconnect);
                 int status = connection.getResponseCode();
+                attempt.check();
                 if (status >= 300 && status < 400) {
                     String location = connection.getHeaderField("Location");
                     if (location == null) throw new IOException("更新下载地址无效。");
@@ -183,13 +223,18 @@ public class CompanionUpdatePlugin extends Plugin {
                 if (status != 200 || total > MAX_BYTES || (expected > 0 && contentLength >= 0 && contentLength != expected)) {
                     throw new IOException("更新包下载失败。");
                 }
-                publishProgress(version, "downloading", 0, total);
+                publishProgress(attempt, version, "downloading", 0, total);
+                attempt.check();
                 try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(destination)) {
                     byte[] buffer = new byte[65536];
                     long size = 0;
                     long reportAfter = System.nanoTime() + 150_000_000L;
                     int length;
-                    while ((length = input.read(buffer)) != -1) {
+                    while (true) {
+                        attempt.check();
+                        length = input.read(buffer);
+                        attempt.check();
+                        if (length < 0) break;
                         size += length;
                         if (size > MAX_BYTES || (total > 0 && size > total) || System.nanoTime() > deadline) {
                             throw new IOException("更新包下载超时或超过大小限制。");
@@ -197,27 +242,33 @@ public class CompanionUpdatePlugin extends Plugin {
                         output.write(buffer, 0, length);
                         long now = System.nanoTime();
                         if (now >= reportAfter) {
-                            publishProgress(version, "downloading", size, total);
+                            publishProgress(attempt, version, "downloading", size, total);
                             reportAfter = now + 150_000_000L;
                         }
                     }
                     if (total > 0 && size != total) throw new IOException("更新包下载不完整。");
-                    publishProgress(version, "verifying", size, total);
+                    publishProgress(attempt, version, "verifying", size, total);
                 }
                 return;
             } finally {
+                attempt.disconnected();
                 connection.disconnect();
             }
         }
         throw new IOException("更新下载地址无效。");
     }
 
-    private static String fileDigest(File file) throws Exception {
+    static String fileDigest(CompanionUpdateAttempt attempt, File file) throws Exception {
+        attempt.check();
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (InputStream input = new FileInputStream(file)) {
             byte[] buffer = new byte[65536];
             int length;
-            while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length);
+            while ((length = input.read(buffer)) != -1) {
+                attempt.check();
+                digest.update(buffer, 0, length);
+            }
+            attempt.check();
         }
         StringBuilder hex = new StringBuilder(64);
         for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));

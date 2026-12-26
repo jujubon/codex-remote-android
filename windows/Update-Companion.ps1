@@ -1,3 +1,4 @@
+# RoveDock update gate v1
 $ErrorActionPreference = 'Stop'
 $stateDir = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote'
 $root = Join-Path $stateDir 'DesktopLifecycle'
@@ -6,6 +7,7 @@ $updatePath = Join-Path $root 'update.json'
 $repository = 'jujubon/codex-remote-android'
 $archive = $null
 $marker = $null
+$gate = $null
 $failureStage = 'metadata'
 
 function Read-Json([string]$Path) {
@@ -30,6 +32,34 @@ function Save-Json([string]$Path, $Value) {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
         if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup }
     }
+}
+
+# Only this updater owns the lifecycle mutex. The HTTP service cancels by
+# renaming the same unique file that we claim before beginning installation.
+# FileShare.Read prevents cancellation in the middle of a marker replacement.
+function Save-Progress($Update) {
+    if (!$gate) { Save-Json $updatePath $Update; return }
+    $hold = [IO.File]::Open($gate, 'Open', 'Read', 'Read')
+    try { Save-Json $updatePath $Update } finally { $hold.Dispose() }
+}
+
+function Assert-DownloadOpen {
+    if ($gate -and ![IO.File]::Exists($gate)) { throw [OperationCanceledException]::new() }
+}
+
+function Enter-Installation {
+    if (!$gate) { return $true }
+    if ([IO.File]::Exists("$gate.install")) { return $true }
+    if (![IO.File]::Exists($gate)) { return $false }
+    try { [IO.File]::Move($gate,"$gate.install"); return $true }
+    catch [IO.FileNotFoundException] { return $false }
+}
+
+function Complete-Update($Result) {
+    Save-Json $updatePath $Result
+    # A leftover gate is unique to this attempt. Cleanup errors must never
+    # roll back a completed installation or overwrite a later request.
+    if ($gate) { try { [IO.File]::Delete("$gate.install") } catch {} }
 }
 
 function Restore-Companion($Update) {
@@ -64,6 +94,7 @@ function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]
     $allowedHosts = @('github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com')
     $clock = [Diagnostics.Stopwatch]::StartNew()
     for ($redirect = 0; $redirect -le 4; $redirect++) {
+        Assert-DownloadOpen
         if ($Uri.Scheme -ne 'https' -or !$Uri.IsDefaultPort -or $Uri.UserInfo -or $Uri.Host -notin $allowedHosts) {
             throw 'The release download URL is invalid.'
         }
@@ -91,7 +122,7 @@ function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]
             }
             $Update.downloadedBytes = 0
             $Update.totalBytes = $ExpectedBytes
-            Save-Json $updatePath $Update
+            Save-Progress $Update
             $inputStream = $response.GetResponseStream()
             $outputStream = [IO.File]::Create($archive)
             try {
@@ -105,7 +136,7 @@ function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]
                     $outputStream.Write($buffer, 0, $count)
                     $Update.downloadedBytes = $bytes
                     if ($clock.ElapsedMilliseconds -ge $nextReport) {
-                        Save-Json $updatePath $Update
+                        Save-Progress $Update
                         $nextReport = $clock.ElapsedMilliseconds + 350
                     }
                 }
@@ -114,7 +145,7 @@ function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]
                 $inputStream.Dispose()
             }
             if ($Update.downloadedBytes -ne $ExpectedBytes) { throw 'The release download was incomplete.' }
-            Save-Json $updatePath $Update
+            Save-Progress $Update
             return
         } finally {
             $response.Dispose()
@@ -130,6 +161,17 @@ try {
     if (!$owned) { return }
     $marker = Read-Json $updatePath
     if ($marker.stage -notin @('pending', 'downloading', 'switching')) { return }
+    if ($null -ne $marker.attemptId) {
+        if ($marker.attemptId -isnot [string] -or $marker.attemptId -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid update attempt.' }
+        $gate = "$updatePath.$($marker.attemptId)"
+        # If the last worker stopped after taking the gate, only a persisted
+        # switching marker has enough information to resume installation.
+        if ($marker.stage -ne 'switching' -and [IO.File]::Exists("$gate.install")) {
+            throw 'The previous installation was interrupted.'
+        }
+        if ($marker.stage -eq 'switching' -and !(Enter-Installation)) { return }
+        if ($marker.stage -ne 'switching') { Assert-DownloadOpen }
+    }
     if ($marker.version -cnotmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$') { throw 'Invalid version.' }
     if ($marker.stage -ne 'switching') {
         $expectedCompanion = Join-Path $PSScriptRoot 'Start-CodexMobile.ps1'
@@ -144,12 +186,13 @@ try {
         $marker.stage = 'downloading'
         $marker | Add-Member -NotePropertyName downloadedBytes -NotePropertyValue 0 -Force
         $marker | Add-Member -NotePropertyName totalBytes -NotePropertyValue $null -Force
-        Save-Json $updatePath $marker
+        Save-Progress $marker
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $api = "https://api.github.com/repos/$repository/releases/latest"
         try {
             $release = Invoke-RestMethod -Uri $api -MaximumRedirection 0 -TimeoutSec 12 -UserAgent 'Codex-Remote-Updater'
         } catch {
+            Assert-DownloadOpen
             $release = Save-ReleaseDownload -Uri "https://github.com/$repository/releases/latest/download/RoveDock-release.json" -Metadata
         }
         $tag = "v$($marker.version)"
@@ -164,14 +207,17 @@ try {
         try {
             Save-ReleaseDownload -Uri $url -ExpectedBytes $asset.size -Update $marker
         } catch [Net.WebException], [IO.IOException] {
+            Assert-DownloadOpen
             Start-Sleep -Seconds 2
             Save-ReleaseDownload -Uri $url -ExpectedBytes $asset.size -Update $marker
         }
+        Assert-DownloadOpen
         $failureStage = 'integrity'
         if ((Get-Item -LiteralPath $archive).Length -ne $asset.size -or
             (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
             throw 'The release checksum did not match.'
         }
+        if (!(Enter-Installation)) { return }
         $failureStage = 'extract'
         $stageDir = Join-Path $versions ("Windows-$($marker.version)-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
         New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
@@ -215,7 +261,7 @@ try {
         foreach ($address in ($addresses | Select-Object -Unique)) {
             $health = Read-Health $address
             if ($health.service -eq 'codex-mobile-remote' -and $health.version -ceq $marker.version) {
-                Save-Json $updatePath @{ version = $marker.version; stage = 'completed' }
+                Complete-Update @{ version = $marker.version; stage = 'completed' }
                 return
             }
         }
@@ -223,9 +269,12 @@ try {
     throw 'The updated companion did not respond.'
 } catch {
     if ($marker -and $marker.stage -in @('pending', 'downloading', 'switching')) {
+        # A cancelled worker may still have been blocked in network I/O while
+        # another request started. It must not write success, failure or logs.
+        if (!(Enter-Installation)) { return }
         $failure = $_.Exception.GetType().Name
         Restore-Companion $marker
-        Save-Json $updatePath @{ version = $marker.version; stage = 'failed'; failure = $failureStage }
+        Complete-Update @{ version = $marker.version; stage = 'failed'; failure = $failureStage }
         Add-Content -LiteralPath (Join-Path $root 'watch.log') -Value "$(Get-Date -Format o) Companion update failed. $failureStage ($failure)"
     } else { throw }
 } finally {
