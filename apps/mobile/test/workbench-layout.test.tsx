@@ -45,12 +45,12 @@ test('storage unavailability preserves a usable default and exposes failed write
   expect(writeWorkbenchLayout(defaultWorkbenchLayout())).toBe(false);
 });
 
-function render(layout = defaultWorkbenchLayout()) {
+function render(layout = defaultWorkbenchLayout(), canCreate = true) {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layout) });
   const noop = () => {};
   return renderToStaticMarkup(<WorkbenchScreen phase="connected" detail="" threads={[]} attention={{}}
     mailTasks={[{ id: 'fake', title: '审批样例', state: 'pending', mailbox: 'qq', receivedAt: 1 }]}
-    quotas={{ codex: { panel: null }, antigravity: { panel: null } }} canCreate codexReady
+    quotas={{ codex: { panel: null }, antigravity: { panel: null } }} canCreate={canCreate} codexReady
     scrollPosition={{ current: 0 }} onConnection={noop} onNew={noop} onSettings={noop} onReconnect={noop}
     onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={noop} onTodos={noop} onNotes={noop} />);
 }
@@ -58,8 +58,19 @@ function render(layout = defaultWorkbenchLayout()) {
 test('even a fully hidden layout retains signposts, new conversation, actions and recovery entry', () => {
   const layout = workbenchModules.reduce((current, id) => setModuleMode(current, id, 'hidden'), defaultWorkbenchLayout());
   const html = render(layout);
-  for (const text of ['电脑已连接', '待你处理', '审批样例', '新建 Codex 对话', '自定义工作台布局']) expect(html).toContain(text);
+  for (const text of ['电脑已连接', '待你处理', '审批样例', '新对话', '自定义工作台布局']) expect(html).toContain(text);
   expect(html).not.toContain('dock-module-toggle');
+});
+
+test('workbench opens the new conversation dialog from a single button and respects creation permissions', () => {
+  const html = render();
+  const buttons = html.match(/<button class="primary-button dock-new"[^>]*>.*?<\/button>/g);
+  expect(buttons).toHaveLength(1);
+  expect(buttons?.[0]).toContain('aria-haspopup="dialog"');
+  expect(buttons?.[0]).toContain('</svg>新对话</button>');
+  expect(buttons?.[0]).not.toContain('disabled');
+  expect(html).not.toContain('新对话使用的助手');
+  expect(render(defaultWorkbenchLayout(), false)).toMatch(/<button class="primary-button dock-new"[^>]*disabled/);
 });
 
 test('module order follows DOM focus order and collapsed panels become inert', () => {

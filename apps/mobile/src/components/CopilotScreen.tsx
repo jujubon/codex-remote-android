@@ -55,8 +55,22 @@ export function copilotEntry(scope: string, login?: string, focusScope?: string,
   return { scope: verified, mismatch, canFocus: Boolean(verified && !mismatch && focusScope === verified) };
 }
 
+type ProjectTarget = { scope: string; login: string; name: string };
+type ProjectChoice = ProjectTarget & { reviewId?: string; fromList?: boolean };
+
+// Undefined means the new draft has not been initialized. Null is a deliberate
+// empty selection, including an invalidated or already consumed handoff.
+export function copilotProjectChoice(current: ProjectChoice | null | undefined, initial: ProjectTarget | undefined,
+  scope: string, login: string | undefined, visible: string[], reviewId?: string) {
+  const choice: ProjectChoice | null | undefined = current === undefined && reviewId === undefined ? initial : current;
+  if (!choice || !login || !scope || choice.scope !== scope || choice.login !== login || choice.reviewId !== reviewId
+    || !choice.name || !visible.includes(choice.name)) return null;
+  return choice;
+}
+
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
-  initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft }: {
+  initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft }: {
+  initialProject?: ProjectTarget;
   focusScope?: string;
   focusMessageId?: string;
   reviewTargets?: AssistantPage[];
@@ -87,7 +101,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const [accountBusy, setAccountBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [quotaStatus, setQuotaStatus] = useState('');
-  const [project, setProject] = useState('');
+  const [projectChoice, setProjectChoice] = useState<ProjectChoice | null>();
   const [draftModel, setDraftModel] = useState('auto');
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelSaving, setModelSaving] = useState(false);
@@ -120,6 +134,24 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const hiddenThreads = useHiddenThreads(listScope);
   const removed = useRemovedProjects(listScope);
   const review = conversationId === 'new' ? reviewDraft : undefined;
+  const visibleProjects = projects.filter(name => !hidden.isHidden(name) && !removed.isHidden(name));
+  // A Copilot-only category opened from its project card may not be in the
+  // shared desktop catalog. Keep that explicit selection visible too.
+  if (projectChoice?.fromList && projectChoice.scope === hostScope && projectChoice.login === login
+    && !hidden.isHidden(projectChoice.name) && !removed.isHidden(projectChoice.name)
+    && !visibleProjects.includes(projectChoice.name)) visibleProjects.push(projectChoice.name);
+  const choice = conversationId === 'new'
+    ? copilotProjectChoice(projectChoice, draftScope ? initialProject : undefined, hostScope, login, visibleProjects, review?.id) : null;
+  // Resolve before mounting Composer to avoid briefly opening the unassigned draft.
+  const project = choice?.name ?? '';
+  useLayoutEffect(() => {
+    if (conversationId !== 'new') setProjectChoice(undefined);
+    else if (statusChecked) setProjectChoice(choice);
+  }, [conversationId, statusChecked, choice]);
+
+  function selectProject(name: string, fromList = false) {
+    setProjectChoice(login && name ? { name, login, scope: hostScope, reviewId: review?.id, fromList } : null);
+  }
   const reviewMemory = useMemo<ReviewDraftMemory | undefined>(() =>
     review ? { current: { text: review.text } } : undefined, [review]);
   const entry = copilotEntry(hostScope, login, focusScope, review?.login);
@@ -151,7 +183,6 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     setConversation(undefined);
     setError('');
     setModelError('');
-    setProject('');
     setDraftModel('auto');
     setRenameTarget(undefined);
     setDeleteTarget(undefined);
@@ -353,7 +384,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   }
 
   function openChat(id: string, project = '') {
-    if (id === 'new') { setProject(project); setDraftModel('auto'); }
+    if (id === 'new') { selectProject(project, true); setDraftModel('auto'); }
     setError('');
     follow.current = true;
     onConversation(id);
@@ -513,10 +544,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       }}>
         {conversationId === 'new' && <section className="copilot-card">
           <label htmlFor="copilot-project">归属项目</label>
-          <AssistantSelect id="copilot-project" aria-label="归属项目" value={project} onValueChange={setProject}>
+          <AssistantSelect id="copilot-project" aria-label="归属项目" value={project} onValueChange={selectProject}>
             <option value="">无项目</option>
-            {projects.filter(name => !hidden.isHidden(name) && !removed.isHidden(name))
-              .map(name => <option value={name} key={name}>{name}</option>)}
+            {visibleProjects.map(name => <option value={name} key={name}>{name}</option>)}
           </AssistantSelect>
           <p>项目用于整理对话。消息和所选附件会发送给 GitHub Copilot。</p>
           {review && <p role="status">复核草稿仅在本次打开时保留，返回后将丢弃。</p>}

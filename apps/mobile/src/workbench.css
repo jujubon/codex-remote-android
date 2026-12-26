@@ -32,7 +32,7 @@
 .notification-diagnostics h3, .notification-diagnostics p { margin: 0; }
 .notification-diagnostics-card:empty { display: none; }
 .dock-overview .connection-status svg { width: 14px; height: 14px; color: var(--muted); }
-.dock-new { display: inline-flex; align-items: center; gap: 5px; padding-inline: 12px; font-size: .8125rem; }
+.dock-new { display: inline-flex; align-items: center; margin-inline-start: auto; gap: 5px; padding-inline: 12px; font-size: .8125rem; }
 .dock-new svg { width: 17px; height: 17px; }
 .dock-group { display: grid; gap: 6px; min-width: 0; }
 .dock-group.dock-shortcuts { margin-block-start: 7px; }
@@ -274,21 +274,13 @@
 .personal-backup { padding-bottom:env(safe-area-inset-bottom, 0px); }
 .dock-usage-age { font-size: .75rem; color: var(--muted); }
 
-.dock-header-actions, .dock-new-pair { display: flex; align-items: center; }
+.dock-header-actions { display: flex; align-items: center; }
 .dock-bell { position: relative; }
 .dock-bell span {
   position: absolute; top: 2px; right: 0; min-width: 17px; padding-inline: 4px; height: 17px;
   font-size: .625rem; line-height: 17px; border-radius: 12px; background: var(--accent); color: #fff;
 }
 .dock-overview { flex-wrap: wrap; }
-.dock-new-pair { margin-left: auto; background: var(--accent); border-radius: 13px; color: #fff; }
-.dock-new-pair .dock-new { min-height: 46px; color: inherit; box-shadow: none; }
-.dock-new-pair:has(.dock-new:disabled) { opacity: .65; }
-.dock-assistant-picker { min-height: 44px; min-width: 44px; position: relative; display: grid; place-items: center; }
-.dock-assistant-picker::before { content: ''; background: #ffffff47; width: 1px; height: 21px; position: absolute; left: 0; }
-.dock-assistant-picker svg { width: 17px; height: 17px; }
-.dock-assistant-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.dock-assistant-picker:focus-within { outline: 2px solid var(--ink); border-radius: 10px; }
 .todo-source-link { margin-inline-start: 42px; min-height: 44px; }
 
 /* Keep the layout and header controls easy to reach even on compact phones. */

@@ -152,7 +152,7 @@ html[data-theme="dark"] :is(input, textarea)::placeholder { color: var(--muted-l
 html[data-theme="dark"] :where(input, textarea):focus { background-color: var(--surface); }
 html[data-theme="dark"] :is(.search-field input, .composer .composer-input):focus { background-color: transparent; }
 html[data-theme="dark"] :is(.primary-button:not(.assistant-desktop-close), .new-thread-button, .approve-button,
-  .send-button:not(.send-mode-stop, .send-mode-queue), .unread-badge, .dock-new-pair, .dock-bell span,
+  .send-button:not(.send-mode-stop, .send-mode-queue), .unread-badge, .dock-bell span,
   .notice-heading b, .route-actions button:first-child, .todo-daily-check[aria-pressed=true] > span,
   .notes-photo-pick[aria-pressed=true] .notes-pick-check, .swipe-action-archive) {
   background-color: var(--action-fill);

@@ -145,7 +145,8 @@ export function AssistantSelect({ id, 'aria-label': label, value, disabled, onVa
   if (typeof HTMLElement === 'undefined' || !('showPopover' in HTMLElement.prototype)) {
     return <span className="assistant-select">
       <select id={id} aria-label={label} value={value} disabled={disabled} onChange={event => onValueChange(event.currentTarget.value)}>
-        {children}
+        {options.map(option => option.props.title
+          ? <option key={option.key} {...option.props}>{option.props.children} · {option.props.title}</option> : option)}
       </select>
       <ChevronDownIcon aria-hidden="true" />
     </span>;
@@ -177,7 +178,9 @@ export function AssistantSelect({ id, 'aria-label': label, value, disabled, onVa
       {options.map((option, index) => <span id={menuId + '-' + index} key={option.key} className="assistant-select-option"
         role="option" aria-selected={index === current} aria-disabled={option.props.disabled || undefined}
         data-active={index === activeIndex} onClick={() => commit(index)}>
-        <CheckIcon aria-hidden="true" /><span>{option.props.children}</span>
+        <CheckIcon aria-hidden="true" /><span>{option.props.children}
+          {option.props.title && <small>{option.props.title}</small>}
+        </span>
       </span>)}
     </span>
   </span>;

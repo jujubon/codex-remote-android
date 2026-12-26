@@ -12,7 +12,6 @@ import {
   type ModuleId, type WorkbenchLayout,
 } from '../lib/workbenchLayout';
 import { DisclosurePanel } from './DisclosurePanel';
-import type { AssistantPage } from './AssistantSwitcher';
 import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
 import { BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
@@ -34,7 +33,7 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
 }
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, onSettings, onReconnect,
-  preferred = 'codex', choices = ['codex'], onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
+  onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
   codexReady: boolean;
   detail: string;
@@ -48,11 +47,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   scrollPosition: RefObject<number>;
   onSettings: () => void;
   onReconnect: () => void;
-  preferred?: AssistantPage;
-  choices?: AssistantPage[];
   onNotifications?: () => void;
   unread?: number;
-  onNew: (assistant: AssistantPage) => void;
+  onNew: () => void;
   onThread: (id: string, target?: AttentionTarget) => void;
   onCopilot: (id: string) => void;
   onAssistant: () => void;
@@ -62,8 +59,6 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onNotes?: () => void;
   onConnection?: () => void;
 }) {
-  const [choice, setChoice] = useState<AssistantPage>(preferred);
-  const assistant = choices.includes(choice) ? choice : choices[0] ?? 'codex';
   const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
   const [backup, setBackup] = useState(false);
@@ -318,15 +313,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
             <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
             {onConnection && <button className="dock-link" type="button" onClick={onConnection}>连接自检 <ChevronRightIcon /></button>}
           </div>}
-        <div className="dock-new-pair">
-          <button className="primary-button dock-new" type="button" onClick={() => onNew(assistant)}
-            aria-label={'新建 ' + assistants[assistant] + ' 对话'} disabled={!canCreate}><PlusIcon />{assistants[assistant]}</button>
-          {choices.length > 1 && <label className="dock-assistant-picker"><ChevronDownIcon />
-            <select value={assistant} aria-label="新对话使用的助手" onChange={e => setChoice(e.target.value as AssistantPage)}>
-              {choices.map(id => <option key={id} value={id}>{assistants[id]}</option>)}
-            </select>
-          </label>}
-        </div>
+        <button className="primary-button dock-new" type="button" aria-haspopup="dialog" onClick={onNew} disabled={!canCreate}>
+          <PlusIcon />新对话
+        </button>
       </div>
 
       {pendingRows.length > 0 && <section className="dock-group" aria-labelledby="dock-attention">

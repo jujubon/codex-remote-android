@@ -9,6 +9,7 @@ import { stopCrossNetworkReader } from './components/CrossNetworkReader';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
 import { CloseIcon } from './components/Icons';
+import { chatDirectories, copilotProjectNames } from './lib/chatLocation';
 import { projectCatalog } from './lib/hostPath';
 import { emptyHub, type HubResult } from './lib/conversationHub';
 import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
@@ -22,7 +23,7 @@ import { AssistantSwitchOrigin, type AssistantPage } from './components/Assistan
 import type { CopilotOverview } from './components/CopilotScreen';
 import { CopilotUsage, copilotQuotaSummary } from './components/CopilotUsage';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
-import { projectPathKey, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
+import { copilotVisibilityScope, projectPathKey, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
 import { emptyAttachmentDraft, forgetAttachmentDrafts, saveAttachmentDraft } from './lib/attachmentDrafts';
 import { loadAttachmentCleanupPreference, saveAttachmentCleanupPreference } from './lib/attachmentPreferences';
@@ -44,7 +45,6 @@ import { publishWidgetTraining } from './lib/todayWidget';
 import { loadTraining } from './lib/trainingStore';
 import type { AttentionTarget } from './lib/attention';
 import { CodexBackground, resumeBackgroundRuntime, startBackgroundRuntime, updateBackgroundThread } from './lib/background';
-import type { Assistant } from './types/protocol';
 import { compareReleaseVersions, type StartupUpdate } from './lib/updates';
 import { assistantQuotaLabel, assistantQuotaPercent, codexWeeklyPercent, homeQuotaPercent, isCodexPro } from './lib/usageDisplay';
 import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
@@ -116,6 +116,7 @@ export function App() {
   const lastAssistantPage = useRef<AssistantPage>(savedAssistantPage());
   const switchOrigin = useRef<string | null>(null);
   const [copilotConversation, setCopilotConversation] = useState<string>();
+  const [copilotProject, setCopilotProject] = useState<{ scope: string; login: string; name: string }>();
   const [copilotOverview, setCopilotOverview] = useState<CopilotOverview>();
   const copilotFromWorkbench = useRef(false);
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export function App() {
   const [deleteAntigravityTarget, setDeleteAntigravityTarget] = useState<AntigravityDeleteTarget>();
   const [showNewThread, setShowNewThread] = useState(false);
   const [newDirectory, setNewDirectory] = useState<string>();
-  const [newAssistant, setNewAssistant] = useState<Assistant>('codex');
+  const [newAssistant, setNewAssistant] = useState<AssistantPage>('codex');
   const [backgroundError, setBackgroundError] = useState('');
   const [inboxSelection, setInboxSelection] = useState<{ files: InboxFile[]; threadId?: string; scope: string }>();
   const [attention, setAttention] = useState<{ threadId: string; target: AttentionTarget }>();
@@ -174,6 +175,11 @@ export function App() {
   useEffect(() => {
     if (needsCatalog && remote.phase === 'connected' && (homePage === 'codex' || homePage === 'workbench') && !showNewThread) remote.refreshProjects();
   }, [needsCatalog, remote.phase, homePage, remote.refreshProjects, showNewThread]);
+  useEffect(() => {
+    if (showNewThread && remote.desktopProjectMenus && remote.phase === 'connected' && remote.projectListState === 'idle') {
+      remote.refreshProjects();
+    }
+  }, [showNewThread, remote.desktopProjectMenus, remote.phase, remote.projectListState, remote.refreshProjects]);
   const displayThreads = useMemo(() => remote.threads.map(thread => {
     if (thread.projectLabel || thread.projectless || thread.assistant === 'antigravity') return thread;
     const projectLabel = projectLabels.get(projectPathKey(thread.projectRoot || thread.cwd));
@@ -207,6 +213,7 @@ export function App() {
     setMessageFocus(undefined);
     setNotificationTarget(undefined);
     setCopilotReview(undefined);
+    setCopilotProject(undefined);
     setHomeRoute(route => selectHomePage(route, page));
     setUpdatesExpanded(false);
     setStartTrainingInAnalysis(false);
@@ -519,6 +526,7 @@ export function App() {
             setTrainingPhotoEvidence(undefined);
             void stopCrossNetworkReader();
             setCopilotOverview(undefined);
+            setCopilotProject(undefined);
             setCopilotConversation(undefined);
             setShowNewThread(false);
             setNewDirectory(undefined);
@@ -619,12 +627,30 @@ export function App() {
     }
   }
 
-  function openNewThread(assistant: Assistant, directory?: string) {
+  function openNewThread(assistant: AssistantPage, directory?: string) {
     setReviewPrompt(undefined); setNotePhoto(undefined);
     setNewDirectory(directory);
     setNewAssistant(assistant);
     setShowNewThread(true);
-    if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects();
+    if (remote.desktopProjectMenus) remote.refreshProjects();
+  }
+
+  const visibleDesktopProjects = (showNewThread || visiblePage === 'copilot')
+    ? remote.desktopProjects.filter(row => showDirectory(row.path, listHost)) : [];
+  const copilotProjects = visiblePage === 'copilot' || (showNewThread && newAssistant === 'copilot')
+    ? copilotProjectNames([...visibleDesktopProjects.map(row => row.path),
+      ...workbenchThreads.filter(thread => !thread.projectless && !thread.parentThreadId).map(thread => thread.cwd)]) : [];
+  const copilotPicker = showNewThread && homePage === 'workbench' && copilotSupported && !reviewPrompt && !notePhoto;
+  const visibleForCopilot = copilotPicker && copilotLogin && newAssistant === 'copilot'
+    ? readThreadVisibility(copilotVisibilityScope(messageScope, cacheScope((deviceConfig ?? config).serverUrl, config.pairingToken), copilotLogin))
+    : undefined;
+
+  function newThreadDirectories() {
+    const isDesktop = newAssistant === 'codex' && remote.desktopProjectMenus;
+    const scope = newAssistant === 'antigravity' ? 'antigravity:' + listHost : listHost;
+    const otherPaths = isDesktop ? [] : workbenchThreads.filter(thread => !thread.projectless
+      && !thread.parentThreadId && (thread.assistant ?? 'codex') === newAssistant).map(thread => thread.cwd);
+    return chatDirectories(visibleDesktopProjects.filter(row => showDirectory(row.path, scope)), otherPaths, isDesktop);
   }
 
   return (
@@ -723,13 +749,8 @@ export function App() {
             copilotThreads={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
             scrollPosition={workbenchScroll}
             onSettings={() => setShowSettings(true)}
-            preferred={lastAssistantPage.current} choices={choices}
             onNotifications={() => setNotificationTarget({})} unread={remote.notificationCenter.unread}
-            onNew={assistant => {
-              if (assistant !== 'copilot') openNewThread(assistant);
-              else if (copilotLogin) openCopilot('new');
-              else goToPage('copilot');
-            }}
+            onNew={() => openNewThread(choices.includes(lastAssistantPage.current) ? lastAssistantPage.current : 'codex')}
             onThread={(id, target) => openRootThread(id, target, true)} onReconnect={remote.reconnect}
             onCopilot={id => openCopilot(id)}
             onAssistant={() => { hubPosition.current = emptyHub(); setHubOpen(true); }} onTraining={() => goToPage('training')}
@@ -807,10 +828,12 @@ export function App() {
               ? messageFocus.messageId : undefined}
             reviewTargets={reviewTargets} onReviewDraft={beginReview} reviewDraft={copilotReview}
             initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
-            projects={[...new Set([...remote.desktopProjects.map(project => project.path).filter(path => showDirectory(path, listHost)),
-              ...workbenchThreads.filter(thread => !thread.projectless && !thread.parentThreadId).map(thread => thread.cwd)]
-              .filter(Boolean).map(path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))]}
-            conversationId={copilotConversation} onConversation={id => id === undefined ? closeCopilot() : setCopilotConversation(id)} />
+            projects={copilotProjects} initialProject={copilotProject}
+            conversationId={copilotConversation} onConversation={id => {
+              setCopilotProject(undefined);
+              if (id === undefined) closeCopilot();
+              else setCopilotConversation(id);
+            }} />
         ) : (
           <ThreadList
             accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
@@ -896,18 +919,24 @@ export function App() {
         onClose={() => setDeleteAntigravityTarget(undefined)} />}
       {showNewThread && (
         <Suspense fallback={null}><NewThreadSheet initialPhoto={notePhoto} initialPrompt={reviewPrompt} initialDirectory={newDirectory} desktopOnly={remote.desktopOnly}
-          assistant={newAssistant}
+          assistant={newAssistant} canCreate={canCreate}
+          copilot={copilotPicker ? {
+            login: copilotLogin,
+            projects: copilotProjects.filter(name => visibleForCopilot?.('', name)),
+            onOpen: name => {
+              setShowNewThread(false);
+              if (!copilotLogin) { goToPage('copilot'); return; }
+              openCopilot('new');
+              if (name) setCopilotProject({ name, login: copilotLogin, scope: messageScope });
+            },
+          } : undefined}
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
           antigravityAttachments={canTransfer && remote.antigravityAttachments}
           antigravityModels={antigravityModels}
           codexProjectMenus={remote.desktopProjectMenus} projectStatus={remote.projectStatus}
-          projectLabels={projectLabels}
-          directories={[...new Set([
-            ...remote.desktopProjects.map(project => project.path),
-            ...(newAssistant === 'antigravity' || !remote.desktopProjectMenus
-              ? remote.threads.filter(thread => !thread.projectless && (thread.assistant ?? 'codex') === newAssistant).map(thread => thread.cwd) : []),
-          ].filter(path => showDirectory(path, newAssistant === 'antigravity' ? 'antigravity:' + listHost : listHost)))]}
+          projectListState={remote.projectListState} onRefresh={remote.refreshProjects}
+          directories={newThreadDirectories()}
           models={remote.models} defaultModel={remote.selectedModel} onClose={() => { setShowNewThread(false); setReviewPrompt(undefined); setNotePhoto(undefined); }} onStart={async (...args) => {
             const fromWorkbench = homePage === 'workbench';
             const started = await remote.startThread(...args);
