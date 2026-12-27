@@ -87,6 +87,45 @@ public final class PrivateJournalPlugin extends Plugin {
             call.resolve(response);
         } catch (Exception failure) { call.reject("照片观察未能保存或读取。"); }
     }
+    // Replies have their own key and directory. They never appear in the journal, widget or backup.
+    @PluginMethod
+    public synchronized void mailDraft(PluginCall call) {
+        try {
+            String alias = "rovedock.mail-drafts.v1";
+            String scope = call.getString("scope", "");
+            String operation = call.getString("operation", "");
+            File folder = new File(getContext().getNoBackupFilesDir(), "mail-drafts");
+            if (!scope.matches("[a-z0-9]{1,12}") && !("clearAll".equals(operation) && scope.isEmpty()))
+                throw new IllegalArgumentException();
+            if ("clear".equals(operation) || "clearAll".equals(operation)) {
+                File[] records = folder.listFiles((dir, name) -> name.matches("[a-z0-9]{1,12}-[a-f0-9]{64}\\.reply")
+                        && (scope.isEmpty() || name.startsWith(scope + "-")));
+                if (records == null && folder.exists()) throw new IOException();
+                if (records != null) for (File record : records) {
+                    new AtomicFile(record).delete();
+                    if (record.exists()) throw new IOException();
+                }
+                call.resolve();
+                return;
+            }
+            String id = call.getString("id", "");
+            if (!id.matches("[a-f0-9]{64}")) throw new IllegalArgumentException();
+            File file = new File(folder, scope + "-" + id + ".reply");
+            JSObject response = new JSObject();
+            if ("read".equals(operation)) {
+                if (file.isFile()) response.put("text", new String(read(file, PrivateFile.deviceKey(alias, false, false)), StandardCharsets.UTF_8));
+            } else if ("write".equals(operation)) {
+                byte[] bytes = call.getString("text", "").getBytes(StandardCharsets.UTF_8);
+                if (bytes.length == 0 || bytes.length > 256_000) throw new IllegalArgumentException();
+                write(file, PrivateFile.deviceKey(alias, true, false), bytes);
+            } else if ("discard".equals(operation)) {
+                new AtomicFile(file).delete();
+                if (file.exists()) throw new IOException();
+            } else throw new IllegalArgumentException();
+            call.resolve(response);
+        } catch (Exception failure) { call.reject("未能读写本机邮件草稿。"); }
+    }
+
     private File image(String note, String photo) { return new File(root(), id(note) + "-" + id(photo) + ".jpg"); }
     private static byte[] context(File file) { return file.getName().getBytes(StandardCharsets.UTF_8); }
     private byte[] read(File file, SecretKey key) throws Exception { return PrivateFile.decrypt(key, PrivateFile.read(file), context(file)); }
@@ -99,6 +138,100 @@ public final class PrivateJournalPlugin extends Plugin {
         return records != null ? records : new File[0];
     }
 
+    private File revisionFile(String noteId) { return new File(root(), id(noteId) + ".versions"); }
+    private File draftFile(String noteId) { return new File(root(), id(noteId) + ".draft"); }
+
+    private JSONObject json(File file, SecretKey key) throws Exception {
+        return new JSONObject(new String(read(file, key), StandardCharsets.UTF_8));
+    }
+
+    // Only title and body are versioned. Removed photos are never copied to revisions.
+    static JSONObject textVersion(JSONObject note) throws Exception {
+        String title = note.optString("title", "");
+        String text = note.optString("text", "");
+        if (title.length() > 120 || text.length() > 8000) throw new IllegalArgumentException();
+        return new JSONObject().put("id", id(note.getString("id"))).put("title", title).put("text", text)
+                .put("editedAt", note.optLong("editedAt", System.currentTimeMillis()));
+    }
+
+    private JSONArray versions(String noteId, SecretKey key) throws Exception {
+        File file = revisionFile(noteId);
+        return file.isFile() ? new JSONArray(new String(read(file, key), StandardCharsets.UTF_8)) : new JSONArray();
+    }
+
+    private void rememberText(String noteId, JSONObject next, SecretKey key) throws Exception {
+        File file = record(noteId);
+        if (!file.isFile() || !"note".equals(next.optString("kind"))) return;
+        JSONObject old = json(file, key);
+        if (old.has("removedAt") || !"note".equals(old.optString("kind"))) throw new IllegalArgumentException();
+        if (old.optString("title").equals(next.optString("title")) && old.optString("text").equals(next.optString("text"))) return;
+        JSONArray recent = prependRevision(old, versions(noteId, key));
+        write(revisionFile(noteId), key, recent.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static JSONArray prependRevision(JSONObject old, JSONArray previous) throws Exception {
+        JSONObject current = textVersion(old);
+        JSONArray recent = new JSONArray().put(current);
+        for (int i = 0; i < previous.length() && recent.length() < 5; ++i) {
+            JSONObject entry = textVersion(previous.getJSONObject(i));
+            if (!entry.getString("id").equals(current.getString("id"))) throw new IllegalArgumentException();
+            if (entry.getLong("editedAt") == current.getLong("editedAt")
+                    && entry.getString("title").equals(current.getString("title"))
+                    && entry.getString("text").equals(current.getString("text"))) continue;
+            recent.put(entry);
+        }
+        return recent;
+    }
+
+    @PluginMethod
+    public synchronized void journalShelf(PluginCall call) {
+        try {
+            String operation = call.getString("operation", "");
+            if ("drafts".equals(operation)) {
+                JSArray entries = new JSArray();
+                int skipped = 0;
+                File[] drafts = root().listFiles((dir, name) -> name.endsWith(".draft"));
+                if (drafts != null && drafts.length > 0) {
+                    SecretKey key = PrivateFile.deviceKey(KEY, false, false);
+                    for (File file : drafts) {
+                        try {
+                            JSONObject draft = textVersion(json(file, key));
+                            if (!file.getName().equals(draft.getString("id") + ".draft")) throw new IOException();
+                            entries.put(draft);
+                        } catch (Exception unreadable) { skipped++; }
+                    }
+                }
+                call.resolve(new JSObject().put("items", entries).put("skipped", skipped));
+                return;
+            }
+            String noteId = id(call.getString("id"));
+            if ("discard".equals(operation)) {
+                new AtomicFile(draftFile(noteId)).delete();
+                if (draftFile(noteId).exists()) throw new IOException("Draft remains");
+                call.resolve();
+                return;
+            }
+            SecretKey key = PrivateFile.deviceKey(KEY, "draft".equals(operation) && records().length == 0, false);
+            if ("draft".equals(operation)) {
+                if (!root().isDirectory() && !root().mkdirs()) throw new IOException("Unavailable");
+                JSONObject draft = textVersion(call.getObject("draft"));
+                if (!noteId.equals(draft.getString("id"))) throw new IllegalArgumentException();
+                write(draftFile(noteId), key, draft.toString().getBytes(StandardCharsets.UTF_8));
+            } else if ("history".equals(operation)) {
+                call.resolve(new JSObject().put("items", versions(noteId, key)));
+                return;
+            } else if ("trash".equals(operation) || "restore".equals(operation)) {
+                File file = record(noteId);
+                JSONObject note = json(file, key);
+                if (!"note".equals(note.optString("kind"))) throw new IllegalArgumentException();
+                if ("trash".equals(operation)) note.put("removedAt", System.currentTimeMillis());
+                else note.remove("removedAt");
+                write(file, key, note.toString().getBytes(StandardCharsets.UTF_8));
+            } else throw new IllegalArgumentException();
+            call.resolve();
+        } catch (Exception failure) { call.reject("本机备忘录恢复区暂时不可用，请重试。"); }
+    }
+
     @PluginMethod
     public synchronized void list(PluginCall call) {
         try {
@@ -106,9 +239,23 @@ public final class PrivateJournalPlugin extends Plugin {
             File[] files = records();
             if (files.length > 0) {
                 SecretKey key = PrivateFile.deviceKey(KEY, false, false);
-                for (File file : files) entries.put(new JSONObject(new String(read(file, key), StandardCharsets.UTF_8)));
+                boolean trash = Boolean.TRUE.equals(call.getBoolean("trash"));
+                for (File file : files) {
+                    JSONObject note = json(file, key);
+                    if (Boolean.TRUE.equals(call.getBoolean("includeTrash")) || note.has("removedAt") == trash) entries.put(note);
+                }
             }
-            call.resolve(new JSObject().put("notes", entries));
+            JSObject result = new JSObject().put("notes", entries);
+            if (Boolean.TRUE.equals(call.getBoolean("includeTrash"))) {
+                JSArray reserved = new JSArray();
+                File[] drafts = root().listFiles((dir, name) -> name.endsWith(".draft"));
+                if (drafts != null) for (File file : drafts) {
+                    String name = file.getName();
+                    reserved.put(name.substring(0, name.length() - ".draft".length()));
+                }
+                result.put("draftIds", reserved);
+            }
+            call.resolve(result);
         } catch (Exception failure) { call.reject("无法读取本机备忘录。"); }
     }
 
@@ -180,15 +327,15 @@ public final class PrivateJournalPlugin extends Plugin {
         boolean committed = false;
         try {
             JSObject note = call.getObject("note");
-            if (note == null) throw new IllegalArgumentException();
+            if (note == null || note.has("removedAt")) throw new IllegalArgumentException();
             String noteId = id(note.getString("id"));
             File file = record(noteId);
-            if (Boolean.TRUE.equals(call.getBoolean("insertOnly")) && file.exists()) {
+            if (Boolean.TRUE.equals(call.getBoolean("insertOnly")) && (file.exists() || draftFile(noteId).exists())) {
                 call.resolve(new JSObject().put("skipped", true));
                 return;
             }
             File[] current = records();
-            if (!file.exists() && current.length >= MAX_NOTES) { call.reject("备忘录已达 500 条。"); return; }
+            if (!file.exists() && current.length >= MAX_NOTES) { call.reject("本机记录已达 500 条，含回收站。请先备份并整理。"); return; }
             byte[] metadata = note.toString().getBytes(StandardCharsets.UTF_8);
             JSONArray photos = note.getJSONArray("photos");
             if (metadata.length > 48_000 || photos.length() > 3) throw new IllegalArgumentException();
@@ -213,9 +360,11 @@ public final class PrivateJournalPlugin extends Plugin {
                 added.add(target);
             }
             for (String photoId : referenced) if (!image(noteId, photoId).isFile()) throw new IllegalArgumentException();
+            rememberText(noteId, note, key);
             write(file, key, metadata);
             invalidateObservation(noteId);
             committed = true;
+            if ("note".equals(note.optString("kind"))) new AtomicFile(draftFile(noteId)).delete();
             pruneImages(noteId, referenced);
             call.resolve();
         } catch (Exception failure) { call.reject("无法保存备忘录，请重试。"); }
@@ -228,6 +377,9 @@ public final class PrivateJournalPlugin extends Plugin {
             String noteId = id(call.getString("id"));
             File file = record(noteId);
             invalidateObservation(noteId);
+            new AtomicFile(revisionFile(noteId)).delete();
+            new AtomicFile(draftFile(noteId)).delete();
+            if (revisionFile(noteId).exists() || draftFile(noteId).exists()) throw new IOException("Recovery data remains");
             new AtomicFile(file).delete();
             if (file.exists()) throw new IllegalStateException();
             pruneImages(noteId, java.util.Collections.emptySet());

@@ -31,7 +31,7 @@ const githubDevice = 'https://github.com/login/device';
 const nativeBrowser = registerPlugin<{ openGitHubAuthorization(): Promise<void> }>('AntigravityRemote');
 interface Authorization { code: string; expiresAt: number }
 interface Account { state: 'connected' | 'pending' | 'signedOut' | 'unconfigured'; login?: string; message?: string; authorization?: Authorization; supportsReceipts?: boolean }
-interface Thread { id: string; title: string; project?: string; updatedAt: number; state?: Turn['state'] }
+interface Thread { id: string; title: string; project?: string; updatedAt: number; state?: Turn['state']; startedAt?: number; saveFailed?: boolean }
 type Model = { id: string; name: string };
 const autoModel: Model = { id: 'auto', name: '自动' };
 export interface CopilotOverview { account: Account; threads?: Thread[]; quotas?: Quota[]; models?: Model[] }

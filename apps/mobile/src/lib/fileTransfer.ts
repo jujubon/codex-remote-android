@@ -87,11 +87,31 @@ export function uploadRemoteFile(options: UploadRemoteFileOptions): Promise<Remo
     if (options.deleteAfterTurn) xhr.setRequestHeader("X-CMR-Delete-After-Turn", "1");
     xhr.responseType = "text";
 
-    const abort = () => xhr.abort();
-    options.signal?.addEventListener("abort", abort, { once: true });
-    xhr.upload.onprogress = (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : options.file.size);
-    xhr.onerror = () => reject(new Error("文件上传网络错误"));
-    xhr.onabort = () => reject(new DOMException("文件上传已取消", "AbortError"));
+    // Reset the watchdog on actual progress so a large but moving transfer is safe.
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = (error: Error) => {
+      reject(error);
+      cleanup();
+      xhr.abort();
+    };
+    const abort = () => stop(new DOMException('已取消上传，附件和文字已保留。', 'AbortError'));
+    const cleanup = () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
+    };
+    const renew = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => stop(new Error('上传长时间没有进展，草稿已保留，请检查网络后重试。')), 60_000);
+    };
+    if (options.signal?.aborted) { abort(); return; }
+    options.signal?.addEventListener('abort', abort, { once: true });
+    let loaded = 0;
+    xhr.upload.onprogress = (event) => {
+      if (event.loaded > loaded) { loaded = event.loaded; renew(); }
+      options.onProgress?.(event.loaded, event.lengthComputable ? event.total : options.file.size);
+    };
+    xhr.onerror = () => reject(new Error('文件上传网络错误'));
+    xhr.onabort = () => reject(new DOMException('文件上传已取消', 'AbortError'));
     xhr.onload = () => {
       try {
         resolve(parseJsonResponse<RemoteUploadResult>(xhr));
@@ -99,8 +119,9 @@ export function uploadRemoteFile(options: UploadRemoteFileOptions): Promise<Remo
         reject(error);
       }
     };
-    xhr.onloadend = () => options.signal?.removeEventListener("abort", abort);
-    xhr.send(options.file);
+    xhr.onloadend = cleanup;
+    renew();
+    try { xhr.send(options.file); } catch (error) { cleanup(); reject(error); }
   });
 }
 

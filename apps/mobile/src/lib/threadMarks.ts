@@ -1,6 +1,6 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
-export type MarkKind = 'star' | 'later';
+export type MarkKind = 'star' | 'later' | 'pin';
 type Mark = { id: string; kind: MarkKind; at: number; until?: number };
 const prefix = 'rovedock.thread-marks.v1.';
 const changed = 'rove-thread-marks';
@@ -13,7 +13,7 @@ export function parseMarks(text: string | null): Mark[] {
   try {
     const rows: Mark[] = JSON.parse(text || '[]');
     return rows.filter(r => r && typeof r.id === 'string' && r.id && Number.isFinite(r.at) &&
-      (r.kind === 'star' || r.kind === 'later')).map(({ id, kind, at, until }) =>
+      (r.kind === 'star' || r.kind === 'later' || r.kind === 'pin')).map(({ id, kind, at, until }) =>
         ({ id, kind, at, until: kind === 'later' && Number.isFinite(until) ? until : undefined }));
   } catch { return []; }
 }

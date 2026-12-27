@@ -435,3 +435,19 @@
 .dock-miniature [data-module=shortcuts] i::before,.dock-miniature [data-module=shortcuts] i::after { display: none; }
 .dock-miniature [data-collapsed=true] i { display: none; }
 .dock-miniature [data-collapsed=true]::after { content: '已收起'; font-size: .75rem; }
+
+.route-filters {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(7rem, 46%), 1fr)); align-items: center;
+  gap: 8px; min-width: 0; color: var(--muted); font-size: min(.875rem, 18px);
+}
+.route-filters > :is(select,input) {
+  border-radius: var(--control-radius); background: var(--surface-pressed);
+  border: 1px solid transparent; color: var(--ink); padding-inline: 8px;
+  font-size: inherit; min-height: 44px; width: 100%; min-width: 0; text-overflow: ellipsis;
+}
+.route-filters > :is(select,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dock-quota-grid[data-layout=reverse] > :first-child { order: 2; }
+.dock-quota-grid[data-layout=stack] { grid-template-columns: minmax(0,1fr); }
+.dock-quota-grid[data-layout=stack] .dock-quota-card { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.dock-checked { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .71rem; line-height: 1.3; }
+@media (max-width: 340px) { .dock-quota-grid[data-layout=stack] .dock-quota-card { grid-template-columns: minmax(0,1fr); } }

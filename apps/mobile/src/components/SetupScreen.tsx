@@ -7,7 +7,11 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeLocalUrl, normalizeServerUrl, saveRemoteConfig, storageDescription, toWebSocketUrl, type RemoteConfig } from '../lib/configStore';
 import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
+import type { RoutePoint } from '../lib/sessionTools';
+import { RouteTimeline } from './SessionTools';
+
 interface SetupScreenProps {
+  routeLog?: RoutePoint[];
   initialConfig?: RemoteConfig | null;
   onSaved: (config: RemoteConfig) => void;
   onCancel?: () => void;
@@ -29,7 +33,7 @@ export function backupErrorField(reason: unknown, serverUrl: string, localUrl: s
   if (reason.message.includes('EMQX')) return 'emqx';
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
+export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [backupUrl, setBackupUrl] = useState(initialConfig?.backupUrl ?? '');
@@ -230,6 +234,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
             <span className="setup-row-copy"><strong>打开备忘录</strong><small>可离线写笔记和查看密码箱</small></span>
             <ChevronRightIcon />
           </button>}
+          {!!routeLog?.length && <RouteTimeline rows={routeLog} />}
           {hasMaintenance && <div className="setup-maintenance">
             <button className="setup-option" type="button" aria-expanded={maintenanceOpen} aria-controls={maintenanceId}
               onClick={() => setMaintenanceOpen(open => !open)}>

@@ -12,12 +12,14 @@ export type AlertPreference = { threadId: string; mode: AlertMode; until?: numbe
 export type AlertEvent = { threadId: string; id: number; kind: EventKind; at: number; read: boolean; silent?: boolean };
 export interface NotificationSnapshot { events: AlertEvent[]; preferences: AlertPreference[] }
 export type RecordNotice = (threadId: string, id: number, kind: EventKind) => Promise<boolean>;
-export type CenterCommand = { action: 'snapshot' } | { action: 'read'; threadId?: string; through: number }
+export type CenterCommand = { action: 'snapshot' } | { action: 'read'; threadId?: string; through: number; selected?: Pick<AlertEvent,'id' | 'threadId' | 'kind' | 'at'>[] }
   | ({ action: 'set' } & Pick<AlertPreference, 'threadId' | 'mode' | 'target'>)
   | ({ action: 'record' } & Pick<AlertEvent, 'threadId' | 'id' | 'kind'>);
 
 const hour = 3_600_000;
 const prefix = 'rovedock.notification-center.';
+export const noticeKey = (e: Pick<AlertEvent,'id' | 'threadId' | 'kind' | 'at'>) =>
+  JSON.stringify([e.threadId, e.id, e.kind, e.at]);
 export const emptyCenter: NotificationSnapshot = { events: [], preferences: [] };
 
 export function notificationId(value: string): number {
@@ -40,7 +42,8 @@ export function applyCenterCommand(previous: NotificationSnapshot, command: Cent
   let preferences = previous.preferences.filter(p => !p.until || p.until > now);
   let notify = true;
   if (command.action === 'read') {
-    events = events.map(event => event.at <= command.through && (!command.threadId || event.threadId === command.threadId)
+    const selected = command.selected && new Set(command.selected.map(noticeKey));
+    events = events.map(event => (!selected || selected.has(noticeKey(event))) && event.at <= command.through && (!command.threadId || event.threadId === command.threadId)
       ? { ...event, read: true } : event);
   } else if (command.action === 'set') {
     const { threadId, mode, target } = command;

@@ -1,3 +1,5 @@
+import { type UploadReporter } from '../lib/activeUploads';
+import type { AttachmentProgress } from '../lib/attachmentUpload';
 import { AssistantSelect } from './AssistantSelect';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -42,7 +44,7 @@ interface NewThreadSheetProps {
   models: ModelOption[];
   defaultModel: string;
   onClose: () => void;
-  onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[]) => Promise<boolean> | boolean;
+  onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[], onUpload?: UploadReporter) => Promise<boolean> | boolean;
 }
 
 export function NewThreadSheet({
@@ -85,6 +87,8 @@ export function NewThreadSheet({
   const [preview, setPreview] = useState<File>();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const activeTransfer = useRef<AbortController | undefined>(undefined);
+  const [transfer, setTransfer] = useState<AttachmentProgress>();
   const [confirming, setConfirming] = useState(false);
   const [confirmStart, setConfirmStart] = useState(false);
   const [origin] = useState(assistant);
@@ -164,13 +168,17 @@ export function NewThreadSheet({
     sendingRef.current = true;
     setSending(true);
     setError('');
+    const controller = activeTransfer.current = new AbortController();
+    const progress = Object.assign((p: AttachmentProgress) => setTransfer(p), { signal: controller.signal });
     try {
       if (await onStart(cwd, model || undefined, usingAntigravity ? undefined : modelProvider || undefined,
-        prompt.trim(), mode === 'projectless' || mode === 'newProject' ? mode : undefined, mode === 'newProject' ? projectName.trim() : undefined, assistant, attachments)) dialog.current?.close();
-      else setError('未能确认新聊天，消息和附件已保留。');
+        prompt.trim(), mode === 'projectless' || mode === 'newProject' ? mode : undefined, mode === 'newProject' ? projectName.trim() : undefined, assistant, attachments, progress)) dialog.current?.close();
+      else setError(controller.signal.aborted ? '已取消上传，消息和附件已保留。' : '未能确认新聊天，消息和附件已保留。');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '未能创建新聊天。');
     } finally {
+      activeTransfer.current = undefined;
+      setTransfer(undefined);
       sendingRef.current = false;
       setSending(false);
     }
@@ -321,7 +329,10 @@ export function NewThreadSheet({
           {!canCreate && <div className="form-error" role="status">请检查电脑连接和对话权限，草稿已保留。</div>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="sheet-actions balanced-sheet-actions">
-            <button className="secondary-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)}>取消</button>
+            {transfer?.stage === 'uploading'
+              ? <button type="button" className="secondary-button" onClick={() => activeTransfer.current?.abort()}>
+                取消上传 {transfer.percent === undefined ? transfer.index + '/' + transfer.count : transfer.percent + '%'}</button>
+              : <button className="secondary-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)}>取消</button>}
             <button className="primary-button" type="submit" disabled={sending || showSearch || !canCreate || (assistant === 'copilot'
               ? !copilot || !categoryValid : missing || (usingAntigravity && !canUseAntigravity))}>
               {assistant === 'copilot' ? copilot?.login ? '下一步' : '前往 Copilot'

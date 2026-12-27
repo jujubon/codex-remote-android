@@ -1,3 +1,4 @@
+import { checkVolumes, fileDigest, parseVolume, type Volume } from './backupVolumes';
 import { decryptBackup, encryptBackup, maxBackupBytes } from './backupFile';
 import { parseBackup, type TrainingBackup } from './trainingBackup';
 import { readTrainingBackup, restoreTrainingBackup } from './trainingStore';
@@ -14,7 +15,7 @@ const date = (day: string) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.t
 const timestamp = (ms: number) => Number.isSafeInteger(ms) && ms >= 0 && ms < 253402300800000;
 export type Categories = { todos: boolean; training: boolean; note: boolean; body: boolean };
 type Entry = { note: Note; images: { id: string; data: string }[] };
-type Part = { createdAt: number; training?: TrainingBackup; todos?: PersonalTodo[]; entries: Entry[] };
+type Part = { volume?: Volume; createdAt: number; training?: TrainingBackup; todos?: PersonalTodo[]; entries: Entry[] };
 function check(ok: unknown): asserts ok {
   if (!ok) throw new Error('备份内容不完整或格式不受支持。');
 }
@@ -22,6 +23,7 @@ function check(ok: unknown): asserts ok {
 export function parsePersonalPart(input: unknown): Part {
   const part = input as Part;
   check(part && timestamp(part.createdAt) && Array.isArray(part.entries) && part.entries.length <= 500);
+  if (part.volume !== undefined) parseVolume(part.volume);
   if (part.training !== undefined) part.training = parseBackup(part.training);
   if (part.todos !== undefined) {
     check(Array.isArray(part.todos) && part.todos.length <= 10000);
@@ -60,6 +62,7 @@ export function parsePersonalPart(input: unknown): Part {
     // Unknown decorations should never prevent recovery of the actual writing.
     if (note.kind !== 'note' || !validNoteCover(note.cover)) delete note.cover;
     if (note.kind !== 'note' || !validNotePaper(note.paper)) delete note.paper;
+    check(!('removedAt' in note));
     ids.add(note.id);
     note.photos.forEach((photo, index) => {
       const img = entry.images[index];
@@ -78,7 +81,14 @@ export async function* personalParts(selection: Categories, password: string) {
   let part: Part = { createdAt, entries: [] };
   if (selection.training) part.training = await readTrainingBackup();
   if (selection.todos) part.todos = (await loadPersonalTodos()).map(({ source: _source, noteId: _noteId, ...item }) => item);
-  const encode = (item: Part) => encryptBackup(parsePersonalPart(item), password, format);
+  const batch = crypto.randomUUID();
+  const previous: string[] = [];
+  const encode = async (item: Part, last = false) => {
+    const volume: Volume = { batch, index: previous.length + 1, ...(last ? { previous: [...previous] } : {}) };
+    const data = await encryptBackup(parsePersonalPart({ ...item, volume }), password, format);
+    if (!last) previous.push(await fileDigest(data));
+    return data;
+  };
   const bytes = (item: unknown) => new TextEncoder().encode(JSON.stringify(item)).length;
   const chunkLimit = maxBackupBytes * .73;
   let used = bytes(part);
@@ -117,16 +127,19 @@ export async function* personalParts(selection: Categories, password: string) {
       part.entries.push(entry);
     }
   }
-  if (part.entries.length || part.todos || part.training) yield await encode(part);
+  if (part.entries.length || part.todos || part.training) yield await encode(part, true);
   else throw new Error('所选分类暂无可导出的记录。');
 }
 
 export async function previewPersonal(file: File, password: string) {
   if (!file.size || file.size > maxBackupBytes) throw new Error('请选择单个不超过 8 MB 的加密备份。');
-  const part = parsePersonalPart(await decryptBackup(await file.text(), password, format));
-  const existing = new Set(part.entries.length ? (await privateJournal.list()).notes.map(n => n.id) : []);
-  const todoIds = new Set(part.todos ? (await loadPersonalTodos()).map(t => t.id) : []);
-  const entries = part.entries.filter(entry => !existing.has(entry.note.id));
+  const raw = await file.text();
+  const part = parsePersonalPart(await decryptBackup(raw, password, format));
+  const local = part.entries.length ? await privateJournal.list({ includeTrash: true }) : undefined;
+  const existing = new Map(local?.notes.map(n => [n.id, n]));
+  const reserved = new Set(local?.draftIds);
+  const todoIds = new Map(part.todos ? (await loadPersonalTodos()).map(t => [t.id,t]) : []);
+  const entries = part.entries.filter(entry => !existing.has(entry.note.id) && !reserved.has(entry.note.id));
   check(entries.length + existing.size <= 500);
   const todos = part.todos?.filter(t => !todoIds.has(t.id)) ?? [];
   const training = part.training && await restoreTrainingBackup(part.training, false);
@@ -139,11 +152,83 @@ export async function previewPersonal(file: File, password: string) {
     { label: '照片', added: photos(entries), skipped: photos(part.entries) - photos(entries) },
     ...(part.training && training ? trainingCounts(part.training, training) : []),
   ];
-  return { entries, todos, backup: part.training, training, createdAt: part.createdAt, counts };
+  const differences: string[] = [];
+  let conflicts = 0;
+  function describe(label: string, exists: boolean, different: boolean) {
+    if (different) conflicts++;
+    if (differences.length < 20) differences.push((!exists ? '新增' : different ? '内容不同，保留本机' : '跳过已有') + ' · ' + label);
+  }
+  for (const { note } of part.entries) {
+    const old = existing.get(note.id);
+    const content = (n: Note) => JSON.stringify([n.kind, n.editedAt, n.title, n.date, n.text, n.folder, n.tags,
+      n.cover, n.paper, n.pinned, n.photos.map(p => [p.id, p.angle])]);
+    const draft = reserved.has(note.id);
+    describe((note.kind === 'body' ? '身材记录 ' : '备忘 ') + (note.title || note.date) + (draft ? '（有草稿）' : ''),
+      !!old || draft, draft || !!old && ('removedAt' in old || content(old) !== content(note)));
+  }
+  for (const todo of part.todos ?? []) {
+    const old = todoIds.get(todo.id);
+    describe('待办 ' + todo.title, !!old, !!old && (old.title !== todo.title || old.done !== todo.done ||
+      old.remindAt !== todo.remindAt || JSON.stringify([old.dailyTimes,old.repeat,old.dailyCompletion,old.subtasks]) !==
+        JSON.stringify([todo.dailyTimes,todo.repeat,todo.dailyCompletion,todo.subtasks])));
+  }
+  return { entries, todos, backup: part.training, training, createdAt: part.createdAt, counts, conflicts, differences,
+    existing: existing.size, volume: part.volume, digest: await fileDigest(raw) };
+
 }
 
 export async function restorePersonal(preview: Awaited<ReturnType<typeof previewPersonal>>) {
   if (preview.backup) await restoreTrainingBackup(preview.backup, true);
   for (const entry of preview.entries) await privateJournal.save({ ...entry, insertOnly: true });
   return preview.todos.length ? (await importPersonalTodos(preview.todos)).warning : '';
+}
+
+type PartPreview = Awaited<ReturnType<typeof previewPersonal>>;
+type PartCheck = Pick<PartPreview, 'digest' | 'volume' | 'createdAt'> & { file: File };
+export async function previewSet(files: File[], password: string) {
+  const checked: PartCheck[] = [];
+  const totals = new Map<string, PartPreview['counts'][number]>();
+  const differences: string[] = [];
+  const notes = new Set<string>(), tasks = new Set<number>();
+  let conflicts = 0, training = false, existing = 0;
+  for (const file of files) {
+    const part = await previewPersonal(file, password);
+    checked.push({ file, digest: part.digest, createdAt: part.createdAt, volume: part.volume });
+    for (const row of part.counts) {
+      const before = totals.get(row.label);
+      totals.set(row.label, { label: row.label, added: row.added + (before?.added ?? 0), skipped: row.skipped + (before?.skipped ?? 0) });
+    }
+    existing = Math.max(existing, part.existing);
+    for (const entry of part.entries) notes.add(entry.note.id);
+    for (const todo of part.todos) tasks.add(todo.id);
+    if (part.backup) { check(!training); training = true; }
+    conflicts += part.conflicts;
+    differences.push(...part.differences.slice(0,20-differences.length));
+  }
+  const verification = checkVolumes(checked);
+  const added = (label: string) => totals.get(label)?.added ?? 0;
+  check(added('待办') === tasks.size && added('备忘录') + added('身材记录') === notes.size);
+  if (notes.size + existing > 500) throw Error('合并后会超过 500 条记录，请先核对本机备忘录和回收站。');
+  return { verified: checked.sort((a,b) => (a.volume?.index ?? 0) - (b.volume?.index ?? 0)), verification,
+    counts: [...totals.values()], differences, conflicts, createdAt: checked[0]!.createdAt, todoCount: tasks.size };
+}
+
+export async function restoreSet(set: Awaited<ReturnType<typeof previewSet>>, password: string, allowPartial: boolean) {
+  const { partial } = checkVolumes(set.verified);
+  if (partial && !allowPartial) throw Error('请确认是否只恢复所选分卷。');
+  const warnings = new Set<string>();
+  // A picker can point to a replaced or inaccessible file. Detect a changed later
+  // volume before committing anything from an earlier one, without retaining photos.
+  for (const item of set.verified) {
+    if (item.file.size > maxBackupBytes || await fileDigest(await item.file.text()) !== item.digest)
+      throw Error('备份文件已更改，请重新预览。');
+  }
+  // Re-read one file at a time. Re-check both the file identity and current local IDs before insert-only restore.
+  for (const item of set.verified) {
+    const part = await previewPersonal(item.file, password);
+    if (part.digest !== item.digest) throw Error('备份文件已更改，请重新预览。');
+    const warning = await restorePersonal(part);
+    if (warning) warnings.add(warning);
+  }
+  return [...warnings].join(' ');
 }

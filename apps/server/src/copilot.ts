@@ -283,7 +283,11 @@ export class CopilotCompanion {
   private threads(login: string) {
     return [...this.history.values()].filter(thread => thread.login === login)
       .sort((left, right) => right.updatedAt - left.updatedAt)
-      .map(({ id, title, project, updatedAt, turns }) => ({ id, title, project, updatedAt, state: turns.at(-1)?.state }));
+      .map(({ id, title, project, updatedAt, turns }) => {
+        const last = turns.at(-1);
+        const state = last && this.active?.turn === last ? "running" : last?.state;
+        return { id, title, project, updatedAt, state, startedAt: last?.createdAt, saveFailed: last && this.unsaved.has(last) || undefined };
+      });
   }
 
   private thread(id: unknown, login: string) {

@@ -6,7 +6,8 @@ import type { RemoteMessage } from '../types/protocol';
 import type { AssistantPage } from './AssistantSwitcher';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ChevronRightIcon, CloseIcon, MoreIcon, SearchIcon } from './Icons';
-import { messageFilters, messageText, reviewDraft, reviewLimit, searchMessages, type MessageFilter } from './messageSearch';
+import { epochMs } from '../lib/conversationHub';
+import { messageAnchors, messageFilters, messageText, reviewDraft, reviewLimit, searchMessages, type MessageFilter } from './messageSearch';
 import { customPrompts, reviewPrompts, reviewSelection } from '../lib/promptTemplates';
 import { Capacitor } from '@capacitor/core';
 import { SearchField } from './SearchField';
@@ -56,10 +57,11 @@ export function MessageLocation({ found, hasMore, loading, onMore, onReturn, onC
   </div>;
 }
 
-export function MessageSearchSheet({ messages, bookmarks, options, onChange, hasMore, loading, onMore, onSelect,
+export function MessageSearchSheet({ messages, bookmarks, beforeId, options, onChange, hasMore, loading, onMore, onSelect,
   onRemove, onClose }: {
   messages: RemoteMessage[];
   bookmarks: MessageBookmark[];
+  beforeId?: string;
   options: SearchOptions;
   onChange: (options: SearchOptions) => void;
   hasMore: boolean;
@@ -73,6 +75,10 @@ export function MessageSearchSheet({ messages, bookmarks, options, onChange, has
   const [limit, setLimit] = useState(pageSize);
   const [error, setError] = useState('');
   const { filter, query } = options;
+  const anchors = useMemo(() => messageAnchors(messages, beforeId), [messages, beforeId]);
+  const locate = (id?: string) => {
+    if (id) { closeDialogForHandoff(dialog.current); onSelect(id); }
+  };
   const term = useDeferredValue(query);
   const saved = useMemo(() => new Set(bookmarks.map(item => item.messageId)), [bookmarks]);
   const results = useMemo(() => searchMessages(messages, term, filter, saved), [messages, term, filter, saved]);
@@ -90,6 +96,10 @@ export function MessageSearchSheet({ messages, bookmarks, options, onChange, has
       <div role="group" aria-label="消息筛选">
         {Object.entries(messageFilters).map(([key, label]) => <button type="button" key={key} aria-pressed={filter === key}
           onClick={() => change({ query, filter: key as MessageFilter })}>{label}</button>)}
+      </div>
+      <div className="turn-links">
+        <button type="button" disabled={!anchors.user} onClick={() => locate(anchors.user)}>上一条提问</button>
+        <button type="button" disabled={!anchors.reply} onClick={() => locate(anchors.reply)}>上一次回答</button>
       </div>
       <div className="message-find-scope">
         <span role="status">在已载入的 {messages.length} 条中找到 {results.length} 条</span>
@@ -112,11 +122,10 @@ export function MessageSearchSheet({ messages, bookmarks, options, onChange, has
     <div className="message-find-list">
       {results.slice(0, limit).map(({ message, preview, match }) => {
         const pos = preview.indexOf(match);
-        return <button type="button" key={message.id} onClick={() => {
-          closeDialogForHandoff(dialog.current);
-          onSelect(message.id);
-        }}>
-          <span><small>{roles[message.role]}{message.status === 'failed' && ' · 失败'}{saved.has(message.id) && ' · 已收藏'}</small>
+        return <button type="button" key={message.id} data-point={filter === 'timeline' ? message.role : undefined} onClick={() => locate(message.id)}>
+          <span><small>{filter === 'timeline' && message.createdAt > 0 &&
+            <time>{new Date(epochMs(message.createdAt)).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · </time>}
+            {roles[message.role]}{message.status === 'failed' && ' · 失败'}{saved.has(message.id) && ' · 已收藏'}</small>
             <span>{!match || pos < 0 ? preview || '查看这条消息' : <>{preview.slice(0, pos)}<mark>{match}</mark>{preview.slice(pos + match.length)}</>}</span>
           </span>
           <ChevronRightIcon aria-hidden="true" />

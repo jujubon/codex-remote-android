@@ -97,6 +97,7 @@ export function TrainingBackupSheet({ computer, onImported, onClose }: {
       {mode === 'save' && <BackupSummary receipt={receipt} />}
       {preview ? <>
         <RestoreSummary at={preview.backup.createdAt} counts={counts} />
+        <p className="utility-muted">文件完整性和记录格式校验通过。按训练编号和测量日期核对，已有模板、档案及同日测量不会覆盖。</p>
         <button type="button" disabled={busy} className="secondary-button" onClick={reset}>重新选择备份</button>
       </> : <form className="training-personal-form" id={titleId + '-form'} onSubmit={event => { event.preventDefault(); void run(); }}>
         {(computer || source === 'computer') && <div className="segmented-controls" data-selected={source === 'file' ? 0 : 1} role="group" aria-label="备份位置">

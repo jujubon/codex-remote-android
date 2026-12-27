@@ -1,3 +1,6 @@
+import { useContext } from 'react';
+import { TransferContext } from '../hooks/useTransferDesk';
+import { useFileBatch } from '../hooks/useFileBatch';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { PreviewImage } from './PreviewImage';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -8,7 +11,7 @@ import { ArchiveIcon, ChevronDownIcon, CloseIcon, EyeIcon, MoreIcon, TrashIcon }
 import { SwipeActions } from './SwipeActions';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { DisclosurePanel } from './DisclosurePanel';
-import { BatchProgress, useFileBatch } from './FileBatch';
+import { BatchProgress } from './FileBatch';
 import { SearchField } from './SearchField';
 import { downloadInboxFile } from '../lib/inboxDownload';
 import { inboxClearBody, type InboxListing } from '../lib/inboxListing';
@@ -130,7 +133,9 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const [favorites, setFavorites] = useState(() => readFolders(scope));
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
+  const desk = useContext(TransferContext);
   const downloads = useFileBatch<InboxFile>(file => downloadInboxFile(config, file), undefined, connected ? route : '');
+  const transferring = desk?.batch.busy ?? downloads.busy;
   const result = findInbox(files ?? [], query, source, folder, favorites);
   const selected = chosen.flatMap(id => result.find(file => file.id === id) ?? []);
   const folders = new Map<string, string>();
@@ -142,7 +147,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const filtered = Boolean(query.trim() || folder || source);
   const refreshId = useRef(0);
   const current = connected && !loading && listing?.generation === refreshId.current;
-  const canDelete = current && !downloads.rows.some(row => row.state !== 'saved');
+  const canDelete = current && !desk?.batch.rows.some(r => r.file.direction === 'download' && r.state !== 'saved') && !downloads.rows.some(row => row.state !== 'saved');
   const clearSelection = () => { setVisibleCount(INBOX_PAGE_SIZE); setChosen([]); setSwiped(null); };
   const resetFilters = () => { setQuery(''); setSource(''); setFolder(''); clearSelection(); };
   function toggleFavorite() {
@@ -269,18 +274,24 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
           : files ? filtered ? `匹配 ${result.length}/${files.length} 项` : `最近 ${files.length} 项` : ''}</span>
         <div className="inbox-list-actions">
           {!!files?.length && (ticketSupported || onUse || selecting) && <button className="secondary-button" type="button"
-            disabled={loading || downloads.busy} onClick={() => { setSelecting(!selecting); setSwiped(null); setChosen([]); }}>{selecting ? '取消' : '多选'}</button>}
+            disabled={loading || transferring} onClick={() => { setSelecting(!selecting); setSwiped(null); setChosen([]); }}>{selecting ? '取消' : '多选'}</button>}
           <button className="secondary-button" type="button" disabled={!connected || loading} onClick={() => void refresh()}>刷新</button>
         </div>
       </div>
       {selecting && <div className="file-select-actions">
-        <button className="secondary-button" type="button" disabled={!result.length || downloads.busy}
+        <button className="secondary-button" type="button" disabled={!result.length || transferring}
           onClick={() => setChosen(selected.length === result.length ? [] : result.map(file => file.id))}>
           {selected.length === result.length && result.length ? '清除选择' : `全选 ${result.length} 项`}</button>
         {ticketSupported && <button type="button" className="secondary-button"
-          disabled={!selected.length || downloads.busy || !current || !!downloads.rows.length}
-          onClick={() => void downloads.start(startTransfers(selected))}>下载 {selected.length} 项</button>}
-        {onUse && <button type="button" className="primary-button" disabled={!selected.length || downloads.busy || !current}
+          disabled={!selected.length || transferring || !current || (!desk && !!downloads.rows.length)}
+          onClick={() => {
+            if (!desk) { void downloads.start(startTransfers(selected)); return; }
+            desk.enqueue(selected.map(value => ({ direction: 'download', value })), true);
+            setChosen([]);
+            setSelecting(false);
+            requestAnimationFrame(() => document.getElementById('transfer-queue')?.scrollIntoView({ block: 'start' }));
+          }}>下载 {selected.length} 项</button>}
+        {onUse && <button type="button" className="primary-button" disabled={!selected.length || transferring || !current}
           onClick={() => onUse(selected)}>用于对话 · {selected.length}</button>}
         {!ticketSupported && connected && <small>电脑端更新到 1.38.0 后可批量下载。</small>}
       </div>}
@@ -294,7 +305,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
         const image = imageFile(file);
         const label = fileLabel(file);
         if (selecting) return <li key={file.id}><label className="file-select-row">
-          <input type="checkbox" aria-label={'选择 ' + file.fileName} checked={chosen.includes(file.id)} disabled={downloads.busy}
+          <input type="checkbox" aria-label={'选择 ' + file.fileName} checked={chosen.includes(file.id)} disabled={transferring}
             onChange={event => setChosen(event.target.checked ? [...chosen, file.id] : chosen.filter(id => id !== file.id))} />
           <span className="inbox-file-copy"><strong>{file.fileName}</strong><small>{label}</small></span>
         </label></li>;

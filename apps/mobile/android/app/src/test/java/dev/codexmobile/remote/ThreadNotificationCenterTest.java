@@ -3,6 +3,7 @@ package dev.codexmobile.remote;
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 import com.getcapacitor.JSObject;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
@@ -30,6 +31,31 @@ public class ThreadNotificationCenterTest {
     private JSObject event(String kind, int id, long at) throws Exception {
         return apply("record", at, new JSONObject().put("threadId", "thread")
                 .put("kind", kind).put("id", id).put("body", "not-recorded"));
+    }
+
+    @Test public void marksOnlySelectedEventsEvenWithReusedIdsAndNewNotifications() throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject chosen = event("input", 5, now).getJSONArray("events").getJSONObject(0);
+        event("approval", 5, now);
+        apply("record", now, new JSONObject().put("threadId", "second").put("kind", "input").put("id", 5));
+        long later = now + 7 * 60_000L;
+        event("input", 5, later);
+        JSONArray events = apply("read", later, new JSONObject().put("through", later)
+                .put("selected", new JSONArray().put(chosen))).getJSONArray("events");
+        assertEquals(4, events.length());
+        for (int i = 0; i < events.length(); ++i) {
+            JSONObject e = events.getJSONObject(i);
+            boolean match = e.getLong("at") == now && e.getString("kind").equals("input")
+                    && e.getString("threadId").equals("thread");
+            assertEquals(match, e.getBoolean("read"));
+        }
+    }
+
+    @Test public void emptySelectionDoesNotBecomeReadAll() throws Exception {
+        long now = System.currentTimeMillis();
+        event("input", 1, now);
+        JSONObject result = apply("read", now, new JSONObject().put("through", now).put("selected", new JSONArray()));
+        assertFalse(result.getJSONArray("events").getJSONObject(0).getBoolean("read"));
     }
 
     @Test public void deduplicatesBetweenBridgeAndServiceAndReadOnlyChangesHistory() throws Exception {

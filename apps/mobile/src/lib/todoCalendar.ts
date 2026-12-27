@@ -63,3 +63,22 @@ export function todoAgenda(todos: PersonalTodo[], day: string) {
     return rows ? [{ key, label: agendaLabels[key], todos: rows.sort((a, b) => a.at - b.at).map(row => row.todo) }] : [];
   });
 }
+
+export function todoWeek(todos: PersonalTodo[], day: string, offset: number) {
+  const start = new Date(day + 'T12:00:00');
+  start.setDate(start.getDate() + 1 - (start.getDay() || 7) + offset * 7);
+  return weekdayNames.map((weekday, i) => {
+    const date = new Date(start);
+    date.setDate(date.getDate() + i);
+    const next = new Date(date);
+    next.setDate(date.getDate() + 1);
+    const from = date.setHours(0,0,0,0), end = next.setHours(0,0,0,0);
+    const entries = todos.flatMap(todo => {
+      if (todo.dailyTimes?.length) return occursOn(todo.repeat, date)
+        ? todo.dailyTimes.map(time => ({ todo, time })) : [];
+      if (!todo.remindAt || todo.remindAt < from || todo.remindAt >= end) return [];
+      return [{ todo, time: new Date(todo.remindAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) }];
+    }).sort((a,b) => a.time.localeCompare(b.time));
+    return { weekday, date, entries };
+  });
+}

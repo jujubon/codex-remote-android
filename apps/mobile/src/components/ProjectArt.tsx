@@ -63,7 +63,9 @@ export function useProjectArt(scope: string | undefined, assistant: AssistantPag
   };
 }
 
-export function ProjectMenu({ project, title, art, actions, onClosed }: {
+export function ProjectMenu({ project, title, art, actions, onClosed, roots, online, sync }: {
+  sync?: { time: number; check: () => Promise<void> };
+  roots?: string[]; online?: boolean;
   project: string;
   title: string;
   art: ReturnType<typeof useProjectArt>;
@@ -76,6 +78,8 @@ export function ProjectMenu({ project, title, art, actions, onClosed }: {
   const [preview, setPreview] = useState<string | null>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [status, setStatus] = useState('');
   const cover = art.get(project);
   const dirty = preview !== undefined && preview !== (cover ?? null);
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
@@ -102,6 +106,19 @@ export function ProjectMenu({ project, title, art, actions, onClosed }: {
       <ProjectArt id={art.id(project)} cover={preview === undefined ? cover : preview ?? undefined} />
       <div><strong>{title}</strong><p>{art.unavailable || '只在本机保存裁剪后的缩略图'}</p></div>
     </div>
+    {sync && <div className="project-map-state">
+      <span role="status">{!online ? '离线 · 上次项目快照' : status || (sync.time ?
+        '项目关系更新于 ' + new Date(sync.time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '等待电脑同步项目关系')}</span>
+      <button className="dock-link" type="button" disabled={!online || checking} onClick={() => {
+        setChecking(true);
+        setStatus('正在核对对话列表…');
+        void sync.check().then(() => setStatus('已核对电脑对话列表'), () => setStatus('未收到列表回执，请稍后重试')).finally(() => setChecking(false));
+      }}>检查同步</button>
+    </div>}
+    {!!roots?.length && <details className="project-folders">
+      <summary>关联文件夹 · {roots.length} <small>{online ? '电脑目录' : '上次同步'}</small></summary>
+      {roots.map((root, i) => <div key={i}><small>{i === 0 ? '主目录' : '目录 ' + (i + 1)}</small><bdi>{root}</bdi></div>)}
+    </details>}
     <input hidden ref={input} type="file" accept="image/jpeg,image/png,image/webp" aria-label="项目封面图片"
       onChange={event => {
         const file = event.currentTarget.files?.[0];

@@ -5,7 +5,7 @@ export type ModuleId = typeof workbenchModules[number];
 export type ToolId = typeof workbenchTools[number];
 export type ModuleMode = 'open' | 'collapsed' | 'hidden';
 export type WorkbenchModule = { id: ModuleId; mode: ModuleMode };
-export type WorkbenchLayout = { modules: WorkbenchModule[]; toolOrder: ToolId[]; hiddenTools: ToolId[] };
+export type WorkbenchLayout = { quotaLayout?: 'stack' | 'reverse'; modules: WorkbenchModule[]; toolOrder: ToolId[]; hiddenTools: ToolId[] };
 export type ToolAvailability = { mail: boolean; notes: boolean };
 export const moduleNames: Record<ModuleId, string> = {
   running: '正在运行', continue: '继续任务', usage: '剩余额度', shortcuts: '常用工具',
@@ -39,7 +39,9 @@ export function parseWorkbenchLayout(raw: string | null): WorkbenchLayout {
       for (const id of data.toolOrder) if (missingTools.delete(id)) toolOrder.push(id);
     }
     toolOrder.push(...missingTools);
-    return { modules, toolOrder, hiddenTools };
+    const quotaLayout = data.quotaLayout;
+    return { modules, toolOrder, hiddenTools,
+      ...(quotaLayout === 'stack' || quotaLayout === 'reverse' ? { quotaLayout } : {}) };
   } catch { return defaultWorkbenchLayout(); }
 }
 

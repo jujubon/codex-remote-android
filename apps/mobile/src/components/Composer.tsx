@@ -1,6 +1,8 @@
+import { cancelUpload, observeUpload, startUpload, uploading, type UploadReporter } from '../lib/activeUploads';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { ModelOption, SkillOption } from '../types/protocol';
-import { beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
+import { writePhoneClipboard } from '../lib/deviceTools';
+import { temporaryDraft, beginComposerSend, clearSentComposerDraft, composerDraftSending, onComposerDraftSent, onComposerSendChange, readComposerDraft, saveComposerDraft } from '../lib/composerDraft';
 import { PromptSheet } from './PromptSheet';
 import { ChevronDownIcon, CloseIcon, SendIcon, StopIcon, ClipboardIcon } from './Icons';
 import { AttachmentPicker } from './AttachmentPicker';
@@ -51,7 +53,7 @@ interface ComposerProps {
   inboxFile?: InboxFile[];
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
-  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string[], onUpload?: (progress: AttachmentProgress) => void) => Promise<boolean> | boolean;
+  onSend: (content: string, files: File[] | undefined, deliveryMode: DeliveryMode, waitForReceipt?: boolean, inboxId?: string[], onUpload?: UploadReporter) => Promise<boolean> | boolean;
   onInterrupt: () => void;
 }
 
@@ -59,7 +61,13 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
   const [content, setContent] = useState(() => reviewMemory ? reviewMemory.current.text : readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(() => reviewMemory?.current.attachments ?? emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(Boolean(reviewMemory));
-  const [upload, setUpload] = useState<AttachmentProgress>();
+  const [lastUpload, setUpload] = useState<AttachmentProgress>();
+  const subscribeUpload = useCallback((notify: () => void) => observeUpload(draftKey, notify), [draftKey]);
+  const currentUpload = useCallback(() => uploading(draftKey), [draftKey]);
+  const activeUpload = useSyncExternalStore(subscribeUpload, currentUpload, currentUpload);
+  const upload = activeUpload ?? lastUpload;
+  const [volatile, setVolatile] = useState(() => !reviewMemory && temporaryDraft(draftKey));
+  const [copyHint, setCopyHint] = useState('');
   const [draftError, setDraftError] = useState('');
   const { files } = attachmentDraft;
   const inbox = useMemo(() => inboxItems(attachmentDraft.inbox), [attachmentDraft.inbox]);
@@ -73,7 +81,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
   const [prompts, setPrompts] = useState(false);
   const [expandedFor, setExpandedFor] = useState<string>();
   const [editing, setEditing] = useState(false);
-  const canFold = !!answerKey && !waitForIdle && !sending && !draftError && !attachmentError && !upload &&
+  const canFold = !!answerKey && !waitForIdle && !sending && !volatile && !draftError && !attachmentError && !upload &&
     !preview && !prompts && !selectedInboxFile?.length;
   const folded = canFold && expandedFor !== answerKey && !editing;
   useEffect(() => {
@@ -86,7 +94,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
   const fitFrame = useRef<number | null>(null);
   const [multiline, setMultiline] = useState(false);
   useEffect(() => {
-    if (!reviewMemory) return onComposerDraftSent(draftKey, () => setContent(readComposerDraft(draftKey)));
+    if (!reviewMemory) return onComposerDraftSent(draftKey, () => { setContent(readComposerDraft(draftKey)); setVolatile(temporaryDraft(draftKey)); });
   }, [draftKey, reviewMemory]);
   useEffect(() => {
     if (reviewMemory) return;
@@ -188,7 +196,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
   function changeContent(value: string) {
     setContent(value);
     if (reviewMemory) reviewMemory.current.text = value;
-    else saveComposerDraft(draftKey, value);
+    else { setCopyHint(''); setVolatile(!saveComposerDraft(draftKey, value)); }
   }
 
   async function submit(event?: FormEvent) {
@@ -197,8 +205,10 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
     const finish = beginComposerSend(draftKey);
     if (!finish) return;
     setUpload(undefined);
+    const transfer = hasAttachments && assistantName !== 'Copilot'
+      ? startUpload(draftKey, files.length + inbox.length, setUpload) : undefined;
     try {
-      if (await onSend(content, files, deliveryMode, true, inbox.length ? inbox.map(item => item.id) : undefined, setUpload)) {
+      if (await onSend(content, files, deliveryMode, true, inbox.length ? inbox.map(item => item.id) : undefined, transfer?.report)) {
         if (reviewMemory) {
           if (reviewMemory.current.text === content) reviewMemory.current.text = '';
         } else clearSentComposerDraft(draftKey, content);
@@ -214,6 +224,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
         if (deliveryMode === 'queue') setSelectedDeliveryMode('steer');
       }
     } finally {
+      transfer?.finish();
       finish();
     }
   }
@@ -275,6 +286,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
             </>}
             {upload.reused > 0 && <span>已复用 {upload.reused} 个</span>}
           </div>
+          {activeUpload && <button type="button" onClick={() => cancelUpload(draftKey)}>取消上传</button>}
           {upload.stage === 'uploading' && (
             <progress max={100} value={upload.percent} aria-label={`附件 ${upload.index} 上传进度`} />
           )}
@@ -285,6 +297,12 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
           )}
         </div>
       )}
+      {volatile && <div className="draft-alert" role="status">
+        <span>{content ? '草稿仅暂存在内存，退出前请复制。' : '旧草稿未能从手机清除。'}{copyHint}</span>
+        {content && <button type="button" className="dock-link" onClick={() => void writePhoneClipboard(content)
+          .then(() => setCopyHint('已复制')).catch(() => setCopyHint('复制失败，请长按选择文字'))}>复制</button>}
+        <button className="dock-link" type="button" onClick={() => changeContent(content)}>重试保存</button>
+      </div>}
       {draftError && <p className="attachment-draft-status" role="status">{draftError}</p>}
       {attachmentError && <p className="attachment-draft-status" role="status">{attachmentError}</p>}
       {!sending && assistantName === 'Codex' && suggestions.length > 0 && (

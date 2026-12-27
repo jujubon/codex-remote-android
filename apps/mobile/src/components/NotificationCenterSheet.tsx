@@ -3,7 +3,8 @@ import type { NotificationCenter } from '../hooks/useNotificationCenter';
 import { useThreadMarks } from '../lib/threadMarks';
 import { NoticeSwipe } from './NoticeSwipe';
 import { noticeGroups } from '../lib/noticeGroups';
-import { eventLabels, type AlertMode } from '../lib/notificationCenter';
+import { hubProject } from '../lib/conversationHub';
+import { eventLabels, noticeKey, type AlertMode } from '../lib/notificationCenter';
 import type { RemoteThread } from '../types/protocol';
 import type { AttentionTarget } from '../lib/attention';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
@@ -37,14 +38,29 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
   const [error, report] = useState('');
   const openAfterClose = useRef<string | undefined>(undefined);
   const visible = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads]);
+  const [project, setProject] = useState('');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>();
+  const sources = useMemo(() => new Map(threads.map(t => [t.id, hubProject(t)])), [threads]);
   const [unreadOnly, onlyUnread] = useState(false);
   const marks = useThreadMarks(scope);
   // Capture the snapshot's read function. Its "through" boundary excludes arrivals during undo.
   const [pending, setPending] = useState<{ ids: Set<string>; send: () => Promise<unknown> }>();
-  const events = useMemo(() => pending ? center.events.map(e => pending.ids.has(JSON.stringify([e.threadId, e.id, e.at]))
+  const events = useMemo(() => pending ? center.events.map(e => pending.ids.has(noticeKey(e))
     ? { ...e, read: true } : e) : center.events, [pending, center.events]);
-  const remaining = events.filter(e => !e.read).length;
-  const groups = useMemo(() => noticeGroups(events, unreadOnly), [events, unreadOnly]);
+  const projects = new Map(events.flatMap(e => {
+    const row = sources.get(e.threadId);
+    return row ? [[row.projectKey, row.project] as const] : [];
+  }));
+  const filtered = events.filter(e => {
+    const row = sources.get(e.threadId);
+    if (project && project !== row?.projectKey) return false;
+    return [name(visible.get(e.threadId)), row?.project, eventLabels[e.kind], stamp(e.at)].join(' ')
+      .toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const remaining = filtered.filter(e => !e.read).length;
+  const groups = noticeGroups(filtered, unreadOnly);
+  const checked = filtered.filter(e => !e.read && selected?.includes(e.threadId)).length;
   useEffect(() => {
     if (!pending) return;
     const timer = window.setTimeout(() => {
@@ -75,10 +91,14 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
   const read = (id?: string) => {
     report('');
     if (pending) void pending.send();
-    const ids = new Set(center.events.filter(e => !e.read && (!id || e.threadId === id))
-      .map(e => JSON.stringify([e.threadId, e.id, e.at])));
+    const targets = filtered.filter(e => !e.read && (id ? e.threadId === id : !selected || selected.includes(e.threadId)));
+    const ids = new Set(targets.map(noticeKey));
+    if (!ids.size) return;
+    const command = { action: 'read' as const, through: Math.max(...targets.map(e => e.at)),
+      selected: targets.map(({ id, threadId, at, kind }) => ({ id, threadId, at, kind })) };
     let sent: Promise<unknown> | undefined;
-    setPending({ ids, send: () => sent ??= center.read(id).catch(() => report('未能标记已读，请重试。')) });
+    setPending({ ids, send: () => sent ??= center.store.send(command).catch(() => report('未能标记已读，请重试。')) });
+    setSelected(undefined);
   };
   const close = () => {
     if (pending) void pending.send();
@@ -109,15 +129,28 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
       </div>
       <p className="notice-hint">只影响此手机的系统提醒。所有事件仍会在通知中心显示。</p>
     </> : <>
+      <div className="route-filters">
+        <input type="search" aria-label="搜索通知" placeholder="对话、状态或日期" value={query}
+          onChange={e => { setQuery(e.target.value); setSelected(undefined); }} />
+        <select aria-label="通知所属项目" value={project} onChange={e => { setProject(e.target.value); setSelected(undefined); }}>
+          <option value="">全部项目</option>
+          {project && !projects.has(project) && <option value={project}>项目暂不可用</option>}
+          {[...projects].map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+        </select>
+      </div>
       <div className="notice-summary">
         <div role="group" aria-label="按已读状态筛选">
           <button type="button" aria-pressed={!unreadOnly} onClick={() => onlyUnread(false)}>全部</button>
           <button type="button" aria-pressed={unreadOnly} onClick={() => onlyUnread(true)}>{remaining} 条未读</button>
         </div>
-        <button type="button" className="notice-link" disabled={!remaining} onClick={() => read()}>全部标为已读</button>
+        <button type="button" className="notice-link" disabled={selected ? !checked : !remaining} onClick={() => read()}>
+          {selected ? '已选 ' + checked + ' 条设为已读' : query.trim() || project ? '结果设为已读' : '全部标为已读'}</button>
       </div>
-      {!!remaining && <p className="notice-tip">左滑标为已读，可在 5 秒内撤销</p>}
-      {!groups.length && <div className="notice-empty"><BellIcon /><strong>{unreadOnly ? '未读通知已清空' : '暂无通知'}</strong>
+      {(!!remaining || !!selected) && <div className="notice-summary">
+        <span className="notice-tip">{selected ? '按对话勾选，5 秒内可撤销' : '左滑标为已读，5 秒内可撤销'}</span>
+        <button type="button" className="notice-link" onClick={() => setSelected(selected ? undefined : [])}>{selected ? '取消多选' : '多选'}</button>
+      </div>}
+      {!groups.length && <div className="notice-empty"><BellIcon /><strong>{query.trim() || project ? '未找到匹配通知' : unreadOnly ? '未读通知已清空' : '暂无通知'}</strong>
         {unreadOnly ? <button type="button" className="notice-link" onClick={() => onlyUnread(false)}>查看全部通知</button>
           : <span>任务结束或需要处理时，会按对话记录在这里。</span>}</div>}
       {groups.map(({ id, entries, day }, position) => {
@@ -127,7 +160,10 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
         const active = expanded === id;
         return <section className="notice-group" key={id}>
           {groups[position - 1]?.day !== day && <h3 className="notice-day">{day}</h3>}
-          <NoticeSwipe enabled={!!unread} onRead={() => read(id)}>
+          {selected && !!unread && <label className="notice-check"><input type="checkbox" checked={selected.includes(id)}
+            onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(value => value !== id))} />
+            选择这组的 {unread} 条未读</label>}
+          <NoticeSwipe enabled={!selected && !!unread} onRead={() => read(id)}>
           <div className="notice-line">
           <button type="button" className="notice-heading" aria-expanded={active} onClick={() => expand(active ? undefined : id)}>
             <span><strong>{name(thread)}</strong><small>{eventLabels[first.kind]} · {stamp(first.at)}</small></span>

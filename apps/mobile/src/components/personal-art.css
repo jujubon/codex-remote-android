@@ -129,3 +129,19 @@ html[data-scene]:not([data-scene=classic]) .training-session-chart li {
   html[data-scene]:not([data-scene=classic]) .training-today-heading h2 { font-size: 1.125rem; }
   html[data-scene]:not([data-scene=classic]) .training-today-heading p { font-size: .75rem; }
 }
+
+/* Keep the muscle selector reachable above both toolbars on a short display. */
+@media (orientation:landscape) and (max-height: 500px) {
+  .training-screen .training-today { gap: 6px; }
+  .training-screen .training-scroll { padding-block-start: 4px; gap: 6px; }
+  html[data-scene]:not([data-scene=classic]) .training-screen .training-today-heading,
+  .training-screen .training-today .training-today-heading {
+    min-height: 0; display: flex; align-items: center; gap: 14px; padding: 4px 12px;
+  }
+  html[data-scene] .training-screen .training-today-heading .personal-art { display: none; }
+  html[data-scene] .training-screen .training-today .training-today-heading :is(h2,p) { padding: 0; align-self: center; }
+  .training-screen .training-start-bar { padding-block: 4px; }
+}
+@media (orientation:landscape) and (max-height: 370px) {
+  .training-screen .training-today .training-part-picker { order: -1; }
+}

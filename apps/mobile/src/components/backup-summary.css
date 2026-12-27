@@ -13,3 +13,8 @@
 .backup-summary th:first-child { text-align: start; width: 40%; }
 .backup-summary tbody tr { border-top: 1px solid var(--line); }
 .backup-summary tbody th { font-weight: 500; }
+
+.volume-list { display: grid; gap: 8px; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.volume-list strong { color: var(--ink); }
+.volume-list summary { display: list-item; padding-block: 10px; color: var(--accent); }
+.volume-list details[open] { max-height: 36dvh; overflow: auto; }

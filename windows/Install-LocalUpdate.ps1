@@ -15,7 +15,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Deny concurrent changes between hashing and extraction.
 $lock = [IO.File]::Open($package.FullName, 'Open', 'Read', 'Read')
 try {
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package.FullName).Hash -ne $Sha256) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($sha.ComputeHash($lock)).Replace('-', '') }
+    finally { $sha.Dispose() }
+    if ($digest -ne $Sha256) {
         throw 'The supplied release checksum does not match.'
     }
     $zip = [IO.Compression.ZipFile]::OpenRead($package.FullName)

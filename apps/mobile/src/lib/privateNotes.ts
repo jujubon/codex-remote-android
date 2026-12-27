@@ -9,6 +9,7 @@ import { loadTraining, loadTrainingPersonalData } from './trainingStore';
 export const photoAngles = { front: '正面', side: '侧面', back: '背面' };
 export type PhotoAngle = keyof typeof photoAngles;
 export type NotePhoto = { id: string; angle: PhotoAngle };
+export type NoteText = { id: string; title: string; text: string; editedAt: number };
 export type Note = {
   id: string;
   kind: 'note' | 'body';
@@ -29,9 +30,12 @@ export type BodyReviewAvailability = { available: boolean; maxPhotos?: number; t
 export type BodyReviewPart = { angle: PhotoAngle; start: string; end: string; report: BodyReview };
 
 export const privateJournal = registerPlugin<{
+  mailDraft(input: { scope: string; operation: 'read' | 'write' | 'discard' | 'clear' | 'clearAll'; id?: string; text?: string }): Promise<{ text?: string }>;
   dictate(): Promise<{ text: string }>;
   trainingObservation(input: { scope: string; clear?: boolean; evidence?: TrainingPhotoEvidence; noteIds?: string[] }): Promise<{ evidence?: TrainingPhotoEvidence }>;
-  list(): Promise<{ notes: Note[] }>;
+  list(input?: { trash?: boolean; includeTrash?: boolean }): Promise<{ notes: Note[]; draftIds?: string[] }>;
+  journalShelf(input: { operation: 'drafts' } | { operation: 'history'; id: string }): Promise<{ items: NoteText[]; skipped?: number }>;
+  journalShelf(input: { operation: 'trash' | 'restore' | 'discard'; id: string } | { operation: 'draft'; id: string; draft: NoteText }): Promise<void>;
   photo(input: { noteId: string; photoId: string }): Promise<{ data: string }>;
   exportPhoto(input: { noteId: string; photoId: string }): Promise<void>;
   save(input: { note: Note; images: { id: string; data: string }[]; insertOnly?: boolean }): Promise<{ skipped?: boolean } | void>;

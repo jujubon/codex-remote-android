@@ -109,7 +109,7 @@ describe("Windows companion update cancellation", () => {
 
   // Exercise the packaged updater's real gate, marker, failure and finally
   // paths. Replace networking and extraction, and use an isolated mutex.
-  async function worker(race: "cancel" | "install") {
+  async function worker(race: "cancel" | "install" | "corrupt") {
     const source = await readFile(script, "utf8");
     const start = source.indexOf("function Read-Health");
     const end = source.indexOf("$mutex = [Threading.Mutex]");
@@ -129,13 +129,13 @@ function Invoke-RestMethod {
         digest='sha256:4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a'})}
 }
 function Save-ReleaseDownload($Uri, $ExpectedBytes, $Update) {
-    [IO.File]::WriteAllBytes($archive,[byte[]]@(1))
+    [IO.File]::WriteAllBytes($archive,[byte[]]@(${race === "corrupt" ? 2 : 1}))
     $Update.downloadedBytes = 1
     $Update.totalBytes = 1
     Save-Progress $Update
     if ('${race}' -eq 'cancel') { Wait-TestSignal 'late'; Save-Progress $Update }
 }
-function Expand-Archive { Wait-TestSignal 'install'; throw 'Simulated extraction failure' }
+function Expand-CompanionArchive { Wait-TestSignal 'install'; throw 'Simulated extraction failure' }
 function Read-Health { throw 'Unexpected activation' }
 `;
     const testScript = (source.slice(0, start) + mocks + source.slice(end))
@@ -173,6 +173,13 @@ function Read-Health { throw 'Unexpected activation' }
     } finally {
       await release("locked"); await release("late"); await job;
     }
+  }, 20000);
+
+  it.skipIf(process.platform !== "win32")("rejects a same-size corrupted archive before claiming installation", async () => {
+    await updates.start(version, true);
+    await worker("corrupt");
+    await expect(access(join(home, "install"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await updates.status()).toEqual({ version, stage: "failed", failure: "integrity" });
   }, 20000);
 
   it.skipIf(process.platform !== "win32")("rejects cancellation once the PowerShell worker has entered extraction", async () => {

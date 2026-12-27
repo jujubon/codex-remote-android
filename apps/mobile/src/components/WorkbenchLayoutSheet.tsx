@@ -122,6 +122,12 @@ export function WorkbenchLayoutSheet({ dialog, layout, onChange, onClose, failed
             onClick={() => move(id, 1)} disabled={index + 1 === layout.modules.length}><ChevronDownIcon /></button>
         </li>)}
       </ol>
+      <label className="route-filters">额度卡片
+        <select value={layout.quotaLayout ?? ''} onChange={e => onChange({ ...layout,
+          quotaLayout: e.target.value === 'stack' ? 'stack' : e.target.value === 'reverse' ? 'reverse' : undefined })}>
+          <option value="">并排 · Codex 在左</option><option value="reverse">并排 · Codex 在右</option><option value="stack">上下排列</option>
+        </select>
+      </label>
       <span className="dock-layout-announcement" role="status">{announcement}</span>
       {failed && <p role="alert">布局暂时无法保存，重新打开工作台后可能恢复原样。</p>}
       <details className="dock-tool-choices" ref={toolChoices}>

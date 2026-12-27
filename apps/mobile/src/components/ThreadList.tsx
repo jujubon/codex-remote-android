@@ -1,3 +1,4 @@
+import { ThreadWindow } from './ThreadWindow';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { threadStateLabel } from '../hooks/remote-thread-state';
@@ -106,7 +107,7 @@ export function writeProjectCollapsePreferences(
 
 function projectDirectory(thread: RemoteThread, isRemoved: (path: string) => boolean) {
   const root = thread.projectRoot || thread.cwd;
-  return thread.projectless || !root || isRemoved(root) || (thread.cwd && root !== thread.cwd && isRemoved(thread.cwd))
+  return thread.projectless || !root || (thread.projectId && isRemoved('desktop:' + thread.projectId)) || isRemoved(root) || (thread.cwd && root !== thread.cwd && isRemoved(thread.cwd))
     ? NO_PROJECT : root;
 }
 
@@ -161,6 +162,7 @@ export function toggleProjectCollapsePreference(
 }
 
 export interface ThreadListPosition {
+  rowHeights?: Map<string, number>;
   owner?: string;
   query: string;
   filter: string;
@@ -177,6 +179,8 @@ interface ThreadListProps {
   onChangeAssistant: (assistant: AssistantPage) => void;
   returningFromThread?: boolean;
   canCreate: boolean;
+  projectSync?: { time: number; check: () => Promise<void> };
+  desktopProjects?: import('../types/protocol').DesktopProject[];
   desktopAction?: React.ReactNode;
   position: RefObject<ThreadListPosition>;
   onArchives?: () => void;
@@ -432,12 +436,13 @@ export function ThreadList(props: ThreadListProps) {
   </main>;
 }
 
-function ThreadListContent({ assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onConversationSearch, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
+function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onConversationSearch, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
   quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
   const owner = markScope || messageScope || accountKey;
+  const rowHeights = position.current.rowHeights ??= new Map<string, number>();
   const visibilityKey = owner ? historyVisibilityKey + '.' + assistant + ':' + owner : historyVisibilityKey;
   const [visibility, setVisibility] = useState(() => readHistoryVisibility(visibilityKey));
   const marks = useThreadMarks(markScope);
@@ -564,7 +569,7 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
   const visible = useMemo(() => threads.filter(thread => {
     if (!visibleInHistory(thread, visibility)) return false;
     if (hiddenThreads.isHidden(thread.id)) return false;
-    if (!thread.projectless && (hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
+    if (!thread.projectless && ((thread.projectId && hidden.isHidden('desktop:' + thread.projectId)) || hidden.isHidden(thread.cwd) || (thread.projectRoot && hidden.isHidden(thread.projectRoot)))) return false;
     return true;
   }), [threads, hidden, hiddenThreads, visibility]);
   const active = target && visible.find(item => item.id === target);
@@ -620,15 +625,21 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
     setProjectCollapsePreferences(current => ({ ...current, [collapseKey(cwd)]: !collapsedFor(cwd, items, current) }));
   };
 
+  const catalogRow = (key: string) => desktopProjects?.find(row => 'desktop:' + row.id === key);
+  function restoreInfo(id: string) {
+    const row = catalogRow(id);
+    return { id, title: row?.name || (id.startsWith('desktop:') ? '未同步的项目' : projectName(id)),
+      detail: row ? row.rootPaths.join(' · ') : id.startsWith('desktop:') ? '项目编号 ' + id.slice(8) : compactPath(id) };
+  }
   const menuGroup = menuKey && groups.find(({ cwd, items }) => projectKey(cwd, items[0]) === menuKey);
   useEffect(() => {
     if (menuKey && !menuGroup) setMenuKey(undefined);
   }, [menuGroup, menuKey]);
-  const projectActions = (cwd: string, key: string, isPinned = pinned.includes(key)) => [
+  const projectActions = (_cwd: string, key: string, isPinned = pinned.includes(key)) => [
     ...(assistant === 'codex' ? [{ label: isPinned ? '取消置顶' : '置顶', tone: 'pin' as const, icon: <PinIcon />,
       onSelect: () => changePreferences({ pinned: togglePin(pinned, key) }) }] : []),
-    { label: '隐藏', tone: 'hide' as const, icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(cwd, true); setHiddenAction({ kind: 'project', id: cwd }); } },
-    { label: '移除', tone: 'archive' as const, icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(cwd) },
+    { label: '隐藏', tone: 'hide' as const, icon: <EyeIcon off />, onSelect: () => { hidden.setHidden(key, true); setHiddenAction({ kind: 'project', id: key }); } },
+    { label: '移除', tone: 'archive' as const, icon: <ArchiveIcon />, onSelect: () => setRemoveTarget(key) },
   ];
   const wrapThread = (thread: RemoteThread, card: React.ReactNode) => {
     const id = `thread:${thread.id}`;
@@ -647,6 +658,8 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
         <div className="thread-actions-list">
           {markScope && <><button type="button" aria-pressed={marks.has(rawId(active.id), 'star')}
             onClick={() => marks.toggle(rawId(active.id), 'star')}>{marks.has(rawId(active.id), 'star') ? '取消收藏' : '收藏对话'}</button>
+            <button type="button" aria-pressed={marks.has(rawId(active.id), 'pin')}
+              onClick={() => marks.toggle(rawId(active.id), 'pin')}>{marks.has(rawId(active.id), 'pin') ? '取消工作台固定' : '固定到工作台'}</button>
             <button type="button" aria-pressed={marks.has(rawId(active.id), 'later')}
               onClick={() => marks.toggle(rawId(active.id), 'later')}>{marks.has(rawId(active.id), 'later') ? '从稍后移除' : '稍后处理'}</button></>}
           {onRename && <button type="button" onClick={() => handoff(() => onRename(active))}><EditIcon />重命名</button>}
@@ -772,22 +785,22 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
               </div>
               <p>{historyFilters.find(filter => filter.value === visibility)?.hint}</p>
             </fieldset>
-            <RestoreGroup label="已隐藏项目" items={hidden.paths.map(path => ({ id: path, title: projectName(path), detail: compactPath(path) }))}
+            <RestoreGroup label="已隐藏项目" items={hidden.paths.map(restoreInfo)}
               icon={<FolderIcon />} onRestore={path => hidden.setHidden(path, false)} />
             <RestoreGroup label="已隐藏对话" items={hiddenThreads.paths.filter(id => (id.startsWith('copilot:') ? 'copilot' : id.startsWith('antigravity:') ? 'antigravity' : 'codex') === assistant)
               .map(id => ({ id, title: titles.get(id) || '隐藏的对话' }))}
               icon={<ChatIcon />} onRestore={id => hiddenThreads.setHidden(id, false)} />
-            <RestoreGroup label="已移除项目卡片" items={removed.paths.map(path => ({ id: path, title: projectName(path), detail: compactPath(path) }))}
+            <RestoreGroup label="已移除项目卡片" items={removed.paths.map(restoreInfo)}
               icon={<FolderIcon />} isProject onRestore={path => removed.setHidden(path, false)} />
           </div>
         </div>
       </dialog>
-      {menuKey && menuGroup && <ProjectMenu key={menuKey} project={menuKey} art={art}
+      {menuKey && menuGroup && <ProjectMenu key={menuKey} sync={projectSync} roots={catalogRow(menuKey)?.rootPaths} online={phase === 'connected'} project={menuKey} art={art}
         title={menuGroup.items[0]?.projectLabel || projectName(menuGroup.cwd)}
         actions={projectActions(menuGroup.cwd, menuKey)} onClosed={() => setMenuKey(undefined)} />}
       {removeTarget && <ConfirmationDialog title="移除项目卡片？" icon={<ArchiveIcon />} confirmLabel="移除项目卡片"
         onConfirm={() => removed.setHidden(removeTarget, true)} onClose={() => setRemoveTarget(null)}>
-        <p><strong>{projectName(removeTarget)}</strong> 的项目卡片将从手机列表移除。对话会显示在「无项目对话」，电脑目录会保留。</p>
+        <p><strong>{restoreInfo(removeTarget).title}</strong> 的项目卡片将从手机列表移除。对话会显示在「无项目对话」，电脑目录会保留。</p>
         <p>可在「管理 → 已移除项目卡片」恢复。</p>
       </ConfirmationDialog>}
 
@@ -811,12 +824,12 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
           </div>
         ) : !filtered.length ? (
           <div className="empty-state"><AssistantIllustration assistant={assistant} search /><h2>没有匹配的对话</h2>{visibility !== 'all' && <p>可在「管理 → 对话显示」中查看隐藏的记录。</p>}<button className="secondary-button" onClick={() => { updateQuery(''); updateFilter('全部项目'); setPreferences(prev => ({ ...prev, ...clearFilters })); }}>查看全部项目</button></div>
-        ) : flatList ? recent.map(thread => (
+        ) : flatList ? <ThreadWindow rows={recent} scroll={listRef} heights={rowHeights} estimate={92}>{thread => (
           <div key={thread.id} className="recent-thread"><small>{projectDirectory(thread, removed.isHidden) === NO_PROJECT ? NO_PROJECT : thread.projectLabel || projectName(thread.projectRoot || thread.cwd)}</small>
             <ThreadRow thread={thread} attention={filter === '待处理' ? attention[thread.id] : undefined}
               childrenByParent={emptyChildren} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onMenu={openMenu} badges={badges(thread.id)} wrap={wrapThread} />
           </div>
-        )) : groups.map(({ cwd, items }) => {
+        )}</ThreadWindow> : groups.map(({ cwd, items }) => {
           const key = projectKey(cwd, items[0]);
           const isPinned = pinned.includes(key);
           const title = cwd === NO_PROJECT ? NO_PROJECT : items[0]?.projectLabel || projectName(cwd);
@@ -849,9 +862,9 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
                   aria-haspopup="dialog" aria-expanded={menuKey === key} onClick={() => { setSwipe(null); setMenuKey(key); }}><MoreIcon /></button>}
               </header>
               <ProjectThreads collapsed={collapsed} items={items}>
-                {(roots, childrenByParent) => roots.map((thread) => (
+                {(roots, childrenByParent) => <ThreadWindow rows={roots} scroll={listRef} heights={rowHeights} estimate={67}>{thread => (
                   <ThreadRow key={thread.id} thread={thread} childrenByParent={childrenByParent} depth={0} onSelect={onSelect} expandedParents={expandedParents} onToggleChildren={toggleChildren} onMenu={openMenu} badges={badges(thread.id)} wrap={wrapThread} />
-                ))}
+                )}</ThreadWindow>}
               </ProjectThreads>
             </section>
           );

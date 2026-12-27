@@ -39,3 +39,8 @@
   color: var(--ink); background: var(--surface);
 }
 .mail-reminder-fields [role=group] button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 650; }
+
+.mail-quick-count { display: flex; gap: 4px; flex-wrap: wrap; }
+.mail-quick-count button { padding: 6px; min-height: 44px; flex: 1 auto; border-radius: var(--control-radius); background: transparent; color: var(--muted); border: 0; font-size: .82rem; }
+.mail-quick-count b { color: var(--ink); }
+.mail-quick-count [aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }

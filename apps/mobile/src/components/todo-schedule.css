@@ -73,3 +73,23 @@
 .todo-screen .todo-date-group[data-overdue] { color: #8b3045; }
 .todo-step-editor { display: grid; min-width: 0; gap: 8px; }
 .todo-step-editor .todo-delete { flex: none; width: 44px; height: 44px; }
+
+.week-panel { border-radius: var(--surface-radius); background: var(--surface); padding: 2px 12px; font-size: .875rem; }
+.week-panel summary { padding-block: .8rem; font-weight: 620; }
+.week-panel[open] { padding-block-end: 10px; }
+.week-panel p, .week-panel small, .todo-more-days small { color: var(--muted); line-height: 1.5; font-size: .8125rem; }
+.week-bar,.week-entry,.week-choices label,.todo-more-days label {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 44px;
+}
+.week-bar { justify-content: space-between; }
+.week-days { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 2px; }
+.week-days button { min-width: 0; padding: 6px 0; display: grid; gap: 2px; background: transparent; color: var(--ink); border: 0; border-radius: var(--control-radius); font-size: min(1rem, 5vw); }
+.week-days [aria-current] b,.week-entry time { color: var(--accent); }
+.week-days [aria-pressed=true] { background: var(--accent-soft); }
+.week-entry { width: 100%; border: 0; text-align: start; color: var(--ink); background: none; }
+.week-choices { max-height: 38dvh; overflow-y: auto; margin-block-end: .8rem; }
+.week-choices input { accent-color: var(--accent); width: 20px; height: 20px; }
+.week-choices small { display: block; }
+.week-choices span,.week-entry span { flex: 1; overflow-wrap: anywhere; }
+.week-panel input[type=datetime-local],.todo-more-days input[type=date] { width: 100%; box-sizing: border-box; min-width: 0; min-height: 44px; margin-block: 6px; color: var(--ink); background: var(--surface-pressed); border: 0; padding: 6px; border-radius: var(--control-radius); }
+.todo-more-days input[type=date] { flex: 1 1 8rem; }

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { parsePersonalPart, personalParts, previewPersonal, restorePersonal } from '../src/lib/personalBackup';
+import { parsePersonalPart, personalParts, previewPersonal, restorePersonal, previewSet, restoreSet } from '../src/lib/personalBackup';
 import { decryptTrainingBackup } from '../src/lib/trainingBackup';
 import { importPersonalTodos, loadPersonalTodos } from '../src/lib/personalTodos';
 import { privateJournal } from '../src/lib/privateNotes';
@@ -83,10 +83,38 @@ it('splits large photo groups into independently encrypted documents without spl
   vi.mocked(privateJournal.list).mockResolvedValueOnce({ notes });
   vi.mocked(privateJournal.photo).mockResolvedValue({ data: '/9j/' + 'AAAA'.repeat(249999) });
   const parts = personalParts({ todos: false, training: false, note: true, body: false }, key);
+  const files: File[] = [];
   for (let i = 0; i < 2; i++) {
     const part = (await parts.next()).value!;
+    files.push(new File([part], String(i) + '.json'));
     expect(part.length).toBeGreaterThan(3_900_000);
     expect(part.length).toBeLessThan(8_000_000);
   }
   expect((await parts.next()).done).toBe(true);
-}, 20000);
+  vi.mocked(privateJournal.list).mockResolvedValue({ notes: [] });
+  vi.mocked(privateJournal.save).mockClear();
+  const incomplete = await previewSet(files.slice(1), key);
+  expect(incomplete.verification).toMatchObject({ partial: true });
+  await expect(restoreSet(incomplete, key, false)).rejects.toThrow('确认');
+  const selected = await previewSet([...files].reverse(), key);
+  expect(selected.verified.map(v => v.volume?.index)).toEqual([1, 2]);
+  expect(selected.verification.partial).toBe(false);
+  expect(selected.counts.find(c => c.label === '照片')?.added).toBe(6);
+  const replacement = new File(['{}'], 'other.json');
+  const changed = { ...selected, verified: selected.verified.map((v,i) => i ? { ...v, file: replacement } : v) };
+  await expect(restoreSet(changed, key, false)).rejects.toThrow('已更改');
+  expect(privateJournal.save).not.toHaveBeenCalled();
+  await restoreSet(selected, key, false);
+  expect(privateJournal.save).toHaveBeenCalledTimes(2);
+}, 30000);
+
+it('previews changes in local metadata, trash and unsaved drafts without overwriting them', async () => {
+  vi.mocked(privateJournal.list).mockResolvedValueOnce({ notes: [note] });
+  const encrypted = await personalParts({ note: true, training: false, body: false, todos: false }, key).next();
+  const file = new File([encrypted.value!], 'note.json');
+  for (const local of [{ notes: [{ ...note, pinned: true }] }, { notes: [{ ...note, removedAt: 123 }] },
+    { notes: [], draftIds: [note.id] }]) {
+    vi.mocked(privateJournal.list).mockResolvedValueOnce(local);
+    expect(await previewPersonal(file, key)).toMatchObject({ entries: [], conflicts: 1 });
+  }
+});

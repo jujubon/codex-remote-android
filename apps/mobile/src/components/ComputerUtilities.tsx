@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingNotice } from './HomeNoticeStack';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
-import { CompanionUpdate, applyPhoneProgress, cancellableAttempt, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
+import { hostCompatibility, CompanionUpdate, applyPhoneProgress, cancellableAttempt, checkLatestRelease, compareReleaseVersions, hostUpdateRunning, installPhoneRelease, releasePage, type DownloadBytes, type HostUpdate, type PhoneUpdateProgress, type RemoteRelease, type StartupUpdate } from '../lib/updates';
 import { AlertIcon, CheckIcon, CloseIcon, GaugeIcon, UpdateIcon } from './Icons';
 import type { ConnectionPhase } from '../types/protocol';
 import { defaultNetwork, type DefaultNetwork } from '../lib/defaultNetwork';
@@ -438,6 +438,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           : hostUpdate && (watchingHost || !release || hostUpdate.version === release.version) ? hostUpdateLabels[hostUpdate.stage]
           : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
+    <p className="utility-muted version-compatibility">{hostCompatibility(hostVersion, mobileVersion, connected, release)}</p>
     {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
       onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}
     <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>

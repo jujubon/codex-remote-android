@@ -11,6 +11,7 @@ export interface CopilotTurn {
   id: string;
   text: string;
   files?: string[];
+  createdAt?: number;
   response: string;
   state: 'running' | 'completed' | 'stopped' | 'failed';
   error?: string;
@@ -19,12 +20,13 @@ export interface CopilotTurn {
 
 // The two sides of a turn share an ID on the server. Keep their positions distinct on the phone.
 export function copilotMessages(threadId: string, turn: CopilotTurn): RemoteMessage[] {
-  const base = { threadId, turnId: turn.id, createdAt: 0 };
+  const base = { threadId, turnId: turn.id, createdAt: turn.createdAt ?? 0 };
   const user: RemoteMessage = { ...base, id: 'user:' + turn.id, role: 'user', content: turn.text, status: 'complete',
     attachments: turn.files?.map(name => ({ name, type: 'file', path: '' })) };
   const response = turn.response || (turn.state === 'failed' ? turn.error || '回复失败' : turn.state === 'stopped' ? turn.error || '已停止回复' : '');
   if (!response) return [user];
   return [user, { ...base, id: 'assistant:' + turn.id, role: 'assistant', content: response,
+    ...(turn.state === 'stopped' && { itemType: 'stopped' }),
     status: turn.state === 'running' ? 'streaming' : turn.state === 'failed' || turn.saveFailed ? 'failed' : 'complete' }];
 }
 
@@ -92,7 +94,7 @@ export function CopilotMessages({ messageScope, threadId, turns, before, loading
     {target && <MessageLocation found={found} hasMore={!!before} loading={loading} onMore={loadMore}
       onSearch={() => setSearchOpen(true)} onReturn={() => setTarget(undefined)}
       onClose={() => { origin.current = null; setTarget(undefined); }} />}
-    {searchOpen && <MessageSearchSheet messages={messages} bookmarks={bookmarks} options={options}
+    {searchOpen && <MessageSearchSheet beforeId={target} messages={messages} bookmarks={bookmarks} options={options}
       onChange={setOptions} hasMore={!!before} loading={loading} onMore={loadMore}
       onSelect={locate} onRemove={id => bookmark(id, false)} onClose={() => setSearchOpen(false)} />}
     {menu && <MessageActionsSheet messageScope={messageScope} message={menu} assistant="copilot"

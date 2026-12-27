@@ -3,14 +3,15 @@ import { emqxTraffic } from "./emqx-traffic.js";
 import { randomUUID } from "node:crypto";
 import { DesktopSync, historySnapshot, nativeSnapshot, type DesktopReadMode, type DesktopSnapshot } from "./desktop-sync.js";
 import { desktopAction, DesktopActionError } from "./windows-desktop.js";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { watchFile, unwatchFile } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 import type { SharedTurns } from "./shared-turns.js";
-import { desktopProjects, standaloneWorkspace } from "./desktop-projects.js";
+import { GatewayHistory } from "./gateway-history.js";
+import { GatewayProjects } from "./gateway-projects.js";
 import { GatewayTransport } from "./gateway-transport.js";
 import { GatewayAppServerTurns } from "./gateway-app-server-turns.js";
 import { MobileDispatch, type PendingLogin } from "./mobile-dispatch.js";
@@ -47,13 +48,13 @@ import type { FileTransferManager, StoredUpload } from "./file-transfer.js";
 import { GitDiffError, readGitDiff, type GitDiffSnapshot } from "./git-diff.js";
 import { PromptQueueStore, type StoredPromptQueueItem } from "./prompt-queue.js";
 import { SyncJournal, ThreadIndexStore } from "./sync-state.js";
-import { HistoryWire, historyPayload, legacyHistory, sizedHistory } from "./history-wire.js";
+import { HistoryWire, historyPayload } from "./history-wire.js";
 import { isUsageLimitError, USAGE_LIMIT_MESSAGE } from "./usage-limit.js";
 import { isAntigravityApproval, isAntigravityThread, type AntigravitySessions } from "./antigravity.js";
 import { GatewayRequestError, asRecord, isAbsoluteHostPath, requiredAbsolutePath, requiredString } from './gateway-values.js';
 import { accountUsage, flattenSkills, permissionSettings, toModelOption, type SkillsListResult } from './gateway-model-options.js';
 import { approvalResult, desktopApprovalKey, isApprovalMethod, normalizeApproval, sameApprovalScope, type RpcEnvelope } from './gateway-approvals.js';
-import { MOBILE_PROJECTLESS_SOURCE, MOBILE_THREAD_SOURCE, activeFlags, attachmentTurnId, boundedHistoryLimit, canonicalContentImagePaths, completedAttachmentTurn, desktopAttachmentPaths, isFinishedAttachmentTurn, isLoadedStatus, isMethodUnavailable, isMobileHistoryPending, isMobileThreadSource, isThreadContentEvent, mergeTurns, nativeSnapshotStatus, projectDesktopLiveThread, statusType, threadMetadataFromPayload, toThreadSummary, turnInProgress, turnKey, turnReferencesAttachment, turnTimestamp } from './gateway-thread-projection.js';
+import { MOBILE_PROJECTLESS_SOURCE, MOBILE_THREAD_SOURCE, activeFlags, attachmentTurnId, boundedHistoryLimit, completedAttachmentTurn, desktopAttachmentPaths, isFinishedAttachmentTurn, isLoadedStatus, isMobileHistoryPending, isMobileThreadSource, isThreadContentEvent, mergeTurns, nativeSnapshotStatus, projectDesktopLiveThread, statusType, threadMetadataFromPayload, toThreadSummary, turnKey, turnReferencesAttachment } from './gateway-thread-projection.js';
 
 export { isAbsoluteHostPath } from './gateway-values.js';
 export { completedAttachmentTurn, desktopAttachmentPaths, projectDesktopLiveThread } from './gateway-thread-projection.js';
@@ -68,12 +69,6 @@ interface MobileThreadStart {
   thread: Record<string, unknown>;
   turn: Record<string, unknown>;
   expiresAt: number;
-}
-
-interface ThreadTurnsListResult {
-  data?: Array<Record<string, unknown>>;
-  nextCursor?: string | null;
-  backwardsCursor?: string | null;
 }
 
 interface ModelListResult {
@@ -211,10 +206,10 @@ export class MobileGateway {
   private desktopReaderAvailable = false;
   private lastReaderCheck = 0;
   private readonly projectMembershipPath: string;
-  private readonly onProjectMembershipChange = () => { void this.refreshProjectMembership(); };
+  private readonly onProjectMembershipChange = () => { void this.membership.refreshProjectMembership(); };
   private readonly mobileProjectlessIds = new Set<string>();
-  private membershipLoad?: Promise<void>;
-  private membershipStamp?: string;
+  private readonly pages: GatewayHistory;
+  private readonly membership: GatewayProjects;
   private cleaningAttachments = false;
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
@@ -248,6 +243,9 @@ export class MobileGateway {
     private readonly shared?: SharedTurns,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
+    this.pages = new GatewayHistory(bridge, (socket, message) => this.send(socket, message));
+    this.membership = new GatewayProjects(this.projectMembershipPath, !!config.desktopOnly, this.threadIndex,
+      this.mobileThreads, this.mobileProjectlessIds, message => this.broadcast(message));
     this.transport = new GatewayTransport(config, devices);
     this.desktopSync = new DesktopSync({
       home: config.codexHome,
@@ -469,13 +467,13 @@ export class MobileGateway {
       const liveThread = projectDesktopLiveThread(this.projectThreadRuntimeStatus(thread));
       void Promise.all([
         this.trustDesktopAttachments(id, liveThread),
-        this.membershipKnown ? undefined : this.refreshProjectMembership(),
+        this.membership.known ? undefined : this.membership.refreshProjectMembership(),
       ]).then(() => {
         if (this.desktopThreads.get(id) !== thread) return;
         this.broadcastThread(id, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: this.withDesktopSnapshotMembership(liveThread) },
+          params: { thread: this.membership.withDesktopSnapshotMembership(liveThread) },
         });
       });
     });
@@ -563,12 +561,12 @@ export class MobileGateway {
         this.projectThreadRuntimeStatus(thread),
       );
       // A restored subscription can arrive before the first threads.sync.
-      await Promise.all([this.trustDesktopAttachments(threadId, liveThread), this.refreshProjectMembership()]);
+      await Promise.all([this.trustDesktopAttachments(threadId, liveThread), this.membership.refreshProjectMembership()]);
       if (this.socketThreads.get(socket)?.has(threadId))
         this.send(socket, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: this.withDesktopSnapshotMembership(liveThread) },
+          params: { thread: this.membership.withDesktopSnapshotMembership(liveThread) },
         });
     } catch (error) {
       console.warn(`[desktop-ipc] failed to restore ${threadId}`, error);
@@ -613,9 +611,9 @@ export class MobileGateway {
     await this.ensureThreadIndex();
     this.broadcast({
       type: "threads.snapshot",
-      desktopProjectMap: this.projects.catalog,
+      desktopProjectMap: this.membership.catalog,
       version: this.threadIndex.currentVersion,
-      threads: this.withMembership(this.threadIndex.snapshot()),
+      threads: this.membership.withMembership(this.threadIndex.snapshot()),
     });
   }
 
@@ -849,7 +847,7 @@ export class MobileGateway {
         case "archive.list": {
           const page = await this.bridge.request("thread/list", { archived: true, limit: 50,
             cursor: message.cursor ?? null, sourceKinds: THREAD_SOURCE_KINDS, sortKey: "updated_at", sortDirection: "desc" }) as ThreadListResult;
-          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: this.withMembership((page.data ?? []).map(toThreadSummary)), nextCursor: page.nextCursor ?? null });
+          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: this.membership.withMembership((page.data ?? []).map(toThreadSummary)), nextCursor: page.nextCursor ?? null });
           break;
         }
         case "archive.set": {
@@ -966,8 +964,8 @@ export class MobileGateway {
             if (!created.thread_id) throw new Error("桌面未返回新对话编号，请刷新列表核对。");
             this.threadIndexLoadedAt = 0;
             if (message.destination === "projectless") {
-              await this.refreshProjectMembership();
-              this.projectlessIds.add(created.thread_id);
+              await this.membership.refreshProjectMembership();
+              this.membership.markProjectless(created.thread_id);
             }
             try {
               await this.openThreadPage(socket, created.thread_id, message.requestId);
@@ -1907,7 +1905,7 @@ export class MobileGateway {
   private async latestQuestionContext(threadId: string, batch: QuestionBatch, native: boolean) {
     // Read-only evidence. History can trail an actively compacting desktop;
     // never use a read failure as a reason to re-dispatch a mutation.
-    const page = await this.readTurnsPage(threadId, null, 8, undefined, 8, 3500).catch(() => undefined);
+    const page = await this.pages.readTurnsPage(threadId, null, 8, undefined, 8, 3500).catch(() => undefined);
     const history = page?.turns.slice(-8) ?? [];
     const context = inspectQuestions(threadId, batch, history, true);
     if (!native && this.desktopIpc?.hasOwner(threadId)) {
@@ -2162,7 +2160,7 @@ export class MobileGateway {
   private upsertThreadStatus(threadId: string, status: unknown): void {
     const change = this.threadIndex.patch(threadId, { status });
     if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version,
-      upserts: this.withMembership(change.upserts), removedIds: [] });
+      upserts: this.membership.withMembership(change.upserts), removedIds: [] });
   }
 
   private isThreadActive(threadId: string): boolean {
@@ -2385,76 +2383,6 @@ export class MobileGateway {
     if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version, upserts: [], removedIds: [threadId] });
   }
 
-  private projectlessIds = new Set<string>();
-  private membershipKnown = false;
-  private projects = desktopProjects({});
-
-  private withDesktopSnapshotMembership(thread: Record<string, unknown>): Record<string, unknown> {
-    // An unavailable Desktop state file is not a project removal.
-    if (!this.membershipKnown) return thread;
-    const { projectless, projectLabel, projectId, projectRoot } = this.withMembership([toThreadSummary(thread)])[0]!;
-    return { ...thread, projectless, projectLabel, projectId, projectRoot };
-  }
-
-  private withMembership(threads: ThreadSummary[]): ThreadSummary[] {
-    return threads.map(thread => {
-      if (thread.assistant === "antigravity") return thread;
-      if (this.mobileThreads.has(thread.id) && !thread.mobileManaged) thread = { ...thread, mobileManaged: true };
-      const assigned = this.projects.resolve(thread);
-      const projectless = this.mobileProjectlessIds.has(thread.id) || this.projectlessIds.has(thread.id)
-        || (!assigned && !thread.mobileManaged && standaloneWorkspace(thread.cwd));
-      if (!projectless && !this.membershipKnown) return thread;
-      const project = projectless ? undefined : assigned;
-      return { ...thread, projectless, projectLabel: project?.projectLabel,
-        projectId: project?.projectId, projectRoot: project?.projectRoot };
-    });
-  }
-
-  private async refreshProjectMembership(): Promise<void> {
-    if (!this.config.desktopOnly) return;
-    return this.membershipLoad ??= (async () => {
-      const metadata = await stat(this.projectMembershipPath);
-      const stamp = `${metadata.mtimeMs}:${metadata.ctimeMs}:${metadata.size}:${metadata.ino}`;
-      if (stamp === this.membershipStamp) return;
-      const state = asRecord(JSON.parse(await readFile(this.projectMembershipPath, "utf8")));
-      if (!state) return;
-      const ids = state["projectless-thread-ids"];
-      if (ids !== undefined && !Array.isArray(ids)) return;
-      const next = new Set((ids ?? []).filter((id): id is string => typeof id === "string"));
-      const projects = desktopProjects(state);
-      // Desktop may briefly replace the state with an incomplete object.
-      if (!projects.catalog && (this.projects.catalog || (!asRecord(state["local-projects"]) && !ids))) return;
-      this.membershipStamp = stamp;
-      const catalogChanged = projects.catalogSignature !== this.projects.catalogSignature;
-      if (this.membershipKnown && !catalogChanged && next.size === this.projectlessIds.size
-          && [...next].every(id => this.projectlessIds.has(id))
-          && projects.signature === this.projects.signature) return;
-      this.projects = projects;
-      this.projectlessIds = next;
-      this.membershipKnown = true;
-      // Apply one Desktop revision atomically on the phone, even for multi-root projects.
-      const baseVersion = this.threadIndex.currentVersion;
-      const upserts: ThreadSummary[] = [];
-      for (const thread of this.threadIndex.snapshot()) {
-        if (thread.assistant === "antigravity") continue;
-        const { projectless, projectLabel, projectId, projectRoot } = this.withMembership([thread])[0]!;
-        if (thread.projectless === projectless && thread.projectLabel === projectLabel &&
-            thread.projectId === projectId && thread.projectRoot === projectRoot) continue;
-        const change = this.threadIndex.patch(thread.id, { projectless, projectLabel, projectId, projectRoot });
-        if (change) upserts.push(...change.upserts);
-      }
-      // A secondary root or unused project can change without changing any
-      // thread. Send the replacement map on the same index version in that case.
-      if (upserts.length || (catalogChanged && this.threadIndex.isInitialized)) this.broadcast({
-        type: "threads.delta", baseVersion, version: this.threadIndex.currentVersion,
-        desktopProjectMap: catalogChanged ? this.projects.catalog : undefined,
-        upserts, removedIds: [],
-      });
-    })().catch(() => {
-      // Desktop can replace its state file while we read it.
-    }).finally(() => { this.membershipLoad = undefined; });
-  }
-
   // Desktop-created chats can have a name and preview but no first user message.
   // The normal list skips these. Keep its richer parent/agent metadata for all
   // existing rows, and verify each missing ID without opening or resuming it.
@@ -2494,7 +2422,7 @@ export class MobileGateway {
   }
 
   private async ensureThreadIndex(): Promise<void> {
-    await this.refreshProjectMembership();
+    await this.membership.refreshProjectMembership();
     if (this.threadIndex.isInitialized) {
       const ttl = this.threadIndex.snapshot().length === 0
         ? EMPTY_THREAD_INDEX_TTL_MS
@@ -2537,8 +2465,8 @@ export class MobileGateway {
         if (summary.id) byId.set(summary.id, summary);
       }
       for (const thread of this.antigravity?.list() ?? []) byId.set(thread.id, thread);
-      await this.refreshProjectMembership();
-      this.threadIndex.replace(this.withMembership([...byId.values()].filter(thread => !this.archivedIds.has(thread.id))).map((thread) => ({
+      await this.membership.refreshProjectMembership();
+      this.threadIndex.replace(this.membership.withMembership([...byId.values()].filter(thread => !this.archivedIds.has(thread.id))).map((thread) => ({
         ...thread,
         status: this.mergedThreadStatus(thread.id, thread.status),
       })));
@@ -2561,10 +2489,10 @@ export class MobileGateway {
         this.send(socket, {
           type: "threads.delta",
           requestId,
-          desktopProjectMap: this.projects.catalog,
+          desktopProjectMap: this.membership.catalog,
           baseVersion: knownVersion,
           version: delta.version,
-          upserts: this.withMembership(delta.upserts),
+          upserts: this.membership.withMembership(delta.upserts),
           removedIds: delta.removedIds,
         });
         return;
@@ -2573,9 +2501,9 @@ export class MobileGateway {
     this.send(socket, {
       type: "threads.snapshot",
       requestId,
-      desktopProjectMap: this.projects.catalog,
+      desktopProjectMap: this.membership.catalog,
       version: this.threadIndex.currentVersion,
-      threads: this.withMembership(this.threadIndex.snapshot()),
+      threads: this.membership.withMembership(this.threadIndex.snapshot()),
     });
   }
 
@@ -2590,8 +2518,8 @@ export class MobileGateway {
     this.send(socket, {
       type: "threads",
       requestId,
-      desktopProjectMap: this.projects.catalog,
-      threads: this.withMembership(this.threadIndex.snapshot().slice(0, limit)),
+      desktopProjectMap: this.membership.catalog,
+      threads: this.membership.withMembership(this.threadIndex.snapshot().slice(0, limit)),
       nextCursor: null,
     });
   }
@@ -2600,13 +2528,13 @@ export class MobileGateway {
     if (!summary.id || this.archivedIds.has(summary.id)) return;
     if (isAbsoluteHostPath(summary.cwd)) this.threadCwds.set(summary.id, summary.cwd);
     if (summary.mobileManaged && summary.projectless === true) this.mobileProjectlessIds.add(summary.id);
-    const change = this.threadIndex.upsert(this.withMembership([summary])[0]!);
+    const change = this.threadIndex.upsert(this.membership.withMembership([summary])[0]!);
     if (!change) return;
     this.broadcast({
       type: "threads.delta",
       baseVersion: change.version - 1,
       version: change.version,
-      upserts: this.withMembership(change.upserts),
+      upserts: this.membership.withMembership(change.upserts),
       removedIds: change.removedIds,
     });
   }
@@ -2616,20 +2544,20 @@ export class MobileGateway {
     if (desktop) this.desktopThreads.set(threadId, { ...desktop, name, title: name });
     const change = this.threadIndex.patch(threadId, { name });
     if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version,
-      upserts: this.withMembership(change.upserts), removedIds: [] });
+      upserts: this.membership.withMembership(change.upserts), removedIds: [] });
   }
 
   private async publishStartedThread(params: Record<string, unknown>): Promise<void> {
     const thread = asRecord(params.thread);
     if (!thread || typeof thread.id !== "string") return;
-    if (!isMobileThreadSource(thread.threadSource) && !this.projectlessIds.has(thread.id)) {
+    if (!isMobileThreadSource(thread.threadSource) && !this.membership.isProjectless(thread.id)) {
       // The Desktop event can arrive before it persists the new thread's project assignment.
       await new Promise(resolve => setTimeout(resolve, 350));
     }
-    await this.refreshProjectMembership();
+    await this.membership.refreshProjectMembership();
     if (this.archivedIds.has(thread.id)) return;
     this.updateThreadIndexFromNotification("thread/started", params);
-    const [summary] = this.withMembership([toThreadSummary(thread)]);
+    const [summary] = this.membership.withMembership([toThreadSummary(thread)]);
     this.broadcast({ type: "event", method: "thread/started", params: {
       ...params, thread: { ...thread, projectless: summary?.projectless, projectLabel: summary?.projectLabel,
         projectId: summary?.projectId, projectRoot: summary?.projectRoot },
@@ -2675,7 +2603,7 @@ export class MobileGateway {
     else if (method === "turn/completed") patch.status = this.mergedThreadStatus(threadId, { type: "idle" });
     else return;
     const change = this.threadIndex.patch(threadId, patch);
-    if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version, upserts: this.withMembership(change.upserts), removedIds: [] });
+    if (change) this.broadcast({ type: "threads.delta", baseVersion: change.version - 1, version: change.version, upserts: this.membership.withMembership(change.upserts), removedIds: [] });
   }
 
   private async openThreadPage(
@@ -2722,13 +2650,13 @@ export class MobileGateway {
     this.rememberThreadCwd(threadId, metadataPayload);
     // Older clients report a turn as known as soon as they have any item from it.
     // Replay the newest turns so a reconnect can recover a missed final response.
-    const page = await this.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY, liveTurns.length ? 5000 : undefined, true)
+    const page = await this.pages.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY, liveTurns.length ? 5000 : undefined, true)
       .catch(error => {
         if (!liveTurns.length) throw error;
         return { turns: [], cachedTurns: [], history: undefined };
       });
     const metadata = threadMetadataFromPayload(metadataPayload, threadId);
-    await this.refreshProjectMembership();
+    await this.membership.refreshProjectMembership();
     if (metadata.threadSource === MOBILE_PROJECTLESS_SOURCE) this.mobileProjectlessIds.add(threadId);
     const nativeSettings = this.config.desktopOnly && !mobile && !this.desktopIpc?.ready ? this.nativeDesktopModelOverrides.get(threadId) : undefined;
     const managedSettings = mobile ? this.mobileModelOverrides.get(threadId) : undefined;
@@ -2759,12 +2687,12 @@ export class MobileGateway {
       if (turns.some(turn => turn.id === start.turn.id) || start.expiresAt <= Date.now()) this.recentMobileStarts.delete(threadId);
       else if (turns.length === 0) throw new GatewayRequestError("mobile_history_pending", "新对话历史正在写入。");
     }
-    const [membership] = this.withMembership([toThreadSummary(metadata)]);
+    const [membership] = this.membership.withMembership([toThreadSummary(metadata)]);
     const status = nativeSnapshotStatus(metadata, turns);
     const thread = { ...metadata, turns, status, threadRuntimeStatus: status, projectless: membership?.projectless, projectLabel: membership?.projectLabel,
         projectId: membership?.projectId, projectRoot: membership?.projectRoot };
     await this.trustDesktopAttachments(threadId, { turns: [...turns, ...page.cachedTurns] });
-    this.replayCachedItems(socket, threadId, page.cachedTurns);
+    this.pages.replayCachedItems(socket, threadId, page.cachedTurns);
     const summary = toThreadSummary(thread);
     this.upsertThreadSummary({ ...summary, status: this.mergedThreadStatus(threadId, summary.status) });
     this.send(socket, {
@@ -2785,9 +2713,9 @@ export class MobileGateway {
     requestedLimit?: number,
     knownTurnIds?: string[],
   ): Promise<void> {
-    const page = await this.readTurnsPage(threadId, cursor ?? null, boundedHistoryLimit(requestedLimit), knownTurnIds, 0, undefined, true);
+    const page = await this.pages.readTurnsPage(threadId, cursor ?? null, boundedHistoryLimit(requestedLimit), knownTurnIds, 0, undefined, true);
     await this.trustDesktopAttachments(threadId, { turns: [...page.turns, ...page.cachedTurns] });
-    this.replayCachedItems(socket, threadId, page.cachedTurns);
+    this.pages.replayCachedItems(socket, threadId, page.cachedTurns);
     this.send(socket, {
       type: "thread.history",
       requestId,
@@ -2802,7 +2730,7 @@ export class MobileGateway {
     const active = new Set([...this.appServerTurns.trackedThreads(), ...this.desktopThreads.keys(), ...this.nativeDesktopTurns.keys(), ...this.desktopSync.activeIds()]);
     const matches = await Promise.all([...active].filter(id => this.isThreadActive(id) || this.nativeDesktopTurns.has(id) || this.desktopSync.hasPending(id) ||
       conversationIsActive(this.desktopThreads.get(id))).map(async id => {
-      const history = await this.readTurnsPage(id, null, 1).catch(() => null);
+      const history = await this.pages.readTurnsPage(id, null, 1).catch(() => null);
       return history?.turns.some(turn => !isFinishedAttachmentTurn(turn) && turnReferencesAttachment(turn, path));
     }));
     return matches.some(Boolean) || this.promptQueue?.protectedFilePaths().has(path) === true;
@@ -2823,7 +2751,7 @@ export class MobileGateway {
           continue;
         }
         if (!this.bridge.ready) continue;
-        const history = await this.readTurnsPage(threadId, null, 50).catch(() => null);
+        const history = await this.pages.readTurnsPage(threadId, null, 50).catch(() => null);
         if (!history) continue;
         for (const file of pending.filter(file => file.threadId === threadId)) {
           if (!history.turns.some(turn => completedAttachmentTurn(turn, file))) continue;
@@ -2832,91 +2760,6 @@ export class MobileGateway {
       }
     } finally {
       this.cleaningAttachments = false;
-    }
-  }
-
-  private async readTurnsPage(
-    threadId: string,
-    cursor: string | null,
-    limit: number,
-    knownTurnIds?: string[],
-    replayLatest = 0,
-    timeoutMs?: number,
-    forPhone = false,
-  ): Promise<{
-    turns: Array<Record<string, unknown>>;
-    cachedTurns: Array<Record<string, unknown>>;
-    history: { nextCursor: string | null; backwardsCursor: string | null; hasMore: boolean; legacyFullHistory?: boolean };
-  }> {
-    const known = new Set((knownTurnIds ?? []).slice(0, 500));
-    // The phone's old cache could contain the prompt and reply without the complete process.
-    const cached = (turn: Record<string, unknown>) => known.has(String(turn.id ?? "")) && !turnInProgress(turn)
-      && !(Array.isArray(turn.items) && turn.items.some(value => {
-        const item = asRecord(value);
-        return item && (item.type === "agentMessage" ? item.phase === "commentary"
-          : item.type !== "userMessage" && item.type !== "steeringUserMessage");
-      }));
-    try {
-      const fetchPage = async (count: number) => await this.bridge.request("thread/turns/list", {
-        threadId,
-        ...(cursor ? { cursor } : {}),
-        limit: count,
-        sortDirection: "desc",
-        itemsView: "full",
-      }, timeoutMs) as ThreadTurnsListResult;
-      const result = forPhone ? await sizedHistory(limit, fetchPage) : await fetchPage(limit);
-      const recent = result.data ?? [];
-      return {
-        turns: recent.filter((turn, index) => index < replayLatest || !cached(turn)).reverse(),
-        cachedTurns: recent.filter(cached).reverse(),
-        history: {
-          nextCursor: result.nextCursor ?? null,
-          backwardsCursor: result.backwardsCursor ?? null,
-          hasMore: Boolean(result.nextCursor),
-        },
-      };
-    } catch (error) {
-      if (!isMethodUnavailable(error)) throw error;
-      const result = await this.bridge.request("thread/read", { threadId, includeTurns: true }, timeoutMs);
-      const metadata = threadMetadataFromPayload(result, threadId);
-      const allTurns = Array.isArray(metadata.turns) ? metadata.turns.filter((turn): turn is Record<string, unknown> => Boolean(asRecord(turn))) : [];
-      if (forPhone) {
-        const { data, nextCursor } = legacyHistory(allTurns, cursor, limit);
-        return {
-          turns: data.filter((turn, index) => index < replayLatest || !cached(turn)).reverse(),
-          cachedTurns: data.filter(cached).reverse(),
-          history: { nextCursor, backwardsCursor: null, hasMore: Boolean(nextCursor), legacyFullHistory: !cursor && !nextCursor },
-        };
-      }
-      return {
-        turns: allTurns.filter((turn, index) => index >= allTurns.length - replayLatest || !cached(turn)),
-        cachedTurns: allTurns.filter(cached),
-        history: { nextCursor: null, backwardsCursor: null, hasMore: false, legacyFullHistory: true },
-      };
-    }
-  }
-
-  private replayCachedItems(socket: WebSocket, threadId: string, cachedTurns: Record<string, unknown>[]): void {
-    // A cached turn may be missing its final reply or a user message containing an image.
-    for (const turn of cachedTurns) {
-      const turnId = turn.id;
-      if (typeof turnId !== "string" || !Array.isArray(turn.items)) continue;
-      const rawTime = turn.completedAtMs ?? turn.turnCompletedAtMs ?? turn.completedAt ?? turnTimestamp(turn);
-      const completedAtMs = typeof rawTime === "number" && rawTime > 0
-        ? rawTime < 1_000_000_000_000 ? rawTime * 1_000 : rawTime
-        : undefined;
-      for (const rawItem of turn.items) {
-        const item = asRecord(rawItem);
-        if (!item || typeof item.id !== "string") continue;
-        const finalReply = item.type === "agentMessage" && item.phase !== "commentary";
-        const hasImage = item.type === "userMessage" && canonicalContentImagePaths(item).length > 0;
-        if (!finalReply && !hasImage) continue;
-        this.send(socket, {
-          type: "event",
-          method: "item/completed",
-          params: { threadId, turnId, ...(finalReply ? { completedAtMs } : {}), item },
-        });
-      }
     }
   }
 

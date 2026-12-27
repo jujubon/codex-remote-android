@@ -88,3 +88,7 @@
   .computer-sections .clash-node-tools input { flex: 1 1 100%; }
   .computer-sections .clash-node-tools button { margin-inline-start: auto; }
 }
+
+.device-freshness { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; color: var(--muted); }
+.version-compatibility { overflow-wrap: anywhere; line-height: 1.5; }
+.session-tools summary small { display: block; margin-block: 4px; font-weight: 450; color: var(--muted); }

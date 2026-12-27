@@ -114,9 +114,7 @@ export function savePersonalTodo(change: Omit<PersonalTodo, 'id'> & { id?: numbe
     if (change.id !== undefined && !previous) throw new Error('这条待办已不存在。');
     let id = change.id;
     if (id === undefined) {
-      do {
-        id = -1_000_000_000 - crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000_000;
-      } while (todos.some(item => item.id === id));
+      id = nextId(new Set(todos.map(t => t.id)));
     }
     if (!remove && change.repeat && (!validRepeat(change.repeat) || !change.dailyTimes?.length || change.remindAt != null)) {
       throw new Error('请检查重复日期和提醒时间。');
@@ -198,5 +196,58 @@ export function importPersonalTodos(todos: PersonalTodo[]) {
     }
     const notice = scheduled ? await reminderPermission().catch(() => '请检查待办通知权限。') : '';
     return { added: extra.length, warning: (failed ? failed + ' 条提醒需要在待办中重新设置。' : '') + notice };
+  });
+}
+
+function nextId(ids: Set<number>) {
+  let id: number;
+  do { id = -1_000_000_000 - crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000_000; } while (ids.has(id));
+  ids.add(id);
+  return id;
+}
+
+type Schedule = { dates: number[]; title: string; steps: TodoStep[] } | { selected: PersonalTodo[]; time: number };
+
+export function planSchedule(current: PersonalTodo[], change: Schedule, now = Date.now()) {
+  const dates = 'dates' in change ? change.dates : [change.time];
+  if (!dates.length || dates.some(at => !Number.isSafeInteger(at) || at <= now || !Number.isFinite(new Date(at).getTime())) ||
+      new Set(dates).size !== dates.length) throw Error('请选择不同的未来日期和时间。');
+  if ('dates' in change) {
+    if (!change.title.trim()) throw Error('请输入待办名称。');
+    const ids = new Set(current.map(t => t.id));
+    const changed: PersonalTodo[] = [...dates].sort((a,b) => a-b).map(remindAt => ({
+      id: nextId(ids), done: false, title: change.title.trim(), remindAt,
+      subtasks: change.steps.length ? change.steps.map(step => ({ ...step })) : undefined,
+    }));
+    return { changed, todos: [...changed, ...current] };
+  }
+  const selected = new Map(change.selected.map(todo => [todo.id, todo]));
+  const changed: PersonalTodo[] = [];
+  const todos = current.map(todo => {
+    const original = selected.get(todo.id);
+    if (!original || todo.done || todo.dailyTimes?.length || original.remindAt !== todo.remindAt || original.title !== todo.title)
+      return todo;
+    const updated = { ...todo, remindAt: change.time };
+    changed.push(updated);
+    return updated;
+  });
+  if (!changed.length || changed.length !== selected.size) throw Error('待办已变化，请重新选择。');
+  return { changed, todos };
+}
+
+// Persist the entire plan once, then reconcile alarms. Do not repeat successful inserts on an OS alarm error.
+export function saveSchedule(change: Schedule) {
+  return updateTodos(async current => {
+    const { todos, changed } = planSchedule(current, change);
+    await Preferences.set({ key: storageKey, value: JSON.stringify(todos) });
+    let failed = 0, scheduled = false;
+    const previous = new Map(current.map(todo => [todo.id, todo]));
+    for (const todo of changed) {
+      try { if (await updateReminder(todo, previous.get(todo.id), true)) scheduled = true; }
+      catch { failed++; }
+    }
+    const warning = scheduled ? await reminderPermission().catch(() => '请检查系统通知设置。') : '';
+    const notice = '已安排 ' + changed.length + ' 条待办。' + (failed ? failed + ' 条系统提醒未更新，请单独核对。' : '') + warning;
+    return { todos, notice, id: changed[0]!.id };
   });
 }

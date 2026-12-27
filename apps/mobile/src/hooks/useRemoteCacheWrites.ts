@@ -6,6 +6,7 @@ export function useRemoteCacheWrites() {
   const hydrated = useRef(false);
   const generation = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const firstChange = useRef(0);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const lastProjects = useRef<RemoteCacheSnapshot['desktopProjectMap']>(undefined);
 
@@ -16,6 +17,7 @@ export function useRemoteCacheWrites() {
 
   const begin = useCallback((nextScope: string) => {
     hydrated.current = false;
+    firstChange.current = 0;
     scope.current = nextScope;
     return ++generation.current;
   }, []);
@@ -32,7 +34,9 @@ export function useRemoteCacheWrites() {
     if (!hydrated.current || !destination) return;
     const epoch = generation.current;
     cancel();
+    firstChange.current ||= Date.now();
     const write = () => {
+      firstChange.current = 0;
       timer.current = undefined;
       if (!hydrated.current || !isCurrent(epoch)) return;
       writes.current = writes.current.catch(() => undefined).then(async () => {
@@ -44,7 +48,7 @@ export function useRemoteCacheWrites() {
     if (snapshot.desktopProjectMap !== lastProjects.current) {
       lastProjects.current = snapshot.desktopProjectMap;
       write();
-    } else timer.current = window.setTimeout(write, 250);
+    } else timer.current = window.setTimeout(write, Math.max(0, Math.min(350, firstChange.current + 4500 - Date.now())));
     return cancel;
   }, [cancel, isCurrent]);
 

@@ -1,3 +1,5 @@
+import { TransferContext, useTransferDesk } from './hooks/useTransferDesk';
+import { clearReceipts } from './lib/fileCenter';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +7,7 @@ import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
 import type { ComputerSection } from './components/ComputerScreen';
-import { stopCrossNetworkReader } from './components/CrossNetworkReader';
+import { stopCrossNetworkReader } from './lib/phoneReader';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { requestSheetClose } from './lib/sheetClose';
 import { HomeNoticeStack } from './components/HomeNoticeStack';
@@ -15,7 +17,8 @@ import { projectCatalog } from './lib/hostPath';
 import { clearProjectCovers } from './lib/projectCovers';
 import { clearThreadMarks } from './lib/threadMarks';
 import { emptyHub, type HubResult } from './lib/conversationHub';
-import { recordRoute, routeSample, type RoutePoint } from './lib/sessionTools';
+import { forgetRouteHistory } from './lib/sessionTools';
+import { useRouteJournal } from './hooks/useRouteJournal';
 import { clearMessageBookmarks, copilotBookmarkScope } from './lib/messageBookmarks';
 import type { TodoSource } from './lib/personalTodos';
 import { WorkbenchScreen } from './components/WorkbenchScreen';
@@ -27,8 +30,7 @@ import type { ThreadListPosition } from './components/ThreadList';
 import { AssistantSwitchOrigin, type AssistantPage } from './components/AssistantSwitcher';
 import type { CopilotOverview } from './components/CopilotScreen';
 import { CopilotUsage, copilotQuotaSummary } from './components/CopilotUsage';
-import { AccountUsagePanel } from './components/AccountUsagePanel';
-import { copilotVisibilityScope, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
+import { projectOwners, copilotVisibilityScope, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { displayThreadProjects } from './lib/threadProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
 import { emptyAttachmentDraft, forgetAttachmentDrafts, saveAttachmentDraft } from './lib/attachmentDrafts';
@@ -40,7 +42,6 @@ import { isPairedDeviceToken } from './lib/devicePairing';
 import { initializeNotifications } from './lib/notifications';
 import { loadInboxImage, type InboxFile } from './lib/deviceTools';
 import { InboxDestination } from './components/InboxDestination';
-import { AssistantDesktopAction } from './components/AssistantDesktopAction';
 import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
 import { useAntigravityModels } from './hooks/useAntigravityModels';
@@ -62,6 +63,15 @@ const loadingView = (section = '') => <main data-loading={section} className="ap
   <span /><div /><div /><div />
 </main>;
 const screenLoading = loadingView();
+const UsageDetails = lazy(() => import('./components/AccountUsagePanel').then(module => ({ default: module.AccountUsagePanel })));
+const AssistantDesktopAction = lazy(() => import('./components/AssistantDesktopAction').then(module => ({ default: module.AssistantDesktopAction })));
+
+function AccountUsagePanel(props: React.ComponentProps<typeof UsageDetails>) {
+  return <Suspense fallback={<p className="usage-note" role="status">正在打开额度详情…</p>}>
+    <UsageDetails {...props} />
+  </Suspense>;
+}
+
 const SetupScreen = lazy(() => import('./components/SetupScreen').then(module => ({ default: module.SetupScreen })));
 const ThreadList = lazy(() => import('./components/ThreadList').then(module => ({ default: module.ThreadList })));
 const CopilotScreen = lazy(() => import('./components/CopilotScreen').then(module => ({ default: module.CopilotScreen })));
@@ -174,20 +184,15 @@ export function App() {
       && (needsCopilotThreads || remote.selectedThreadId) ? deviceConfig : undefined, needsCopilotThreads);
   const { copilotUsage, refreshCopilot, copilotLogin } = workbenchActivity;
   const messageScope = config ? cacheScope(config.serverUrl, config.pairingToken) : '';
+  const transfers = useTransferDesk(canTransfer ? messageScope : '', deviceConfig,
+    canTransfer && remote.phase === 'connected' ? JSON.stringify([deviceConfig?.serverUrl, remote.usingEmqx, remote.lastConnectedAt]) : '',
+    (compareReleaseVersions(remote.hostVersion, '1.38.0') ?? -1) >= 0);
   const cards = useConversationTransition(messageScope);
   const providerScope = copilotBookmarkScope(messageScope, copilotLogin);
-  const [routeLog, setRouteLog] = useState<{ scope: string; rows: RoutePoint[] }>({ scope: '', rows: [] });
   const routeName = remote.usingEmqx ? 'EMQX'
     : remote.routeStats.active === 'local' || (config?.localUrl && remote.connectionUrl === config.localUrl) ? '局域网'
     : config?.backupUrl && remote.connectionUrl === config.backupUrl ? '备用线路' : '主线路';
-  useEffect(() => {
-    if (!remote.ready) { setRouteLog({ scope: '', rows: [] }); return; }
-    const sample = routeSample(remote.routeStats, remote.phase === 'connected', routeName);
-    setRouteLog(old => {
-      const rows = recordRoute(old.scope === messageScope ? old.rows : [], sample);
-      return rows === old.rows ? old : { scope: messageScope, rows };
-    });
-  }, [messageScope, remote.ready, routeName, remote.phase, remote.routeStats]);
+  const routeLog = useRouteJournal(messageScope, remote.ready, routeName, remote.phase === 'connected', remote.routeStats);
 
   const startupUpdate = useStartupUpdate(Boolean(config), remote.hostVersion);
   const antigravityUsage = useAntigravityUsage(config, remote.connectionUrl, remote.phase === 'connected');
@@ -221,15 +226,18 @@ export function App() {
   const activeAssistant = homePage === 'codex' || homePage === 'antigravity' ? homePage
     : lastAssistantPage.current === 'antigravity' ? 'antigravity' : 'codex';
   const projectHost = activeAssistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
-  const hidden = useHiddenProjects(projectHost);
+  const identifyProject = useMemo(() => projectOwners(remote.desktopProjectMap), [remote.desktopProjectMap]);
+  const hidden = useHiddenProjects(projectHost, remote.desktopProjectMap, listHost);
   const hiddenThreads = useHiddenThreads(listHost);
-  const removed = useRemovedProjects(projectHost);
+  const removed = useRemovedProjects(projectHost, remote.desktopProjectMap, listHost);
   const workbenchThreads = useMemo(() => displayThreads.filter(thread => {
     const scope = thread.assistant === 'antigravity' ? `antigravity:${listHost}` : listHost;
     const excluded = (path: string) => hidden.isHiddenForHost(path, scope) || removed.isHiddenForHost(path, scope);
+    if (!thread.projectless && thread.projectId && excluded('desktop:' + thread.projectId)) return false;
     return !hiddenThreads.isHidden(thread.id) && !excluded(thread.cwd) && !(thread.projectRoot && excluded(thread.projectRoot));
   }), [displayThreads, listHost, hidden.isHiddenForHost, hiddenThreads.isHidden, removed.isHiddenForHost]);
-  const showDirectory = (path: string, scope: string) => Boolean(path) && !hidden.isHiddenForHost(path, scope) && !removed.isHiddenForHost(path, scope);
+  const showDirectory = (path: string, scope: string) => Boolean(path) && !hidden.isHiddenForHost(path, scope) && !removed.isHiddenForHost(path, scope)
+    && (scope !== listHost || (!hidden.isHiddenForHost(identifyProject(path), scope) && !removed.isHiddenForHost(identifyProject(path), scope)));
 
   const goToPage = useCallback((page: HomePage, keepCard = false) => {
     if (!keepCard) cards.reset();
@@ -448,20 +456,30 @@ export function App() {
   }
 
   async function forgetConnection() {
+    if (trainingScope && localNotes) await privateJournal.mailDraft({ scope: trainingScope, operation: 'clear' });
     if (trainingScope && localNotes) await privateJournal.trainingObservation({ scope: trainingScope, clear: true })
       .catch(() => setBackgroundError('未能清除手机上的照片观察。'));
     await stopCrossNetworkReader();
     if (Capacitor.isNativePlatform()) await CodexBackground.stop().catch(() => undefined);
+    if (config) {
+      const scope = cacheScope(config.serverUrl, config.pairingToken);
+      try {
+        await forgetAttachmentDrafts(composerDraftKey(scope, ''));
+        forgetComposerDrafts(scope);
+      } catch {
+        throw new Error('草稿未完全清除，请重试。连接配置仍在本机。');
+      }
+    }
     await clearRemoteConfig();
     await saveAttachmentCleanupPreference(false);
     setDeleteAttachmentsAfterTurn(false);
     if (config) {
       const scope = cacheScope(config.serverUrl, config.pairingToken);
-      forgetComposerDrafts(scope);
       clearMessageBookmarks(scope);
       clearThreadMarks(scope);
+      clearReceipts(scope);
+      forgetRouteHistory(scope);
       await clearProjectCovers(scope).catch(() => setBackgroundError('此设备的项目封面未能清除，请在本机清理缓存。'));
-      await forgetAttachmentDrafts(composerDraftKey(scope, '')).catch(() => undefined);
     }
     resetConnectionView();
   }
@@ -471,6 +489,7 @@ export function App() {
     try {
       const [credentialResult, ...cleanup] = await Promise.allSettled([
         clearRemoteConfig(),
+        localNotes ? privateJournal.mailDraft({ scope: '', operation: 'clearAll' }) : Promise.resolve(),
         trainingScope && localNotes ? privateJournal.trainingObservation({ scope: trainingScope, clear: true }) : Promise.resolve(),
         remote.discardLocalRemoteData(),
         stopCrossNetworkReader(),
@@ -479,6 +498,8 @@ export function App() {
         Promise.resolve().then(() => forgetComposerDrafts()),
         Promise.resolve().then(() => clearMessageBookmarks()),
         Promise.resolve().then(() => clearThreadMarks()),
+        Promise.resolve().then(() => clearReceipts()),
+        Promise.resolve().then(() => forgetRouteHistory()),
         saveAttachmentCleanupPreference(false),
       ]);
       if (credentialResult.status === 'rejected') throw new Error('无法移除连接配置，请重试。');
@@ -560,7 +581,7 @@ export function App() {
 
   if (!config || showSettings) {
     return (
-      <Suspense fallback={screenLoading}><SetupScreen
+      <Suspense fallback={screenLoading}><SetupScreen routeLog={routeLog}
         initialConfig={config}
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
@@ -644,9 +665,9 @@ export function App() {
     hubPosition.current = emptyHub();
     setHubPage(lastAssistantPage.current);
   }
-  function openTasks() {
+  function openTasks(pinnedOnly = false) {
     goToPage('workbench');
-    hubPosition.current = emptyHub();
+    hubPosition.current = { ...emptyHub(), pinnedOnly };
     setHubPage('workbench');
   }
   function openCopilot(id: string, origin?: HubPage, cardList?: CardList) {
@@ -747,7 +768,7 @@ export function App() {
           models={remote.models}
           skills={remote.skills}
           selectedModel={remote.selectedThread.assistant === 'antigravity' ? remote.selectedThread.model ?? '' : remote.selectedModel}
-          modelPending={remote.modelPending}
+          modelPending={remote.modelPending} modelProblem={remote.modelProblem}
           selectedEffort={remote.selectedEffort}
           selectedPermissionMode={remote.selectedPermissionMode}
           permissionModeStatus={remote.permissionModeStatus}
@@ -850,7 +871,7 @@ export function App() {
               }} onBack={closeMail} />
           </Suspense>
         ) : visiblePage === 'computer' ? (
-          <ComputerScreen config={config}
+          <TransferContext.Provider value={transfers}><ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
             deviceAccess={remote.deviceAccess}
             canControl={canControl}
@@ -868,7 +889,7 @@ export function App() {
             onUseInbox={canTransfer && canWriteChat ? files => setInboxSelection({ files, scope: messageScope }) : undefined}
             connectionUrl={remote.connectionUrl}
             usingEmqx={remote.usingEmqx}
-            routeStats={remote.routeStats} routeLog={routeLog.scope === messageScope ? routeLog.rows : []}
+            routeStats={remote.routeStats} routeLog={routeLog}
             onOptimize={remote.optimize}
             onMode={async routeMode => {
               await setRouteMode(routeMode);
@@ -881,7 +902,7 @@ export function App() {
             onSettings={() => setShowSettings(true)}
             hostVersion={remote.hostVersion} updatesExpanded={updatesExpanded}
             onToggleUpdates={() => setUpdatesExpanded(value => !value)} requestedUpdate={requestedUpdate}
-            onUpdateStarted={() => setRequestedUpdate(undefined)} />
+            onUpdateStarted={() => setRequestedUpdate(undefined)} /></TransferContext.Provider>
         ) : visiblePage === 'copilot' ? (
           <CopilotScreen listPosition={copilotPosition} key={cacheScope(config.serverUrl, config.pairingToken)} draftScope={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
@@ -900,15 +921,18 @@ export function App() {
               else { setReturningToList(false); setCopilotConversation(id); }
             }} />
         ) : (
-          <ThreadList messageScope={messageScope} markScope={messageScope}
+          <ThreadList projectSync={visiblePage === 'codex' && remote.desktopProjectMenus
+            ? { time: remote.projectMapTime, check: remote.checkConversationSync } : undefined} desktopProjects={visiblePage === 'codex' ? remote.desktopProjectMap : undefined} messageScope={messageScope} markScope={messageScope}
             accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
             assistant={visiblePage}
             onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
             onConversationSearch={openConversationSearch}
             returningFromThread={returningToList}
             canCreate={canWriteChat && remote.phase === 'connected' && (visiblePage === 'codex' || remote.antigravityAvailable)}
-            desktopAction={config && canControl && <AssistantDesktopAction assistant={visiblePage} config={config}
-              connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />}
+            desktopAction={config && canControl && <Suspense fallback={null}>
+              <AssistantDesktopAction assistant={visiblePage} config={config}
+                connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />
+            </Suspense>}
             attention={remote.threadAttention}
             position={visiblePage === 'codex' ? codexPosition : antigravityPosition}
             onArchives={visiblePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}

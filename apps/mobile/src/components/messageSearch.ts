@@ -2,12 +2,29 @@ import type { RemoteMessage } from '../types/protocol';
 import { heartbeatSummary } from '../lib/heartbeat';
 import { stripDesktopDirectives } from './Markdown';
 
-export const messageFilters = { all: '全部', user: '我发的', assistant: '助手', file: '文件', failed: '失败', saved: '收藏' };
+export const messageFilters = { all: '全部', timeline: '时间轴', user: '我发的', assistant: '助手', file: '文件', failed: '失败', saved: '收藏' };
 export type MessageFilter = keyof typeof messageFilters;
 
 export function messageText(message: RemoteMessage) {
   if (message.role !== 'assistant') return message.content;
   return stripDesktopDirectives(heartbeatSummary(message.content, message.status === 'streaming')?.text ?? message.content);
+}
+
+function answer(message: RemoteMessage) {
+  return message.role === 'assistant' && message.status === 'complete' && message.itemType !== 'stopped' &&
+    (!message.assistantPhase || message.assistantPhase === 'final_answer') && !!message.content.trim();
+}
+
+export function messageAnchors(messages: readonly RemoteMessage[], beforeId?: string) {
+  const at = beforeId ? messages.findIndex(m => m.id === beforeId) : -1;
+  let user: string | undefined;
+  let reply: string | undefined;
+  for (let i = (at < 0 ? messages.length : at) - 1; i >= 0 && (!user || !reply); --i) {
+    const m = messages[i];
+    if (m.role === 'user') user ??= m.id;
+    else if (answer(m)) reply ??= m.id;
+  }
+  return { user, reply };
 }
 
 function hasFile(message: RemoteMessage) {
@@ -21,6 +38,7 @@ export function searchMessages(messages: readonly RemoteMessage[], query: string
   const results: { message: RemoteMessage; preview: string; match: string }[] = [];
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
+    if (filter === 'timeline' && message.role !== 'user' && !answer(message) && message.status !== 'failed') continue;
     if ((filter === 'saved' && !saved.has(message.id)) || (filter === 'failed' && message.status !== 'failed')
       || (filter === 'file' && !hasFile(message)) || ((filter === 'user' || filter === 'assistant') && message.role !== filter)) continue;
     const parts = [message.toolName, ...(message.attachments?.map(file => file.name) ?? []), messageText(message)];

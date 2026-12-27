@@ -1,4 +1,5 @@
 import { personalMotionAllowed } from '../lib/personalMotion';
+import { TodoWeek } from './TodoWeek';
 import { PersonalArt } from './PersonalArt';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
@@ -6,7 +7,7 @@ import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { allowExactTodoReminders, dailyCompletedTimes, loadPersonalTodos, localTodoDay, maxDailyReminderTimes, orderedDailyTimes, personalTodoDone,
   maxTodoSteps, todoSteps, toggleTodoStep, type TodoStep,
-  savePersonalTodo, setDailyTodoCompleted, setTodoClockMode, supportsTodoReminders, todoReminderStatus, type PersonalTodo, type TodoReminderStatus } from '../lib/personalTodos';
+  saveSchedule, savePersonalTodo, setDailyTodoCompleted, setTodoClockMode, supportsTodoReminders, todoReminderStatus, type PersonalTodo, type TodoReminderStatus } from '../lib/personalTodos';
 import { CodexBackground } from '../lib/background';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConfirmationDialog } from './ConfirmationDialog';
@@ -52,6 +53,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const deleteRequest = useRef(0);
   const [swiped, setSwiped] = useState<string | null>(null);
   const [title, setTitle] = useState('');
+  const [extraDays, setExtraDays] = useState<string[]>([]);
   const [reminder, setReminder] = useState('');
   const [mode, setMode] = useState<ReminderMode>('none');
   const [daily, setDaily] = useState<string[]>(['']);
@@ -75,7 +77,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
   const repeats = mode !== 'none' && mode !== 'once';
   const originalMode = editing?.dailyTimes?.length ? editing.repeat?.kind ?? 'daily' : editing?.remindAt ? 'once' : 'none';
   const dirty = title !== (editing?.title ?? '') || mode !== originalMode
-    || (mode === 'once' && reminder !== dateInputValue(editing?.remindAt))
+    || (mode === 'once' && (extraDays.length > 0 || reminder !== dateInputValue(editing?.remindAt)))
     || (repeats && daily.join(',') !== (editing?.dailyTimes ?? []).join(','))
     || (mode === 'weekly' && editing?.repeat?.kind === 'weekly' && weekdays.join(',') !== editing.repeat.weekdays.join(','))
     || (mode === 'monthly' && editing?.repeat?.kind === 'monthly' && monthDay !== editing.repeat.monthDay)
@@ -165,6 +167,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     ignore('');
     setPreset('');
     setEditing(todo);
+    setExtraDays([]);
     setTitle(todo?.title ?? '');
     setReminder(dateInputValue(todo?.remindAt));
     setMode(todo?.dailyTimes?.length ? todo.repeat?.kind ?? 'daily' : todo?.remindAt ? 'once' : 'none');
@@ -202,7 +205,10 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     setBusy(true);
     try {
       const done = !repeats && (editing?.done ?? false);
-      const result = await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done, repeat,
+      const multiple = !editing && mode === 'once' && extraDays.length;
+      const result = multiple ? await saveSchedule({ title: trimmed, steps: subtasks,
+        dates: [remindAt!, ...extraDays.map(date => new Date(date + 'T' + reminder.slice(11)).getTime())] })
+        : await savePersonalTodo({ id: editing?.id, title: trimmed, remindAt, dailyTimes, done, repeat,
         subtasks: subtasks.length ? subtasks : undefined, subtaskDay: editedDay });
       setLocal(result.todos);
       setNotice(result.notice || '已保存待办。');
@@ -211,7 +217,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
       onFilter(saved && personalTodoDone(saved, localTodoDay()) ? 'done' : 'pending');
       editor.current?.close();
     } catch {
-      setFormError('暂时无法保存待办，请重试。');
+      setFormError(extraDays.length && mode === 'once' ? '请核对每个日期，确保不重复且尚未到点，再尝试保存。' : '暂时无法保存待办，请重试。');
     } finally { setBusy(false); }
   }
 
@@ -315,6 +321,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
           {label}{state === 'review' && reviewCount > 0 && <small>{reviewCount}</small>}
         </button>)}
       </div>
+      {filter === 'pending' && local && <TodoWeek todos={local} today={day} onOpen={openEditor} busy={busy} setBusy={setBusy}
+        onSaved={(todos, message) => { setLocal(todos); setNotice(message); }} />}
       {filter === 'review' && <p className="todo-filter-note">邮件 AI 提取的建议，加入后会出现在待处理。</p>}
       {notice && <p role="status" className="computer-feedback">{notice}</p>}
       {needsPermission && local?.some(todo => !todo.done && (todo.dailyTimes?.length || (todo.remindAt ?? 0) > Date.now()))
@@ -440,6 +448,15 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
           </div>
           {mode === 'once' && <label>提醒时间<input type="datetime-local" value={reminder}
             onChange={event => { setPreset(''); setReminder(event.target.value); }} /></label>}
+          {!editing && mode === 'once' && !!reminder && <div className="todo-more-days">
+            {extraDays.map((date, i) => <label key={i}>另一天
+              <input aria-label={'额外日期 ' + (i+1)} type="date" value={date} min={day}
+                onChange={e => setExtraDays(extraDays.map((d, j) => i === j ? e.target.value : d))} />
+              <button type="button" className="dock-link" onClick={() => setExtraDays(extraDays.filter((_, j) => i !== j))}>移除</button>
+            </label>)}
+            <button className="dock-link" type="button" onClick={() => setExtraDays([...extraDays, ''])}>＋ 添加日期</button>
+            {!!extraDays.length && <small>每天 {reminder.slice(11)} 提醒，每个日期保存为独立待办。</small>}
+          </div>}
           {mode === 'weekdays' && <p className="todo-filter-note">周一至周五提醒，不按法定节假日调休。</p>}
           {mode === 'weekly' && <div className="todo-weekdays" role="group" aria-label="每周提醒日期">
             {weekdayNames.map((name, index) => {

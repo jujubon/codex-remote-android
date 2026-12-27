@@ -10,6 +10,7 @@ import { DisclosurePanel } from './DisclosurePanel';
 import { ChevronDownIcon, ChevronRightIcon, EditIcon } from './Icons';
 import { TrainingAnalysisPanel } from './TrainingAnalysisPanel';
 import { TrainingProfileSheet } from './TrainingPersonalSheets';
+import { TrainingCycle } from './TrainingCycle';
 import { MuscleProgress } from './TrainingProgress';
 
 const periods = [
@@ -146,6 +147,7 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
       input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable}
       photoEvidence={photoEvidence} onRemovePhotos={onRemovePhotoEvidence}
       onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
+    <TrainingCycle history={history} end={statistics.end > today ? today : statistics.end} />
     <MuscleProgress key={'muscles:' + reportKey} history={history} end={statistics.end > today ? today : statistics.end} />
     {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
     {personal && profileOpen && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setProfileOpen(false)}

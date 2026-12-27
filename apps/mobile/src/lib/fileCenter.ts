@@ -80,3 +80,35 @@ export async function runTransfers<T>(batch: Transfer<T>[], send: (file: T, id: 
   }
   return rows;
 }
+
+export type TransferFile = { direction: 'upload'; value: File } | { direction: 'download'; value: InboxFile };
+export type TransferRecord = { direction: TransferFile['direction']; name: string; size: number; at: number; confirmed: boolean };
+
+export function transferName(file: TransferFile) {
+  return file.direction === 'upload' ? file.value.name : file.value.fileName;
+}
+export function similarTransfer(file: TransferFile, rows: Transfer<TransferFile>[], records: TransferRecord[]) {
+  const same = (name: string, size: number) =>
+    size === file.value.size && name.normalize().toLowerCase() === transferName(file).normalize().toLowerCase();
+  return rows.some(r => r.file.direction === file.direction && same(transferName(r.file), r.file.value.size))
+    || records.some(r => r.direction === file.direction && r.confirmed && same(r.name, r.size));
+}
+const transferPrefix = 'rove.transfer.receipts.v1.';
+export function readReceipts(scope: string): TransferRecord[] {
+  if (!scope) return [];
+  try {
+    const rows = JSON.parse(localStorage.getItem(transferPrefix + scope) || '[]') as TransferRecord[];
+    return rows.filter(r => r && (r.direction === 'upload' || r.direction === 'download') && typeof r.name === 'string'
+      && Number.isSafeInteger(r.size) && typeof r.confirmed === 'boolean' && Number.isFinite(r.at)
+      && r.at <= Date.now() && Date.now() - r.at < 14 * 86400000).slice(0, 40);
+  } catch { return []; }
+}
+export function saveReceipts(scope: string, rows: TransferRecord[]) {
+  if (scope) localStorage.setItem(transferPrefix + scope, JSON.stringify(rows.filter(r => Date.now() - r.at < 14 * 86400000).slice(0, 40)));
+}
+export function clearReceipts(scope?: string) {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(transferPrefix) && (!scope || key === transferPrefix + scope)) localStorage.removeItem(key);
+  }
+}

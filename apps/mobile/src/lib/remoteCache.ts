@@ -1,3 +1,4 @@
+import { openLocalDatabase, readLocal, writeLocal } from './localDatabase';
 import type { DesktopProject, ModelOption, RemoteMessage, RemoteThread } from '../types/protocol';
 import { asyncQuestionDetail } from './asyncQuestions';
 import { historyReference } from './historyDetail';
@@ -137,43 +138,71 @@ export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot
   return { ...sanitized, threads, messagesByThread, historyByThread };
 }
 
+// Repair individual records and force a snapshot after a partial restore.
+// The desktop remains authoritative. A bad local row must never block pairing.
+function restoreSnapshot(value: unknown): RemoteCacheSnapshot | null {
+  if (!validSnapshot(value)) return null;
+  const seen = new Set<string>();
+  const threads = value.threads.filter(t => {
+    if (!t || typeof t.id !== 'string' || !t.id || seen.has(t.id) ||
+        ![t.title, t.preview, t.cwd].every(s => typeof s === 'string') || !Number.isFinite(t.updatedAt) ||
+        ![t.projectLabel, t.projectId, t.projectRoot, t.agentNickname, t.agentRole, t.parentThreadId, t.modelProvider, t.model, t.effort, t.assistant, t.state].every(s => s == null || typeof s === 'string')) return false;
+    seen.add(t.id);
+    return true;
+  });
+  let incomplete = threads.length !== value.threads.length;
+  const messagesByThread: RemoteCacheSnapshot['messagesByThread'] = Object.create(null);
+  for (const [id, items] of Object.entries(value.messagesByThread)) {
+    if (!Array.isArray(items)) { incomplete = true; continue; }
+    const valid = items.filter(m => m && typeof m.id === 'string' && id === m.threadId &&
+      typeof m.content === 'string' && ['assistant','system','tool','user'].includes(m.role) && Number.isFinite(m.createdAt)
+      && [m.itemType, m.toolName, m.turnId].every(v => v == null || typeof v === 'string')
+      && (m.asyncAnswerIds == null || (Array.isArray(m.asyncAnswerIds) && m.asyncAnswerIds.every((a: unknown) => typeof a === 'string')))
+      && (m.attachments == null || (Array.isArray(m.attachments) && m.attachments.every(a =>
+        a && typeof a.path === 'string' && typeof a.name === 'string' && (a.mimeType == null || typeof a.mimeType === 'string')))));
+    if (valid.length !== items.length) incomplete = true;
+    messagesByThread[id] = valid;
+  }
+  const historyByThread = Object.fromEntries(Object.entries(value.historyByThread).filter(([, row]) =>
+    row && typeof row.hasMore === 'boolean' && (row.nextCursor == null || typeof row.nextCursor === 'string')));
+  const desktopProjectMap = nextDesktopProjectMap(undefined, value.desktopProjectMap);
+  incomplete ||= (value.desktopProjectMap !== undefined && !desktopProjectMap)
+    || Object.keys(historyByThread).length !== Object.keys(value.historyByThread).length;
+  return { ...value, threads, messagesByThread, historyByThread, desktopProjectMap,
+    models: Array.isArray(value.models) ? value.models.filter(m => m &&
+      [m.model, m.id, m.description, m.displayName].every(s => typeof s === 'string') &&
+      Array.isArray(m.supportedReasoningEfforts) && m.supportedReasoningEfforts.every(e => typeof e?.reasoningEffort === 'string')) : undefined,
+    selectedThreadId: value.selectedThreadId && seen.has(value.selectedThreadId) ? value.selectedThreadId : null,
+    projectIndexFormat: incomplete ? undefined : value.projectIndexFormat,
+    syncVersion: incomplete ? undefined : value.syncVersion, syncCursor: incomplete ? 0 : value.syncCursor };
+}
+
 export async function loadRemoteCache(scope: string): Promise<RemoteCacheSnapshot | null> {
+  let primary: RemoteCacheSnapshot | null = null;
   try {
-    const database = await openDatabase();
-    if (database) {
-      const value = await new Promise<unknown>((resolve, reject) => {
-        const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(scope);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      return validSnapshot(value) ? sanitizeRemoteCache(value) : null;
+    const db = await openDatabase();
+    if (db) try {
+      const row = await readLocal(db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(scope));
+      primary = restoreSnapshot(row);
+    } finally { db.close?.(); }
+  } catch { /* The fallback can be the only readable copy. */ }
+  try {
+    const raw = globalThis.localStorage?.getItem(FALLBACK_PREFIX + scope);
+    if (raw) {
+      const fallback = restoreSnapshot(JSON.parse(raw));
+      if (fallback && (!primary || fallback.savedAt >= primary.savedAt)) return fallback;
     }
-  } catch {
-    // Fall back to localStorage below.
-  }
-  try {
-    const raw = globalThis.localStorage?.getItem(`${FALLBACK_PREFIX}${scope}`);
-    const value: unknown = raw ? JSON.parse(raw) : null;
-    return validSnapshot(value) ? sanitizeRemoteCache(value) : null;
-  } catch {
-    return null;
-  }
+  } catch { /* Unavailable storage or invalid fallback. */ }
+  return primary;
 }
 
 export async function clearRemoteCache(scope?: string): Promise<void> {
   const failures: string[] = [];
   try {
     const database = await openDatabase();
-    if (database) {
-      await new Promise<void>((resolve, reject) => {
-        const transaction = database.transaction(STORE_NAME, 'readwrite');
-        const store = transaction.objectStore(STORE_NAME);
-        if (scope) store.delete(scope);
-        else store.clear();
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-      });
-    }
+    if (database) try {
+      await writeLocal(database, STORE_NAME, store => scope ? store.delete(scope) : store.clear());
+    } finally { database.close?.(); }
   } catch (error) {
     failures.push(error instanceof Error ? error.message : 'IndexedDB cache cleanup failed');
   }
@@ -200,15 +229,11 @@ export async function saveRemoteCache(scope: string, snapshot: RemoteCacheSnapsh
   const compacted = compactCache(snapshot);
   try {
     const database = await openDatabase();
-    if (database) {
-      await new Promise<void>((resolve, reject) => {
-        const transaction = database.transaction(STORE_NAME, 'readwrite');
-        transaction.objectStore(STORE_NAME).put(compacted, scope);
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-      });
+    if (database) try {
+      await writeLocal(database, STORE_NAME, store => store.put(compacted, scope));
+      try { globalThis.localStorage?.removeItem(FALLBACK_PREFIX + scope); } catch { /* Newest wins. */ }
       return;
-    }
+    } finally { database.close?.(); }
   } catch {
     // Fall back to localStorage below.
   }
@@ -220,25 +245,16 @@ export async function saveRemoteCache(scope: string, snapshot: RemoteCacheSnapsh
 }
 
 function openDatabase(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(STORE_NAME)) database.createObjectStore(STORE_NAME);
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+  return typeof indexedDB === 'undefined' ? Promise.resolve(null) : openLocalDatabase(DB_NAME, STORE_NAME);
 }
 
 function validSnapshot(value: unknown): value is RemoteCacheSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const snapshot = value as Partial<RemoteCacheSnapshot>;
   return snapshot.schema === 4
-    && typeof snapshot.savedAt === 'number'
-    && typeof snapshot.syncCursor === 'number'
-    && typeof snapshot.threadIndexVersion === 'number'
+    && Number.isFinite(snapshot.savedAt)
+    && Number.isSafeInteger(snapshot.syncCursor)
+    && Number.isSafeInteger(snapshot.threadIndexVersion)
     && Array.isArray(snapshot.threads)
     && Boolean(snapshot.messagesByThread && typeof snapshot.messagesByThread === 'object')
     && Boolean(snapshot.historyByThread && typeof snapshot.historyByThread === 'object');

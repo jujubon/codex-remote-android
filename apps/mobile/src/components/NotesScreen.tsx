@@ -1,3 +1,5 @@
+import { CopyNote, JournalRecovery, JournalVersions, useJournalDraft, useJournalShelf } from './JournalTools';
+import type { NoteText } from '../lib/privateNotes';
 import { NoteStationery } from './NoteStationery';
 import { noteCoverImage } from '../lib/noteStationery';
 import { PersonalArt } from './PersonalArt';
@@ -35,12 +37,21 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
   const [tag, setTag] = useState('');
   const [action, setAction] = useState<Note>();
   const opened = useRef<string | undefined>(undefined);
+  const [recovery, setRecovery] = useState<NoteText>();
   const [editing, setEditing] = useState<Note>();
   const [deleting, setDeleting] = useState<Note>();
   const [compare, setCompare] = useState(false);
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
   const supported = supportsPrivateNotes();
+  const shelf = useJournalShelf(!body && supported, loadAttempt);
+  function reload() { setLoadAttempt(value => value + 1); }
+  function recover(text: NoteText) {
+    const old = notes?.find(row => row.kind === 'note' && row.id === text.id);
+    setRecovery(text);
+    setEditing(old ?? { id: text.id, kind: 'note', title: '', text: '', pinned: false, photos: [],
+      date: trainingDateKey(new Date(text.editedAt)), editedAt: text.editedAt });
+  }
 
   useEffect(() => {
     if (!supported) return;
@@ -52,12 +63,12 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
   }, [supported, loadAttempt]);
 
   useEffect(() => {
-    if (!notes || body || !initialNote || opened.current === initialNote) return;
+    if (!notes || body || shelf.loading || !initialNote || opened.current === initialNote) return;
     opened.current = initialNote;
     const target = notes.find(item => item.kind === 'note' && item.id === initialNote);
-    if (target) setEditing(target);
+    if (target) { setRecovery(shelf.drafts.find(d => d.id === target.id)); setEditing(target); }
     else setError('原备忘录已删除或不在这台手机上。');
-  }, [notes, body, initialNote]);
+  }, [notes, body, initialNote, shelf.loading, shelf.drafts]);
   const entries = (notes ?? []).filter(n => n.kind === 'note');
   const folders = [...new Set(entries.flatMap(n => n.folder ? [n.folder] : []))];
   const tags = [...new Set(entries.flatMap(n => Array.isArray(n.tags) ? n.tags : []))];
@@ -105,7 +116,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
             <span className="dock-row-icon"><ShieldIcon /></span>
             <span className="dock-row-copy"><strong>密码箱</strong><small>独立加密 · 验证后查看</small></span><ChevronRightIcon />
           </button>
-          <SearchField label="搜索备忘录" placeholder="搜索标题、正文、文件夹或标签" value={search} onChange={setSearch} />
+          <SearchField label="搜索备忘录" placeholder="搜索内容、文件夹或标签" value={search} onChange={setSearch} />
           {(folders.length > 0 || tags.length > 0) && <div className="notes-category">
             <select aria-label="文件夹筛选" value={activeFolder} onChange={e => setFolder(e.target.value)}>
               <option value="">全部文件夹</option>{folders.map(f => <option value={f} key={f}>{f}</option>)}
@@ -123,15 +134,20 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
             </button>
           </div>
         </div>}
+        {!body && notes && <JournalRecovery shelf={shelf} refresh={reload} recover={recover} />}
         {notes ? visible.length ? <div className="dock-list notes-list" data-journal={!body || undefined}>
           {visible.map(note => <div className="notes-record" key={note.id} data-paper={!body ? note.paper ?? 'theme' : undefined}>
-            <button type="button" className="dock-list-row" onClick={() => setEditing(note)}>
+            <button type="button" className="dock-list-row" disabled={shelf.loading} onClick={() => {
+              setRecovery(!body ? shelf.drafts.find(d => d.id === note.id) : undefined);
+              setEditing(note);
+            }}>
               {!body && noteCoverImage(note.cover) && <span className="note-cover-thumb" aria-hidden="true"
                 style={{ backgroundImage: noteCoverImage(note.cover) }} />}
               <span className="dock-row-icon">{note.kind === 'body' ? <CameraIcon /> : <ClipboardIcon />}</span>
               <span className="dock-row-copy">
                 <span className="notes-record-title">
                   <strong>{note.title || (note.kind === 'body' ? note.date : '无标题备忘')}</strong>
+                  {!body && shelf.drafts.some(d => d.id === note.id) && <span className="notes-pin">有草稿</span>}
                   {note.pinned && note.kind === 'note' && <span className="notes-pin">置顶</span>}
                 </span>
                 {!body && (note.folder || note.tags?.length) ? <small>{[note.folder, ...(note.tags ?? []).map(t => '#' + t)].filter(Boolean).join(' · ')}</small> : null}
@@ -140,6 +156,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
                   : note.text.trim().replace(/\s+/g, ' ') || (note.photos.length ? note.photos.length + ' 张照片' : note.date)}</small>
               </span>
             </button>
+            {!body && <CopyNote note={note} compact />}
             {!body && <button type="button" className="nav-icon-button" aria-label={'使用备忘 ' + (note.title || note.date)}
               onClick={() => setAction(note)}><MoreIcon /></button>}
             <button type="button" className="nav-icon-button notes-delete" aria-label={`删除 ${note.title || note.date}`}
@@ -156,24 +173,28 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
       </>}
     </div>
     {action && <NoteActions note={action} {...handoff} onClose={() => setAction(undefined)} />}
-    {editing && <NoteEditor key={editing.id} note={editing} onSave={save} onClose={() => setEditing(undefined)} />}
+    {editing && <NoteEditor key={editing.id} note={editing} recovery={recovery} onSave={save} onDraftError={() => setError('未能清理这份草稿，请在草稿区核对。')} onClose={() => { setEditing(undefined); setRecovery(undefined); reload(); }} />}
     {compare && <NotesComparison notes={comparable} config={reviewConfig} onClose={() => setCompare(false)} onUseForTraining={onUseForTraining} />}
-    {deleting && <ConfirmationDialog title={body ? '删除这条身材记录？' : '删除这条备忘？'} icon={<TrashIcon />} confirmLabel="删除"
+    {deleting && <ConfirmationDialog title={body ? '删除这条身材记录？' : '将备忘移入回收站？'} icon={<TrashIcon />} confirmLabel={body ? '删除' : '移入回收站'}
       onConfirm={async () => {
-        await privateJournal.remove({ id: deleting.id });
+        if (body) await privateJournal.remove({ id: deleting.id });
+        else { await privateJournal.journalShelf({ operation: 'trash', id: deleting.id }); reload(); }
         setNotes(current => current?.filter(note => note.id !== deleting.id));
       }} onClose={() => setDeleting(undefined)}>
-      <p>将删除这条记录和其中的照片。</p>
+      <p>{body ? '将删除这条记录和其中的照片。' : '备忘和照片保留在本机回收站，可随时恢复。'}</p>
     </ConfirmationDialog>}
   </main>;
 }
 
-function NoteEditor({ note, onSave, onClose }: {
+function NoteEditor({ note, recovery, onSave, onClose, onDraftError }: {
+  onDraftError: () => void;
+  recovery?: NoteText;
   note: Note; onSave: (note: Note, images: { id: string; data: string }[]) => Promise<void>; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(note);
+  const [draft, setDraft] = useState(() => recovery ? { ...note, title: recovery.title, text: recovery.text } : note);
+  const safety = useJournalDraft(note, draft, !!recovery);
   const [tagText, setTagText] = useState((note.tags ?? []).join(' '));
   const [previewText, setPreviewText] = useState(false);
   const [images, setImages] = useState<Record<string, string>>({});
@@ -236,10 +257,11 @@ function NoteEditor({ note, onSave, onClose }: {
     setBusy(true);
     setError('');
     try {
+      await safety.pause();
       await onSave({ ...draft, ...(!isBody ? { tags, folder: draft.folder?.trim() } : {}), title: draft.title.trim(), editedAt: Date.now() },
         draft.photos.flatMap(({ id }) => images[id] ? [{ id, data: images[id] }] : []));
       dialog.current?.close();
-    } catch (failure) { setError(failureMessage(failure, '备忘未保存，请重试。')); }
+    } catch (failure) { safety.resume(); setError(failureMessage(failure, '备忘未保存，请重试。')); }
     finally { setBusy(false); }
   }
 
@@ -248,10 +270,22 @@ function NoteEditor({ note, onSave, onClose }: {
       || draft.cover !== note.cover || draft.paper !== note.paper
       || (draft.folder ?? '') !== (note.folder ?? '') || tagText !== (note.tags ?? []).join(' ')
       || JSON.stringify(draft.photos) !== JSON.stringify(note.photos)}
-    closeLabel="关闭编辑" onClosed={onClose} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
-    footer={<div className="notes-sheet-footer"><button type="button" className="primary-button" disabled={busy}
-      onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button></div>}>
+    closeLabel="关闭编辑" onClosed={() => {
+      void safety.discard().catch(onDraftError).finally(onClose);
+    }} locked={busy} className={cameraOpen ? 'notes-sheet notes-editor notes-camera-underlay' : 'notes-sheet notes-editor'}
+    footer={<div className="notes-sheet-footer">
+      {!isBody && safety.hint && <small role="status">{safety.hint}</small>}
+      <div className="journal-editor-actions">
+        {!isBody && <CopyNote note={draft} />}
+        <button type="button" className="primary-button" disabled={busy}
+          onClick={() => void save()}>{busy ? '正在处理…' : '保存到手机'}</button>
+      </div>
+    </div>}>
     <div className="notes-form" inert={busy} data-paper={isBody ? undefined : draft.paper ?? 'theme'}>
+      {recovery && <small>已恢复文字草稿。保存后才会更新备忘录，照片需手动保存。</small>}
+      {!isBody && existing && <JournalVersions note={note} apply={text => setDraft(current => ({
+        ...current, title: text.title, text: text.text,
+      }))} />}
       <label>标题<input disabled={busy} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}
         maxLength={120} placeholder={isBody ? '可选，例如「11 月对比」' : '给备忘录起个名字'} enterKeyHint="next" /></label>
       {isBody && <label>拍摄日期<input type="date" disabled={busy} value={draft.date} max={trainingDateKey(new Date())}
@@ -264,8 +298,9 @@ function NoteEditor({ note, onSave, onClose }: {
           <label>标签<input disabled={busy} value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>
         </div>
         <div className="notes-action-grid" role="group" aria-label="正文工具">
-          <button type="button" disabled={busy} onClick={() => setPreviewText(!previewText)}>
-            {previewText ? '继续编辑' : 'Markdown 预览'}</button>
+          <button type="button" disabled={busy} onClick={() => setPreviewText(!previewText)}
+            aria-label={previewText ? '继续编辑' : '预览正文 · Markdown'}>
+            {previewText ? '继续编辑' : '预览正文'}</button>
           <button type="button" disabled={busy} onClick={async () => {
             setBusy(true); setError('');
             try {

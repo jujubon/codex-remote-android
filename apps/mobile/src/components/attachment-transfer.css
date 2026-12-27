@@ -8,3 +8,7 @@
 .attachment-transfer bdi { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .attachment-transfer progress { grid-column: 1 / -1; width: 100%; height: 5px; accent-color: var(--accent); }
 .attachment-transfer button { min-height: 44px; padding: 0 12px; border-radius: 12px; font-weight: 600; color: var(--accent); background: var(--surface); }
+
+.draft-alert { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:.86rem; padding:4px 12px; color:var(--text); }
+.draft-alert > span { flex:1 1 10rem; }
+.draft-alert button { min-height:44px; min-width:44px; }

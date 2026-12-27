@@ -1,3 +1,9 @@
+import { useAttentionNotifications } from './useAttentionNotifications';
+import { useConversationUploads } from './useConversationUploads';
+import { useMessageStream } from './useMessageStream';
+import { useModelReceipt } from './useModelReceipt';
+import { HistoryRequests } from '../lib/historyRequests';
+import { checkUpload, type UploadReporter } from '../lib/activeUploads';
 import { interactionFeedback } from '../lib/interactionFeedback';
 import { Capacitor } from '@capacitor/core';
 import type { CodexCompatibility, DesktopProject, DeviceAccess } from '../types/protocol';
@@ -15,13 +21,12 @@ import { HistoryReader } from '../lib/historyDetail';
 import { initialProjectList, ProjectListRequests } from '../lib/projectListRequests';
 import { describeAsyncAnswer, encodeAsyncAnswers } from '../lib/asyncQuestions';
 import { QuestionReplies, latestQuestionTurn, openQuestionGroups, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
-import { deviceRequest, registerInboxUpload } from '../lib/deviceTools';
+import { deviceRequest } from '../lib/deviceTools';
 import { approvalKey, attentionForThread, queueNeedsAttention } from '../lib/attention';
-import { cancelApprovalNotification, cancelQueueNotification, cancelThreadAttentionNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyThreadAttention, notifyTurnFinished } from '../lib/notifications';
-import { AttachmentUploads, type AttachmentProgress } from '../lib/attachmentUpload';
-import { downloadHostFile, fileServerUrl, saveHostFile, uploadRemoteFile } from '../lib/fileTransfer';
+import { cancelApprovalNotification, cancelQueueNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyTurnFinished } from '../lib/notifications';
+import { downloadHostFile, fileServerUrl, saveHostFile } from '../lib/fileTransfer';
 import { HostImagePreviews, imageAccessProblem, type ImageRequest } from '../lib/hostImagePreview';
-import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
+import { settleGuardedNotification } from '../lib/notificationGuard';
 import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, nextDesktopProjectMap, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
 import { useRemoteCacheWrites } from './useRemoteCacheWrites';
 import { preserveIndexedProject } from '../lib/threadProjects';
@@ -47,7 +52,7 @@ import type {
 } from '../types/protocol';
 import { createRequestId } from '../types/protocol';
 import { contextCompactionItemsFromThreadPayload, eventThreadId, eventTurnId, isActiveTurnStatus, isContextCompactionItem, isTerminalTurnStatus, keepObservedTurn, mergeThreadSummaries, normalizeThreadPayload, permissionModeLabel, reportedTurnDuration, shouldApplyPermissionModeSnapshot, stateFromStatus, threadStateLabel, turnHasContextCompaction, turnIdsAfterSnapshot, type NormalizedThreadPayload } from './remote-thread-state';
-import { applyPendingMessageDeltas, canDiscardLocalMessage, createSelectedMessagesSelector, dedupeMessages, knownTurnIds, latestPlanMessage, matchPendingUsers, reconcileMessages, reconcileThreadSnapshot, type PendingMessageDelta, type SelectedMessagesSelector, upsertLiveItem } from './remote-message-sync';
+import { canDiscardLocalMessage, createSelectedMessagesSelector, dedupeMessages, knownTurnIds, latestPlanMessage, matchPendingUsers, reconcileMessages, reconcileThreadSnapshot, type SelectedMessagesSelector, upsertLiveItem } from './remote-message-sync';
 import { record, sortThreads, stringValue, timestamp, upsertById } from './remote-values';
 import { itemToMessage, optimisticAttachmentsFromUploads, textFromContent, visibleUserText } from './remote-message-items';
 import { dedupeQueueItems } from './remote-queue-state';
@@ -104,11 +109,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const itemStartedAtRef = useRef<Record<string, number>>({});
   const notifiedApprovalIdsRef = useRef<Set<string>>(new Set());
   const notifiedTurnIdsRef = useRef<Set<string>>(new Set());
-  const attentionStateByThreadRef = useRef<Record<string, 'waiting_approval' | 'waiting_input'>>({});
-  const notifiedAttentionStateByThreadRef = useRef<Record<string, 'waiting_approval' | 'waiting_input'>>({});
-  const attentionNotificationTimersRef = useRef<Record<string, number>>({});
-  const notificationGuardRef = useRef(new NotificationGenerationGuard());
-  const notificationQueueRef = useRef(new NotificationOperationQueue());
 
   const [codexReady, setCodexReady] = useState(false);
   const [desktopOnly, setDesktopOnly] = useState(false);
@@ -125,6 +125,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [antigravityAttachments, setAntigravityAttachments] = useState(false);
   const attachmentCleanupRef = useRef(false);
   const [desktopProjectMenus, setDesktopProjectMenus] = useState(false);
+  const [projectMapTime, setProjectMapTime] = useState(0);
   const [desktopProjectMap, setDesktopProjectMap] = useState<DesktopProject[]>();
   const [{ desktopProjects, projectStatus, projectListState }, setProjectList] = useState(initialProjectList);
   const [projectRequests] = useState(() => new ProjectListRequests(update => {
@@ -149,8 +150,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     usageTimers.current = {};
     usageRequest.current = '';
   }, []);
-  const [modelPending, setModelPending] = useState(false);
-  const modelRequest = useRef<{ id: string; threadId: string; model?: string; effort?: string } | null>(null);
+  const { pending: modelRequest, track: trackModel, settle: settleModel, current: pendingModel, problem: modelProblem,
+    report: reportModel, clearProblem: clearModelProblem } = useModelReceipt();
   const refreshUsage = useCallback((force = false) => {
     if (!config || usageSwitching.current || (usageRequest.current && force !== true)) return;
     if (usageRequest.current) cancelUsageRequest();
@@ -186,11 +187,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const threadId = selectedThreadRef.current;
     if (!threadId || modelRequest.current || (model === undefined && !effort)) return false;
     const id = createRequestId('model-settings');
-    if (!socketRef.current?.send({ type: 'thread.settings', requestId: id, threadId, model, effort })) return false;
-    modelRequest.current = { id, threadId, model, effort };
-    setModelPending(true);
+    if (!socketRef.current?.send({ type: 'thread.settings', requestId: id, threadId, model, effort })) {
+      reportModel({ threadId, text: '未发送模型设置，请在重连后重新选择。' });
+      return false;
+    }
+    trackModel({ id, threadId, model, effort });
     return true;
-  }, []);
+  }, [modelRequest, reportModel, trackModel]);
   const [selectedModel, setSelectedModelState] = useState('');
   const [selectedEffort, setSelectedEffortState] = useState('');
   const [selectedPermissionMode, setSelectedPermissionModeState] = useState<PermissionMode>('auto');
@@ -254,7 +257,21 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const seenCompactionItemsRef = useRef<Record<string, Map<string, boolean | undefined>>>({});
   const [historyByThread, setHistoryByThread] = useState<Record<string, CachedHistoryState>>({});
   const [historyLoadingByThread, setHistoryLoadingByThread] = useState<Record<string, boolean>>({});
-  const olderHistoryRequests = useRef(new Map<string, string>());
+  const olderHistoryRequests = useRef(new HistoryRequests());
+  const loadingSelection = !!selectedThreadId && historyLoadingByThread[selectedThreadId];
+  useEffect(() => {
+    if (!selectedThreadId || !loadingSelection || olderHistoryRequests.current.hasThread(selectedThreadId)) return;
+    const timer = window.setTimeout(() => {
+      if (selectedThreadRef.current !== selectedThreadId || olderHistoryRequests.current.hasThread(selectedThreadId)) return;
+      setHistoryLoadingByThread(current => ({ ...current, [selectedThreadId]: false }));
+      setLastError('未收到最新对话，已保留原内容。请重新打开此对话核对。');
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [selectedThreadId, loadingSelection]);
+  useEffect(() => {
+    const pages = olderHistoryRequests.current;
+    return () => pages.clear();
+  }, []);
   const historyByThreadRef = useRef<Record<string, CachedHistoryState>>({});
 
   const setSelectedPermissionMode = useCallback((mode: PermissionMode) => {
@@ -287,10 +304,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     selectedThreadRef.current === threadId && Boolean(socketRef.current?.send({
       type: 'thread.history', requestId, threadId, limit: 20,
     }))));
-  const pendingMessageDeltasRef = useRef<Map<string, PendingMessageDelta>>(new Map());
-  const pendingMessageDeltaTimerRef = useRef<number | null>(null);
-  const terminalMessageItemsRef = useRef<Set<string>>(new Set());
-  const terminalMessageTurnsRef = useRef<Set<string>>(new Set());
+  const { pendingMessageDeltasRef, terminalMessageItemsRef, terminalMessageTurnsRef, flushPendingMessageDeltas,
+    appendDelta } = useMessageStream(setMessagesByThread);
   const [indexSync] = useState(() => new ThreadReconnect());
   const syncVersionRef = useRef<string | undefined>(undefined);
   const syncCursorRef = useRef(0);
@@ -319,14 +334,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   useEffect(() => {
     messagesByThreadRef.current = messagesByThread;
   }, [messagesByThread]);
-
-  useEffect(() => () => {
-    if (pendingMessageDeltaTimerRef.current != null) window.clearTimeout(pendingMessageDeltaTimerRef.current);
-    pendingMessageDeltaTimerRef.current = null;
-    pendingMessageDeltasRef.current.clear();
-    terminalMessageItemsRef.current.clear();
-    terminalMessageTurnsRef.current.clear();
-  }, []);
 
   useEffect(() => {
     historyByThreadRef.current = historyByThread;
@@ -428,104 +435,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     setThreads(updated);
   }, []);
 
-  const queueAttentionCancellation = useCallback((threadId: string, kind: 'approval' | 'input') => {
-    return notificationQueueRef.current.run(
-      `attention:${kind}:${threadId}`,
-      () => cancelThreadAttentionNotification(threadId, kind),
-    );
-  }, []);
-
-  const queueApprovalCancellation = useCallback((requestId: string | number) => {
-    return notificationQueueRef.current.run(
-      `approval:${approvalKey(requestId)}`,
-      () => cancelApprovalNotification(requestId),
-    );
-  }, []);
-
-  const clearThreadAttentionNotification = useCallback((threadId: string) => {
-    const previousState = attentionStateByThreadRef.current[threadId];
-    const notifiedState = notifiedAttentionStateByThreadRef.current[threadId];
-    const pendingTimer = attentionNotificationTimersRef.current[threadId];
-    if (previousState === undefined && notifiedState === undefined && pendingTimer === undefined) return;
-
-    notificationGuardRef.current.invalidate(`attention:${threadId}`);
-    if (pendingTimer !== undefined) window.clearTimeout(pendingTimer);
-    delete attentionNotificationTimersRef.current[threadId];
-    delete attentionStateByThreadRef.current[threadId];
-    delete notifiedAttentionStateByThreadRef.current[threadId];
-
-    // A pending timer that never fired did not post anything. Once scheduling has started,
-    // its timer entry is removed first, so cancel the one relevant deterministic ID to
-    // close that race without issuing two native calls for every ordinary thread snapshot.
-    const stateToCancel = notifiedState ?? (pendingTimer === undefined ? previousState : undefined);
-    if (stateToCancel === 'waiting_approval' || stateToCancel === 'waiting_input') {
-      void queueAttentionCancellation(threadId, stateToCancel === 'waiting_input' ? 'input' : 'approval');
-    }
-  }, [queueAttentionCancellation]);
-
-  const updateAttentionNotification = useCallback((threadId: string, state: ThreadState) => {
-    if (state !== 'waiting_approval' && state !== 'waiting_input') {
-      clearThreadAttentionNotification(threadId);
-      return;
-    }
-
-    if (state === 'waiting_approval' && approvalsRef.current.some((approval) => approval.threadId === threadId)) {
-      const pending = attentionNotificationTimersRef.current[threadId];
-      if (pending !== undefined) window.clearTimeout(pending);
-      delete attentionNotificationTimersRef.current[threadId];
-      attentionStateByThreadRef.current[threadId] = state;
-      return;
-    }
-
-    const previous = attentionStateByThreadRef.current[threadId];
-    const pendingTimer = attentionNotificationTimersRef.current[threadId];
-    const alreadyNotified = notifiedAttentionStateByThreadRef.current[threadId] === state;
-    if (previous === state && (pendingTimer !== undefined || alreadyNotified)) return;
-
-    if (pendingTimer !== undefined) window.clearTimeout(pendingTimer);
-    delete attentionNotificationTimersRef.current[threadId];
-    const previouslyNotified = notifiedAttentionStateByThreadRef.current[threadId];
-    if (previouslyNotified && previouslyNotified !== state) {
-      void queueAttentionCancellation(threadId, previouslyNotified === 'waiting_input' ? 'input' : 'approval');
-      delete notifiedAttentionStateByThreadRef.current[threadId];
-    }
-
-    attentionStateByThreadRef.current[threadId] = state;
-    const kind = state === 'waiting_input' ? 'input' : 'approval';
-    const ticket = notificationGuardRef.current.begin(`attention:${threadId}`);
-    const showNotification = () => {
-      if (!notificationGuardRef.current.isCurrent(ticket) || attentionStateByThreadRef.current[threadId] !== state) return;
-      const threadTitle = threadsRef.current.find((thread) => thread.id === threadId)?.title ?? 'Codex 任务';
-      void settleGuardedNotification({
-        guard: notificationGuardRef.current,
-        ticket,
-        queue: notificationQueueRef.current,
-        operationKey: `attention:${kind}:${threadId}`,
-        schedule: () => notifyThreadAttention({ threadId, threadTitle, kind }, notificationStore.record),
-        isRelevant: () => attentionStateByThreadRef.current[threadId] === state
-          && !(kind === 'approval' && approvalsRef.current.some((approval) => approval.threadId === threadId)),
-        cancel: () => cancelThreadAttentionNotification(threadId, kind),
-      }).then((result) => {
-        if (result === 'stale') return;
-        if (result === 'shown') {
-          notifiedAttentionStateByThreadRef.current[threadId] = state;
-          return;
-        }
-        delete notifiedAttentionStateByThreadRef.current[threadId];
-        if (Capacitor.isNativePlatform()) setLastError('Android 通知未能发送，请检查通知权限及通知分类的声音设置');
-      });
-    };
-    if (kind === 'approval') {
-      // A detailed approval event normally follows the coarse waiting status. Delay the
-      // fallback briefly; repeated snapshots must not keep cancelling the same timer.
-      attentionNotificationTimersRef.current[threadId] = window.setTimeout(() => {
-        delete attentionNotificationTimersRef.current[threadId];
-        showNotification();
-      }, 2_000);
-    } else {
-      showNotification();
-    }
-  }, [clearThreadAttentionNotification, notificationStore, queueAttentionCancellation]);
+  const { queueAttentionCancellation, queueApprovalCancellation, clearThreadAttentionNotification, updateAttentionNotification,
+    attentionStateByThreadRef, notifiedAttentionStateByThreadRef, attentionNotificationTimersRef, notificationGuardRef,
+    notificationQueueRef } = useAttentionNotifications(approvalsRef, threadsRef, notificationStore, setLastError);
 
   const replaceThreadsAndSyncAttention = useCallback((nextThreads: RemoteThread[]) => {
     const nextIds = new Set(nextThreads.map((thread) => thread.id));
@@ -595,39 +507,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       throw new Error('电脑未确认改名，请刷新列表核对。');
     replaceThreadsAndSyncAttention(threadsRef.current.map(thread => thread.id === threadId ? { ...thread, title: result.title } : thread));
   }, [config, phase, replaceThreadsAndSyncAttention]);
-
-  const flushPendingMessageDeltas = useCallback(() => {
-    if (pendingMessageDeltaTimerRef.current != null) {
-      window.clearTimeout(pendingMessageDeltaTimerRef.current);
-      pendingMessageDeltaTimerRef.current = null;
-    }
-    if (pendingMessageDeltasRef.current.size === 0) return;
-    const pending = [...pendingMessageDeltasRef.current.values()];
-    pendingMessageDeltasRef.current.clear();
-    setMessagesByThread((current) => applyPendingMessageDeltas(current, pending));
-  }, []);
-
-  const appendDelta = useCallback(
-    (threadId: string, turnId: string | undefined, itemId: string, delta: string, role: RemoteMessage['role'], toolName?: string, itemType?: string) => {
-      if (!delta) return;
-      const itemKey = `${threadId}\u0000${itemId}`;
-      const turnKey = turnId ? `${threadId}\u0000${turnId}` : '';
-      if (terminalMessageItemsRef.current.has(itemKey) || (turnKey && terminalMessageTurnsRef.current.has(turnKey))) return;
-      const key = itemKey;
-      const previous = pendingMessageDeltasRef.current.get(key);
-      pendingMessageDeltasRef.current.set(key, previous ? {
-        ...previous,
-        turnId: previous.turnId ?? turnId,
-        delta: previous.delta + delta,
-        ...(toolName ? { toolName } : {}),
-        ...(itemType ? { itemType } : {}),
-      } : { threadId, turnId, itemId, delta, role, toolName, itemType, createdAt: Date.now() });
-      if (pendingMessageDeltaTimerRef.current == null) {
-        pendingMessageDeltaTimerRef.current = window.setTimeout(flushPendingMessageDeltas, 32);
-      }
-    },
-    [flushPendingMessageDeltas],
-  );
 
   const handleEvent = useCallback(
     (method: string, rawParams: unknown) => {
@@ -1087,6 +966,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         case 'threads.snapshot': {
           syncChecks.settle(message.requestId, true);
           if (message.type === 'threads.snapshot') threadIndexVersionRef.current = message.version;
+          if (Array.isArray(message.desktopProjectMap)) setProjectMapTime(Date.now());
           setDesktopProjectMap(previous => nextDesktopProjectMap(previous, message.desktopProjectMap));
           indexSync.observe(message.threads);
           replaceThreadsAndSyncAttention(mergeThreadSummaries(threadsRef.current, message.threads, true, turnIdsRef.current));
@@ -1105,6 +985,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           if (action === 'apply') {
             threadIndexVersionRef.current = message.version;
             if (message.desktopProjectMap !== undefined) {
+              if (Array.isArray(message.desktopProjectMap)) setProjectMapTime(Date.now());
               setDesktopProjectMap(previous => nextDesktopProjectMap(previous, message.desktopProjectMap));
             }
             for (const id of message.removedIds) {
@@ -1193,8 +1074,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           sendReceipts.settle(message.requestId, true);
           const change = modelRequest.current;
           if (change && message.requestId === change.id && change.threadId === message.threadId) {
-            modelRequest.current = null;
-            setModelPending(false);
+            settleModel();
             const confirmed = message.settings ?? change;
             if (message.settings) {
               setThreads(current => {
@@ -1242,11 +1122,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
               isSelectedLiveSnapshot ? observedTurnId : undefined,
             ),
           }));
+          if (isSelectedLiveSnapshot) clearModelProblem(normalized.thread.id);
           if (message.history) setHistoryByThread((current) => ({
             ...current,
             [normalized.thread!.id]: { ...message.history!, loaded: true },
           }));
-          if (![...olderHistoryRequests.current.values()].includes(normalized.thread.id))
+          if (!olderHistoryRequests.current.hasThread(normalized.thread.id))
             setHistoryLoadingByThread((current) => ({ ...current, [normalized.thread!.id]: false }));
           const activatesThread = consumeThreadActivationIntent(
             pendingThreadStartRequestsRef.current,
@@ -1496,8 +1377,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             break;
           }
           if (modelRequest.current && message.requestId === modelRequest.current.id) {
-            modelRequest.current = null;
-            setModelPending(false);
+            settleModel(message.message || '未能保存模型，请核对后重试。');
           }
           const permissionSetting = message.requestId ? pendingPermissionSettingsRef.current.get(message.requestId) : undefined;
           if (message.requestId) pendingPermissionSettingsRef.current.delete(message.requestId);
@@ -1523,13 +1403,16 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       if (typeof message.syncCursor === 'number') syncCursorRef.current = Math.max(syncCursorRef.current, message.syncCursor);
     },
-    [imagePreviews, notificationStore, beginNotificationVisit, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [clearModelProblem, modelRequest, settleModel, imagePreviews, notificationStore, beginNotificationVisit, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
   handleMessageRef.current = handleMessage;
 
   useEffect(() => {
     questionReplies.reset();
     projectRequests.reset(true);
+    setProjectMapTime(0);
+    settleModel();
+    clearModelProblem();
     setDesktopProjectMenus(false);
     setDesktopProjectMap(undefined);
     if (!config) {
@@ -1655,13 +1538,13 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             questionReplies.disconnect();
             sendReceipts.disconnect();
             syncChecks.disconnect();
+            setProjectMapTime(0);
             setArchiveSupported(false);
             for (const request of archiveRequests.current.values()) request.reject(new Error('连接已断开，请重连后查看已归档列表核对。'));
             setCodexReady(false);
             setThreads(current => current.some(t => t.sharedTurnId)
               ? current.map(t => t.sharedTurnId ? { ...t, sharedTurnId: undefined } : t) : current);
-            modelRequest.current = null;
-            setModelPending(false);
+            settleModel('连接中断，重新打开此对话核对模型设置。');
             if (nextPhase === 'offline' || detail === REVOKED_CONNECTION) {
               cancelUsageRequest();
               setUsage(null);
@@ -1746,7 +1629,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     if (!threadId) return false;
     const history = historyByThreadRef.current[threadId];
     if (!history?.hasMore || historyLoadingByThread[threadId]
-        || [...olderHistoryRequests.current.values()].includes(threadId)) return false;
+        || olderHistoryRequests.current.hasThread(threadId)) return false;
     const requestId = createRequestId('history');
     const sent = socketRef.current?.send({
       type: 'thread.history', requestId, threadId,
@@ -1754,47 +1637,19 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       knownTurnIds: knownTurnIds(messagesForThread(threadId, messagesByThreadRef.current[threadId] ?? [])),
     });
     if (!sent) return false;
-    olderHistoryRequests.current.set(requestId, threadId);
+    olderHistoryRequests.current.start(requestId, threadId, () => {
+      setHistoryLoadingByThread(current => ({ ...current, [threadId]: false }));
+      if (threadId === selectedThreadRef.current) setLastError('载入更早记录超时，点「载入更早记录」即可重试。');
+    });
     setHistoryLoadingByThread((current) => ({ ...current, [threadId]: true }));
     return true;
   }, [historyLoadingByThread]);
 
-  const attachmentUploads = useMemo(() => new AttachmentUploads(), [config]);
-  const uploadAttachments = useCallback(async (files: File[], inboxId?: string[], threadId?: string, onProgress?: (progress: AttachmentProgress) => void) => {
-    if (files.length === 0 && !inboxId) return { attachments: [] as MessageAttachment[], dispatched: () => {} };
-    if (!config) throw new Error('请先连接电脑。');
-    const socket = socketRef.current;
-    const serverUrl = socket?.serverUrl ?? config.serverUrl;
-    const serverId = serverIdRef.current;
-    const syncVersion = syncVersionRef.current;
-    const deleteAfterTurn = deleteAttachmentsAfterTurn && attachmentCleanupRef.current;
-    const checkConnection = () => {
-      if (!socket || socketRef.current !== socket || serverId !== serverIdRef.current || syncVersion !== syncVersionRef.current) {
-        throw new Error('电脑连接已变化，消息未发送，请重试。');
-      }
-    };
-    checkConnection();
-    const batch = await (threadId ? attachmentUploads : new AttachmentUploads()).prepare({
-      scope: JSON.stringify([threadId, serverUrl, serverId, syncVersion, deleteAfterTurn]),
-      files, inboxId, onProgress,
-      registerInbox: id => registerInboxUpload({ ...config, serverUrl }, id),
-      uploadFile: (file, report) => {
-        checkConnection();
-        return uploadRemoteFile({
-          serverUrl, token: config.pairingToken, file, fileName: file.name, deleteAfterTurn, onProgress: report,
-        });
-      },
-    });
-    checkConnection();
-    const attachments: MessageAttachment[] = batch.uploads.map(upload => ({
-      type: upload.mimeType.startsWith('image/') ? 'image' : 'file',
-      uploadId: upload.uploadId, fileName: upload.fileName, mimeType: upload.mimeType, localPath: upload.path,
-    }));
-    return { attachments, dispatched: batch.dispatched };
-  }, [attachmentUploads, config, deleteAttachmentsAfterTurn]);
+  const uploadAttachments = useConversationUploads(config, deleteAttachmentsAfterTurn, attachmentCleanupRef,
+    socketRef, serverIdRef, syncVersionRef);
 
   const sendMessage = useCallback(async (content: string, files: File[] = [], deliveryMode: PromptDeliveryMode = 'auto',
-    waitForReceipt = false, inboxId?: string[], onUpload?: (progress: AttachmentProgress) => void,
+    waitForReceipt = false, inboxId?: string[], onUpload?: UploadReporter,
     question?: { requestId: string; turnId?: string }): Promise<boolean> => {
     const threadId = selectedThreadRef.current;
     const text = content.trim();
@@ -1973,6 +1828,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     if (attachmentCount) {
       try {
         ({ attachments, dispatched } = await uploadAttachments(files, inboxId, threadId, onUpload));
+        checkUpload(onUpload?.signal);
       } catch (error) {
         updateLocalMessage(() => undefined);
         if (selectedThreadRef.current === threadId) setLastError(error instanceof Error ? error.message : '文件上传失败');
@@ -2095,14 +1951,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     if (!socketRef.current?.send(response)) setLastError('连接已断开，待办仍保留。');
   }, []);
 
-  const startThread = useCallback(async (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant: Assistant = 'codex', files: File[] = []) => {
+  const startThread = useCallback(async (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant: Assistant = 'codex', files: File[] = [], onUpload?: UploadReporter) => {
     const normalizedCwd = cwd.trim();
     if (!destination && !isAbsoluteHostPath(normalizedCwd)) {
       setLastError('工作目录必须是电脑上的绝对路径');
       return false;
     }
     let attachments: MessageAttachment[];
-    try { ({ attachments } = await uploadAttachments(files)); }
+    try { ({ attachments } = await uploadAttachments(files, undefined, undefined, onUpload)); checkUpload(onUpload?.signal); }
     catch (error) { setLastError(error instanceof Error ? error.message : '文件上传失败'); return false; }
     const requestId = createRequestId('thread');
     pendingThreadStartRequestsRef.current.add(requestId);
@@ -2286,9 +2142,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const fullRefresh = useCallback(async () => {
     await flushLocalCacheWrites();
-    await clearRemoteCache();
-    resetRemoteCacheState();
-    markCacheHydrated();
+    try {
+      await clearRemoteCache();
+      resetRemoteCacheState();
+    } finally {
+      markCacheHydrated();
+    }
     setPhaseDetail('本地缓存已清空，正在从 Host 全量重新载入');
     socketRef.current?.reconnectNow();
   }, [flushLocalCacheWrites, markCacheHydrated, resetRemoteCacheState]);
@@ -2357,8 +2216,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     antigravityAttachments,
     canSteer,
     archiveSupported, archiveRequest, deleteAntigravityThread, renameThread,
-    desktopProjectMenus, desktopProjects, desktopProjectMap, projectListState, projectStatus, refreshProjects, serverId: serverIdRef.current,
-    usage, usageStatus, refreshUsage, modelPending,
+    desktopProjectMenus, desktopProjects, desktopProjectMap, projectMapTime, projectListState, projectStatus, refreshProjects, serverId: serverIdRef.current,
+    usage, usageStatus, refreshUsage, modelPending: !!pendingModel,
+    modelProblem: modelProblem?.threadId === selectedThreadId ? modelProblem.text : undefined,
     queueReceipt,
     dismissReceipt: () => setQueueReceipt(''),
     models,

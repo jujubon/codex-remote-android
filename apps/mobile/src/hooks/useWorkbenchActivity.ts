@@ -77,7 +77,10 @@ export function useWorkbenchActivity(config: RemoteConfig | null | undefined, sc
       }
       const visibility = readThreadVisibility(copilotVisibilityScope(scope, cacheScope(device.serverUrl, device.pairingToken), login));
       const threads = listed.status === 'fulfilled' ? listed.value.threads : [];
-      setCopilot({ session, login, threads: threads.filter(t => visibility('copilot:' + t.id, t.project)) });
+      setCopilot(previous => listed.status === 'rejected' && previous?.session === session && previous.login === login
+        ? { session, login, threads: previous.threads?.filter(t => visibility('copilot:' + t.id, t.project))
+          .map(t => ({ ...t, state: undefined, startedAt: undefined, saveFailed: undefined })) }
+        : { session, login, threads: threads.filter(t => visibility('copilot:' + t.id, t.project)) });
       if (listed.status === 'rejected' || threads.some(t => t.state === 'running')) {
         poll = window.setTimeout(() => { void load(false).catch(failed); }, listed.status === 'rejected' ? 20_000 : 6000);
       }

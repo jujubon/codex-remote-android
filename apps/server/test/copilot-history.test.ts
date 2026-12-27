@@ -10,6 +10,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 type Page = { id: string; beforeTurnId: string | null; turns: { id: string; state: string; saveFailed?: boolean }[] };
 type Api = {
+  threads(login: string): { id: string; state?: string; startedAt?: number; saveFailed?: boolean }[];
   send(body: object): Promise<Page>;
   receipt(body: object, login: string): Promise<{ receipt: Page | null }>;
   thread(id: string, login: string): object;
@@ -89,7 +90,10 @@ it("keeps polling during final save and signals a persistence failure even on a 
   await api.send({ id: randomUUID(), text: "hello", threadId: id });
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(api.snapshot(thread).turns.at(-1)?.state).toBe("running");
+  expect(api.threads("other")).toEqual([]);
+  expect(api.threads("demo")[0]).toMatchObject({ id, state: "running", startedAt: expect.any(Number) });
   fail();
   await api.active?.task;
   expect(api.snapshot(thread).turns.at(-1)).toMatchObject({ state: "completed", saveFailed: true });
+  expect(api.threads("demo")[0]).toMatchObject({ id, state: "completed", saveFailed: true, startedAt: expect.any(Number) });
 });

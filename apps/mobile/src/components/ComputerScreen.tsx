@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { TransferContext } from '../hooks/useTransferDesk';
+import { useContext, useEffect, useId, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
 import type { CodexCompatibility, ConnectionPhase, DeviceAccess } from '../types/protocol';
@@ -80,6 +81,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
   const endpoint = usingEmqx ? config.emqxHost ?? '' : URL.canParse(active) ? new URL(active).host : '';
   const deviceConfig = useMemo(() => active === config.serverUrl ? config : { ...config, serverUrl: active }, [config, active]);
   const connected = phase === 'connected';
+  const transfers = useContext(TransferContext);
   const [inboxRevision, setInboxRevision] = useState(0);
   const scope = cacheScope(config.serverUrl, config.pairingToken);
   // A reconnect may use the same address. Keep batch state, invalidate actions taken on the old connection.
@@ -93,7 +95,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
   }, [active, config.backupUrl, usingEmqx]);
   const transferTitle = canControl && canTransfer ? '文件中心与剪贴板' : canTransfer ? '文件中心' : '剪贴板';
   const restricted = section === 'transfer' ? !canControl && !canTransfer : (section === 'reader' || section === 'clash') && !canControl;
-  const { status, updateStatus, failed, retry } = useDeviceStatus(deviceConfig, connected, section === 'reader');
+  const { status, updateStatus, failed, retry, checkedAt, live } = useDeviceStatus(deviceConfig, connected, section === 'reader');
   const updatesId = useId();
   useEffect(() => {
     if (!updatesExpanded || section) return;
@@ -139,12 +141,14 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
             <ConnectionBeacon key={scope} phase={phase} />
           </div>
         </div>
-        {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
+        {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected}
+          checkedAt={checkedAt} live={live} refreshStatus={connected ? retry : undefined} />}
         <h2 className="computer-section-label">{canControl || canTransfer ? '工具与更新' : '版本管理'}</h2>
         <div className="dock-list">
           {(canControl || canTransfer) && <button type="button" className="dock-list-row" onClick={() => onSection('transfer')}>
             <span className="dock-row-icon"><FolderIcon /></span><span className="dock-row-copy"><strong>{transferTitle}</strong>
-              <small>{canControl && canTransfer ? '发送文件、收件箱与剪贴板' : canTransfer ? '发送文件与手机收件箱' : '互传剪贴板文字'}</small></span><ChevronRightIcon />
+              <small>{canTransfer && transfers?.batch.rows.length ? '传输队列 · ' + transfers.batch.rows.filter(t => t.state === 'saved').length + '/' + transfers.batch.rows.length
+                : canControl && canTransfer ? '发送文件、收件箱与剪贴板' : canTransfer ? '发送文件与手机收件箱' : '互传剪贴板文字'}</small></span><ChevronRightIcon />
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
             <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
@@ -192,7 +196,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         updateStatus={updateStatus} connected={connected} section="transfer" transferRoute={route} canClipboard={canControl} canShare={canTransfer}
         onUploaded={() => setInboxRevision(value => value + 1)} />}
       {section === 'transfer' && canTransfer && <InboxPanel key={'inbox-' + scope} config={deviceConfig} onUse={onUseInbox}
-        scope={scope} route={route} revision={inboxRevision} connected={connected} ticketSupported={(compareReleaseVersions(hostVersion, '1.38.0') ?? -1) >= 0}
+        scope={scope} route={route} revision={inboxRevision + (transfers?.revision ?? 0)} connected={connected} ticketSupported={(compareReleaseVersions(hostVersion, '1.38.0') ?? -1) >= 0}
         deleteAfterTurn={deleteAttachmentsAfterTurn} onChangeAttachmentCleanup={onChangeAttachmentCleanup} />}
     </div>
   </main>;

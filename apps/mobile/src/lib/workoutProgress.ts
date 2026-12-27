@@ -65,7 +65,7 @@ type PersonalBest = { name: string; set: TrainingSet; date: string };
 export type TrainingBests = Map<string, PersonalBest>;
 const recordKey = (item: Movement, mode: TrainingLoad) => JSON.stringify([item.id, item.name.trim().toLowerCase(), mode]);
 
-function beats(set: TrainingSet, old: TrainingSet) {
+export function beats(set: TrainingSet, old: TrainingSet) {
   if (set.load === 'bodyweight' || set.weight === old.weight) return set.reps! > old.reps!;
   return set.load === 'assistance' ? set.weight! < old.weight! : set.weight! > old.weight!;
 }

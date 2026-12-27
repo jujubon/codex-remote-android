@@ -117,3 +117,21 @@
 .message-review-pick button { flex: 1; }
 .message-tools p[role="status"] { color: var(--accent); }
 :is(.message-location, .message-find-sheet, .message-tools) button:not(:disabled):active { opacity: .7; }
+
+.turn-links { display: flex; gap: 6px; }
+.turn-links button {
+  flex: 1; border: 0; background: var(--accent-soft); color: var(--accent); font-size: .8125rem;
+  border-radius: var(--control-radius); font-weight: 580;
+}
+.turn-links button:disabled { color: var(--muted); background: transparent; }
+.message-find-list [data-point] {
+  position: relative; border-radius: 0; margin-inline-start: 8px;
+  padding-inline-start: 16px; width: calc(100% - 8px); border-inline-start: 2px solid var(--line);
+}
+.message-find-list [data-point]::before {
+  content: ''; position: absolute; top: 1.15rem; left: -6px; width: 10px; height: 10px;
+  background: var(--accent); border-radius: 50%; box-shadow: 0 0 0 3px var(--surface);
+}
+.message-find-list [data-point=assistant]::before { background: var(--green); }
+.message-find-list [data-point] time { font-variant-numeric: tabular-nums; }
+@media (max-width: 360px), (max-height: 630px) { .message-find-sheet .message-find-controls { position: static; } }

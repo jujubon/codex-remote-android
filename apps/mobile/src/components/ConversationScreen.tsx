@@ -63,6 +63,7 @@ interface ConversationScreenProps extends MessageToolOptions {
   models: ModelOption[];
   skills: SkillOption[];
   modelPending: boolean;
+  modelProblem?: string;
   selectedModel: string;
   selectedEffort: string;
   selectedPermissionMode: PermissionMode;
@@ -437,7 +438,7 @@ export function visibleConversationContentKey(
 // Store row IDs and offsets for this session only.
 const readingPositions = new Map<string, { key: string; offset: number }>();
 
-export function ConversationScreen({ notificationView, onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ notificationView, onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelProblem, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const readingKey = JSON.stringify([draftKey, selectedAgentId]);
   const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
@@ -925,7 +926,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
       {jump && <MessageLocation found={jump.found} hasMore={historyHasMore} loading={historyLoading}
         onMore={phase === 'connected' ? () => loadOlder(true) : undefined} onSearch={() => setSearchOpen(true)}
         onReturn={returnToReading} onClose={() => { original.current = null; setJump(undefined); }} />}
-      {searchOpen && <MessageSearchSheet messages={visibleMessages} bookmarks={threadBookmarks}
+      {searchOpen && <MessageSearchSheet beforeId={focusedId} messages={visibleMessages} bookmarks={threadBookmarks}
         options={searchOptions} onChange={setSearchOptions} hasMore={historyHasMore} loading={historyLoading}
         onSelect={locateMessage} onMore={phase === 'connected' ? () => loadOlder(true) : undefined}
         onRemove={id => bookmark(id, false)} onClose={() => setSearchOpen(false)} />}
@@ -1091,6 +1092,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
       <AssistantSettingsSheet dialogRef={settingsRef} titleId="session-options" title="对话设置" closeLabel="关闭对话设置"
         onClosed={() => setSettingsOpen(false)}>
         {settingsOpen && <>
+          {modelProblem && <p className="model-problem" role="alert">{modelProblem}</p>}
           {antigravity ? <AntigravityModelPicker catalog={antigravityModels} value={selectedModel} onChange={onSelectModel}
             disabled={readOnly || phase !== 'connected'} pending={modelPending} running={running || approvals.length > 0} /> :
             <section className="assistant-model-fields" aria-label="任务设置">

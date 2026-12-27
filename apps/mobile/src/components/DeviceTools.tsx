@@ -18,9 +18,12 @@ import { useLocalClips } from './SessionTools';
 
 type DeviceTool = 'clipboard' | 'screen' | 'share' | 'display' | 'mute';
 
-export function DeviceTools({ config, status, updateStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded, transferScope, transferRoute }: {
+export function DeviceTools({ config, status, updateStatus, checkedAt, live, refreshStatus, runningThreadId, connected, section = 'controls', canClipboard = true, canShare = true, onUploaded, transferScope, transferRoute }: {
   config: RemoteConfig;
   status?: DeviceStatus;
+  checkedAt?: number;
+  live?: boolean;
+  refreshStatus?: () => void;
   updateStatus: (status: DeviceStatus) => void;
   runningThreadId?: string;
   connected: boolean;
@@ -93,7 +96,8 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
         role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p> : null;
   }
 
-  const controlsDisabled = disabled || !connected;
+  const outdated = !connected || live === false;
+  const controlsDisabled = disabled || !connected || (section === 'controls' && !!status && outdated);
   const lockButton = <button type="button" className="computer-control-button" disabled={controlsDisabled || status?.supported !== true}
     onClick={() => void run('screen', async () => {
       await deviceRequest(config, 'power/lock');
@@ -141,8 +145,13 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
       </section>}
       {section === 'controls' && <section className={runningThreadId ? undefined : 'computer-utility'} aria-busy={activeTool === 'screen'}>
         {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<MonitorIcon />}>
-          {status?.awakeUntil && <span className="computer-status-pill" data-tone="success">挂机中</span>}
+          {status?.awakeUntil && !outdated && <span className="computer-status-pill" data-tone="success">挂机中</span>}
         </ComputerCardHeading>}
+        {!runningThreadId && checkedAt !== undefined && <div className="device-freshness">
+          <small>{checkedAt ? (outdated ? '上次读取 · ' : '在线读取 · ') + new Date(checkedAt).toLocaleTimeString('zh-CN')
+            : connected ? '正在读取设备状态' : '离线 · 状态未知'}</small>
+          {refreshStatus && <button type="button" className="dock-link" onClick={refreshStatus}>刷新状态</button>}
+        </div>}
         {!runningThreadId ? <div className="computer-control-grid">
           <div className="computer-control-row" role="group" aria-label="屏幕与声音">
             <ComputerControlSwitch label="熄屏挂机" icon={<MonitorOffIcon />} checked={connected ? displayOff : undefined}
@@ -173,10 +182,10 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
           })}>熄屏挂机</button>
         </div>}
         {status?.awakeUntil && <div className="computer-hold-status">
-          <p className="computer-feedback" data-tone="success">最晚保持至 {new Date(status.awakeUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          <p className="computer-feedback" data-tone={outdated ? undefined : 'success'}>{outdated ? '上次显示保持至 ' : '最晚保持至 '} {new Date(status.awakeUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
           <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={releaseHold}>停止挂机</button>
         </div>}
-        {computerControls && status?.shutdownPending && <p role="status" className="utility-muted">已提交关机请求，正在核对电脑状态。请留意 Windows 保存提示。</p>}
+        {computerControls && !outdated && status?.shutdownPending && <p role="status" className="utility-muted">已提交关机请求，正在核对电脑状态。请留意 Windows 保存提示。</p>}
         {computerControls && status?.shutdownError
           ? <p className="computer-feedback" data-tone="error" role="alert">{status.shutdownError}</p>
           : feedbackFor('screen')}

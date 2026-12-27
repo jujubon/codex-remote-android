@@ -90,6 +90,11 @@ function Read-Health([string]$Address) {
     }
 }
 
+function Expand-CompanionArchive([string]$Path, [string]$Destination) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($Path, $Destination)
+}
+
 function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]$Metadata) {
     $allowedHosts = @('github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com')
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -213,15 +218,22 @@ try {
         }
         Assert-DownloadOpen
         $failureStage = 'integrity'
-        if ((Get-Item -LiteralPath $archive).Length -ne $asset.size -or
-            (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
-            throw 'The release checksum did not match.'
-        }
-        if (!(Enter-Installation)) { return }
-        $failureStage = 'extract'
-        $stageDir = Join-Path $versions ("Windows-$($marker.version)-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-        Expand-Archive -LiteralPath $archive -DestinationPath $stageDir
+        # PowerShell 5 workers may not have the script-based Get-FileHash command.
+        # Keep the same file locked against replacement through verification and extraction.
+        $fileLock = [IO.File]::Open($archive, 'Open', 'Read', 'Read')
+        try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $digest = [BitConverter]::ToString($sha.ComputeHash($fileLock)).Replace('-', '') }
+            finally { $sha.Dispose() }
+            if ($fileLock.Length -ne $asset.size -or $digest -ne $asset.digest.Substring(7)) {
+                throw 'The release checksum did not match.'
+            }
+            if (!(Enter-Installation)) { return }
+            $failureStage = 'extract'
+            $stageDir = Join-Path $versions ("Windows-$($marker.version)-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+            Expand-CompanionArchive $archive $stageDir
+        } finally { $fileLock.Dispose() }
         foreach ($file in @('Start-CodexMobile.ps1', 'Update-Companion.ps1', 'apps\server\dist\index.js', 'apps\server\dist\config.js', 'python\python.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $stageDir $file) -PathType Leaf)) { throw "Missing $file." }
         }

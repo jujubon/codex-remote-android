@@ -112,3 +112,14 @@
   .training-heat { border-spacing: 2px 3px; }
   .training-heat thead th { font-size: .6875rem; }
 }
+
+.training-cycle { display: grid; grid-template-columns: minmax(0,1fr); gap: .7rem; }
+.training-cycle small,.training-cycle dt,.cycle-bar time { color: var(--muted); line-height: 1.5; font-size: .78rem; }
+.training-cycle select { background: var(--surface-pressed); border: none; color: var(--ink); padding: 6px; border-radius: var(--control-radius); min-height: 44px; min-width: 0; max-width: 100%; }
+.training-cycle dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(6rem,45%),1fr)); gap: 14px; margin: 0; }
+.training-cycle dd { font-variant-numeric: tabular-nums; margin: .25rem 0; color: var(--accent); font-size: 1.1rem; font-weight: 670; overflow-wrap: anywhere; }
+.training-cycle summary { padding-block: 12px; font-weight: 650; }
+.training-cycle label { display: grid; gap: .4rem; }
+.training-cycle details { border-top: 1px solid var(--line); font-size: .875rem; }
+.cycle-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-block: 8px; font-variant-numeric: tabular-nums; }
+.cycle-bar i { height: 4px; background: var(--accent); display: block; border-radius: 4px; }

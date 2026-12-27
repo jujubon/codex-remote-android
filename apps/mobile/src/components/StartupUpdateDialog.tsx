@@ -34,6 +34,7 @@ export function StartupUpdateDialog({ update, onUpdate, onLater }: {
           : update.phone ? '手机 App 可以更新。' : '电脑配套服务可以更新。'}
         {update.host && ' 更新时电脑连接可能短暂中断。'}
         {update.phone && ' 手机安装由 Android 确认。'}
+        {update.phone && update.release.minimumHost && ' 完整功能需要电脑端 ' + update.release.minimumHost + ' 或更高版本。'}
       </p>
       <div className="startup-update-buttons">
         <button type="button" className="secondary-button" onClick={() => dialog.current?.close()}>稍后再说</button>

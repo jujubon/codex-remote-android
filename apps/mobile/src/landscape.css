@@ -253,3 +253,10 @@ html[data-scene]:not([data-scene=classic]) .dock-screen .dock-scroll { gap:10px;
 @media (min-height:720px) {
   html[data-scene]:not([data-scene=classic]) .dock-screen .dock-task-row { padding-block:6px; }
 }
+
+.project-folders { margin-block:8px; padding:0 12px; border-radius:14px; background:var(--surface-subtle); }
+.project-folders summary { min-height:44px; padding-block:12px; font-weight:600; }
+.project-folders small { font-weight:400; color:var(--muted); }
+.project-folders div { display:grid; gap:3px; font-size:.88rem; padding-block:6px 10px; overflow-wrap:anywhere; user-select:text; }
+.thread-window .recent-thread > small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.thread-window [data-row] { min-width:0; }

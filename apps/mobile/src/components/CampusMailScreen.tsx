@@ -270,7 +270,17 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
     } finally { setActionBusy(false); }
   }
 
-  const rows = useMemo(() => mailRows(inbox?.rows ?? [], filter, query, today), [inbox, filter, query, today]);
+  const [taskFilter, setTaskFilter] = useState<'pending' | 'review' | 'priority'>();
+  useEffect(() => setTaskFilter(undefined), [inbox?.mailboxId]);
+  const filteredMail = useMemo(() => mailRows(inbox?.rows ?? [], filter, query, today), [inbox, filter, query, today]);
+  const quick = [
+    ['pending', '待处理', filteredMail.filter(m => m.row.task?.state === 'pending')],
+    ['review', '待确认', filteredMail.filter(m => m.row.task?.state === 'review')],
+    ['priority', '重要未完成', filteredMail.filter(m => m.important && m.row.task?.state !== 'done')],
+  ] as const;
+  const rows = quick.find(([key]) => key === taskFilter)?.[2] ?? filteredMail;
+  const draftScope = cacheScope(config.serverUrl, config.pairingToken);
+  const draftIdentity = detail && JSON.stringify([draftScope, detail.mailboxId || inbox?.mailboxId, detail.address, detail.id, detail.receivedAt]);
   const canChange = connected && !actionBusy;
   const mailboxLabel = inbox?.mailbox ? mailboxName(inbox.mailbox) : '邮件';
   const accounts = inbox?.mailboxes ?? [];
@@ -314,16 +324,20 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
         <SearchField label="搜索邮件" placeholder="搜索主题、发件人或摘要" value={query} onChange={setQuery} />
         <div className="mail-list-controls">
           <div className="segmented-controls mail-filters" role="group" aria-label="筛选邮件" data-selected={filter === 'all' ? 0 : filter === 'important' ? 1 : 2}>
-            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setTaskFilter(undefined); }}>全部</button>
             <button type="button" aria-pressed={filter === 'important'} onClick={() => setFilter('important')}>{inbox.smartMail ? '重要' : '重点'}</button>
             <button type="button" aria-pressed={filter === 'deadline'} onClick={() => setFilter('deadline')}>截止</button>
           </div>
           <small role="status">{inbox.syncing || syncRequested ? '同步中…' : inbox.pendingAnalysis ? `${inbox.pendingAnalysis} 封待分析`
             : inbox.lastSyncAt ? `${dateLabel(inbox.lastSyncAt)} 同步` : ''}</small>
         </div>
+        {(taskFilter || quick.some(([, , rows]) => rows.length)) && <div className="mail-quick-count" role="group" aria-label="当前结果的待处理汇总">
+          {quick.map(([key, label, matches]) => <button key={key} type="button" aria-pressed={key === taskFilter}
+            onClick={() => setTaskFilter(previous => previous === key ? undefined : key)}>{label} <b>{matches.length}</b></button>)}
+        </div>}
         {inbox.smartMail && inbox.provider === 'off' && <button type="button" className="secondary-button mail-enable-ai"
           onClick={openSettings}>开启自动摘要与分类<ChevronRightIcon aria-hidden="true" /></button>}
-        {rows.length === 0 && <p className="mail-empty"><PersonalArt kind="mail" />{query || filter !== 'all' ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
+        {rows.length === 0 && <p className="mail-empty"><PersonalArt kind="mail" />{query || filter !== 'all' || taskFilter ? '没有符合条件的邮件' : '暂时没有邮件'}</p>}
         <ul className="mail-list">{rows.map(({ row, deadline, important }) => <li key={row.id}>
           <button className="mail-row" type="button" onClick={() => showMail(row.id)}>
             <span className="mail-row-icon" data-priority={important}><MailIcon /></span>
@@ -399,7 +413,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}
         </section>}
         <MailPersonalReminder key={detail.id} mail={detail} onDirty={setReminderDirty} onBusy={setReminderSaving} />
-        {(replyDirty || detail.importance !== 'promotion') && <MailReplyDraft mail={detail} endpoint={endpoint} connected={connected} onDirty={setReplyDirty} />}
+        {(replyDirty || detail.importance !== 'promotion') && <MailReplyDraft key={draftIdentity} scope={draftScope} identity={draftIdentity} mail={detail} endpoint={endpoint} connected={connected} onDirty={setReplyDirty} />}
         <section className="mail-body" aria-label="邮件正文">
           {detail.translation
             ? <div className="segmented-controls mail-body-tabs" data-selected={bodyVersion === 'original' ? 0 : 1} role="group" aria-label="正文语言">

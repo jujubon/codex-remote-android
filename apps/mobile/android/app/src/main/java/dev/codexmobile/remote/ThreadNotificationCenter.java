@@ -87,6 +87,8 @@ final class ThreadNotificationCenter {
             if (!"default".equals(mode)) nextChoices.put(choice);
         }
 
+        JSONArray selection = reading && command.has("selected") ? command.getJSONArray("selected") : null;
+        if (selection != null && selection.length() > 150) throw new JSONException("Invalid selection");
         JSONArray events = state.optJSONArray("events");
         JSONArray recent = new JSONArray();
         boolean duplicate = false;
@@ -95,7 +97,18 @@ final class ThreadNotificationCenter {
             long time = entry.optLong("at");
             if (time <= now - 14 * 24 * HOUR) continue;
             boolean same = thread.equals(entry.optString("threadId"));
-            if (reading && (thread.isEmpty() || same) && time <= command.optLong("through")) entry.put("read", true);
+            if (reading && (thread.isEmpty() || same) && time <= command.optLong("through")) {
+                if (selection == null) entry.put("read", true);
+                else for (int j = 0; j < selection.length(); j++) {
+                    JSONObject match = selection.getJSONObject(j);
+                    if (time == match.getLong("at") && entry.getInt("id") == match.getInt("id")
+                            && entry.getString("threadId").equals(match.getString("threadId"))
+                            && entry.getString("kind").equals(match.getString("kind"))) {
+                        entry.put("read", true);
+                        break;
+                    }
+                }
+            }
             if (recording && same && entry.optInt("id") == id && kind.equals(entry.optString("kind"))
                     && (ending || now - time < 6 * 60_000L)) {
                 duplicate = true;

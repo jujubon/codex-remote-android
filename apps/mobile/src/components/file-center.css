@@ -101,3 +101,11 @@
     content:""; position:absolute; left:-1px; top:28%; height:44%; width:1px; background:var(--line-strong);
   }
 }
+
+.transfer-log { margin-block-start: .6rem; overflow-wrap: anywhere; }
+.transfer-log summary { line-height: 1.5; padding-block: .6rem; color: var(--accent); font-size: .875rem; }
+.transfer-log p,.transfer-log small { font-size: .8125rem; color: var(--muted); }
+.transfer-log ol { max-height: 40dvh; overflow: auto; list-style: none; padding: 0; }
+.transfer-log li { display: grid; gap: 4px; padding-block: .5rem; border-bottom: 1px solid var(--line); font-size: .875rem; }
+.file-batch li .transfer-match { color: var(--amber); }
+#transfer-queue { scroll-margin-top: 16px; }

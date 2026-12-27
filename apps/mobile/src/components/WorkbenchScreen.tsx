@@ -65,7 +65,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onThread: (id: string, target?: AttentionTarget) => void;
   onCopilot: (id: string) => void;
   onAssistant: () => void;
-  onTasks?: () => void;
+  onTasks?: (pinnedOnly?: boolean) => void;
   messageScope?: string;
   providerScope?: string;
   onTraining: () => void;
@@ -181,6 +181,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
+      {!!quota.checkedAt && !unavailable && <time className="dock-checked">
+        {new Date(epochMs(quota.checkedAt)).toDateString() === now.toDateString()
+          ? new Date(epochMs(quota.checkedAt)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' 更新'
+          : elapsed(quota.checkedAt, now.getTime()) + '前更新'}
+      </time>}
     </button>;
   }
 
@@ -248,15 +253,17 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     ...(copilotThreads ?? []).filter(t => t.state !== 'failed').map(t => ({ running: t.state === 'running', at: t.updatedAt, item: t, copilot: true as const })),
   ].sort((a, b) => b.at - a.at);
   const activityRow = (entry: (typeof activity)[number]) => entry.copilot ? copilotRow(entry.item) : taskRow(entry.item);
-  const running = activity.filter(t => t.running);
   const compact = appearance.density === 'compact';
   const saved = useThreadMarks(messageScope);
   const github = useThreadMarks(providerScope);
+  const pinned = (row: (typeof activity)[number]) => (row.copilot ? github : saved).has(row.item.id, 'pin');
+  const important = activity.filter(pinned);
+  const running = activity.filter(t => t.running && !pinned(t));
   const dueLater = saved.rows.some(row => row.until && row.until <= now.getTime() && threads.some(t => t.id === row.id)) ||
     github.rows.some(row => row.until && row.until <= now.getTime() && copilotThreads?.some(t => t.id === row.id));
   const pendingLimit = 2;
   const runningLimit = compact ? 1 : 2;
-  const recentRows = activity.filter(t => !t.running).slice(0, compact ? 1 : 3).map(activityRow);
+  const recentRows = activity.filter(t => !t.running && !pinned(t)).slice(0, compact ? 1 : 3).map(activityRow);
 
   const checked = quotas[quotaAssistant]?.checkedAt;
   const stale = (Object.keys(assistants) as (keyof typeof assistants)[]).filter(key => {
@@ -290,13 +297,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     continue: {
       action: <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>,
       content: recentRows.length ? <div className="dock-list">{recentRows}</div>
-          : running.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>,
+          : running.length || important.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>,
     },
     usage: {
       action: phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
             {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
           </small>,
-      content: <div className="dock-quota-grid">
+      content: <div className="dock-quota-grid" data-layout={layout.quotaLayout}>
           <div className="dock-quota-card">
             {quotaButton('codex')}
             {quotaButton('codex', true)}
@@ -325,7 +332,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <div className="dock-header-actions">
         {onTasks && <button type="button" className="dock-link dock-tasks" aria-haspopup="dialog" data-due={dueLater || undefined}
-          aria-label={dueLater ? '任务中心，有稍后提醒已到时间' : undefined} onClick={onTasks}>任务中心</button>}
+          aria-label={dueLater ? '任务中心，有稍后提醒已到时间' : undefined} onClick={() => onTasks()}>任务中心</button>}
         <button type="button" className="nav-icon-button" aria-label="自定义工作台布局" aria-haspopup="dialog" onClick={openLayout}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M11 10v11" />
@@ -369,6 +376,12 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
             {pendingRows.slice(pendingLimit)}
           </DisclosurePanel>}
         </div>
+      </section>}
+      {important.length > 0 && <section className="dock-group" aria-labelledby="dock-pin">
+        <div className="dock-section-heading"><h2 id="dock-pin">固定任务 <small>{important.length}</small></h2>
+          {onTasks && <button type="button" className="dock-link" onClick={() => onTasks(true)}>管理固定 <ChevronRightIcon /></button>}
+        </div>
+        <div className="dock-list">{important.map(activityRow)}</div>
       </section>}
       {layout.modules.map(({ id, mode }) => {
         if (mode === 'hidden' || (id === 'running' && !running.length)) return null;

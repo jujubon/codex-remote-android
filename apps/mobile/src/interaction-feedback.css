@@ -12,6 +12,13 @@
       transform-origin: center;
       animation: rove-confirm 155ms var(--ease-out, ease-out) backwards;
     }
+    .note-copy [role=status]:not(:empty), .notice-undo, .volume-list > strong {
+      animation: rove-reveal 130ms var(--ease-out, ease-out) backwards;
+    }
+    /* One short fade per disclosure, independent of the number of children. */
+    :is(.note-shelf,.week-panel,.project-folders,.transfer-log,.training-cycle details,.volume-list details)[open]::details-content {
+      animation: rove-reveal var(--motion-fade, 145ms) var(--ease-out, ease-out) backwards;
+    }
     /* Only the full-screen conversation picker lacks the shared bottom-sheet motion. */
     .conversation-hub[open] > .hub-layout {
       animation: home-tab-enter 160ms var(--ease-out, ease-out) backwards;

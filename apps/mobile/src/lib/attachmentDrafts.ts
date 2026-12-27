@@ -1,3 +1,4 @@
+import { openLocalDatabase, readLocal, writeLocal } from './localDatabase';
 import type { InboxFile } from './deviceTools';
 import { draftIndexUpdates } from './composerDraft';
 
@@ -7,11 +8,10 @@ const updates = new EventTarget();
 let database: Promise<IDBDatabase> | undefined;
 
 function openDatabase() {
-  return database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('codex-mobile-attachment-drafts', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('drafts');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+  return database ??= openLocalDatabase('codex-mobile-attachment-drafts', 'drafts').then(db => {
+    db.onversionchange = () => { database = undefined; db.close(); };
+    db.onclose = () => { database = undefined; };
+    return db;
   }).catch(error => {
     database = undefined;
     throw error;
@@ -26,11 +26,8 @@ export async function attachmentDraftKeys(prefix: string) {
   if (!prefix) return result;
   try {
     const db = await openDatabase();
-    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
-      const request = db.transaction('drafts').objectStore('drafts').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
+    const keys = await readLocal(db.transaction('drafts').objectStore('drafts')
+      .getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')));
     for (const key of keys) if (typeof key === 'string') result.add(key);
   } catch { /* Private mode may only support in-memory files. */ }
   for (const [key, draft] of drafts) if (key.startsWith(prefix)) {
@@ -43,11 +40,7 @@ export async function attachmentDraftKeys(prefix: string) {
 export async function readAttachmentDraft(key: string): Promise<Draft> {
   if (drafts.has(key)) return drafts.get(key)!;
   const db = await openDatabase();
-  const stored = await new Promise<Draft | undefined>((resolve, reject) => {
-    const request = db.transaction('drafts').objectStore('drafts').get(key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+  const stored = await readLocal<Draft | undefined>(db.transaction('drafts').objectStore('drafts').get(key));
   if (!drafts.has(key)) drafts.set(key, stored ?? emptyAttachmentDraft);
   return drafts.get(key)!;
 }
@@ -63,36 +56,22 @@ export async function saveAttachmentDraft(key: string, draft: Draft) {
   updates.dispatchEvent(new Event(key));
   draftIndexUpdates.dispatchEvent(new Event('change'));
   const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction('drafts', 'readwrite');
-    const store = transaction.objectStore('drafts');
+  await writeLocal(db, 'drafts', store => {
     if (draft.files.length || (Array.isArray(draft.inbox) ? draft.inbox.length : draft.inbox)) store.put(draft, key);
     else store.delete(key);
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error);
   });
 }
 
 export async function forgetAttachmentDrafts(prefix?: string) {
-  if (prefix === undefined) drafts.clear();
-  else for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key);
-  if (typeof indexedDB === 'undefined') return;
-  const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction('drafts', 'readwrite');
-    const store = transaction.objectStore('drafts');
-    if (prefix === undefined) store.clear();
-    else {
-      const cursor = store.openKeyCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'));
-      cursor.onsuccess = () => {
-        const entry = cursor.result;
-        if (entry) {
-          entry.delete();
-          entry.continue();
-        }
-      };
-    }
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error);
-  });
+  if (typeof indexedDB !== 'undefined') {
+    const db = await openDatabase();
+    await writeLocal(db, 'drafts', store => {
+      if (prefix === undefined) store.clear();
+      else if (prefix) store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    });
+  }
+  for (const key of drafts.keys()) {
+    if (prefix === undefined || (prefix && key.startsWith(prefix))) drafts.delete(key);
+  }
+  draftIndexUpdates.dispatchEvent(new Event('change'));
 }

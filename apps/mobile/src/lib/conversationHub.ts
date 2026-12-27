@@ -5,6 +5,7 @@ import type { AttentionTarget } from './attention';
 
 export type HubFilter = 'all' | 'running' | 'attention' | 'saved';
 export type HubPosition = {
+  pinnedOnly?: boolean; sort?: 'priority' | 'duration' | 'recent'; reason?: string;
   task?: 'pending' | 'active' | 'completed' | 'issue' | 'later' | 'star';
   query: string; assistant: AssistantPage | 'all'; filter: HubFilter;
   project: string; period: number; scroll: number; visible: number;
@@ -14,6 +15,7 @@ export const emptyHub = (): HubPosition => ({
 });
 export type HubItem = {
   id: string; assistant: AssistantPage; title: string; detail: string; at: number;
+  startedAt?: number; completedAt?: number; reason?: string;
   project: string; projectKey: string; running: boolean; waiting: boolean; issue?: boolean; status: string;
 };
 type Bookmark = { assistant: AssistantPage; threadId: string; messageId: string; savedAt: number };
@@ -45,28 +47,39 @@ export function attentionRank(t: RemoteThread, a?: AttentionTarget) {
   return a?.kind === 'queue' ? 2 : 3;
 }
 
+export function hubProject(t: RemoteThread) {
+    const assistant = t.assistant ?? 'codex';
+    const root = t.projectRoot || t.cwd || '';
+    const project = t.projectless ? '' : t.projectLabel || root.split(/[\\/]/).filter(Boolean).at(-1) || '';
+    return { project: project || '无项目',
+      projectKey: JSON.stringify([assistant, t.projectless ? null : t.projectId || root.toLowerCase() || null]),
+    };
+}
+
 export function hubItems(threads: RemoteThread[], attention: Record<string, AttentionTarget>,
   copilot: CopilotOverview['threads'], connected: boolean): HubItem[] {
   const list: HubItem[] = threads.filter(t => !t.parentThreadId || attention[t.id]).map(t => {
     const assistant = t.assistant ?? 'codex';
-    const root = t.projectRoot || t.cwd;
-    const project = t.projectless ? '' : t.projectLabel || root.split(/[\\/]/).filter(Boolean).at(-1) || '';
     const target = attention[t.id];
     const status = target?.kind === 'input' || t.state === 'waiting_input' ? '待回复'
       : target?.kind === 'approval' || t.state === 'waiting_approval' ? '待审批' : target?.kind === 'queue' ? '待处理'
       : t.state === 'error' ? '执行异常' : t.state === 'quota_limited' ? '额度受限' : '';
     const running = t.state === 'running';
     return { assistant, id: t.id, title: t.title.trim() || t.preview.trim().slice(0, 100) || '未命名对话',
-      detail: t.preview, at: epochMs(t.updatedAt), project: project || '无项目',
-      projectKey: JSON.stringify([assistant, t.projectless ? null : t.projectId || root.toLowerCase() || null]),
+      detail: t.preview, at: epochMs(t.updatedAt), ...hubProject(t),
+      startedAt: t.currentTurnStartedAt ? epochMs(t.currentTurnStartedAt) : undefined,
+      reason: t.state === 'quota_limited' ? '额度受限' : undefined,
       running, waiting: Boolean(status),
       issue: !target && (t.state === 'error' || t.state === 'quota_limited'), status: status || (running ? connected ? '进行中' : '待核验' : '') };
   });
   for (const t of copilot ?? []) {
     list.push({ assistant: 'copilot', id: t.id, title: t.title || '未命名对话', detail: '', at: epochMs(t.updatedAt),
       project: t.project || '无项目', projectKey: JSON.stringify(['copilot', t.project || null]),
-      running: t.state === 'running', waiting: t.state === 'failed', issue: t.state === 'failed',
-      status: t.state === 'running' ? connected ? '回复中' : '待核验' : t.state === 'failed' ? '回复失败' : '' });
+      startedAt: t.startedAt ? epochMs(t.startedAt) : undefined,
+      completedAt: t.state === 'completed' && !t.saveFailed ? epochMs(t.updatedAt) : undefined,
+      running: t.state === 'running', waiting: t.state === 'failed' || !!t.saveFailed, issue: t.state === 'failed' || !!t.saveFailed,
+      reason: t.saveFailed ? '未保存' : t.state === 'failed' ? '回复失败' : undefined,
+      status: t.state === 'running' ? connected ? '回复中' : '待核验' : t.saveFailed ? '未保存' : t.state === 'failed' ? '回复失败' : '' });
   }
   return list.sort((a, b) => b.at - a.at);
 }

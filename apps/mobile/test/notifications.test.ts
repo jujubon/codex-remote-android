@@ -242,6 +242,12 @@ describe('packaged Android notification channels', () => {
 describe('notification state reconciliation wiring', () => {
   const useRemoteSource = readFileSync(resolve(process.cwd(), 'src/hooks/useRemote.ts'), 'utf8');
 
+  const attentionSource = readFileSync(resolve(process.cwd(), 'src/hooks/useAttentionNotifications.ts'), 'utf8');
+
+  it('connects the extracted notification state to the live approvals, thread list and delivery queue', () => {
+    expect(useRemoteSource).toContain('useAttentionNotifications(approvalsRef, threadsRef, notificationStore, setLastError)');
+  });
+
   it('reconciles waiting notifications from full, delta and opened-thread snapshots', () => {
     expect(useRemoteSource).toMatch(/case 'threads':[\s\S]*replaceThreadsAndSyncAttention/);
     expect(useRemoteSource).toMatch(/case 'threads\.snapshot':[\s\S]*replaceThreadsAndSyncAttention/);
@@ -251,14 +257,14 @@ describe('notification state reconciliation wiring', () => {
   });
 
   it('skips native cancellation for ordinary non-waiting snapshot entries', () => {
-    expect(useRemoteSource).toMatch(/previousState === undefined && notifiedState === undefined && pendingTimer === undefined\) return/);
+    expect(attentionSource).toMatch(/previousState === undefined && notifiedState === undefined && pendingTimer === undefined\) return/);
     expect(useRemoteSource).toMatch(/if \(waiting \|\| tracked\) updateAttentionNotification/);
-    expect(useRemoteSource).not.toMatch(/queueAttentionCancellation\(threadId, 'approval'\);\s*void queueAttentionCancellation\(threadId, 'input'\)/);
+    expect(attentionSource + useRemoteSource).not.toMatch(/queueAttentionCancellation\(threadId, 'approval'\);\s*void queueAttentionCancellation\(threadId, 'input'\)/);
   });
 
   it('keeps pending states retryable and gives every approval request its own alert', () => {
-    expect(useRemoteSource).toMatch(/previous === state && \(pendingTimer !== undefined \|\| alreadyNotified\)/);
-    expect(useRemoteSource).toMatch(/settleGuardedNotification\([\s\S]*result === 'shown'[\s\S]*notifiedAttentionStateByThreadRef\.current\[threadId\] = state/);
+    expect(attentionSource).toMatch(/previous === state && \(pendingTimer !== undefined \|\| alreadyNotified\)/);
+    expect(attentionSource).toMatch(/settleGuardedNotification\([\s\S]*result === 'shown'[\s\S]*notifiedAttentionStateByThreadRef\.current\[threadId\] = state/);
     expect(useRemoteSource).toMatch(/queueAttentionCancellation\(normalized\.threadId, 'approval'\)/);
     expect(useRemoteSource).toMatch(/if \(!notifiedApprovalIdsRef\.current\.has\(notificationKey\)\)[\s\S]*notifyApprovalRequested/);
     expect(useRemoteSource).toMatch(/stillWaiting[\s\S]*updateThreadState\(resolved\.threadId, 'waiting_approval'\)/);

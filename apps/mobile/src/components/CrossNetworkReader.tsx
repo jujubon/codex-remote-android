@@ -1,25 +1,11 @@
 import { AssistantSelect } from './AssistantSelect';
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
+import { reader, type ReaderState, type ReadingApp } from '../lib/phoneReader';
 import { useEffect, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type DeviceStatus } from '../lib/deviceTools';
 import { MonitorIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
-
-type ReaderState = { state: 'idle' | 'connecting' | 'sharing'; detail?: string; controlAvailable?: boolean };
-type ReadingApp = { id: string; name: string };
-
-const reader = registerPlugin<{
-  start(options: { address: string; target?: string }): Promise<void>;
-  state(): Promise<ReaderState>;
-  stop(): Promise<void>;
-  readingTargets(): Promise<{ apps: ReadingApp[] }>;
-  openControlSettings(): Promise<void>;
-}>('CrossNetworkReader');
-
-export async function stopCrossNetworkReader() {
-  if (Capacitor.getPlatform() === 'android') await reader.stop().catch(() => undefined);
-}
 
 export function PhoneReader({ config, deviceConfig = config, desktop, supported }: {
   config: RemoteConfig;
