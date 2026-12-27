@@ -1,7 +1,8 @@
-import type { ModelOption, RemoteMessage, RemoteThread } from '../types/protocol';
+import type { DesktopProject, ModelOption, RemoteMessage, RemoteThread } from '../types/protocol';
 import { asyncQuestionDetail } from './asyncQuestions';
 import { historyReference } from './historyDetail';
 import { hasPartialProjects } from './threadProjects';
+import { isAbsoluteHostPath } from './hostPath';
 
 export interface CachedHistoryState {
   nextCursor: string | null;
@@ -18,6 +19,7 @@ export interface RemoteCacheSnapshot {
   syncCursor: number;
   threadIndexVersion: number;
   projectIndexFormat?: 1;
+  desktopProjectMap?: DesktopProject[];
   selectedThreadId: string | null;
   threads: RemoteThread[];
   models?: ModelOption[];
@@ -52,15 +54,37 @@ export function sanitizeMessagesByThread(messagesByThread: Record<string, Remote
   );
 }
 
+// A catalog is a complete replacement. A missing or malformed one cannot
+// erase the last good mapping, whereas [] means the desktop cleared it.
+export function nextDesktopProjectMap(previous: DesktopProject[] | undefined, value: unknown): DesktopProject[] | undefined {
+  if (!Array.isArray(value)) return previous;
+  const ids = new Set<string>();
+  const projects: DesktopProject[] = [];
+  for (const row of value) {
+    if (!row || typeof row.id !== 'string' || !row.id.trim() || ids.has(row.id)
+        || typeof row.name !== 'string' || !row.name.trim() || !Array.isArray(row.rootPaths)
+        || !row.rootPaths.every((path: unknown) => typeof path === 'string' && isAbsoluteHostPath(path))) return previous;
+    ids.add(row.id);
+    projects.push({ id: row.id, name: row.name, rootPaths: [...row.rootPaths] });
+  }
+  if (previous && previous.length === projects.length && previous.every((old, i) => {
+    const next = projects[i]!;
+    return old.id === next.id && old.name === next.name && old.rootPaths.length === next.rootPaths.length
+      && old.rootPaths.every((root, j) => root === next.rootPaths[j]);
+  })) return previous;
+  return projects;
+}
+
 // Older clients saved the host's latest version but discarded project IDs.
 // Keep history and replay cursors, and request a full list before trusting deltas.
 export function resumeThreadIndex(snapshot: RemoteCacheSnapshot): number | undefined {
-  if (snapshot.projectIndexFormat !== 1 || hasPartialProjects(snapshot.threads)) return undefined;
+  if (snapshot.projectIndexFormat !== 1 || hasPartialProjects(snapshot.threads, snapshot.desktopProjectMap)) return undefined;
   return snapshot.threadIndexVersion;
 }
 
 export function sanitizeRemoteCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot {
-  return { ...snapshot, messagesByThread: sanitizeMessagesByThread(snapshot.messagesByThread) };
+  return { ...snapshot, desktopProjectMap: nextDesktopProjectMap(undefined, snapshot.desktopProjectMap),
+    messagesByThread: sanitizeMessagesByThread(snapshot.messagesByThread) };
 }
 
 export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot {

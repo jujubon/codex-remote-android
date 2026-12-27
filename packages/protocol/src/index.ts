@@ -46,6 +46,13 @@ export interface UsageResetCard {
 
 export type UsageResetOutcome = "reset" | "alreadyRedeemed" | "nothingToReset" | "noCredit";
 
+/** Complete local project catalog, with the primary folder first. */
+export interface DesktopProject {
+  id: string;
+  name: string;
+  rootPaths: string[];
+}
+
 export interface ThreadSummary {
   assistant?: Assistant;
   projectless?: boolean;
@@ -235,9 +242,9 @@ export type ServerMessagePayload =
   | { type: "pong"; emqxTraffic?: EmqxTraffic; id?: string }
   | { type: "sync.replay"; requestId?: string; syncVersion: string; fromCursor: number; toCursor: number; events: ServerMessage[] }
   | { type: "sync.reset"; requestId?: string; syncVersion: string; latestCursor: number; reason: string }
-  | { type: "threads"; requestId?: string; threads: ThreadSummary[]; nextCursor?: string | null }
-  | { type: "threads.snapshot"; requestId?: string; version: number; threads: ThreadSummary[] }
-  | { type: "threads.delta"; requestId?: string; baseVersion: number; version: number; upserts: ThreadSummary[]; removedIds: string[] }
+  | { type: "threads"; requestId?: string; threads: ThreadSummary[]; nextCursor?: string | null; desktopProjectMap?: DesktopProject[] }
+  | { type: "threads.snapshot"; requestId?: string; version: number; threads: ThreadSummary[]; desktopProjectMap?: DesktopProject[] }
+  | { type: "threads.delta"; requestId?: string; baseVersion: number; version: number; upserts: ThreadSummary[]; removedIds: string[]; desktopProjectMap?: DesktopProject[] }
   | { type: "models"; requestId?: string; models: ModelOption[] }
   | { type: "projects"; requestId?: string; projects: { path: string; name: string }[] }
   | { type: "skills"; requestId?: string; skills: SkillOption[] }

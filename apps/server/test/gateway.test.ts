@@ -736,6 +736,7 @@ describe("MobileGateway", () => {
     ws.send(JSON.stringify({ type: "threads.sync", requestId: "initial" }));
     await waitFor(() => messages.some(message => message.requestId === "initial"));
     const baseVersion = messages.find(message => message.requestId === "initial")!.version;
+    expect(messages.find(message => message.requestId === "initial")).toHaveProperty("desktopProjectMap", []);
 
     await writeFile(file, JSON.stringify({ "local-projects": { shared: { name: "随行台", rootPaths: roots } } }));
     ws.send(JSON.stringify({ type: "threads.sync", requestId: "catch-up", knownVersion: baseVersion }));
@@ -746,11 +747,65 @@ describe("MobileGateway", () => {
       id: `root-${i}`, cwd, projectId: "shared", projectLabel: "随行台", projectRoot: roots[0],
     }));
     for (const change of [broadcasts[0], messages.find(message => message.requestId === "catch-up")]) {
-      expect(change).toMatchObject({ type: "threads.delta", baseVersion, version: broadcasts[0].version });
+      expect(change).toMatchObject({ type: "threads.delta", baseVersion, version: broadcasts[0].version,
+        desktopProjectMap: [{ id: "shared", name: "随行台", rootPaths: roots }] });
       expect(change?.upserts).toHaveLength(2);
       expect(change?.upserts).toEqual(expect.arrayContaining(rows));
     }
     expect(broadcasts[0].version).toBeGreaterThan(baseVersion);
+    ws.close();
+  });
+
+  it("sends all Desktop roots on list and sync and pushes catalog-only changes without a thread update", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cmr-project-catalog-"));
+    closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+    const file = join(directory, ".codex-global-state.json");
+    const first = join(directory, "first");
+    const second = join(directory, "second");
+    const write = (name: string, roots: string[]) => writeFile(file, JSON.stringify({
+      "local-projects": { a: { name, rootPaths: roots, privateField: "omit" }, b: { name: "Shared", rootPaths: [second] } },
+      "thread-project-assignments": { unrelated: { projectKind: "local", projectId: "a" } },
+    }));
+    const { bridge, port } = await start(undefined, undefined, { codexHome: directory, desktopOnly: true });
+    bridge.threadListData = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<{ type: string; requestId?: string; version: number; desktopProjectMap?: unknown[] }> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(message => message.type === "welcome"));
+    const read = async (requestId: string, knownVersion?: number, type = "threads.sync") => {
+      ws.send(JSON.stringify({ type, requestId, knownVersion }));
+      await waitFor(() => messages.some(message => message.requestId === requestId));
+      return messages.find(message => message.requestId === requestId)!;
+    };
+    const missing = await read("initial");
+    expect(missing).not.toHaveProperty("desktopProjectMap");
+    await write(" Shared ", [first, second]);
+    const expected = [{ id: "a", name: "Shared", rootPaths: [first, second] }, { id: "b", name: "Shared", rootPaths: [second] }];
+    expect((await read("snapshot")).desktopProjectMap).toEqual(expected);
+    expect((await read("legacy", undefined, "threads.list")).desktopProjectMap).toEqual(expected);
+    expect(await read("unchanged", missing.version)).toMatchObject({ type: "threads.delta", upserts: [], desktopProjectMap: expected });
+    const pushed = () => messages.filter(m => m.type === "threads.delta" && !m.requestId);
+    expect(pushed()).toHaveLength(1);
+    await write("Shared", [first, join(directory, "other-root")]);
+    await waitFor(() => pushed().length === 2, 2200);
+    expect(pushed()[1]).toMatchObject({ baseVersion: missing.version, version: missing.version, upserts: [],
+      desktopProjectMap: [{ id: "a", name: "Shared", rootPaths: [first, join(directory, "other-root")] }, expected[1]] });
+    await write("Renamed", [first, join(directory, "other-root")]);
+    const renamed = (await read("renamed")).desktopProjectMap;
+    expect(renamed?.[0]).toMatchObject({ name: "Renamed" });
+    expect(pushed()).toHaveLength(3);
+    const partials = ["{", "{}", '{"local-projects":null}', '{"local-projects":{"a":null}}',
+      JSON.stringify({ "local-projects": { a: { name: "Incomplete", rootPaths: [first] }, b: { name: "", rootPaths: [second] } } }),
+      JSON.stringify({ "local-projects": { a: { name: "Incomplete", rootPaths: [first, "relative"] } } }),
+      JSON.stringify({ "local-projects": { a: { name: "Incomplete", rootPaths: "wrong-type" } } })];
+    for (const [i, partial] of partials.entries()) {
+      await writeFile(file, partial);
+      expect((await read("partial-" + i)).desktopProjectMap).toEqual(renamed);
+    }
+    expect(pushed()).toHaveLength(3);
+    await writeFile(file, '{"local-projects":{}}');
+    expect((await read("cleared")).desktopProjectMap).toEqual([]);
+    expect(pushed()[3]?.desktopProjectMap).toEqual([]);
     ws.close();
   });
 

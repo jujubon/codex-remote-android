@@ -1,7 +1,60 @@
-import { describe, expect, it } from "vitest";
-import { cacheScope, clearRemoteCache, compactCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type RemoteCacheSnapshot } from "../src/lib/remoteCache";
+import { describe, expect, it, vi } from "vitest";
+import { cacheScope, clearRemoteCache, compactCache, loadRemoteCache, messagesForThread, nextDesktopProjectMap, resumeThreadIndex, saveRemoteCache, type RemoteCacheSnapshot } from "../src/lib/remoteCache";
+import { displayThreadProjects } from "../src/lib/threadProjects";
 
 describe("remote cache", () => {
+  const catalog = [
+    { id: "one", name: "前瞻风险", rootPaths: ["D:/primary", "E:/secondary"] },
+    { id: "other", name: "无对话项目", rootPaths: ["D:/empty"] },
+  ];
+
+  it("only replaces a complete desktop catalog, including an explicit clear", () => {
+    expect(nextDesktopProjectMap(catalog, undefined)).toBe(catalog);
+    expect(nextDesktopProjectMap(catalog, [{ ...catalog[0], rootPaths: ["relative"] }])).toBe(catalog);
+    expect(nextDesktopProjectMap(catalog, [catalog[0], null])).toBe(catalog);
+    expect(nextDesktopProjectMap(catalog, [catalog[0], catalog[0]])).toBe(catalog);
+    expect(nextDesktopProjectMap(catalog, structuredClone(catalog))).toBe(catalog);
+    const changed = [{ ...catalog[0], name: "改名", rootPaths: ["E:/secondary", "D:/primary"] }];
+    expect(nextDesktopProjectMap(catalog, changed)).toEqual(changed);
+    expect(nextDesktopProjectMap(catalog, [])).toEqual([]);
+    expect(nextDesktopProjectMap(undefined, [{ ...catalog[0], extra: "not cached" }])).toEqual([catalog[0]]);
+  });
+
+  it("restores all roots with the paired computer before sync without storing inferred thread IDs", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => storage.set(key, value),
+      getItem: (key: string) => storage.get(key) ?? null,
+      removeItem: (key: string) => storage.delete(key),
+      key: (i: number) => [...storage.keys()][i],
+      get length() { return storage.size; },
+    });
+    try {
+      const a = cacheScope("https://a.invalid", "pairing-a");
+      const b = cacheScope("https://a.invalid", "pairing-b");
+      const single = { id: "t", title: "更新", preview: "", updatedAt: 2, state: "idle" as const,
+        unread: 0, cwd: "E:/secondary/nested", modelProvider: "", source: null, parentThreadId: null, agentNickname: null, agentRole: null };
+      const snapshot: RemoteCacheSnapshot = { schema: 4, savedAt: 1, syncCursor: 15, threadIndexVersion: 3, projectIndexFormat: 1,
+        selectedThreadId: null, desktopProjectMap: catalog, threads: [single], messagesByThread: {}, historyByThread: {} };
+      await saveRemoteCache(a, snapshot);
+      await saveRemoteCache(b, { ...snapshot, desktopProjectMap: [] });
+      const cached = (await loadRemoteCache(a))!;
+      expect(cached.desktopProjectMap).toEqual(catalog);
+      expect(resumeThreadIndex(cached)).toBeUndefined();
+      expect(displayThreadProjects(cached.threads, new Map(), cached.desktopProjectMap)[0]).toMatchObject({
+        projectId: "one", projectLabel: "前瞻风险", projectRoot: "D:/primary", cwd: single.cwd,
+      });
+      expect(cached.threads[0]?.projectId).toBeUndefined();
+      expect(cached.syncCursor).toBe(15);
+      await clearRemoteCache(a);
+      expect(await loadRemoteCache(a)).toBeNull();
+      expect((await loadRemoteCache(b))?.desktopProjectMap).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refreshes label-only and partly migrated lists without invalidating message history", () => {
     const thread = { id: "a", title: "task", preview: "", updatedAt: 2, state: "idle" as const,
       unread: 0, cwd: "/tmp/a", modelProvider: "", projectLabel: "One" };

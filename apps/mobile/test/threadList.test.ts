@@ -132,6 +132,69 @@ describe('ThreadList project grouping', () => {
   });
 });
 
+describe('cached desktop project directory', () => {
+  const risk = { id: 'risk', name: '前瞻风险', rootPaths: ['D:/first', 'D:/second'] };
+  const primary = thread('one', 'D:/first', 1);
+  const secondary = thread('two', '\\\\?\\d:\\SECOND\\src\\', 2);
+
+  it('keeps a secondary folder with its project even if all thread metadata is missing on startup', () => {
+    const rows = [primary, secondary];
+    const display = displayThreadProjects(rows, new Map(), [risk]);
+    expect(groupThreadsByCwd(display)).toEqual([{ cwd: 'D:/first', items: [display[1], display[0]] }]);
+    expect(display[1]).toMatchObject({ projectId: risk.id, projectLabel: risk.name, cwd: secondary.cwd });
+    expect(displayThreadProjects([secondary], new Map(), [risk])[0]?.projectRoot).toBe('D:/first');
+    expect(rows.every(row => !row.projectId && !row.projectRoot && !row.projectLabel)).toBe(true);
+    expect(hasPartialProjects([secondary], [risk])).toBe(true);
+    expect(hasPartialProjects(display, [risk])).toBe(false);
+    const staleRoot = { ...secondary, projectRoot: 'D:/retired', projectLabel: '原名称' };
+    expect(displayThreadProjects([staleRoot], new Map(), [risk])[0]).toMatchObject({ projectId: risk.id, projectLabel: risk.name });
+    expect(groupThreadsByCwd(display, path => path === 'D:/first')[0]?.cwd).toBe('无项目对话');
+    expect(groupThreadsByCwd(display, path => path === secondary.cwd).map(g => g.cwd)).toEqual(['D:/first', '无项目对话']);
+  });
+
+  it('uses desktop IDs for moves, renames and new primary roots, leaving projectless chats and other assistants alone', () => {
+    const assigned = { ...secondary, projectId: 'assigned', projectRoot: 'D:/old', projectLabel: '旧名' };
+    const moved = { id: 'assigned', name: risk.name, rootPaths: ['D:/new'] };
+    const excluded = [{ ...primary, projectless: true }, { ...secondary, assistant: 'antigravity' as const }];
+    const view = displayThreadProjects([assigned, primary, ...excluded], new Map(), [risk, moved]);
+    expect(view[0]).toMatchObject({ projectId: 'assigned', projectRoot: 'D:/new', projectLabel: risk.name, cwd: assigned.cwd });
+    expect(groupThreadsByCwd(view.slice(0, 2))).toHaveLength(2);
+    expect(view.slice(2)).toEqual(excluded);
+    expect(hasPartialProjects(excluded, [risk])).toBe(false);
+    expect(displayThreadProjects([assigned], new Map(), [risk])[0]).toBe(assigned);
+  });
+
+  it('matches the deepest whole path and stops at an ambiguous root without using a broader owner', () => {
+    const nested = { id: 'nested', name: '子项目', rootPaths: ['D:/second/src', 'D:/second/src/'] };
+    const peer = { ...nested, id: 'peer' };
+    const below = thread('nested', 'D:/second/src/run', 10);
+    const sibling = thread('sibling', 'D:/second/src2', 20);
+    const outside = thread('other', 'D:/second-worktree', 30);
+    const rows = displayThreadProjects([below, sibling, outside], new Map(), [risk, nested]);
+    expect(rows.map(row => row.projectId)).toEqual(['nested', 'risk', undefined]);
+    expect(displayThreadProjects([below], new Map(), [nested, risk, peer])[0]).toBe(below);
+    expect(hasPartialProjects([below], [nested, risk, peer])).toBe(false);
+  });
+
+  it('preserves POSIX case while accepting UNC path separators and Windows case differences', () => {
+    const mixed = { ...risk, rootPaths: ['/Code/Main/', '\\\\Host\\Repo'] };
+    const rows = ['/Code/Main/child', '/code/main', '//HOST/repo/task'].map((cwd, i) => thread(String(i), cwd, i));
+    expect(displayThreadProjects(rows, new Map(), [mixed]).map(row => row.projectId)).toEqual(['risk', undefined, 'risk']);
+  });
+
+  it('distinguishes a cleared directory from legacy data and never guesses by label alone', () => {
+    const indexed = { ...secondary, projectId: risk.id, projectRoot: 'D:/first', projectLabel: risk.name };
+    const rows = [indexed, primary];
+    const labels = new Map([['d:\\first', risk.name]]);
+    expect(displayThreadProjects(rows, labels)[1]?.projectId).toBe('risk');
+    expect(hasPartialProjects(rows)).toBe(true);
+    expect(displayThreadProjects(rows, labels, [])[1]).toBe(primary);
+    expect(hasPartialProjects(rows, [])).toBe(false);
+    const unrelated = { ...primary, cwd: 'D:/unrelated', projectLabel: risk.name };
+    expect(displayThreadProjects([unrelated], labels, [risk])[0]).toBe(unrelated);
+  });
+});
+
 describe('ThreadList project collapse defaults', () => {
   it('keeps small directories expanded and collapses task-heavy inactive directories', () => {
     expect(defaultProjectCollapsed(manyThreads('/work/a').slice(0, PROJECT_AUTO_COLLAPSE_THRESHOLD - 1))).toBe(false);

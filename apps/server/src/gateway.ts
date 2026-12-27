@@ -613,6 +613,7 @@ export class MobileGateway {
     await this.ensureThreadIndex();
     this.broadcast({
       type: "threads.snapshot",
+      desktopProjectMap: this.projects.catalog,
       version: this.threadIndex.currentVersion,
       threads: this.withMembership(this.threadIndex.snapshot()),
     });
@@ -2419,10 +2420,13 @@ export class MobileGateway {
       if (!state) return;
       const ids = state["projectless-thread-ids"];
       if (ids !== undefined && !Array.isArray(ids)) return;
-      this.membershipStamp = stamp;
       const next = new Set((ids ?? []).filter((id): id is string => typeof id === "string"));
       const projects = desktopProjects(state);
-      if (this.membershipKnown && next.size === this.projectlessIds.size
+      // Desktop may briefly replace the state with an incomplete object.
+      if (!projects.catalog && (this.projects.catalog || (!asRecord(state["local-projects"]) && !ids))) return;
+      this.membershipStamp = stamp;
+      const catalogChanged = projects.catalogSignature !== this.projects.catalogSignature;
+      if (this.membershipKnown && !catalogChanged && next.size === this.projectlessIds.size
           && [...next].every(id => this.projectlessIds.has(id))
           && projects.signature === this.projects.signature) return;
       this.projects = projects;
@@ -2439,8 +2443,11 @@ export class MobileGateway {
         const change = this.threadIndex.patch(thread.id, { projectless, projectLabel, projectId, projectRoot });
         if (change) upserts.push(...change.upserts);
       }
-      if (upserts.length) this.broadcast({
+      // A secondary root or unused project can change without changing any
+      // thread. Send the replacement map on the same index version in that case.
+      if (upserts.length || (catalogChanged && this.threadIndex.isInitialized)) this.broadcast({
         type: "threads.delta", baseVersion, version: this.threadIndex.currentVersion,
+        desktopProjectMap: catalogChanged ? this.projects.catalog : undefined,
         upserts, removedIds: [],
       });
     })().catch(() => {
@@ -2554,6 +2561,7 @@ export class MobileGateway {
         this.send(socket, {
           type: "threads.delta",
           requestId,
+          desktopProjectMap: this.projects.catalog,
           baseVersion: knownVersion,
           version: delta.version,
           upserts: this.withMembership(delta.upserts),
@@ -2565,6 +2573,7 @@ export class MobileGateway {
     this.send(socket, {
       type: "threads.snapshot",
       requestId,
+      desktopProjectMap: this.projects.catalog,
       version: this.threadIndex.currentVersion,
       threads: this.withMembership(this.threadIndex.snapshot()),
     });
@@ -2581,6 +2590,7 @@ export class MobileGateway {
     this.send(socket, {
       type: "threads",
       requestId,
+      desktopProjectMap: this.projects.catalog,
       threads: this.withMembership(this.threadIndex.snapshot().slice(0, limit)),
       nextCursor: null,
     });

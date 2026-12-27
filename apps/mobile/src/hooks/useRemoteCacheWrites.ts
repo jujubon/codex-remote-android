@@ -7,6 +7,7 @@ export function useRemoteCacheWrites() {
   const generation = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const writes = useRef<Promise<void>>(Promise.resolve());
+  const lastProjects = useRef<RemoteCacheSnapshot['desktopProjectMap']>(undefined);
 
   const cancel = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -21,21 +22,29 @@ export function useRemoteCacheWrites() {
 
   const isCurrent = useCallback((epoch: number) => epoch === generation.current, []);
 
-  const markHydrated = useCallback(() => { hydrated.current = true; }, []);
+  const markHydrated = useCallback((projects?: RemoteCacheSnapshot['desktopProjectMap']) => {
+    lastProjects.current = projects;
+    hydrated.current = true;
+  }, []);
 
-  const schedule = useCallback((snapshot: () => RemoteCacheSnapshot) => {
+  const schedule = useCallback((snapshot: RemoteCacheSnapshot) => {
     const destination = scope.current;
     if (!hydrated.current || !destination) return;
     const epoch = generation.current;
     cancel();
-    timer.current = window.setTimeout(() => {
+    const write = () => {
       timer.current = undefined;
       if (!hydrated.current || !isCurrent(epoch)) return;
-      const current = snapshot();
       writes.current = writes.current.catch(() => undefined).then(async () => {
-        if (hydrated.current && isCurrent(epoch)) await saveRemoteCache(destination, current);
+        if (hydrated.current && isCurrent(epoch)) await saveRemoteCache(destination, snapshot);
       });
-    }, 250);
+    };
+    // Do not let frequent streaming updates continually postpone a new catalog.
+    // Save it with the threads and cursor from the same render.
+    if (snapshot.desktopProjectMap !== lastProjects.current) {
+      lastProjects.current = snapshot.desktopProjectMap;
+      write();
+    } else timer.current = window.setTimeout(write, 250);
     return cancel;
   }, [cancel, isCurrent]);
 

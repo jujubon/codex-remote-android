@@ -208,7 +208,8 @@ export function App() {
       remote.refreshProjects();
     }
   }, [showNewThread, remote.desktopProjectMenus, remote.phase, remote.projectListState, remote.refreshProjects]);
-  const displayThreads = useMemo(() => displayThreadProjects(remote.threads, projectLabels), [remote.threads, projectLabels]);
+  const displayThreads = useMemo(() => displayThreadProjects(remote.threads, projectLabels, remote.desktopProjectMap),
+    [remote.threads, projectLabels, remote.desktopProjectMap]);
   const pageThreads = useMemo(() => displayThreads.filter(thread => (thread.assistant ?? 'codex') === homePage), [displayThreads, homePage]);
   useEffect(() => {
     if (remote.phase !== 'connected') return;

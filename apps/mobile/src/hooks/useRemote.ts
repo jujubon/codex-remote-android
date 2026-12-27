@@ -1,6 +1,6 @@
 import { interactionFeedback } from '../lib/interactionFeedback';
 import { Capacitor } from '@capacitor/core';
-import type { CodexCompatibility, DeviceAccess } from '../types/protocol';
+import type { CodexCompatibility, DesktopProject, DeviceAccess } from '../types/protocol';
 import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -22,7 +22,7 @@ import { AttachmentUploads, type AttachmentProgress } from '../lib/attachmentUpl
 import { downloadHostFile, fileServerUrl, saveHostFile, uploadRemoteFile } from '../lib/fileTransfer';
 import { HostImagePreviews, imageAccessProblem, type ImageRequest } from '../lib/hostImagePreview';
 import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
-import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
+import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, nextDesktopProjectMap, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
 import { useRemoteCacheWrites } from './useRemoteCacheWrites';
 import { preserveIndexedProject } from '../lib/threadProjects';
 import type {
@@ -125,6 +125,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [antigravityAttachments, setAntigravityAttachments] = useState(false);
   const attachmentCleanupRef = useRef(false);
   const [desktopProjectMenus, setDesktopProjectMenus] = useState(false);
+  const [desktopProjectMap, setDesktopProjectMap] = useState<DesktopProject[]>();
   const [{ desktopProjects, projectStatus, projectListState }, setProjectList] = useState(initialProjectList);
   const [projectRequests] = useState(() => new ProjectListRequests(update => {
     setProjectList(current => ({ ...current, ...update }));
@@ -1027,6 +1028,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           setLastError('');
           setPhaseDetail(message.codexReady ? '' : 'Bridge 已连接，但 Codex app-server 尚未就绪');
           const serverChanged = Boolean(serverIdRef.current && serverIdRef.current !== message.serverId);
+          if (serverChanged || !message.desktopOnly) setDesktopProjectMap(undefined);
           if (serverChanged) {
             indexSync.reset();
             questionReplies.reset();
@@ -1085,6 +1087,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         case 'threads.snapshot': {
           syncChecks.settle(message.requestId, true);
           if (message.type === 'threads.snapshot') threadIndexVersionRef.current = message.version;
+          setDesktopProjectMap(previous => nextDesktopProjectMap(previous, message.desktopProjectMap));
           indexSync.observe(message.threads);
           replaceThreadsAndSyncAttention(mergeThreadSummaries(threadsRef.current, message.threads, true, turnIdsRef.current));
           finishReconnect(message.requestId);
@@ -1101,6 +1104,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           }
           if (action === 'apply') {
             threadIndexVersionRef.current = message.version;
+            if (message.desktopProjectMap !== undefined) {
+              setDesktopProjectMap(previous => nextDesktopProjectMap(previous, message.desktopProjectMap));
+            }
             for (const id of message.removedIds) {
               indexSync.remove(id);
               releaseSelection(id);
@@ -1525,6 +1531,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     questionReplies.reset();
     projectRequests.reset(true);
     setDesktopProjectMenus(false);
+    setDesktopProjectMap(undefined);
     if (!config) {
       setHydratedConfig(null);
       setPhase('idle');
@@ -1579,6 +1586,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     void (async () => {
       const cached = await loadRemoteCache(scope);
       if (cancelled || !isCurrentCache(cacheEpoch)) return;
+      setDesktopProjectMap(cached?.desktopProjectMap);
       if (cached) {
         setModels(Array.isArray(cached.models) ? cached.models : []);
         setThreads(cached.threads);
@@ -1608,7 +1616,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       olderHistoryRequests.current.clear();
       setHistoryLoadingByThread({});
-      markCacheHydrated();
+      markCacheHydrated(cached?.desktopProjectMap);
       setHydratedConfig(config);
 
       closeSession = openSession(config, {
@@ -1643,6 +1651,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             }
             setNotificationVisit(undefined);
             projectRequests.reset(detail === REVOKED_CONNECTION);
+            if (detail === REVOKED_CONNECTION) setDesktopProjectMap(undefined);
             questionReplies.disconnect();
             sendReceipts.disconnect();
             syncChecks.disconnect();
@@ -1684,8 +1693,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   }, [config, beginNotificationVisit, indexSync, openSession, sendReceipts, setPhase, syncChecks, projectRequests, beginCache, isCurrentCache, markCacheHydrated, cancelUsageRequest, refreshUsage, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification]);
 
   useEffect(() => {
-    if (!config) return;
-    return scheduleCache(() => ({
+    if (!config || config !== hydratedConfig) return;
+    return scheduleCache({
         schema: 4,
         savedAt: Date.now(),
         serverId: serverIdRef.current,
@@ -1693,13 +1702,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         syncCursor: syncCursorRef.current,
         threadIndexVersion: threadIndexVersionRef.current ?? 0,
         projectIndexFormat: threadIndexVersionRef.current !== undefined ? 1 : undefined,
+        desktopProjectMap,
         selectedThreadId,
         threads,
         models,
         messagesByThread,
         historyByThread,
-    }));
-  }, [config, historyByThread, messagesByThread, models, scheduleCache, selectedThreadId, threads]);
+    });
+  }, [config, desktopProjectMap, historyByThread, hydratedConfig, messagesByThread, models, scheduleCache, selectedThreadId, threads]);
 
 
   const selectThread = useCallback((threadId: string | null) => {
@@ -2219,6 +2229,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const resetRemoteCacheState = useCallback(() => {
     imagePreviews.clear();
     projectRequests.reset(true);
+    setDesktopProjectMap(undefined);
     questionReplies.reset();
     setThreads([]);
     threadsRef.current = [];
@@ -2346,7 +2357,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     antigravityAttachments,
     canSteer,
     archiveSupported, archiveRequest, deleteAntigravityThread, renameThread,
-    desktopProjectMenus, desktopProjects, projectListState, projectStatus, refreshProjects, serverId: serverIdRef.current,
+    desktopProjectMenus, desktopProjects, desktopProjectMap, projectListState, projectStatus, refreshProjects, serverId: serverIdRef.current,
     usage, usageStatus, refreshUsage, modelPending,
     queueReceipt,
     dismissReceipt: () => setQueueReceipt(''),
