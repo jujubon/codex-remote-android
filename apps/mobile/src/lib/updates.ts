@@ -119,12 +119,13 @@ async function readRelease(url: string, fallback: boolean): Promise<RemoteReleas
 
 export function hostCompatibility(host: string, mobile: string, connected: boolean, release?: RemoteRelease) {
   if (!connected || !versionPattern.test(host)) return '连接电脑后可核对两端版本。';
-  const required = release?.minimumHost ?? (mobile === '2.14.0' ? '2.14.0' : undefined);
+  const required = release?.minimumHost ?? (['2.14.0', '2.14.1'].includes(mobile) ? mobile : undefined);
   if (!required) return compareReleaseVersions(host, mobile) === 0
     ? '两端版本一致。' : '检查更新后可核对新版所需的电脑版本。';
   const prefix = release?.minimumHost && release.version !== mobile ? '手机 ' + release.version : '当前手机版本';
   if ((compareReleaseVersions(host, required) ?? -1) >= 0)
     return '电脑版本满足' + prefix + '的配套要求（' + required + ' 及以上）。';
   return prefix + '完整功能需要电脑端 ' + required + ' 及以上。' + (required === '2.14.0'
-    ? '请先更新电脑，以使用 Copilot 运行时长与保存状态。原有功能按电脑支持的范围提供。' : '建议优先更新电脑。');
+    ? '请先更新电脑，以使用 Copilot 运行时长与保存状态。原有功能按电脑支持的范围提供。'
+    : required === '2.14.1' ? '请先更新电脑，让旧共享服务在任务结束后释放对话。' : '建议优先更新电脑。');
 }

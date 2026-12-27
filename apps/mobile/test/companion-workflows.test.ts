@@ -75,6 +75,8 @@ it('identifies the installed and offered mobile version separately', () => {
   expect(hostCompatibility('2.10.4', '2.14.0', true)).toContain('Copilot');
   expect(hostCompatibility('2.14.0', '2.14.0', true)).toContain('满足');
   expect(hostCompatibility('2.14.0', '2.14.0', false)).toContain('连接电脑');
+  expect(hostCompatibility('2.14.0', '2.14.1', true)).toContain('共享服务');
+  expect(hostCompatibility('2.14.1', '2.14.1', true)).toContain('满足');
   expect(hostCompatibility('2.14.0', '2.14.0', true,
     { version: '3.1.0', url: '', minimumHost: '3.0.0' })).toContain('手机 3.1.0');
 });

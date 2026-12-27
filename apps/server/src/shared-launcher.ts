@@ -7,7 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import { SharedRpc, type Endpoint } from "./shared-turns.js";
 import { publishEndpoint } from "./shared-windows.js";
-import { asRecord } from "./gateway-values.js";
+import { releaseWhenIdle, releaseLog } from "./shared-release.js";
 
 async function localPort(): Promise<number> {
   const server = createServer();
@@ -161,49 +161,5 @@ export async function launchDesktop(image: string, bin: string, file: string, al
     publish(false);
     await writes;
   }
-  await releaseWhenIdle(cli, monitor, endpoint);
-}
-
-type Monitor = Pick<SharedRpc, "ready" | "request" | "close">;
-
-export async function confirmedIdle(monitor: Monitor): Promise<boolean> {
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  for (;;) {
-    const page = asRecord(await monitor.request("thread/loaded/list", { limit: 1000, ...(cursor ? { cursor } : {}) }));
-    if (!Array.isArray(page?.data)) return false;
-    for (const threadId of page.data) {
-      if (typeof threadId !== "string" || !threadId) return false;
-      const result = asRecord(await monitor.request("thread/read", { threadId, includeTurns: false }));
-      const thread = asRecord(result?.thread);
-      if (thread?.id !== threadId || asRecord(thread.status)?.type !== "idle") return false;
-    }
-    if (page.nextCursor == null) return true;
-    if (typeof page.nextCursor !== "string" || !page.nextCursor || seen.has(page.nextCursor)) return false;
-    cursor = page.nextCursor;
-    seen.add(cursor);
-  }
-}
-
-export async function releaseWhenIdle(cli: Pick<import("node:child_process").ChildProcess, "exitCode" | "signalCode" | "kill">,
-  monitor: Monitor, endpoint: Endpoint, connect: (endpoint: Endpoint) => Promise<Monitor> = SharedRpc.open) {
-  // Only called after desktop exit. Never read the global descriptor here:
-  // a later account switch can already have published a different service.
-  const alive = () => cli.exitCode === null && cli.signalCode === null;
-  try {
-    while (alive()) {
-      try {
-        if (!monitor.ready) {
-          monitor.close();
-          monitor = await connect(endpoint);
-        }
-        if (alive() && await confirmedIdle(monitor) && monitor.ready && alive() && cli.kill()) return;
-      } catch {
-        // Discard even a half-open connection. Only a complete fresh scan
-        // can establish idleness after a timeout.
-        monitor.close();
-      }
-      await wait(5000);
-    }
-  } finally { monitor.close(); }
+  await releaseWhenIdle(cli, monitor, endpoint, { report: releaseLog(file, cli.pid) });
 }

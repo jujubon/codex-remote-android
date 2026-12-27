@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
-import { releaseWhenIdle, startExecution } from "./shared-launcher.js";
+import { startExecution } from "./shared-launcher.js";
+import { releaseWhenIdle, releaseLog } from "./shared-release.js";
 import { publishEndpoint } from "./shared-windows.js";
 
 // Leave non-desktop invocations (including CLI, MCP, and alternate transports)
@@ -74,7 +75,7 @@ export async function serveCockpit(bin: string, file: string, args: string[]) {
     ws?.terminate();
     await publishEndpoint(file, undefined, cli.pid).catch(() => undefined);
     if (!committed) { monitor.close(); cli.kill(); }
-    else await releaseWhenIdle(cli, monitor, endpoint);
+    else await releaseWhenIdle(cli, monitor, endpoint, { report: releaseLog(file, cli.pid) });
   }
   return committed;
 }

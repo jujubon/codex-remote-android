@@ -7,6 +7,17 @@ import { statusType, turnInProgress } from "./gateway-thread-projection.js";
 import { sharedDescriptor } from "./shared-windows.js";
 
 export type Endpoint = { port: number; token: string };
+// Never keep the original server text. It can include private desktop data.
+export class SharedRequestError extends Error {
+  constructor(readonly code: number | undefined, readonly unmaterializedThread?: string) { super("Shared request rejected"); }
+  static from(reply: { code?: unknown; message?: unknown }) {
+    const code = typeof reply.code === "number" && Number.isInteger(reply.code) ? reply.code : undefined;
+    const empty = code === -32600 && typeof reply.message === "string"
+      ? /^thread ([0-9a-f-]{36}) is not materialized yet; thread\/turns\/list is unavailable before first user message$/i.exec(reply.message)
+      : null;
+    return new SharedRequestError(code, empty?.[1]);
+  }
+}
 export interface SharedTurns {
   probe?(): Promise<boolean>;
   read(id: string): Promise<DesktopSnapshot | undefined>;
@@ -17,12 +28,12 @@ export interface SharedTurns {
 // One independent reader. Never start, resume, subscribe to approvals, or
 // shut down a desktop thread on behalf of the phone.
 export class SharedRpc {
-  private readonly calls = new Map<string, (value?: unknown) => void>();
+  private readonly calls = new Map<string, (value?: unknown, failure?: SharedRequestError) => void>();
   constructor(private readonly ws: WebSocket) {
     ws.on("message", raw => {
       try {
         const reply = JSON.parse(raw.toString());
-        if (!reply.method) this.calls.get(reply.id)?.(reply.error ? undefined : reply.result);
+        if (!reply.method) this.calls.get(reply.id)?.(reply.result, reply.error ? SharedRequestError.from(reply.error) : undefined);
       } catch { this.close(); }
     });
     ws.on("error", () => this.close());
@@ -52,10 +63,11 @@ export class SharedRpc {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => finish(), 4500);
-      const finish = (result?: unknown) => {
+      const finish = (result?: unknown, failure?: SharedRequestError) => {
         clearTimeout(timer);
         this.calls.delete(id);
-        if (result === undefined) reject(new Error("No confirmed shared response"));
+        if (failure) reject(failure);
+        else if (result === undefined) reject(new Error("No confirmed shared response"));
         else resolve(result);
       };
       this.calls.set(id, finish);

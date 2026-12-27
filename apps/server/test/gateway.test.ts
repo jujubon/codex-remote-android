@@ -603,6 +603,40 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  it("reports a child writer without leaking its ID, replaying an archive, or guessing from the error code", async () => {
+    const child = "11111111-2222-4333-8444-555555555555";
+    const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async action => {
+      if (action.action === "native-archive") throw new DesktopActionError("occupied", false, "desktop_archive_occupied");
+      return {};
+    });
+    const fallback = bridge.request.bind(bridge);
+    let attempts = 0;
+    bridge.request = async (method, params) => {
+      const { threadId } = params as { threadId?: string };
+      if (method === "thread/read") return { thread: { id: threadId, status: { type: "idle" }, turns: [] } };
+      if (method === "thread/archive") {
+        attempts++;
+        throw new AppServerRequestError(threadId === "other" ? "invalid request" : "thread " + child + " already has an active writer", -32600, null);
+      }
+      return fallback(method, params);
+    };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`],
+      { origin: "capacitor://localhost" });
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+    for (const threadId of ["parent", "other"]) {
+      ws.send(JSON.stringify({ type: "archive.set", threadId, requestId: threadId, archived: true }));
+      await waitFor(() => messages.some(m => m.requestId === threadId));
+    }
+    const error = messages.find(m => m.requestId === "parent");
+    expect(error).toMatchObject({ type: "error", code: "archive_child_busy", message: expect.stringContaining("子对话") });
+    expect(JSON.stringify(error)).not.toContain(child);
+    expect(messages.find(m => m.requestId === "other")).toMatchObject({ type: "error", code: "request_failed" });
+    expect(attempts).toBe(2);
+    ws.close();
+  });
+
   it("recovers phone ownership from thread details when a fresh list omits the mobile source", async () => {
     const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async () => ({}));
     const request = bridge.request.bind(bridge);

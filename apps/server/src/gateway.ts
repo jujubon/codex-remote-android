@@ -1535,17 +1535,23 @@ export class MobileGateway {
         || [...this.approvals.values()].some(request => request.params?.threadId === threadId)) {
       throw new Error("请在任务和待处理操作结束后归档。");
     }
+    let childBusy: GatewayRequestError | undefined;
     try {
       return await this.bridge.request("thread/archive", { threadId });
     } catch (error) {
       if (!(error instanceof Error) || !/already has an active writer/i.test(error.message)) throw error;
-      if (!this.config.desktopOnly) throw new Error("对话仍被 Codex 占用，释放后可重试归档。");
+      const writer = /\bthread ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) already has an active writer/i.exec(error.message)?.[1];
+      if (writer && writer.toLowerCase() !== threadId.toLowerCase()) {
+        childBusy = new GatewayRequestError("archive_child_busy", "关联的子对话仍被 Codex 占用。请等相关任务结束、共享服务释放后再归档。");
+      }
+      if (!this.config.desktopOnly) throw childBusy ?? new Error("对话仍被 Codex 占用，释放后可重试归档。");
     }
 
     try {
       const result = await this.runDesktopAction({ action: "native-archive", threadId });
       if (result.thread_id === threadId) return result;
     } catch (error) {
+      if (childBusy && error instanceof DesktopActionError && error.code === "desktop_archive_occupied" && !error.outcomeUnknown) throw childBusy;
       if (!(error instanceof DesktopActionError) || !error.outcomeUnknown) throw error;
     }
     // If the receipt was lost, verify the persisted state without dispatching a second write.
