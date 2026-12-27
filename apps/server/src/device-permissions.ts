@@ -4,7 +4,7 @@ import { hasPermission, type Actor } from "./paired-devices.js";
 const readRequests = new Set([
   "ping", "completion.resume", "sync.resume", "threads.sync", "threads.list",
   "usage.read", "models.list", "archive.list", "thread.open", "thread.close",
-  "thread.history", "projects.list", "thread.diff.get", "prompt.queue.list",
+  "thread.history", "thread.item", "projects.list", "thread.diff.get", "prompt.queue.list",
 ]);
 
 const chatRequests = new Set([

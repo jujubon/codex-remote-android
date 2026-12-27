@@ -1,5 +1,6 @@
 import type { ModelOption, RemoteMessage, RemoteThread } from '../types/protocol';
 import { asyncQuestionDetail } from './asyncQuestions';
+import { historyReference } from './historyDetail';
 
 export interface CachedHistoryState {
   nextCursor: string | null;
@@ -97,6 +98,8 @@ export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot
         if (message.deliveryState === 'sending') message.deliveryState = 'unconfirmed';
         const question = asyncQuestionDetail({ ...message, detail });
         if (question) return { ...message, detail: question };
+        const roveDetail = historyReference(detail);
+        if (roveDetail) return { ...message, detail: { roveDetail } };
         if (message.role === 'user' && message.id.startsWith('local_') && detail && typeof detail === 'object'
           && 'clientUserMessageId' in detail && typeof detail.clientUserMessageId === 'string') {
           return { ...message, detail: { clientUserMessageId: detail.clientUserMessageId } };

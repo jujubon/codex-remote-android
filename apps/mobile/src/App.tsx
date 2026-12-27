@@ -176,7 +176,8 @@ export function App() {
   const cards = useConversationTransition(messageScope);
   const providerScope = copilotBookmarkScope(messageScope, copilotLogin);
   const [routeLog, setRouteLog] = useState<{ scope: string; rows: RoutePoint[] }>({ scope: '', rows: [] });
-  const routeName = remote.usingEmqx ? 'EMQX' : config?.localUrl && remote.connectionUrl === config.localUrl ? '局域网'
+  const routeName = remote.usingEmqx ? 'EMQX'
+    : remote.routeStats.active === 'local' || (config?.localUrl && remote.connectionUrl === config.localUrl) ? '局域网'
     : config?.backupUrl && remote.connectionUrl === config.backupUrl ? '备用线路' : '主线路';
   useEffect(() => {
     if (!remote.ready) { setRouteLog({ scope: '', rows: [] }); return; }

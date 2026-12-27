@@ -47,6 +47,7 @@ import type { FileTransferManager, StoredUpload } from "./file-transfer.js";
 import { GitDiffError, readGitDiff, type GitDiffSnapshot } from "./git-diff.js";
 import { PromptQueueStore, type StoredPromptQueueItem } from "./prompt-queue.js";
 import { SyncJournal, ThreadIndexStore } from "./sync-state.js";
+import { HistoryWire, historyPayload, legacyHistory, sizedHistory } from "./history-wire.js";
 import { isUsageLimitError, USAGE_LIMIT_MESSAGE } from "./usage-limit.js";
 import { isAntigravityApproval, isAntigravityThread, type AntigravitySessions } from "./antigravity.js";
 import { GatewayRequestError, asRecord, isAbsoluteHostPath, requiredAbsolutePath, requiredString } from './gateway-values.js';
@@ -177,6 +178,8 @@ export class MobileGateway {
   }
 
   private readonly transport: GatewayTransport;
+  private readonly historyWire = new HistoryWire();
+  private readonly detailClients = new WeakSet<WebSocket>();
   private readonly approvals = new Map<number | string, RpcEnvelope>();
   private readonly desktopApprovalKeys = new Set<number | string>();
   private readonly archivedIds = new Set<string>();
@@ -625,6 +628,7 @@ export class MobileGateway {
     this.shared?.close();
     this.nativeDesktopTurns.clear();
     this.transport.close();
+    this.historyWire.clear();
   }
 
   private onConnection(socket: WebSocket): void {
@@ -754,6 +758,8 @@ export class MobileGateway {
         && this.mobileThreads.has(message.threadId) && this.appServerTurns.currentId(message.threadId) === message.expectedTurnId;
       if (startsWork && this.hostUpdating && !steeringExistingTurn)
         throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
+      if ((message.type === "sync.resume" || message.type === "thread.open" || message.type === "thread.history")
+          && message.historyDetails === true) this.detailClients.add(socket);
       switch (message.type) {
         case "ping":
           this.send(socket, { type: "pong", id: message.id, emqxTraffic: emqxTraffic() });
@@ -787,7 +793,8 @@ export class MobileGateway {
               syncVersion: this.syncJournal.version,
               fromCursor: afterCursor ?? 0,
               toCursor: replay.latestCursor,
-              events: replay.events.filter(event => canReceiveMessage(actor, event)),
+              events: replay.events.filter(event => canReceiveMessage(actor, event))
+                .map(event => this.detailClients.has(socket) ? this.projectEvent(event) : event),
             });
           }
           for (const threadId of threadIds)
@@ -878,6 +885,16 @@ export class MobileGateway {
         case "thread.close": {
           const threadId = requiredString(message.threadId, "threadId");
           this.socketThreads.get(socket)?.delete(threadId);
+          break;
+        }
+        case "thread.item": {
+          const threadId = requiredString(message.threadId, "threadId");
+          const key = requiredString(message.key, "key");
+          const requestId = requiredString(message.requestId, "requestId");
+          if (!this.socketThreads.get(socket)?.has(threadId) || this.archivedIds.has(threadId) || this.accountSwitching)
+            throw new GatewayRequestError("item_unavailable", "请先重新打开这段对话。");
+          const part = this.historyWire.chunk(threadId, key, message.offset);
+          this.send(socket, { type: "thread.item", threadId, requestId, key, offset: message.offset, ...part });
           break;
         }
         case "thread.history": {
@@ -1451,6 +1468,7 @@ export class MobileGateway {
 
   private finishLoginChange(verifyUsageAccount: (() => Promise<boolean>) | undefined, applied: boolean) {
     this.accountSwitching = false;
+    if (applied) this.historyWire.clear();
     this.verifyUsageAccount = verifyUsageAccount;
     if (applied) this.desktopIpc?.reconnect();
     this.resumeAfterHostUpdate();
@@ -2670,7 +2688,7 @@ export class MobileGateway {
     this.rememberThreadCwd(threadId, metadataPayload);
     // Older clients report a turn as known as soon as they have any item from it.
     // Replay the newest turns so a reconnect can recover a missed final response.
-    const page = await this.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY, liveTurns.length ? 5000 : undefined)
+    const page = await this.readTurnsPage(threadId, null, limit, knownTurnIds, RECENT_TURNS_TO_REPLAY, liveTurns.length ? 5000 : undefined, true)
       .catch(error => {
         if (!liveTurns.length) throw error;
         return { turns: [], cachedTurns: [], history: undefined };
@@ -2733,7 +2751,7 @@ export class MobileGateway {
     requestedLimit?: number,
     knownTurnIds?: string[],
   ): Promise<void> {
-    const page = await this.readTurnsPage(threadId, cursor ?? null, boundedHistoryLimit(requestedLimit), knownTurnIds);
+    const page = await this.readTurnsPage(threadId, cursor ?? null, boundedHistoryLimit(requestedLimit), knownTurnIds, 0, undefined, true);
     await this.trustDesktopAttachments({ turns: [...page.turns, ...page.cachedTurns] });
     this.replayCachedItems(socket, threadId, page.cachedTurns);
     this.send(socket, {
@@ -2790,6 +2808,7 @@ export class MobileGateway {
     knownTurnIds?: string[],
     replayLatest = 0,
     timeoutMs?: number,
+    forPhone = false,
   ): Promise<{
     turns: Array<Record<string, unknown>>;
     cachedTurns: Array<Record<string, unknown>>;
@@ -2804,13 +2823,14 @@ export class MobileGateway {
           : item.type !== "userMessage" && item.type !== "steeringUserMessage");
       }));
     try {
-      const result = (await this.bridge.request("thread/turns/list", {
+      const fetchPage = async (count: number) => await this.bridge.request("thread/turns/list", {
         threadId,
         ...(cursor ? { cursor } : {}),
-        limit,
+        limit: count,
         sortDirection: "desc",
         itemsView: "full",
-      }, timeoutMs)) as ThreadTurnsListResult;
+      }, timeoutMs) as ThreadTurnsListResult;
+      const result = forPhone ? await sizedHistory(limit, fetchPage) : await fetchPage(limit);
       const recent = result.data ?? [];
       return {
         turns: recent.filter((turn, index) => index < replayLatest || !cached(turn)).reverse(),
@@ -2826,6 +2846,14 @@ export class MobileGateway {
       const result = await this.bridge.request("thread/read", { threadId, includeTurns: true }, timeoutMs);
       const metadata = threadMetadataFromPayload(result, threadId);
       const allTurns = Array.isArray(metadata.turns) ? metadata.turns.filter((turn): turn is Record<string, unknown> => Boolean(asRecord(turn))) : [];
+      if (forPhone) {
+        const { data, nextCursor } = legacyHistory(allTurns, cursor, limit);
+        return {
+          turns: data.filter((turn, index) => index < replayLatest || !cached(turn)).reverse(),
+          cachedTurns: data.filter(cached).reverse(),
+          history: { nextCursor, backwardsCursor: null, hasMore: Boolean(nextCursor), legacyFullHistory: !cursor && !nextCursor },
+        };
+      }
       return {
         turns: allTurns.filter((turn, index) => index >= allTurns.length - replayLatest || !cached(turn)),
         cachedTurns: allTurns.filter(cached),
@@ -3161,19 +3189,47 @@ export class MobileGateway {
     const isDesktopSnapshot =
       message.type === "event" &&
       message.method === "desktop/threadSnapshot";
-    if (isDesktopSnapshot) {
-      if (sockets.length === 0) return;
-      const payload = JSON.stringify(message);
-      for (const socket of sockets) if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, payload);
-      return;
+    const synced = isDesktopSnapshot ? message : this.syncJournal.append(message, threadId);
+    let full: string | undefined;
+    let preview: string | undefined;
+    for (const socket of sockets) {
+      if (!this.transport.canDeliver(socket, message)) continue;
+      if (this.detailClients.has(socket) && synced.type === "event") {
+        preview ??= historyPayload(this.projectEvent(synced));
+        this.transport.sendPayload(socket, preview);
+      } else {
+        full ??= JSON.stringify(synced);
+        this.transport.sendPayload(socket, full);
+      }
     }
-    const synced = this.syncJournal.append(message, threadId);
-    const payload = JSON.stringify(synced);
-    for (const socket of sockets) if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, payload);
+  }
+
+  private projectEvent(message: ServerMessage): ServerMessage {
+    if (message.type !== "event") return message;
+    const params = asRecord(message.params);
+    const id = params?.threadId ?? asRecord(params?.thread)?.id;
+    if (typeof id !== "string" || isAntigravityThread(id)) return message;
+    return { ...message, params: this.historyWire.event(id, params) };
   }
 
   private send(socket: WebSocket, message: ServerMessage): void {
-    if (this.transport.canDeliver(socket, message)) this.transport.sendPayload(socket, JSON.stringify(message));
+    if (!this.transport.canDeliver(socket, message)) return;
+    if (this.detailClients.has(socket)) {
+      if (message.type === "thread") {
+        const envelope = asRecord(message.thread);
+        const thread = asRecord(envelope?.thread);
+        if (thread && typeof thread.id === "string" && !isAntigravityThread(thread.id)) {
+          const projected = { ...message, thread: { ...envelope, thread: this.historyWire.snapshot(thread) } };
+          return this.transport.sendPayload(socket, historyPayload(projected, message.requestId));
+        }
+      } else if (message.type === "thread.history" && !isAntigravityThread(message.threadId)) {
+        const projected = { ...message, turns: this.historyWire.turns(message.threadId, message.turns) };
+        return this.transport.sendPayload(socket, historyPayload(projected, message.requestId));
+      } else if (message.type === "event") {
+        return this.transport.sendPayload(socket, historyPayload(this.projectEvent(message)));
+      }
+    }
+    this.transport.sendPayload(socket, JSON.stringify(message));
   }
 
 }

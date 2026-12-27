@@ -7,9 +7,10 @@ export function RouteTimeline({ rows }: { rows: RoutePoint[] }) {
   const changes = rows.filter((item, i) => rows[i + 1] && item.name !== rows[i + 1].name).length;
   return <details className="session-tools">
     <summary>近期线路变化 · {changes} 次状态切换</summary>
-    <small>仅本次打开 App 期间，记录最近 24 次线路或延迟变化。无测量值时不估算。</small>
+    <small>仅在本次打开 App 期间记录最近 24 次线路变化、断开原因和延迟。</small>
     {rows.map((item, i) => <div className="route-event" key={i}>
-      <time>{new Date(item.at).toLocaleTimeString('zh-CN')}</time><span>{item.name}</span>
+      <time>{new Date(item.at).toLocaleTimeString('zh-CN')}</time>
+      <span>{item.name}{item.note && <><br /><small>{item.note}</small></>}</span>
       <strong>{typeof item.rtt === 'number' ? Math.round(item.rtt) + ' ms' : item.rtt === 'timeout' ? '超时' : '—'}</strong>
     </div>)}
   </details>;

@@ -7,13 +7,23 @@ import type { ServerConfig } from "./config.js";
 import { canReceiveMessage } from "./device-permissions.js";
 import type { Actor, PairedDevices } from "./paired-devices.js";
 
-const maxBufferedBytes = 8 * 1024 * 1024;
+// ws.bufferedAmount includes the entire uncompressed message during deflate.
+// Keep one write in flight per client and count it against the same FIFO budget.
+const maxQueuedBytes = 32 * 1024 * 1024;
+const maxQueuedMessages = 4096;
+const maxWriteAgeMs = 20_000;
+type SendQueue = {
+  frames: { payload: string; bytes: number; deadline: number }[];
+  bytes: number;
+  timer?: NodeJS.Timeout;
+};
 const failureWindowMs = 60_000;
 const maxFailuresPerAddress = 10;
 const maxTrackedAddresses = 4096;
 
 export class GatewayTransport {
   private readonly actors = new WeakMap<WebSocket, Actor>();
+  private readonly outgoing = new WeakMap<WebSocket, SendQueue>();
   private readonly failedAuth = new Map<string, { count: number; resetAt: number }>();
   private readonly server = new WebSocketServer({
     noServer: true,
@@ -50,6 +60,7 @@ export class GatewayTransport {
     }
     this.server.handleUpgrade(request, socket, head, ws => {
       this.actors.set(ws, auth.actor);
+      ws.once("close", () => this.clearQueue(ws));
       onConnect(ws);
     });
   }
@@ -58,13 +69,13 @@ export class GatewayTransport {
     for (const socket of this.clients) {
       const actor = this.actors.get(socket);
       if (actor?.kind === "device" && actor.id === id) {
-        socket.close(revoked ? 4403 : 4410, revoked ? "device authorization revoked" : "device permissions changed");
+        this.closeClient(socket, revoked ? 4403 : 4410, revoked ? "device authorization revoked" : "device permissions changed");
       }
     }
   }
 
   close(): void {
-    for (const socket of this.clients) socket.close(1001, "server shutdown");
+    for (const socket of this.clients) this.closeClient(socket, 1001, "server shutdown");
     this.server.close();
   }
 
@@ -75,11 +86,52 @@ export class GatewayTransport {
 
   sendPayload(socket: WebSocket, payload: string): void {
     if (socket.readyState !== WebSocket.OPEN || !this.actor(socket)) return;
-    if (socket.bufferedAmount > maxBufferedBytes) {
-      socket.terminate();
-      return;
+    const bytes = Buffer.byteLength(payload);
+    let queue = this.outgoing.get(socket);
+    if (!queue) {
+      queue = { frames: [], bytes: 0 };
+      this.outgoing.set(socket, queue);
     }
-    socket.send(payload);
+    if (queue.bytes + bytes > maxQueuedBytes || queue.frames.length >= maxQueuedMessages)
+      return this.closeClient(socket, 1013, "send queue full");
+    queue.bytes += bytes;
+    queue.frames.push({ payload, bytes, deadline: performance.now() + maxWriteAgeMs });
+    if (queue.frames.length === 1) this.sendNext(socket, queue);
+  }
+
+  private sendNext(socket: WebSocket, queue: SendQueue): void {
+    if (socket.readyState !== WebSocket.OPEN || !queue.frames.length) return this.clearQueue(socket);
+    if (!this.actor(socket)) return this.closeClient(socket, 4403, "device authorization revoked");
+    const frame = queue.frames[0];
+    const remaining = Math.ceil(frame.deadline - performance.now());
+    if (remaining <= 0) return this.closeClient(socket, 1013, "send queue timeout");
+    queue.timer = setTimeout(() => this.closeClient(socket, 1013, "send queue timeout"), remaining).unref();
+    try {
+      // Completion covers both asynchronous compression and the socket write.
+      socket.send(frame.payload, error => {
+        if (this.outgoing.get(socket) !== queue) return;
+        clearTimeout(queue.timer);
+        if (error) return this.closeClient(socket, 1011, "send failed");
+        queue.frames.shift();
+        queue.bytes -= frame.bytes;
+        this.sendNext(socket, queue);
+      });
+    } catch {
+      this.closeClient(socket, 1011, "send failed");
+    }
+  }
+
+  private clearQueue(socket: WebSocket): void {
+    const queue = this.outgoing.get(socket);
+    if (!queue) return;
+    clearTimeout(queue.timer);
+    queue.frames.length = 0;
+    this.outgoing.delete(socket);
+  }
+
+  private closeClient(socket: WebSocket, code: number, reason: string): void {
+    this.clearQueue(socket);
+    if (socket.readyState === WebSocket.OPEN) socket.close(code, reason);
   }
 
   private rejectUpgrade(socket: Duplex, status: number, reason: string): void {

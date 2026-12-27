@@ -168,13 +168,14 @@ export type ClientMessage =
   | { type: "ping"; id?: string }
   | { type: "threads.list"; requestId?: string; limit?: number }
   | { type: "threads.sync"; requestId?: string; knownVersion?: number }
-  | { type: "sync.resume"; requestId?: string; syncVersion?: string; cursor?: number; threadIds?: string[] }
+  | { type: "sync.resume"; requestId?: string; syncVersion?: string; cursor?: number; threadIds?: string[]; historyDetails?: boolean }
   | { type: "models.list"; requestId?: string }
   | { type: "projects.list"; requestId?: string }
   | { type: "skills.list"; requestId?: string; cwd?: string }
-  | { type: "thread.open"; requestId?: string; threadId: string; historyLimit?: number; knownTurnIds?: string[] }
+  | { type: "thread.open"; requestId?: string; threadId: string; historyLimit?: number; knownTurnIds?: string[]; historyDetails?: boolean }
   | { type: "thread.close"; requestId?: string; threadId: string }
-  | { type: "thread.history"; requestId?: string; threadId: string; cursor?: string | null; limit?: number; knownTurnIds?: string[] }
+  | { type: "thread.history"; requestId?: string; threadId: string; cursor?: string | null; limit?: number; knownTurnIds?: string[]; historyDetails?: boolean }
+  | { type: "thread.item"; requestId: string; threadId: string; key: string; offset: number }
   | { type: "thread.start"; requestId?: string; cwd?: string; destination?: "projectless" | "newProject"; projectName?: string; model?: string; modelProvider?: string; prompt?: string; mobileManaged?: boolean; preferDesktop?: boolean; assistant?: Assistant; attachments?: MessageAttachment[] }
   | { type: "thread.handoff"; requestId: string; threadId: string }
   | { type: "thread.compact"; requestId?: string; threadId: string }
@@ -223,6 +224,7 @@ export type ServerMessagePayload =
   | { type: "skills"; requestId?: string; skills: SkillOption[] }
   | { type: "thread"; requestId?: string; thread: unknown; history?: ThreadHistoryPageInfo }
   | { type: "thread.history"; requestId?: string; threadId: string; turns: unknown[]; history: ThreadHistoryPageInfo }
+  | { type: "thread.item"; requestId: string; threadId: string; key: string; offset: number; bytes: number; data: string }
   | { type: "thread.handoff.done"; requestId: string; threadId: string; opened: boolean }
   | { type: "thread.compaction.accepted"; requestId?: string; threadId: string }
   | { type: "thread.settings.updated"; requestId?: string; threadId: string; settings?: { model: string | null; effort: string | null; mobileSendOnly?: boolean } }

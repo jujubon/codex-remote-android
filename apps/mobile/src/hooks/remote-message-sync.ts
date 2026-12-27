@@ -1,6 +1,7 @@
 import { type RemoteMessage } from '../types/protocol';
 import { asyncQuestionDetail } from '../lib/asyncQuestions';
 import { messagesForThread } from '../lib/remoteCache';
+import { historyReference } from '../lib/historyDetail';
 import { stableProjectedItemValue } from './remote-message-items';
 import { record, upsertById } from './remote-values';
 
@@ -65,7 +66,8 @@ function preserveFresherLiveMessage(current: RemoteMessage | undefined, incoming
   // Reasoning summaries are replaceable activity labels, not append-only answer text.
   // A newer Desktop snapshot may legitimately replace a long old summary with a short
   // current one, so content length must never decide which reasoning text wins.
-  const currentHasLongerContent = !incomingType.includes('reasoning') && !incoming.asyncAnswerIds
+  const currentHasLongerContent = !historyReference(incoming.detail) && !historyReference(current.detail)
+    && !incomingType.includes('reasoning') && !incoming.asyncAnswerIds
     && current.content.length > incoming.content.length;
   const preventsTerminalDowngrade = current.status !== 'streaming' && incoming.status === 'streaming';
   if (!currentHasLongerContent && !preventsTerminalDowngrade && !preserveObservedTimestamp) return incoming;
@@ -372,13 +374,17 @@ function insertHistoryBeforePending(current: RemoteMessage[], incoming: RemoteMe
 export function knownTurnIds(messages: RemoteMessage[]): string[] {
   const prompts = new Set<string>();
   const replies = new Set<string>();
+  const partial = new Set<string>();
   for (const message of messages) {
     if (!message.turnId) continue;
+    // Detail references may have expired on the host. Refresh the entire turn
+    // even when its prompt and final reply both survived in the phone cache.
+    if (historyReference(message.detail)) partial.add(message.turnId);
     if (message.role === 'user' && !pendingUser(message)) prompts.add(message.turnId);
     if (message.role === 'assistant' && message.assistantPhase !== 'commentary'
       && message.status === 'complete' && message.content.trim()) replies.add(message.turnId);
   }
-  return [...prompts].filter(id => replies.has(id)).slice(-500);
+  return [...prompts].filter(id => replies.has(id) && !partial.has(id)).slice(-500);
 }
 
 export function reconcileMessages(

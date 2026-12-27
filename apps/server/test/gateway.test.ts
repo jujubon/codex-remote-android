@@ -1317,6 +1317,79 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
+  async function startLargeHistory() {
+    const { bridge, port } = await start();
+    const original = bridge.request.bind(bridge);
+    const item = { id: "command-1", type: "commandExecution", command: "example", aggregatedOutput: "数据".repeat(40_000) };
+    const turn = { id: "turn-1", status: "completed", items: [item] };
+    bridge.request = async (method, params) => method === "thread/turns/list"
+      ? { data: (params as { threadId: string }).threadId === "thread-1" ? [turn] : [], nextCursor: null }
+      : original(method, params);
+    async function connect() {
+      const encoded = Buffer.from(token).toString("base64url");
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${encoded}`], { origin: "capacitor://localhost" });
+      type HistoryTurn = { items: Array<{ roveDetail?: { key: string }; aggregatedOutput?: string }> };
+      const messages: Array<{
+        type: string; requestId?: string; data?: string;
+        thread?: { thread: { turns: HistoryTurn[] } }; turns?: HistoryTurn[];
+      }> = [];
+      ws.on("message", data => messages.push(JSON.parse(data.toString())));
+      await waitFor(() => messages.some(row => row.type === "welcome"));
+      const send = (message: object) => ws.send(JSON.stringify({ threadId: "thread-1", ...message }));
+      async function request(requestId: string, message: object) {
+        send({ ...message, requestId });
+        await waitFor(() => messages.some(row => row.requestId === requestId));
+        return messages.find(row => row.requestId === requestId)!;
+      }
+      return { ws, send, request };
+    }
+    return { item, connect };
+  }
+
+  it("previews large history and serves chunks only for the subscribed conversation", async () => {
+    const { item, connect } = await startLargeHistory();
+    const { ws, send, request } = await connect();
+    const page = await request("open", { type: "thread.open", historyDetails: true });
+    const bytes = Buffer.byteLength(JSON.stringify(item));
+    expect(page).toMatchObject({ type: "thread", thread: { thread: { turns: [{ items: [
+      { id: item.id, command: item.command, roveDetail: { bytes, key: expect.any(String) } },
+    ] }] } } });
+    expect(JSON.stringify(page)).not.toContain(item.aggregatedOutput);
+    const key = page.thread!.thread.turns[0]!.items[0]!.roveDetail!.key;
+    const detail = { type: "thread.item", key, offset: 0 };
+    const first = await request("first", detail);
+    expect(first).toMatchObject({ ...detail, bytes, threadId: "thread-1" });
+    const part = Buffer.from(first.data!, "base64");
+    expect(part.length).toBeLessThan(bytes);
+    const second = await request("second", { ...detail, offset: part.length });
+    expect(second).toMatchObject({ ...detail, offset: part.length, bytes, threadId: "thread-1" });
+    expect(JSON.parse(Buffer.concat([part, Buffer.from(second.data!, "base64")]).toString())).toEqual(item);
+
+    const other = await request("other", { type: "thread.history", threadId: "thread-2", historyDetails: true });
+    expect(other.type).toBe("thread.history");
+    await expect(request("cross-thread", { ...detail, threadId: "thread-2" })).resolves.toMatchObject({ type: "error", code: "item_expired" });
+    send({ type: "thread.close" });
+    await expect(request("closed", detail)).resolves.toMatchObject({ type: "error", code: "item_unavailable" });
+    ws.close();
+  });
+
+  it("keeps large history intact on legacy sockets alongside a detail-aware phone", async () => {
+    const { item, connect } = await startLargeHistory();
+    const phone = await connect();
+    const legacy = await connect();
+    const preview = await phone.request("new", { type: "thread.open", historyDetails: true });
+    expect(preview.type).toBe("thread");
+    expect(preview.thread?.thread.turns[0]?.items[0]?.roveDetail).toBeDefined();
+    const page = await legacy.request("old", { type: "thread.open" });
+    expect(page.thread?.thread.turns[0]?.items[0]?.aggregatedOutput).toHaveLength(item.aggregatedOutput.length);
+    expect(page.thread?.thread.turns[0]?.items[0]).toEqual(item);
+    const older = await legacy.request("older", { type: "thread.history", cursor: "older" });
+    expect(older.turns?.[0]?.items[0]?.aggregatedOutput).toHaveLength(item.aggregatedOutput.length);
+    expect(older.turns?.[0]?.items[0]).toEqual(item);
+    phone.ws.close();
+    legacy.ws.close();
+  });
+
   it("opens recent history and pages older turns without a full resume payload", async () => {
     const root = await mkdtemp(join(tmpdir(), "cmr-desktop-image-"));
     closers.push(() => rm(root, { recursive: true, force: true }));

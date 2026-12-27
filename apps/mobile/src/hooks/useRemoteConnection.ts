@@ -2,7 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
-import type { RouteStats } from '../lib/routePolicy';
+import type { ConnectionStats } from '../lib/reconnectPolicy';
 import { defaultNetwork } from '../lib/defaultNetwork';
 import { RemoteSocket } from '../lib/RemoteSocket';
 import type { ConnectionPhase } from '../types/protocol';
@@ -14,7 +14,7 @@ type SessionCallbacks = Pick<ConstructorParameters<typeof RemoteSocket>[0], 'onM
 };
 
 export function useRemoteConnection(serverUrl: string | undefined) {
-  const [routeStats, setRouteStats] = useState<RouteStats>({rtt:{}});
+  const [routeStats, setRouteStats] = useState<ConnectionStats>({rtt:{}});
   const optimize = useCallback(() => socketRef.current?.optimize(), []);
   const socketRef = useRef<RemoteSocket | null>(null);
   const [phase, setPhase] = useState<ConnectionPhase>('idle');
@@ -34,6 +34,7 @@ export function useRemoteConnection(serverUrl: string | undefined) {
 
   const openSession = useCallback((config: RemoteConfig, callbacks: SessionCallbacks) => {
     let closed = false;
+    setRouteStats({ rtt: {} });
     let networkListener: PluginListenerHandle | undefined;
     let appListener: PluginListenerHandle | undefined;
     const socket = new RemoteSocket({
@@ -42,7 +43,7 @@ export function useRemoteConnection(serverUrl: string | undefined) {
       backupUrl: config.backupUrl,
       emqxHost: config.emqxHost,
       routeMode: config.routeMode,
-      onStats: setRouteStats,
+      onStats: stats => { if (!closed) setRouteStats(stats); },
       onEmqx: setUsingEmqx,
       token: config.pairingToken,
       onRoute: url => {

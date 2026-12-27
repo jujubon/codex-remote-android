@@ -11,6 +11,7 @@ import { useNotificationCenter } from './useNotificationCenter';
 import { clearWebNotificationCenter } from '../lib/notificationCenter';
 import { useRemoteConnection } from './useRemoteConnection';
 import { RemoteReceipts } from '../lib/remoteReceipts';
+import { HistoryReader } from '../lib/historyDetail';
 import { initialProjectList, ProjectListRequests } from '../lib/projectListRequests';
 import { describeAsyncAnswer, encodeAsyncAnswers } from '../lib/asyncQuestions';
 import { QuestionReplies, latestQuestionTurn, openQuestionGroups, type AnswerQuestions, type QuestionOutcomes } from '../lib/questionReplies';
@@ -92,6 +93,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     });
   }, []);
   const selectedThreadRef = useRef<string | null>(null);
+  const [historyReader] = useState(() => new HistoryReader(message =>
+    selectedThreadRef.current === message.threadId && !!socketRef.current?.send(message)));
+  useEffect(() => historyReader.attach(), [historyReader, config]);
   const turnIdsRef = useRef<Record<string, string>>({});
   const approvalsRef = useRef<ApprovalRequest[]>([]);
   const threadsRef = useRef<RemoteThread[]>([]);
@@ -970,6 +974,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const handleMessage = useCallback(
     (message: ServerMessage) => {
+      if (historyReader.receive(message)) return;
       if (message.type === 'sync.replay') {
         if (message.syncVersion !== syncVersionRef.current) return;
         for (const event of message.events) handleMessageRef.current(event);
@@ -1267,7 +1272,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             }
             break;
           }
-          if (message.requestId) olderHistoryRequests.current.delete(message.requestId);
+          if (message.requestId) {
+            if (olderHistoryRequests.current.get(message.requestId) !== message.threadId) break;
+            olderHistoryRequests.current.delete(message.requestId);
+          }
           const normalized = normalizeThreadPayload({ thread: { id: message.threadId, turns: message.turns } });
           questionReplies.observeHistory(message.threadId, normalized.messages);
           setMessagesByThread((current) => ({
@@ -1621,6 +1629,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         },
         onPhase: (nextPhase, detail) => {
           if (nextPhase !== 'connected') {
+            historyReader.disconnect();
+            if (olderHistoryRequests.current.size) {
+              olderHistoryRequests.current.clear();
+              setHistoryLoadingByThread({});
+            }
             setNotificationVisit(undefined);
             projectRequests.reset(detail === REVOKED_CONNECTION);
             questionReplies.disconnect();

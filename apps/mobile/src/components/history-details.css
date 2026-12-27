@@ -1,0 +1,21 @@
+.history-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  color: var(--muted);
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.history-details:empty { display: none; }
+.history-details .dock-link { min-height: 44px; justify-self: start; }
+.history-details pre {
+  max-height: 360px;
+  max-width: 100%;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.history-page { display: flex; justify-content: space-between; align-items: center; }
+.history-page button:disabled { opacity: .5; }

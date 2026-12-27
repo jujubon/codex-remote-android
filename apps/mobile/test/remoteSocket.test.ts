@@ -25,7 +25,7 @@ const TestWebSocket = vi.hoisted(() => class TestWebSocket {
   readyState = TestWebSocket.CONNECTING;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: (event: { code: number }) => void;
+  onclose?: (event: { code: number; reason?: string }) => void;
   sent: ClientMessage[] = [];
   close = vi.fn(() => { this.readyState = 3; });
 
@@ -49,16 +49,17 @@ const TestWebSocket = vi.hoisted(() => class TestWebSocket {
 });
 
 function connectedSocket() {
+  const onStats = vi.fn();
   const onResume = vi.fn();
   const onPhase = vi.fn();
   const client = new RemoteSocket({
     serverUrl: 'https://remote.example', token: 'test-token',
-    onResume, onPhase, onMessage: vi.fn(),
+    onResume, onPhase, onStats, onMessage: vi.fn(),
   });
   client.connect();
   const socket = TestWebSocket.instances[0];
   socket.welcome();
-  return { client, socket, onResume, onPhase };
+  return { client, socket, onResume, onPhase, onStats };
 }
 
 describe('RemoteSocket foreground recovery', () => {
@@ -75,6 +76,98 @@ describe('RemoteSocket foreground recovery', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('backs off across brief welcomes and limits opens until a stable pong, without replaying writes', () => {
+    const { client, socket, onPhase, onStats } = connectedSocket();
+    const open = { type:'thread.open', threadId:'long', historyLimit:20, knownTurnIds:['previous'] } as const;
+    const request: ClientMessage = { ...open, knownTurnIds: [...open.knownTurnIds] };
+    client.send({ type:'turn.start', threadId:'long', text:'private' });
+    socket.onclose?.({ code:1006, reason:'wss://private.example/secret' });
+    expect(JSON.stringify([onStats.mock.calls, onPhase.mock.calls])).not.toContain('private');
+    expect(onStats.mock.lastCall?.[0].disconnectReason).toContain('1006');
+    for (const [attempt, wait] of [800, 1600, 3200].entries()) {
+      vi.advanceTimersByTime(wait - 1);
+      expect(TestWebSocket.instances).toHaveLength(attempt + 1);
+      vi.advanceTimersByTime(401);
+      const next = TestWebSocket.instances[attempt + 1];
+      next.welcome();
+      expect(next.sent).toEqual([]);
+      client.send(request);
+      expect(next.sent).toEqual([{ ...request, historyDetails:true, historyLimit:attempt === 0 ? 20 : 2 }]);
+      if (attempt < 2) next.onclose?.({ code:1006 });
+    }
+    const stable = TestWebSocket.instances[3];
+    vi.advanceTimersByTime(20_000);
+    const ping = stable.sent.at(-1);
+    if (ping?.type !== 'ping') throw new Error('expected heartbeat');
+    stable.receive({ type:'pong', id:'stale' });
+    expect(onStats.mock.lastCall?.[0].lightHistory).toBe(true);
+    stable.receive({ type:'pong', id:ping.id });
+    expect(onStats.mock.lastCall?.[0].lightHistory).toBe(false);
+    client.send(request);
+    expect(stable.sent.at(-1)).toMatchObject({ historyLimit:20 });
+    stable.onclose?.({ code:1006 });
+    vi.advanceTimersByTime(1200);
+    expect(TestWebSocket.instances).toHaveLength(5);
+    client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    [1013, 'send queue full', '电脑发送队列已满', true],
+    [1013, 'send queue timeout', '电脑发送超时', true],
+    [1009, '', '单条消息过大', true],
+    [1011, 'send failed', '电脑发送失败', false],
+  ] as const)('records a safe cause for %i %s and reduces known oversize loads immediately', (code, reason, label, light) => {
+    const { client, socket, onStats } = connectedSocket();
+    socket.onclose?.({ code, reason });
+    expect(onStats.mock.lastCall?.[0]).toMatchObject({ disconnectReason:label, lightHistory:light });
+    vi.advanceTimersByTime(1200);
+    const next = TestWebSocket.instances[1];
+    next.welcome();
+    client.send({type:'thread.open',threadId:'test',historyLimit:1});
+    expect(next.sent.at(-1)).toMatchObject({ historyLimit:1 });
+    expect(onStats.mock.lastCall?.[0].disconnectReason).toBeUndefined();
+    client.disconnect();
+  });
+
+  it('does not count manual or network switches as failures', () => {
+    const { client, onStats } = connectedSocket();
+    client.retry();
+    expect(onStats.mock.lastCall?.[0].disconnectReason).toBe('手动重连');
+    TestWebSocket.instances[1].welcome();
+    client.networkChanged({ id:'next', cellular:true });
+    expect(onStats.mock.lastCall?.[0].disconnectReason).toBe('手机网络切换');
+    const next = TestWebSocket.instances[2];
+    next.welcome();
+    client.send({type:'thread.open',threadId:'test',historyLimit:20});
+    expect(next.sent.at(-1)).toMatchObject({ historyLimit:20 });
+    client.disconnect();
+  });
+
+  it('uses the same lightweight opening over EMQX and handles early pongs without leaving recovery', () => {
+    const onStats = vi.fn();
+    const client = new RemoteSocket({serverUrl:'https://remote.example', token:'test-token', emqxHost:'mock.emqxsl.cn',
+      routeMode:'mqtt', onStats, onPhase:vi.fn(), onMessage:vi.fn()});
+    client.connect();
+    for (let i = 0; i < 3; i++) {
+      const next = TestWebSocket.instances[i];
+      next.welcome();
+      for (const id of ['route-0','route-1']) next.receive({type:'pong',id});
+      client.resume();
+      const ping = next.sent.at(-1);
+      if (ping?.type !== 'ping') throw new Error('expected resume probe');
+      next.receive({type:'pong',id:ping.id});
+      client.send({type:'thread.open',threadId:'test',historyLimit:20});
+      expect(next.sent.at(-1)).toMatchObject({ historyLimit:i === 2 ? 2 : 6 });
+      if (i < 2) {
+        next.onclose?.({code:1006});
+        vi.advanceTimersByTime(i ? 2000 : 1200);
+      }
+    }
+    expect(onStats.mock.lastCall?.[0].lightHistory).toBe(true);
+    client.disconnect();
   });
 
   it('in saving mode waits for normal failures and confirmed MQTT pongs, then retries without replay', async () => {

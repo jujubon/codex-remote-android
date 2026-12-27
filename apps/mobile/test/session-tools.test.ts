@@ -18,3 +18,13 @@ it('keeps observed changes only and never reports old latency offline', () => {
   expect(routeSample(stats,false,'LAN').rtt).toBeUndefined();
   expect(recordRoute(rows,routeSample(stats,false,'LAN'))).toHaveLength(2);
 });
+
+it('retains changes in disconnect causes and marks lightweight sessions without carrying stale reasons', () => {
+  const stats = { rtt:{}, disconnectReason:'心跳超时', lightHistory:true };
+  const first = routeSample(stats, false, '主线路');
+  const second = routeSample({ ...stats, disconnectReason:'手机无网络' }, false, '主线路');
+  expect(recordRoute([first], second)).toHaveLength(2);
+  expect(first.note).toBe('心跳超时');
+  expect(routeSample(stats,true,'主线路').note).toContain('轻量恢复');
+  expect(routeSample({ ...stats, lightHistory:false },true,'主线路').note).toBeUndefined();
+});

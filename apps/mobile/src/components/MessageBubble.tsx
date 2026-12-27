@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown, stripDesktopDirectives } from './Markdown';
@@ -8,6 +8,8 @@ import { ChevronRightIcon } from './Icons';
 import { MessageMenuButton } from './MessageTools';
 import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
 import { HostAttachmentUnavailableError } from '../hooks/useRemote';
+import { historyReference } from '../lib/historyDetail';
+import { HistoryDetails, PagedHistoryText } from './HistoryDetails';
 
 const messageTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
@@ -167,7 +169,8 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
   const left = previous.message;
   const right = next.message;
   const messageEqual = left === right || (
-    left.id === right.id && left.role === right.role && left.content === right.content
+    left.id === right.id && left.threadId === right.threadId && left.turnId === right.turnId
+    && left.role === right.role && left.content === right.content
     && left.status === right.status && left.createdAt === right.createdAt
     && left.timestampSource === right.timestampSource
     && left.completedAt === right.completedAt && left.durationMs === right.durationMs
@@ -212,15 +215,17 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
   const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更'
     : !isTool || author === '计划' || author === '命令' ? author : '工具';
   const inspectable = message.collapsible || isTool || isSubagent;
-  const heartbeat = message.role === 'assistant' ? heartbeatSummary(message.content, message.status === 'streaming') : undefined;
+  const reference = historyReference(message.detail);
   const rawPreview = inspectable && !isSubagent ? firstLine(message.content) : '';
   const eventPreview = isSubagent
     ? (agentTargets.length > 0 ? '' : '查看 Subagent 活动')
     : ((isFileChange ? filePreview(rawPreview) : rawPreview) || '查看详情');
-  const menu = onMessageActions && !message.deliveryState && !message.id.startsWith('local_') && message.status !== 'streaming'
-    ? <MessageMenuButton bookmarked={bookmarked} onClick={() => onMessageActions(message)} /> : null;
-  const body = () => <>
-    {heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
+  const renderContent = (display: RemoteMessage, controls?: ReactNode) => {
+    const menu = onMessageActions && !display.deliveryState && !display.id.startsWith('local_') && display.status !== 'streaming'
+      ? <MessageMenuButton bookmarked={bookmarked} onClick={() => onMessageActions(display)} /> : null;
+    const heartbeat = display.role === 'assistant' ? heartbeatSummary(display.content, display.status === 'streaming') : undefined;
+    const text = display.role === 'assistant' ? stripDesktopDirectives(heartbeat?.text ?? display.content) : display.content;
+    const body = reference && text.length > 32768 ? <PagedHistoryText text={text} /> : heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
       <header>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
@@ -230,13 +235,26 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
       </header>
       {heartbeat.text && <Markdown content={heartbeat.text} hideDesktopDirectives />}
     </section> : isDiff
-      ? <DiffView diff={message.content} />
+      ? <DiffView diff={display.content} />
       : isTool
-        ? <pre><code>{message.content}</code></pre>
-        : <Markdown content={message.content} hideDesktopDirectives={message.role === 'assistant'}
-          renderLocalImage={message.role === 'assistant' ? renderLocalImage : undefined} />}
-    <AttachmentGallery message={message} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} />
-  </>;
+        ? <pre><code>{display.content}</code></pre>
+        : <Markdown content={display.content} hideDesktopDirectives={message.role === 'assistant'}
+          renderLocalImage={message.role === 'assistant' ? renderLocalImage : undefined} />;
+    return <>
+      <div className={inspectable ? 'message-detail-content' : `message-bubble ${message.status === 'streaming' ? 'is-streaming' : ''}`}>
+        {body}
+        <AttachmentGallery message={display} onLoad={onLoadAttachment} onDownload={onDownloadAttachment} />
+        {controls}
+        {!inspectable && message.status === 'streaming' && <span className="typing-caret" />}
+      </div>
+      {(menu || (!inspectable && (isUser || message.role === 'assistant'))) &&
+        <MessageCopyButton text={text}>{menu}</MessageCopyButton>}
+    </>;
+  };
+  const content = () => reference
+    ? <HistoryDetails key={JSON.stringify([message.threadId, message.turnId, message.id, reference.key])}
+        message={message} reference={reference} autoLoad={inspectable && !focused}>{renderContent}</HistoryDetails>
+    : renderContent(message);
 
   return (
     <article data-reading-key={readingKey} className={`message-row role-${message.role} ${isProgress ? 'is-progress' : ''} ${isSubagent ? 'is-subagent' : ''} ${message.status === 'failed' ? 'is-failed' : ''}`}
@@ -281,9 +299,8 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
                 <time>{displayTime(message.createdAt, message.timestampSource)}</time>
               </span>
             </summary>
-            {detailsOpen && <div className="message-detail-content">{body()}</div>}
-            {detailsOpen && menu && <MessageCopyButton text={message.content}>{menu}</MessageCopyButton>}
-            {detailsOpen && message.detail != null && <RawEventDetails detail={message.detail} />}
+            {detailsOpen && content()}
+            {detailsOpen && !reference && message.detail != null && <RawEventDetails detail={message.detail} />}
             {message.status === 'streaming' && <span className="typing-caret" />}
           </details>
         ) : (
@@ -297,12 +314,7 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
                 {deliveryLabel && <span className="message-delivery" role="status">{deliveryLabel}</span>}
               </span>
             </header>
-            <div className={`message-bubble ${message.status === 'streaming' ? 'is-streaming' : ''}`}>
-              {body()}
-              {message.status === 'streaming' && <span className="typing-caret" />}
-            </div>
-            {(isUser || message.role === 'assistant' || menu) &&
-              <MessageCopyButton text={isUser ? message.content : stripDesktopDirectives(heartbeat?.text ?? message.content)}>{menu}</MessageCopyButton>}
+            {content()}
             {!sending && onDiscardLocalMessage && canDiscardLocalMessage(message) &&
               <button type="button" className="secondary-button message-delete-local"
                 onClick={() => onDiscardLocalMessage(message.threadId, message.id)}>删除本地消息</button>}

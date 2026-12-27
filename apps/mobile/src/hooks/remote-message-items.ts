@@ -2,6 +2,7 @@ import { isAbsoluteHostPath } from '../lib/hostPath';
 import { type RemoteAttachment, type RemoteMessage } from '../types/protocol';
 import { delegatedAsyncAnswer, describeAsyncAnswer } from '../lib/asyncQuestions';
 import { heartbeatTrigger } from '../lib/heartbeat';
+import { historyReference } from '../lib/historyDetail';
 import { parsedTimestamp, record, stringValue, type UnknownRecord } from './remote-values';
 import { isContextCompactionItem } from './remote-thread-state';
 
@@ -225,6 +226,10 @@ export function itemToMessage(itemValue: unknown, threadId: string, turnId: stri
     toolName = '思考梗概';
     content = textFromContent(item.summary ?? item.text ?? item.content);
     collapsible = true;
+  } else if (normalizedType === 'imagegeneration' && historyReference(item)) {
+    toolName = '图片';
+    content = '展开查看生成的图片';
+    collapsible = true;
   } else if (normalizedType.includes('command')) {
     toolName = '命令';
     const command = textFromContent(item.command);
@@ -287,6 +292,9 @@ export function itemToMessage(itemValue: unknown, threadId: string, turnId: stri
     content = '已按计划启动检查';
   }
   const assistantPhase = role === 'assistant' && (item.phase === 'commentary' || item.phase === 'final_answer') ? item.phase : undefined;
+  if (!content && !attachments.length && !normalizedType.includes('reasoning') && historyReference(item)) {
+    content = '展开查看完整内容';
+  }
   if (!content && attachments.length === 0 && !(assistantPhase && turnInProgress)) return null;
   if (!content && attachments.length > 0) content = attachments.every((attachment) => attachment.type === 'image')
     ? `发送了 ${attachments.length} 张图片`

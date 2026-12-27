@@ -145,7 +145,9 @@ describe('Mobile long-list rendering', () => {
   it('memoizes Markdown and only mounts expensive collapsed details on demand', () => {
     expect(markdownSource).toMatch(/export const Markdown = memo\(function Markdown/);
     expect(messageBubbleSource).toMatch(/export const MessageBubble = memo\(function MessageBubble/);
-    expect(messageBubbleSource).toMatch(/detailsOpen && <div className="message-detail-content">/);
+    expect(messageBubbleSource).toMatch(/detailsOpen && content\(\)/);
+    expect(messageBubbleSource).toMatch(/const content = \(\) => reference\s+\? <HistoryDetails/);
+    expect(messageBubbleSource).toContain('detailsOpen && !reference && message.detail != null && <RawEventDetails');
     expect(messageBubbleSource).toMatch(/open && <pre><code>\{rawDetail\(detail\)\}/);
     expect(messageBubbleSource).not.toMatch(/<code>\{rawDetail\(message\.detail\)\}/);
   });

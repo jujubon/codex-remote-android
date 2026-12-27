@@ -154,7 +154,7 @@ export function turnInProgress(turn: Record<string, unknown>): boolean {
 }
 
 export function boundedHistoryLimit(value: unknown): number {
-  return Math.min(Math.max(typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : 20, 5), 50);
+  return Math.min(Math.max(typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : 20, 1), 50);
 }
 
 export function isMethodUnavailable(error: unknown): boolean {
