@@ -16,6 +16,7 @@ import { hasPermission, PairedDevices, PairingError, type Actor } from "./paired
 import { buildCodexEnvironment, HOST_VERSION, loadConfig } from "./config.js";
 import { DesktopIpcBridge } from "./desktop-ipc-bridge.js";
 import { FileTransferError, FileTransferManager } from "./file-transfer.js";
+import { AssistantImages } from "./assistant-images.js";
 import { clearConfirmation, FileInbox } from "./file-inbox.js";
 import { LAN_PORT, listenForLanDiscovery, trustedLanAddress } from "./lan-discovery.js";
 import { WindowsSwitchDesktop } from "./switch-desktop.js";
@@ -85,7 +86,7 @@ if (attachmentFolder) {
   if (!allowedRoots.includes(uploadDirectory)) allowedRoots.push(uploadDirectory);
 }
 if (allowedRoots.includes(uploadDirectory)) await mkdir(uploadDirectory, { recursive: true, mode: 0o700 });
-const files = await FileTransferManager.create({ allowedRoots, uploadDirectory });
+const files = await FileTransferManager.create({ allowedRoots, uploadDirectory, assistantImages: new AssistantImages(config.codexHome) });
 const inbox = new FileInbox(join(dirname(config.promptQueueFile), "file-inbox.json"), files);
 await files.cleanupOrphanedUploads(promptQueue.protectedFilePaths());
 const antigravityCli = await findAntigravityCli();
@@ -344,6 +345,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
         response.writeHead(200, {
           "content-type": download.mimeType,
           "content-length": String(download.size),
+          "access-control-expose-headers": "Content-Disposition",
           "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(download.fileName)}`,
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",

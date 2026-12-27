@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { AttachmentLoader } from '../lib/hostImagePreview';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
@@ -94,7 +95,7 @@ interface ConversationScreenProps extends MessageToolOptions {
   onResolveApproval: (approvalId: string, decision: ApprovalDecision) => void;
   onDismissCompaction: () => void;
   onOpenThread: (threadId: string) => void;
-  onLoadAttachment?: (path: string, signal?: AbortSignal) => Promise<{ url: string; fileName: string; mimeType: string; size: number }>;
+  onLoadAttachment?: AttachmentLoader;
   onDownloadAttachment?: (path: string) => void;
   onDiscardLocalMessage: (threadId: string, messageId: string) => void;
 }

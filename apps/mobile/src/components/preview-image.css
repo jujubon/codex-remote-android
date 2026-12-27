@@ -13,3 +13,29 @@ html[data-android-app] .local-image-viewport {
 }
 html[data-android-app] .local-image-viewport[data-zoomed] { touch-action: none; }
 html[data-android-app] .local-image-viewport img { pointer-events: none; transform-origin: center; }
+
+/* Fill the available screen without changing the inbox and composer sheets. */
+dialog.inbox-preview.message-picture {
+  width:100%; height:100dvh; max-width:none; max-height:none; inset:0; margin:0;
+  padding:var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
+  background:#0d0e13; color:#fcfcff; border:0; border-radius:0; overflow:hidden;
+}
+dialog.message-picture[open] {
+  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+}
+.message-picture .inbox-preview-controls {
+  padding:6px 10px; background:#171820; font-size:.9375rem; line-height:1.3;
+}
+.message-picture .inbox-preview-controls strong {
+  flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.message-picture .inbox-preview-controls button {
+  background:transparent; color:inherit; min-width:44px; min-height:44px; padding:0 8px; border:0;
+  border-radius:12px; font-size:.875rem; font-weight:600;
+}
+.message-picture .inbox-preview-controls button:active { background:#ffffff21; }
+.message-picture .inbox-preview-content, html[data-android-app] .message-picture .local-image-viewport {
+  grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  height:100%; min-height:0; margin:0; border-radius:0; overflow:clip; background:transparent;
+}
+.message-picture .inbox-preview-content img { max-width:100%; max-height:100%; }

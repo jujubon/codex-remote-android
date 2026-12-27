@@ -1,10 +1,13 @@
-import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
 import { DiffView } from './DiffView';
 import { Markdown, stripDesktopDirectives } from './Markdown';
 import { MessageCopyButton } from './MessageCopyButton';
 import { heartbeatSummary } from '../lib/heartbeat';
-import { ChevronRightIcon } from './Icons';
+import { ChevronRightIcon, CloseIcon } from './Icons';
+import { PreviewImage } from './PreviewImage';
+import { afterDialogClose } from '../lib/dialogMotion';
+import type { AttachmentLoader } from '../lib/hostImagePreview';
 import { MessageMenuButton } from './MessageTools';
 import { canDiscardLocalMessage } from '../hooks/remote-message-sync';
 import { HostAttachmentUnavailableError } from '../hooks/useRemote';
@@ -60,14 +63,24 @@ function filePreview(line: string): string {
 }
 
 
-interface LoadedAttachment {
-  url: string;
-  fileName: string;
-  mimeType: string;
-  size: number;
-}
+type LoadedAttachment = Awaited<ReturnType<AttachmentLoader>>;
 
-type AttachmentLoader = (path: string, signal?: AbortSignal) => Promise<LoadedAttachment>;
+function MessagePicture({ url, name, onClose, onDownload, onError }: {
+  url: string; name: string; onClose: () => void; onDownload?: () => void; onError: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="inbox-preview message-picture" aria-label="图片预览"
+    onClose={event => afterDialogClose(event, onClose)}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <div className="inbox-preview-controls">
+      <button type="button" className="nav-icon-button" aria-label="关闭预览" onClick={() => dialog.current?.close()}><CloseIcon /></button>
+      <strong>{name}</strong>
+      {onDownload && <button type="button" onClick={onDownload}>下载原图</button>}
+    </div>
+    <div className="inbox-preview-content"><PreviewImage src={url} alt={name} onError={onError} /></div>
+  </dialog>;
+}
 
 function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false }: {
   attachment: RemoteAttachment;
@@ -79,21 +92,28 @@ function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false 
   const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [requested, setRequested] = useState(!loadOnRequest);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
-    if (!requested || attachment.type !== 'image' || !onLoad) return;
-    const controller = new AbortController();
-    let objectUrl = '';
+    if (!requested || attachment.type !== 'image') return;
+    setExpanded(false);
     setLoaded(null);
     setError(null);
-    onLoad(attachment.path, controller.signal).then((result) => {
+    if (!onLoad) return;
+    const controller = new AbortController();
+    let objectUrl = '';
+    const request = loadOnRequest ? (attempt ? 'retry' : 'preview') : undefined;
+    onLoad(attachment.path, controller.signal, request).then((result) => {
       if (controller.signal.aborted) { URL.revokeObjectURL(result.url); return; }
       objectUrl = result.url;
+      const expire = () => { setExpanded(false); setLoaded(null); setAttempt(0); setRequested(false); };
+      if (result.session?.aborted) { expire(); return; }
+      result.session?.addEventListener('abort', expire, { signal: controller.signal, once: true });
       setLoaded(result);
     }).catch((reason) => {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason : new Error('图片加载失败'));
     });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [attachment.path, attachment.type, onLoad, attempt, requested]);
+  }, [attachment.path, attachment.type, onLoad, attempt, requested, loadOnRequest]);
 
   if (!requested) return <button type="button" className="secondary-button message-image-trigger" disabled={!onLoad}
     onClick={() => setRequested(true)}>预览图片 · {attachment.name}</button>;
@@ -101,18 +121,25 @@ function AttachmentView({ attachment, onLoad, onDownload, loadOnRequest = false 
   if (error instanceof HostAttachmentUnavailableError) return <div className="message-image-unavailable" role="status">
     <strong>{attachment.name}</strong>
     <small>{error.message}</small>
+    <button type="button" className="secondary-button" onClick={() => setAttempt(value => value + 1)}>重试</button>
   </div>;
 
   if (attachment.type === 'image') {
-    return (
+    const failed = () => setError(new Error('无法显示这张图片。'));
+    const save = onDownload ? () => onDownload(attachment.path) : undefined;
+    const image = loaded && onLoad && <img src={loaded.url} alt={attachment.name} onError={failed} />;
+    return <>
       <figure className="message-attachment message-image-attachment">
         {error ? <div className="attachment-loading" role="status"><span>{error.message}</span>
           <button type="button" className="secondary-button" onClick={() => setAttempt(value => value + 1)}>重试</button>
-        </div> : loaded ? <img src={loaded.url} alt={attachment.name} onError={() => setError(new Error('无法显示这张图片。'))} />
+        </div> : image ? loadOnRequest ? <button className="message-picture-open" type="button"
+          aria-label={`放大查看 · ${attachment.name}`} onClick={() => setExpanded(true)}>{image}</button> : image
           : <div className="attachment-loading" role="status">{onLoad ? '正在加载图片…' : '图片预览不可用。'}</div>}
-        <figcaption><span>{attachment.name}</span><button type="button" onClick={() => onDownload?.(attachment.path)}>下载</button></figcaption>
+        <figcaption><span>{attachment.name}</span><button type="button" disabled={!save} onClick={save}>下载</button></figcaption>
       </figure>
-    );
+      {expanded && loaded && onLoad && !error && <MessagePicture url={loaded.url} name={attachment.name}
+        onClose={() => setExpanded(false)} onDownload={save} onError={failed} />}
+    </>;
   }
   return (
     <button className="message-attachment message-file-attachment" type="button" onClick={() => onDownload?.(attachment.path)}>

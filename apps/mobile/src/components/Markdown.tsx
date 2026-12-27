@@ -1,4 +1,5 @@
 import { Fragment, memo, useState, type ReactNode } from 'react';
+import { localFileTarget, localImagePath, markdownImageLine as imageSyntax } from '@codex-mobile/protocol';
 import { writePhoneClipboard } from '../lib/deviceTools';
 import { MessageMath } from './MessageMath';
 import './message-rich.css';
@@ -10,8 +11,6 @@ interface InlineOptions {
 const createdThreadDirective = /^::created-thread\{(?:threadId|clientThreadId)="[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}"\}\s*$/i;
 const codeFence = /^```([^\s]*)\s*$/;
 const codeFenceEnd = /^```\s*$/;
-const localFileTarget = /^(?:\/?[a-z]:[/\\]|\/(?!\/)|file:\/\/\/)/i;
-const imageSyntax = /^!\[([^\]]*)\]\((?:<([^<>\n]+)>|([^\s)]+))\)\s*$/;
 
 export function stripDesktopDirectives(content: string): string {
   if (!/::created-thread\{/i.test(content)) return content;
@@ -24,14 +23,6 @@ export function stripDesktopDirectives(content: string): string {
     inCode = codeFence.test(line);
     return !createdThreadDirective.test(line);
   }).join('\n');
-}
-
-function localImagePath(target: string): string | undefined {
-  if (!localFileTarget.test(target)) return;
-  const path = target.replace(/^file:\/\//i, '').replace(/^\/(?=[a-z]:[/\\])/i, '');
-  let decoded = path;
-  try { decoded = decodeURI(path); } catch { /* Keep a literal host filename. */ }
-  return /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(decoded) ? decoded : undefined;
 }
 
 /**

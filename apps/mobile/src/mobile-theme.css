@@ -469,6 +469,8 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 }
 .message-image-unavailable strong { font-size: 13px; font-weight: 650; }
 .message-image-unavailable small { color: var(--muted); font-size: 12px; }
+.message-image-unavailable button { min-height: 44px; justify-self: start; }
+.message-picture-open { display: block; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 .code-block { border-color: var(--line); border-radius: 12px; }
 .turn-process > summary {
   display: grid;

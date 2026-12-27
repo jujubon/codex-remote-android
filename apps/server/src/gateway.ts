@@ -315,6 +315,9 @@ export class MobileGateway {
       "notification",
       (message: { method: string; params?: unknown }) => {
         const params = asRecord(message.params);
+        // Register the original Codex payload before wire previews, journal replay or phone delivery.
+        if (message.method === "item/completed" && typeof params?.threadId === "string")
+          this.files?.assistantImages?.rememberItem(params.threadId, params.item);
         if (message.method === "thread/closed" && typeof params?.threadId === "string") {
           this.subscribedMobileThreads.delete(params.threadId);
           this.clearReleaseTimers(params.threadId);
@@ -361,6 +364,7 @@ export class MobileGateway {
           typeof params?.threadId === "string"
         ) {
           const turn = asRecord(params.turn);
+          this.files?.assistantImages?.rememberTurns(params.threadId, [turn]);
           if (turn && typeof turn.id === "string" && isUsageLimitError(turn.error) && this.appServerTurns.markQuotaFailure(params.threadId, turn.id)) {
             turn.quotaLimited = true;
           }
@@ -463,7 +467,7 @@ export class MobileGateway {
       this.upsertThreadSummary({ ...toThreadSummary(thread), status: this.mergedThreadStatus(id, thread.threadRuntimeStatus ?? thread.status) });
       this.syncDesktopApprovals(id, thread);
       const liveThread = projectDesktopLiveThread(this.projectThreadRuntimeStatus(thread));
-      void this.trustDesktopAttachments(liveThread).then(() => {
+      void this.trustDesktopAttachments(id, liveThread).then(() => {
         if (this.desktopThreads.get(id) !== thread) return;
         this.broadcastThread(id, {
           type: "event",
@@ -555,7 +559,7 @@ export class MobileGateway {
       const liveThread = projectDesktopLiveThread(
         this.projectThreadRuntimeStatus(thread),
       );
-      await this.trustDesktopAttachments(liveThread);
+      await this.trustDesktopAttachments(threadId, liveThread);
       if (this.socketThreads.get(socket)?.has(threadId))
         this.send(socket, {
           type: "event",
@@ -629,6 +633,7 @@ export class MobileGateway {
     this.nativeDesktopTurns.clear();
     this.transport.close();
     this.historyWire.clear();
+    this.files?.assistantImages?.clear();
   }
 
   private onConnection(socket: WebSocket): void {
@@ -1468,7 +1473,10 @@ export class MobileGateway {
 
   private finishLoginChange(verifyUsageAccount: (() => Promise<boolean>) | undefined, applied: boolean) {
     this.accountSwitching = false;
-    if (applied) this.historyWire.clear();
+    if (applied) {
+      this.historyWire.clear();
+      this.files?.assistantImages?.clear();
+    }
     this.verifyUsageAccount = verifyUsageAccount;
     if (applied) this.desktopIpc?.reconnect();
     this.resumeAfterHostUpdate();
@@ -2003,7 +2011,7 @@ export class MobileGateway {
     const projection = { ...stored, ...thread, turns, status, threadRuntimeStatus: status,
       name: thread.title ?? thread.name ?? stored?.name, mobileRuntimeActive: false,
       ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) };
-    await this.trustDesktopAttachments(projection);
+    await this.trustDesktopAttachments(threadId, projection);
     if (!valid()) return;
     const summary = toThreadSummary(projection);
     if (complete) {
@@ -2269,8 +2277,9 @@ export class MobileGateway {
     if (await this.promptQueue.pauseThread(threadId, reason)) this.broadcastQueue(threadId);
   }
 
-  private async trustDesktopAttachments(thread: Record<string, unknown>): Promise<void> {
+  private async trustDesktopAttachments(threadId: string, thread: Record<string, unknown>): Promise<void> {
     if (!this.files) return;
+    this.files.assistantImages?.rememberTurns(threadId, canonicalTurns(thread));
     const paths = desktopAttachmentPaths(thread);
     await Promise.all(paths.map(async (path) => {
       try {
@@ -2729,7 +2738,7 @@ export class MobileGateway {
     const status = nativeSnapshotStatus(metadata, turns);
     const thread = { ...metadata, turns, status, threadRuntimeStatus: status, projectless: membership?.projectless, projectLabel: membership?.projectLabel,
         projectId: membership?.projectId, projectRoot: membership?.projectRoot };
-    await this.trustDesktopAttachments({ turns: [...turns, ...page.cachedTurns] });
+    await this.trustDesktopAttachments(threadId, { turns: [...turns, ...page.cachedTurns] });
     this.replayCachedItems(socket, threadId, page.cachedTurns);
     const summary = toThreadSummary(thread);
     this.upsertThreadSummary({ ...summary, status: this.mergedThreadStatus(threadId, summary.status) });
@@ -2752,7 +2761,7 @@ export class MobileGateway {
     knownTurnIds?: string[],
   ): Promise<void> {
     const page = await this.readTurnsPage(threadId, cursor ?? null, boundedHistoryLimit(requestedLimit), knownTurnIds, 0, undefined, true);
-    await this.trustDesktopAttachments({ turns: [...page.turns, ...page.cachedTurns] });
+    await this.trustDesktopAttachments(threadId, { turns: [...page.turns, ...page.cachedTurns] });
     this.replayCachedItems(socket, threadId, page.cachedTurns);
     this.send(socket, {
       type: "thread.history",

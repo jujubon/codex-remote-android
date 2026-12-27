@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rm, rmdir, stat, unlin
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { AssistantImages } from "./assistant-images.js";
 
 const DEFAULT_MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
@@ -41,6 +42,7 @@ export class FileTransferError extends Error {
 export interface FileTransferManagerOptions {
   /** Existing directories whose descendants may be offered for download. */
   allowedRoots: string[];
+  assistantImages?: AssistantImages;
   /** Dedicated upload storage. It must resolve inside an allowed root. */
   uploadDirectory: string;
   maxUploadBytes?: number;
@@ -82,6 +84,7 @@ export interface StoredUpload {
 
 export interface DownloadTicket {
   id: string;
+  modifiedAt?: number;
   fileName: string;
   mimeType: string;
   size: number;
@@ -178,6 +181,7 @@ export function sanitizeFileName(input: string): string {
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".avif": "image/avif",
+  ".bmp": "image/bmp",
   ".csv": "text/csv",
   ".gif": "image/gif",
   ".html": "text/html",
@@ -226,6 +230,7 @@ export class FileTransferManager {
     private readonly uploadTtlMs: number,
     private readonly now: () => number,
     private readonly randomId: () => string,
+    readonly assistantImages?: AssistantImages,
   ) {
     this.allowedRoots = allowedRoots;
     this.uploadDirectory = uploadDirectory;
@@ -280,6 +285,7 @@ export class FileTransferManager {
       uploadTtlMs,
       options.now ?? Date.now,
       options.randomId ?? defaultRandomId,
+      options.assistantImages,
     );
   }
 
@@ -512,6 +518,8 @@ export class FileTransferManager {
   }
 
   async createDownloadTicket(path: string, options: CreateDownloadOptions = {}): Promise<DownloadTicket> {
+    const image = isAbsolute(path) && await this.assistantImages?.verify(resolve(path)).catch(() => undefined);
+    if (image) return this.issueTicket(image.canonical, { oneTime: true }, image.matches, image.modifiedAt);
     return this.issueTicket(await this.resolveAllowedFile(path), options);
   }
 
@@ -522,7 +530,7 @@ export class FileTransferManager {
     return this.issueTicket(canonicalPath, { oneTime: true }, receipt);
   }
 
-  private async issueTicket(canonicalPath: string, options: CreateDownloadOptions, receipt?: ReceiptCheck) {
+  private async issueTicket(canonicalPath: string, options: CreateDownloadOptions, receipt?: ReceiptCheck, modifiedAt?: number) {
     const ttlMs = options.ttlMs ?? this.downloadTtlMs;
     assertPositiveInteger(ttlMs, "ttlMs");
     if (ttlMs > this.maxDownloadTtlMs) {
@@ -537,7 +545,7 @@ export class FileTransferManager {
 
     const id = this.uniqueId(this.downloads);
     const record: DownloadRecord = {
-      receipt, id,
+      receipt, id, modifiedAt,
       canonicalPath,
       fileName: sanitizeFileName(options.fileName ?? basename(canonicalPath)),
       mimeType: options.mimeType == null ? inferMimeType(options.fileName ?? canonicalPath) : normalizeMimeType(options.mimeType),
@@ -685,6 +693,7 @@ export class FileTransferManager {
   private publicTicket(record: DownloadRecord): DownloadTicket {
     return {
       id: record.id,
+      ...(record.modifiedAt !== undefined ? { modifiedAt: record.modifiedAt } : {}),
       fileName: record.fileName,
       mimeType: record.mimeType,
       size: record.size,

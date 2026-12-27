@@ -20,6 +20,7 @@ import { approvalKey, attentionForThread, queueNeedsAttention } from '../lib/att
 import { cancelApprovalNotification, cancelQueueNotification, cancelThreadAttentionNotification, notifyApprovalRequested, notifyCompactionFailed, notifyQueueProblem, notifyThreadAttention, notifyTurnFinished } from '../lib/notifications';
 import { AttachmentUploads, type AttachmentProgress } from '../lib/attachmentUpload';
 import { downloadHostFile, fileServerUrl, saveHostFile, uploadRemoteFile } from '../lib/fileTransfer';
+import { HostImagePreviews, imageAccessProblem, type ImageRequest } from '../lib/hostImagePreview';
 import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
 import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
 import { useRemoteCacheWrites } from './useRemoteCacheWrites';
@@ -116,6 +117,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
   const [compatibility, setCompatibility] = useState<CodexCompatibility>();
   const [deviceAccess, setDeviceAccess] = useState<DeviceAccess>();
+  const [imagePreviews] = useState(() => new HostImagePreviews());
+  useEffect(() => () => imagePreviews.clear(), [imagePreviews, config, phase, lastConnectedAt, deviceAccess]);
   const [hostVersion, setHostVersion] = useState('');
   const [antigravityAvailable, setAntigravityAvailable] = useState(false);
   const [antigravityAttachments, setAntigravityAttachments] = useState(false);
@@ -997,6 +1000,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (typeof message.syncCursor === 'number' && message.syncCursor <= syncCursorRef.current) return;
       switch (message.type) {
         case 'welcome': {
+          imagePreviews.clear();
           usageSwitching.current = message.codexAccountSwitching === true;
           cancelUsageRequest();
           setUsage(null);
@@ -1318,6 +1322,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
             const params = record(message.params);
             const switching = params?.switching;
             if (typeof switching !== 'boolean') break;
+            imagePreviews.clear();
             usageSwitching.current = switching;
             cancelUsageRequest();
             setUsage(null);
@@ -1510,7 +1515,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       }
       if (typeof message.syncCursor === 'number') syncCursorRef.current = Math.max(syncCursorRef.current, message.syncCursor);
     },
-    [notificationStore, beginNotificationVisit, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
+    [imagePreviews, notificationStore, beginNotificationVisit, indexSync, releaseSelection, finishReconnect, applyPermissionModeSnapshot, applyThreadSnapshot, sendReceipts, syncChecks, projectRequests, cancelUsageRequest, clearThreadAttentionNotification, flushPendingMessageDeltas, forgetAntigravityThread, handleEvent, observeCompactionSnapshot, refreshUsage, replaceThreadsAndSyncAttention, reportCompactionFailure, setCurrentTurn, setSelectedPermissionMode, showPermissionModeStatus, updateAttentionNotification, updateCompactionStatus, updateThreadState],
   );
   handleMessageRef.current = handleMessage;
 
@@ -2171,27 +2176,34 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     return accepted;
   }, [setSelectedPermissionMode, showPermissionModeStatus, sendReceipts]);
 
-  const loadHostAttachment = useCallback(async (path: string, signal?: AbortSignal) => {
+  const loadHostAttachment = useCallback(async (path: string, signal?: AbortSignal, request?: ImageRequest) => {
     if (!config) throw new Error('尚未配置 Host 连接。');
     const primary = fileServerUrl(config.serverUrl);
     const current = fileServerUrl(socketRef.current?.serverUrl ?? primary);
-    const route = (serverUrl: string, timeout: number) => downloadHostFile({ serverUrl, token: config.pairingToken }, path,
-      signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout));
+    const session = request ? imagePreviews.signal : undefined;
+    const route = (serverUrl: string, timeout: number) => {
+      const link = { serverUrl, token: config.pairingToken };
+      const signals = [AbortSignal.timeout(timeout)];
+      if (signal) signals.push(signal);
+      if (session) signals.push(session);
+      const stop = AbortSignal.any(signals);
+      return request ? imagePreviews.load(link, path, request, stop) : downloadHostFile(link, path, stop);
+    };
     try {
       const result = await route(current, current === primary ? 22000 : 5000).catch(error => {
-        if (current === primary || signal?.aborted) throw error;
+        if (current === primary || signal?.aborted || session?.aborted || (request && imageAccessProblem(error))) throw error;
         return route(primary, 22000);
       });
-      return { ...result, url: URL.createObjectURL(result.blob) };
+      session?.throwIfAborted();
+      return { ...result, session, url: URL.createObjectURL(result.blob) };
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (error instanceof Error && /file does not exist|no longer available/i.test(error.message))
-        throw new HostAttachmentUnavailableError('电脑上的原文件已移除。');
-      if (error instanceof Error && /outside the allowed roots/i.test(error.message))
-        throw new HostAttachmentUnavailableError('这张图片需要从电脑重新分享。');
+      if (session?.aborted) throw new Error('连接或账号已变化，请重新加载图片。');
+      const problem = imageAccessProblem(error);
+      if (problem) throw new HostAttachmentUnavailableError(problem);
       throw new Error('图片暂时无法加载，请重试。');
     }
-  }, [config]);
+  }, [config, imagePreviews]);
 
   const downloadHostAttachment = useCallback(async (path: string) => {
     if (!config) return;
@@ -2203,6 +2215,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   }, [config]);
 
   const resetRemoteCacheState = useCallback(() => {
+    imagePreviews.clear();
     projectRequests.reset(true);
     questionReplies.reset();
     setThreads([]);
@@ -2242,7 +2255,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     syncVersionRef.current = undefined;
     syncCursorRef.current = 0;
     threadIndexVersionRef.current = undefined;
-  }, [showPermissionModeStatus, projectRequests]);
+  }, [showPermissionModeStatus, projectRequests, imagePreviews]);
 
   const discardLocalRemoteData = useCallback(async () => {
     socketRef.current?.disconnect();

@@ -5,6 +5,7 @@ export type {
 } from "./training-review.js";
 export { readTrainingReviewText, trainingAnalysisSnapshot, trainingVerdict } from "./training-review.js";
 export { isCodexPro, cockpitWindows, type CockpitQuotaWindow } from "./codex-quota.js";
+export { localFileTarget, localImagePath, markdownImageLine } from "./markdown-image.js";
 
 export type MailTodo = {
   id: string;

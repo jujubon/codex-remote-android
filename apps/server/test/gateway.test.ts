@@ -3,7 +3,8 @@ import { desktopProjects, standaloneWorkspace } from "../src/desktop-projects.js
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { AssistantImages } from "../src/assistant-images.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -1388,6 +1389,46 @@ describe("MobileGateway", () => {
     expect(older.turns?.[0]?.items[0]).toEqual(item);
     phone.ws.close();
     legacy.ws.close();
+  });
+
+  it("registers exact assistant images before sending recent, cached, older and live replies", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cmr-assistant-"));
+    closers.push(() => rm(root, { recursive: true, force: true }));
+    const storage = await mkdtemp(join(root, "allowed-"));
+    const files = await FileTransferManager.create({ allowedRoots: [storage], uploadDirectory: storage,
+      assistantImages: new AssistantImages(root) });
+    const { bridge, port } = await start(undefined, undefined, undefined, undefined, files);
+    const folder = join(root, "visualizations", "2026", "12", "18", "thread-1");
+    await mkdir(folder, { recursive: true });
+    const path = (name: string) => join(folder, name + ".png");
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    for (const name of ["new", "cached", "old", "live", "unseen"]) await writeFile(path(name), image);
+    const item = (id: string) => ({ id, type: "agentMessage", phase: "final_answer", text: "![图](" + path(id) + ")" });
+    const turn = (id: string) => ({ id, status: "completed", items: [item(id)] });
+    const base = bridge.request.bind(bridge);
+    bridge.request = async (method, params) => method === "thread/turns/list"
+      ? (params as {cursor?: string}).cursor ? { data: [turn("old")], nextCursor: null }
+        : { data: [turn("new"), turn("cached")], nextCursor: "older" }
+      : base(method, params);
+    const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws', ["codex-mobile-v1", "token." + Buffer.from(token).toString("base64url")],
+      { origin: "capacitor://localhost" });
+    const messages: Record<string, unknown>[] = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    try {
+      await waitFor(() => messages.some(row => row.type === "welcome"));
+      ws.send(JSON.stringify({ type: "thread.open", threadId: "thread-1", requestId: "recent", historyDetails: true, knownTurnIds: ["cached"] }));
+      await waitFor(() => messages.some(row => row.type === "thread" && row.requestId === "recent"));
+      for (const id of ["new", "cached"]) expect((await files.createDownloadTicket(path(id))).size).toBe(image.length);
+      await expect(files.createDownloadTicket(path("old"))).rejects.toMatchObject({ httpStatus: 403 });
+      ws.send(JSON.stringify({ type: "thread.history", threadId: "thread-1", cursor: "older", requestId: "past" }));
+      await waitFor(() => messages.some(row => row.type === "thread.history" && row.requestId === "past"));
+      expect((await files.createDownloadTicket(path("old"))).mimeType).toBe("image/png");
+      bridge.emit("notification", { method: "item/completed", params: { threadId: "thread-1", item: item("live") } });
+      const ticket = await files.createDownloadTicket(path("live"));
+      expect(ticket.modifiedAt).toEqual(expect.any(Number));
+      expect(ticket.oneTime).toBe(true);
+      await expect(files.createDownloadTicket(path("unseen"))).rejects.toMatchObject({ httpStatus: 403 });
+    } finally { ws.close(); }
   });
 
   it("opens recent history and pages older turns without a full resume payload", async () => {

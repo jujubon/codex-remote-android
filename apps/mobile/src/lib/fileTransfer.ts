@@ -148,6 +148,7 @@ export interface RemoteDownloadTicket {
   fileName: string;
   mimeType: string;
   size: number;
+  modifiedAt?: number;
   expiresAt: number;
   oneTime: boolean;
 }
