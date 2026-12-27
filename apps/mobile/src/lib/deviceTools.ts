@@ -106,7 +106,7 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
   const url = new URL(toWebSocketUrl(config.serverUrl));
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
   url.pathname = '/api/device/' + action;
-  const method = ['status', 'monitor', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks', 'clash/status'].includes(action)
+  const method = ['status', 'usage', 'antigravity/usage', 'inbox', 'update/status', 'cockpit/status', 'mail', 'mail/overview', 'mail/tasks', 'clash/status'].includes(action)
     || ['copilot/status', 'copilot/threads', 'copilot/usage'].includes(action)
     || (action === 'training/backup' && body === undefined)
     || ((action === 'cockpit/accounts' || action === 'body-review') && body === undefined)

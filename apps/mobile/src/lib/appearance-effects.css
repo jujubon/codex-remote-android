@@ -24,9 +24,6 @@
     animation:theme-panorama-out 400ms ease-in-out both;
   }
   html[data-motion=on][data-theme-fade] .dock-horizon[data-previous]::after { z-index:2; }
-  @media (min-height:541px) {
-    html[data-motion=on][data-theme-fade] .dock-horizon[data-previous=night]::before { top:26px; }
-  }
   html[data-motion=on][data-theme-fade] :is(.dock-horizon,.dock-top-bar) {
     transition:background-color 380ms ease-in-out;
   }

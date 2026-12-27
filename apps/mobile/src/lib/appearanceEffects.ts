@@ -70,6 +70,7 @@ export function stopThemeEffect() {
 export function reflectEffects(root: HTMLElement, visual: Visuals, limit: EffectLimit) {
   const level = effectLevel(visual, limit);
   root.dataset.effects = level;
+  root.dataset.effectLimited = String(!!limit);
   root.dataset.motion = level === 'quiet' ? 'off' : 'on';
   if (level === 'quiet') stopThemeEffect();
 }

@@ -174,6 +174,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
         </div>
         <div className="studio-sample" ref={preview} style={style} data-mode={phase} data-art={view.name}
           data-material={visual.material} data-chat={chat || undefined} data-wallpaper={!chat || visual.chat || undefined}
+          data-extended={!chat && visual.backdrop && view.name !== 'classic' || undefined}
           data-crop={view.name === 'custom' && !chat || undefined}
           onPointerDown={e => {
             if (!e.isPrimary || busy || view.name !== 'custom' || chat) return;
@@ -189,7 +190,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
           }} onLostPointerCapture={() => { drag.current = null; }}>
           <i aria-hidden="true" />
           {chat ? <><span>助手</span><strong>整理今天的进度</strong><span>已整理好任务清单。</span></> :
-            <><strong>工作台</strong><b>＋ 新对话</b><span>待你处理　2</span></>}
+            <><strong>工作台</strong><b>＋ 新对话</b><span className="studio-connected">电脑已连接 〉</span><span>待你处理　2</span></>}
         </div>
       </div>
       <div className="studio-pictures" role="group" aria-label="主题风景">
@@ -227,6 +228,9 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
         </select></label>
       {theme === 'clock' && <div className="studio-times">{([['sunrise','白天开始'],['sunset','夜晚开始']] as const).map(([key,label]) =>
         <label key={key}>{label}<input type="time" value={visual[key]} onChange={e => update({ [key]: e.target.value })}/></label>)}</div>}
+      <label className="studio-row">风景延伸到页面背景<input type="checkbox" checked={visual.backdrop}
+        onChange={e => { update({ backdrop: e.target.checked }); showChat(false); }} /></label>
+      <small>在工作台、助手列表、健身和电脑等页面显示淡化背景。对话壁纸可单独设置。</small>
       <h3>卡片材质</h3>
       <div className="studio-options" role="group" aria-label="卡片材质">
         {([['solid','纯色'],['soft','半透明'],['glass','磨砂玻璃']] as const).map(([id,title]) =>

@@ -30,9 +30,9 @@ it('temporarily quiets immersive and restores it on charge, with system reductio
     reasons.push(reason);
     reflectEffects(root, prefs, reason);
   }, system, { getBattery:async () => battery });
-  expect(root.dataset).toEqual({ motion:'on', effects:'immersive' });
+  expect(root.dataset).toEqual({ motion:'on', effects:'immersive', effectLimited:'false' });
   await tick();
-  expect(root.dataset).toEqual({ motion:'off', effects:'quiet' });
+  expect(root.dataset).toEqual({ motion:'off', effects:'quiet', effectLimited:'true' });
   system.matches = true; system.dispatchEvent(new Event('change'));
   battery.charging = true; battery.dispatchEvent(new Event('chargingchange'));
   expect(root.dataset.effects).toBe('quiet');
@@ -104,11 +104,13 @@ it('cancels transitions when quiet, never replays a stale ripple, and leaves no 
   beginDaylightFade();
   expect(root.dataset.themeFade).toBe('');
   reflectEffects(root, defaultVisuals, 'battery');
+  expect(root.dataset.effectLimited).toBe('true');
   expect(root.dataset.themeFade).toBeUndefined();
   revealTheme({ x:5, y:5 });
   await Promise.resolve();
   expect(appendChild).not.toHaveBeenCalled();
   reflectEffects(root, defaultVisuals, null);
+  expect(root.dataset.effectLimited).toBe('false');
   revealTheme({ x:20, y:20 });
   revealTheme({ x:190, y:590 });
   await Promise.resolve();

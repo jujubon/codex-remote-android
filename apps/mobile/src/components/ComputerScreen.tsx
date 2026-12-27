@@ -5,9 +5,7 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { ConnectionStatus } from './ConnectionStatus';
 import { ConnectionBeacon } from './ConnectionBeacon';
 import { PhoneReader } from './CrossNetworkReader';
-import { isPairedDeviceToken } from '../lib/devicePairing';
 import './computer-sections.css';
-import { ComputerMonitor } from './ComputerMonitor';
 import type { RoutePoint } from '../lib/sessionTools';
 import { RouteTimeline } from './SessionTools';
 import { DeviceTools } from './DeviceTools';
@@ -112,10 +110,8 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         <div className="computer-utility computer-summary">
           <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
             <div className="computer-connection-actions">
-              <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect />
-              <button type="button" className="dock-link" aria-label="连接详情" onClick={() => onSection('connection')}>
-                详情<ChevronRightIcon />
-              </button>
+              <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect
+                onDetails={() => onSection('connection')} />
             </div>
           </ComputerCardHeading>
           <div className="computer-link">
@@ -127,9 +123,6 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
             <ConnectionBeacon key={scope} phase={phase} />
           </div>
         </div>
-        {canControl && <h2 className="computer-section-label">状态与控制</h2>}
-        {canControl && !isPairedDeviceToken(config.pairingToken) &&
-          <ComputerMonitor config={deviceConfig} connected={connected} />}
         {canControl && <DeviceTools config={deviceConfig} status={status} updateStatus={updateStatus} connected={connected} />}
         <h2 className="computer-section-label">{canControl || canTransfer ? '工具与更新' : '版本管理'}</h2>
         <div className="dock-list">

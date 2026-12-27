@@ -70,7 +70,7 @@ export function copilotProjectChoice(current: ProjectChoice | null | undefined, 
   return choice;
 }
 
-export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onReconnect, conversationId, onConversation,
+export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onConversationSearch, onReconnect, conversationId, onConversation,
   returningFromThread, initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft, listPosition }: {
   listPosition?: RefObject<ThreadListPosition>;
   returningFromThread?: boolean;
@@ -87,6 +87,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   pairedDevice: boolean;
   projects: string[];
   onChangeAssistant: (assistant: AssistantPage) => void;
+  onConversationSearch?: () => void;
   onReconnect: () => void;
   conversationId?: string;
   onConversation: (id?: string) => void;
@@ -648,6 +649,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const issue = error || statusError || account?.message;
   return <>
     <ThreadList accountKey={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
+      onConversationSearch={onConversationSearch}
       messageScope={hostScope} markScope={markScope}
       returningFromThread={returningFromThread} canCreate={canChat} onCreate={cwd => openChat('new', cwd)}
       onSelect={id => openChat(id.slice('copilot:'.length))} onReconnect={onReconnect}

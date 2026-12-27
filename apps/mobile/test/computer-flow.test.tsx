@@ -3,9 +3,9 @@ import { expect, test, vi } from 'vitest';
 import { filterClashNodes } from '../src/components/ClashControlsPanel';
 import { ComputerScreen } from '../src/components/ComputerScreen';
 import { pairingRetryDelay } from '../src/components/DevicePairingDialog';
-import { MonitorSummary } from '../src/components/ComputerMonitor';
 import { BatchProgress } from '../src/components/FileBatch';
-import { monitorSample } from '../src/lib/computerMonitor';
+import { ConnectionStatus } from '../src/components/ConnectionStatus';
+import { REVOKED_CONNECTION } from '../src/lib/RemoteSocket';
 import { inboxClearBody } from '../src/lib/inboxListing';
 
 test('a phone never sends an unscoped clear to a legacy host or accepts incomplete counts', () => {
@@ -30,12 +30,20 @@ test('only a bounded number of status retries are scheduled', () => {
   expect([1, 2, 3, 4, 5].map(pairingRetryDelay)).toEqual([1500, 3000, 6000, null, null]);
 });
 
-test('monitor summary shows direction and distinguishes zero from absent data', () => {
-  const samples = [32, 0].map((cpuPercent, i) => monitorSample({ cpuPercent, sampledAt: 100000 + i })!);
-  const html = renderToStaticMarkup(<MonitorSummary samples={samples} />);
-  expect(html).toContain('0% ↓');
-  expect(html).toContain('—');
-  expect(html).toContain('已暂停采样');
+test('offline recovery and connection details remain separate actions', () => {
+  const view = (detail: string) => renderToStaticMarkup(<ConnectionStatus phase="offline" detail={detail}
+    onReconnect={vi.fn()} onDetails={vi.fn()} compact showReconnect />);
+  const offline = view('离线');
+  expect(offline).toContain('aria-label="重新连接"');
+  expect(offline).toContain('aria-label="连接详情"');
+  expect(offline.match(/<button\b/g)).toHaveLength(2);
+  const revoked = view(REVOKED_CONNECTION);
+  expect(revoked).not.toContain('重新连接');
+  expect(revoked).toContain('查看连接详情');
+  expect(revoked.match(/<button\b/g)).toHaveLength(1);
+  const readOnly = renderToStaticMarkup(<ConnectionStatus phase="connected" onReconnect={vi.fn()} compact />);
+  expect(readOnly).toContain('role="status"');
+  expect(readOnly).not.toContain('<button');
 });
 
 test('one explicit retry per failed file, with completed progress retained across a route change', () => {
@@ -70,5 +78,13 @@ test('computer overview obeys independent file and control permissions', () => {
   expect(view(false, true)).not.toContain('代理控制');
   expect(view(true, false)).toContain('<strong>剪贴板</strong>');
   expect(view(false, false)).not.toContain('文件中心');
-  expect(view(true, true)).toContain('文件中心与剪贴板');
+  const owner = view(true, true);
+  expect(owner).toContain('文件中心与剪贴板');
+  expect(owner).toContain('电脑控制');
+  expect(owner).not.toContain('电脑监控');
+  const actions = owner.match(/<div class="computer-connection-actions">(.*?)<\/div>/)?.[1] ?? '';
+  expect(actions.match(/<button\b/g)).toHaveLength(1);
+  expect(actions).toContain('aria-label="已连接，查看连接详情"');
+  expect(actions.replace(/<[^>]*>/g, '')).toBe('已连接');
+  expect(actions.match(/<svg\b/g)).toHaveLength(1);
 });

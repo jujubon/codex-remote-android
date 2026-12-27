@@ -94,7 +94,6 @@ html[data-theme="dark"][data-accent="blue"] {
 .project-heading strong { font-size: .90625rem; }
 .dock-quota-card { border-radius: var(--surface-radius); box-shadow: var(--surface-shadow); }
 .dock-row-icon, .computer-card-icon, .project-symbol { border-radius: var(--control-radius); }
-.computer-monitor p { color: var(--muted); font-size: .8125rem; line-height: 1.5; margin: 0; }
 .thread-meta .state-label { font-size: .6875rem; border-radius: 6px; }
 .thread-browser .project-filters { background: var(--surface-pressed); }
 .thread-card { border-bottom-color: var(--line); }

@@ -1,5 +1,6 @@
 import type { ConnectionPhase } from '../types/protocol';
 import { REVOKED_CONNECTION } from '../lib/RemoteSocket';
+import { ChevronRightIcon } from './Icons';
 
 const LABELS: Record<ConnectionPhase, string> = {
   idle: '未配置',
@@ -10,8 +11,9 @@ const LABELS: Record<ConnectionPhase, string> = {
   error: '连接异常',
 };
 
-export function ConnectionStatus({ phase, detail, onReconnect, compact = false, showReconnect = false }: {
+export function ConnectionStatus({ phase, detail, onReconnect, onDetails, compact = false, showReconnect = false }: {
   phase: ConnectionPhase; detail?: string; onReconnect: () => void; compact?: boolean; showReconnect?: boolean;
+  onDetails?: () => void;
 }) {
   const canReconnect = detail !== REVOKED_CONNECTION && (phase === 'error' || phase === 'offline' || phase === 'reconnecting');
   const className = `connection-status connection-${phase}`;
@@ -23,9 +25,15 @@ export function ConnectionStatus({ phase, detail, onReconnect, compact = false, 
         {!compact && detail ? <small>{detail}</small> : null}
       </span>
   </>;
-  return canReconnect
-    ? <button className={className} type="button" data-explicit-reconnect={showReconnect || undefined}
+  const details = onDetails && <button type="button" className={canReconnect ? 'connection-details' : className + ' connection-details'}
+    aria-label={canReconnect ? '连接详情' : `${label}，查看连接详情`} onClick={onDetails}>
+    {!canReconnect && content}<ChevronRightIcon />
+  </button>;
+  if (canReconnect) return <>
+    <button className={className} type="button" data-explicit-reconnect={showReconnect || undefined}
       title={detail || LABELS[phase]} aria-label={showReconnect ? '重新连接' : `${label}，点击重连`}
       onClick={onReconnect}>{content}</button>
-    : <span className={className} role="status" aria-label={label} title={detail || LABELS[phase]}>{content}</span>;
+    {details}
+  </>;
+  return details ?? <span className={className} role="status" aria-label={label} title={detail || LABELS[phase]}>{content}</span>;
 }

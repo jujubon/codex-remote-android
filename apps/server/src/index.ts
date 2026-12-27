@@ -5,7 +5,6 @@ import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { ReaderStream } from "./reader-stream.js";
 import { LocalReaderError, localReaderLauncher } from "./local-reader.js";
-import { DeviceMonitor } from "./device-monitor.js";
 import { DeviceTools, readChatAttachmentFolder } from "./device-tools.js";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { AppServerBridge } from "./app-server-bridge.js";
@@ -134,7 +133,6 @@ if (campusMail) {
 const updates = new CompanionUpdates(() => hostWork.begin(), () => hostWork.end());
 await updates.restoreGuard().catch(error => console.warn("[updates] Could not restore update guard", error));
 const heartbeat = gateway.startHeartbeat();
-const resourceMonitor = new DeviceMonitor();
 const device = new DeviceTools(
   deviceSettingsPath,
   process.env.CMR_PHONE_DROP_DIR,
@@ -367,12 +365,6 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
-  if (request.url === "/api/device/monitor") {
-    if (actor.kind !== "owner") { json(response, 403, { error: "仅主设备可查看电脑资源。" }); return; }
-    if (request.method !== "GET") { json(response, 405, { error: "method_not_allowed" }); return; }
-    json(response, 200, await resourceMonitor.read());
-    return;
-  }
   if (request.url?.startsWith("/api/device/clash/")) {
     if (!clash) { json(response, 404, { error: "当前电脑未提供代理控制。" }); return; }
     if (request.method === "GET" && request.url === "/api/device/clash/status") {

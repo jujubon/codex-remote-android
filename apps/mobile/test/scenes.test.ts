@@ -29,6 +29,14 @@ it('uses the forest only for the automatic day default and retains saved choices
   expect(saved.light).toMatchObject({ name: 'lake', zoom: 125 });
   expect(saved.dark.name).toBe('custom');
 });
+it('keeps page backgrounds and conversation wallpaper independent across restarts', () => {
+  expect(parseVisuals({ motion:false })).toMatchObject({ backdrop:true, chat:false });
+  for (const backdrop of [false, true]) for (const chat of [false, true]) {
+    const stored = JSON.stringify({ theme:'clock', visuals:{ backdrop, chat, material:'glass' } });
+    const settings = parseAppearance(stored);
+    expect(visualsFor(parseAppearance(JSON.stringify(settings)))).toMatchObject({ backdrop, chat, material:'glass' });
+  }
+});
 it('keeps navigation, haptics, manual colours and display modes from 2.6', () => {
   const raw = { theme:'light', density:'compact', accent:'ink', haptics:false, third:'tasks' };
   const legacy = parseAppearance(JSON.stringify(raw));

@@ -59,7 +59,7 @@ export function ConversationHub({ scope, threads, messages, attention, connected
   return <dialog ref={dialog} className="conversation-hub" aria-label="全部对话" onClose={onClose}>
     <div className="hub-layout">
       <header className="top-bar">
-        <button type="button" className="nav-icon-button" aria-label="返回工作台" onClick={() => dialog.current?.close()}><ArrowLeftIcon /></button>
+        <button type="button" className="nav-icon-button" aria-label="返回助手列表" onClick={() => dialog.current?.close()}><ArrowLeftIcon /></button>
         <h1>全部对话</h1>
         <button type="button" className="dock-link" onClick={() => change(emptyHub())}>重置</button>
       </header>

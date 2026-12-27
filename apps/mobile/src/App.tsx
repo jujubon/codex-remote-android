@@ -56,6 +56,7 @@ import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
+type HubPage = 'workbench' | AssistantPage;
 const loadingView = (section = '') => <main data-loading={section} className="app-screen load-placeholders" role="status" aria-label="正在打开">
   <span /><div /><div /><div />
 </main>;
@@ -101,9 +102,8 @@ export function App() {
   const workbenchScroll = useRef(0);
   const expandedTasks = useRef({ running: false, pending: false });
   const hubPosition = useRef(emptyHub());
-  const returnToHub = useRef(false);
-  const [tasks, setTasks] = useState(false);
-  const [hubOpen, setHubOpen] = useState(false);
+  const returnToHub = useRef<HubPage | undefined>(undefined);
+  const [hubPage, setHubPage] = useState<HubPage>();
   const [messageFocus, setMessageFocus] = useState<TodoSource>();
   const [notificationTarget, setNotificationTarget] = useState<{ id?: string }>();
   const [notePhoto, setNotePhoto] = useState<File>();
@@ -168,9 +168,10 @@ export function App() {
     ? { ...config, serverUrl: remote.connectionUrl } : config, [config, remote.connectionUrl]);
   const activityConfig = !pairedDevice && remote.phase === 'connected' && visiblePage === 'workbench' && !remote.selectedThreadId ? deviceConfig : undefined;
   const copilotSupported = !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0;
+  const needsCopilotThreads = visiblePage === 'todos' || (hubPage !== undefined && hubPage !== 'workbench');
   const workbenchActivity = useWorkbenchActivity(activityConfig, config ? cacheScope(config.serverUrl, config.pairingToken) : '',
     remote.mailRevision, copilotSupported, !pairedDevice && remote.phase === 'connected'
-      && (visiblePage === 'todos' || remote.selectedThreadId) ? deviceConfig : undefined, visiblePage === 'todos');
+      && (needsCopilotThreads || remote.selectedThreadId) ? deviceConfig : undefined, needsCopilotThreads);
   const { copilotUsage, refreshCopilot, copilotLogin } = workbenchActivity;
   const messageScope = config ? cacheScope(config.serverUrl, config.pairingToken) : '';
   const cards = useConversationTransition(messageScope);
@@ -238,7 +239,7 @@ export function App() {
     setTabDestination(undefined);
     setReturningToList(false);
     setReturningToComputer(false);
-    setHubOpen(false);
+    setHubPage(undefined);
     setMessageFocus(undefined);
     setNotificationTarget(undefined);
     setCopilotReview(undefined);
@@ -282,17 +283,22 @@ export function App() {
     setHomeRoute(route => ({ ...route, todoId: id }));
   }, [goToPage]);
 
+  // A search result can belong to a different assistant than the one that opened search.
+  const returnFromResult = useCallback(() => {
+    const origin = returnToHub.current;
+    returnToHub.current = undefined;
+    goToPage(origin ?? 'workbench', true);
+    setHubPage(origin);
+  }, [goToPage]);
+
   const closeCopilot = useCallback(() => {
+    setCopilotConversation(undefined);
     if (copilotFromWorkbench.current) {
+      copilotFromWorkbench.current = false;
       cards.back('copilot', copilotConversation);
-      goToPage('workbench', true);
-      if (returnToHub.current) { returnToHub.current = false; setHubOpen(true); }
-    }
-    else {
-      setReturningToList(true);
-      setCopilotConversation(undefined);
-    }
-  }, [goToPage, cards, copilotConversation]);
+      returnFromResult();
+    } else setReturningToList(true);
+  }, [returnFromResult, cards, copilotConversation]);
 
   const changeComputerSection = useCallback((section?: ComputerSection) => {
     setHomeRoute(route => ({ ...route, computerSection: section }));
@@ -301,7 +307,7 @@ export function App() {
 
   const openRootThread = useCallback((threadId: string, target?: AttentionTarget, fromWorkbench = false, cardList?: CardList) => {
     threadBackStackRef.current = [];
-    returnToHub.current = false;
+    returnToHub.current = undefined;
     returnToWorkbench.current = fromWorkbench;
     const assistant = threadId.startsWith('antigravity:') ? 'antigravity' : 'codex';
     if (cardList) cards.capture(cardList, assistant, threadId);
@@ -334,11 +340,10 @@ export function App() {
     if (returnToWorkbench.current) {
       returnToWorkbench.current = false;
       cards.back(currentThreadId?.startsWith('antigravity:') ? 'antigravity' : 'codex', currentThreadId);
-      goToPage('workbench', true);
-      if (returnToHub.current) { returnToHub.current = false; setHubOpen(true); }
+      returnFromResult();
     } else setReturningToList(true);
     remote.selectThread(null);
-  }, [goToPage, cards, remote.selectThread, remote.selectedThreadId, selectedAgentByThread]);
+  }, [returnFromResult, cards, remote.selectThread, remote.selectedThreadId, selectedAgentByThread]);
 
   useEffect(() => {
     void loadRemoteConfig().then(setConfig).catch(() => setConfig(null));
@@ -442,7 +447,7 @@ export function App() {
     workbenchScroll.current = 0;
     expandedTasks.current = { running: false, pending: false };
     hubPosition.current = emptyHub();
-    returnToHub.current = false;
+    returnToHub.current = undefined;
     setReviewPrompt(undefined); setNotePhoto(undefined);
     goToPage('workbench');
   }
@@ -578,8 +583,8 @@ export function App() {
             workbenchScroll.current = 0;
             expandedTasks.current = { running: false, pending: false };
             hubPosition.current = emptyHub();
-            returnToHub.current = false;
-            setHubOpen(false);
+            returnToHub.current = undefined;
+            setHubPage(undefined);
             setNotificationTarget(undefined);
             setMessageFocus(undefined);
             setReviewPrompt(undefined); setNotePhoto(undefined);
@@ -636,26 +641,35 @@ export function App() {
   if (copilotSupported) choices.push('copilot');
   const reviewTargets = canCreate ? choices.filter(a => a === 'copilot' ? !!copilotLogin : a !== 'codex' || remote.desktopOnly) : [];
 
+  function openAssistantList() {
+    if (remote.selectedThreadId) remote.selectThread(null);
+    setCopilotConversation(undefined);
+    copilotFromWorkbench.current = false;
+    goToPage(lastAssistantPage.current);
+  }
+  function openConversationSearch() {
+    hubPosition.current = emptyHub();
+    setHubPage(lastAssistantPage.current);
+  }
   function openTasks() {
     goToPage('workbench');
     hubPosition.current = emptyHub();
-    setTasks(true);
-    setHubOpen(true);
+    setHubPage('workbench');
   }
-  function openCopilot(id: string, fromHub = false, cardList?: CardList) {
+  function openCopilot(id: string, origin?: HubPage, cardList?: CardList) {
     if (cardList) cards.capture(cardList, 'copilot', id, providerScope);
     goToPage('copilot', !!cardList);
     copilotFromWorkbench.current = true;
-    returnToHub.current = fromHub;
+    returnToHub.current = origin;
     setCopilotConversation(id);
   }
 
-  function openResult({ id, assistant, messageId }: Pick<HubResult, 'id' | 'assistant' | 'messageId'>, fromHub = false) {
-    const cardList = fromHub && tasks ? 'tasks' : undefined;
-    if (assistant === 'copilot') openCopilot(id, fromHub, cardList);
+  function openResult({ id, assistant, messageId }: Pick<HubResult, 'id' | 'assistant' | 'messageId'>, origin?: HubPage) {
+    const cardList = origin === 'workbench' ? 'tasks' : undefined;
+    if (assistant === 'copilot') openCopilot(id, origin, cardList);
     else {
-      openRootThread(id, fromHub && tasks ? remote.threadAttention[id] : undefined, true, cardList);
-      returnToHub.current = fromHub;
+      openRootThread(id, cardList ? remote.threadAttention[id] : undefined, true, cardList);
+      returnToHub.current = origin;
     }
     if (messageId) setMessageFocus({ threadId: id, assistant, messageId, scope: assistant === 'copilot' ? providerScope : messageScope });
   }
@@ -808,9 +822,9 @@ export function App() {
             onNotifications={() => setNotificationTarget({})} unread={remote.notificationCenter.unread}
             onNew={() => openNewThread(choices.includes(lastAssistantPage.current) ? lastAssistantPage.current : 'codex')}
             onThread={(id, target) => openRootThread(id, target, true, 'workbench')} onReconnect={remote.reconnect}
-            onCopilot={id => openCopilot(id, false, 'workbench')}
+            onCopilot={id => openCopilot(id, undefined, 'workbench')}
             onTasks={openTasks}
-            onAssistant={() => { setTasks(false); hubPosition.current = emptyHub(); setHubOpen(true); }} onTraining={() => goToPage('training')}
+            onAssistant={openAssistantList} onTraining={() => goToPage('training')}
             onMail={pairedDevice ? undefined : id => openMail(id)}
             onTodos={openPersonalTodo}
             onNotes={localNotes ? () => openNotes('workbench') : undefined}
@@ -878,6 +892,7 @@ export function App() {
         ) : visiblePage === 'copilot' ? (
           <CopilotScreen listPosition={copilotPosition} key={cacheScope(config.serverUrl, config.pairingToken)} draftScope={cacheScope(config.serverUrl, config.pairingToken)} config={deviceConfig ?? config}
             phase={remote.phase} phaseDetail={phaseDetail} pairedDevice={pairedDevice} onChangeAssistant={goToPage} onReconnect={remote.reconnect}
+            onConversationSearch={openConversationSearch}
             allowAttachments={!pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.30.0') ?? -1) >= 0}
             manageConversations={(compareReleaseVersions(remote.hostVersion, '1.20.2') ?? -1) >= 0}
             focusScope={messageFocus?.scope}
@@ -896,6 +911,7 @@ export function App() {
             accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
             assistant={visiblePage}
             onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
+            onConversationSearch={openConversationSearch}
             returningFromThread={returningToList}
             canCreate={canWriteChat && remote.phase === 'connected' && (visiblePage === 'codex' || remote.antigravityAvailable)}
             desktopAction={config && canControl && <AssistantDesktopAction assistant={visiblePage} config={config}
@@ -921,7 +937,7 @@ export function App() {
             onReconnect={remote.reconnect}
           />
         )}
-        {visiblePage === 'workbench' && !hubOpen && <CardArrival journey={cards} list="workbench" account={providerScope}
+        {visiblePage === 'workbench' && !hubPage && <CardArrival journey={cards} list="workbench" account={providerScope}
           awaitingAccount={connected && !pairedDevice && !workbenchActivity.copilotThreads} />}
         {visiblePage === 'copilot' && copilotConversation !== undefined && <CardArrival journey={cards}
           thread={conversationCardKey('copilot', copilotConversation)} />}
@@ -932,34 +948,35 @@ export function App() {
           page={homePage === 'notes' && notesOrigin.current !== 'workbench' ? notesOrigin.current : homePage}
           onNavigate={tab => {
             if (tab === 'tasks') return openTasks();
+            if (tab === 'assistant') return openAssistantList();
             if (tab === 'notes') openNotes('workbench');
             else if (tab === 'todos') openPersonalTodo();
             else if (tab === 'mail') openMail();
-            else goToPage(tab === 'assistant' ? lastAssistantPage.current : tab);
+            else goToPage(tab);
             if (tab === 'notes' || tab === 'todos' || tab === 'mail') setTabDestination(tab);
           }} />}
       </div>}
 
-      {hubOpen && visiblePage === 'workbench' && !remote.selectedThreadId && <Suspense fallback={null}>
-        {tasks ? <>
+      {hubPage && visiblePage === hubPage && !remote.selectedThreadId && <Suspense fallback={null}>
+        {hubPage === 'workbench' ? <>
           <TaskCenter scope={messageScope} providerScope={providerScope} threads={workbenchThreads} attention={remote.threadAttention}
           messages={remote.messagesByThread} connected={connected} position={hubPosition} events={remote.notificationCenter.events}
           copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
-          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />
+          onOpen={row => openResult(row, hubPage)} onClose={() => setHubPage(undefined)} />
           <CardArrival journey={cards} list="tasks" account={providerScope}
             awaitingAccount={connected && !pairedDevice && !workbenchActivity.copilotThreads} />
         </>
         : <ConversationHub scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
           messages={remote.messagesByThread} connected={connected} position={hubPosition}
           login={copilotLogin} copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
-          onOpen={row => openResult(row, true)} onClose={() => setHubOpen(false)} />}
+          onOpen={row => openResult(row, hubPage)} onClose={() => setHubPage(undefined)} />}
       </Suspense>}
       {notificationTarget && <Suspense fallback={null}>
         <NotificationCenterSheet key={messageScope} scope={messageScope} center={remote.notificationCenter} threads={workbenchThreads} attention={remote.threadAttention}
           initialThreadId={notificationTarget.id} onClose={() => setNotificationTarget(undefined)}
           onOpenThread={(id, target) => openRootThread(id, target, true)} />
       </Suspense>}
-      {startupUpdate && !hubOpen && !notificationTarget && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
+      {startupUpdate && !hubPage && !notificationTarget && !startupUpdateHandled && !remote.selectedThreadId && !showNewThread && !archiveTarget && !renameTarget && !deleteAntigravityTarget &&
         <StartupUpdateDialog update={startupUpdate} onLater={() => setStartupUpdateHandled(true)} onUpdate={update => {
           setStartupUpdateHandled(true);
           setRequestedUpdate(update);

@@ -76,6 +76,8 @@ function apply() {
   root.dataset.tone = visual.autoColor ? 'auto' : 'manual';
   root.dataset.density = current.density;
   root.dataset.material = visual.material;
+  root.dataset.pageWallpaper = String(visual.backdrop && view.name !== 'classic' && view.opacity > 0);
+  root.dataset.clearArtwork = String(view.brightness === 100 && view.blur === 0);
   reflectEffects(root, visual, limit);
   root.dataset.chatWallpaper = String(visual.chat && view.name !== 'classic' && view.opacity > 0);
   root.style.colorScheme = mode;

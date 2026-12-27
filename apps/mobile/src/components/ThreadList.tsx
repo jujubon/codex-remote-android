@@ -180,6 +180,7 @@ interface ThreadListProps {
   desktopAction?: React.ReactNode;
   position: RefObject<ThreadListPosition>;
   onArchives?: () => void;
+  onConversationSearch?: () => void;
   quota?: React.ReactNode;
   quotaPercent?: number;
   quotaLabel?: string;
@@ -431,7 +432,7 @@ export function ThreadList(props: ThreadListProps) {
   </main>;
 }
 
-function ThreadListContent({ assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
+function ThreadListContent({ assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onConversationSearch, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
   quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
@@ -746,6 +747,10 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
                   updateFilter(filter === label ? '全部项目' : label);
                 }}>{label}</button>)}
             </div>
+            {onConversationSearch && <button type="button" className="management-row management-card" aria-haspopup="dialog" onClick={() => {
+              closeDialogForHandoff(manageRef.current);
+              onConversationSearch();
+            }}><span className="management-icon"><SearchIcon /></span><strong>跨助手搜索与收藏</strong><ChevronRightIcon /></button>}
             {onArchives && <button type="button" className="management-row management-card" onClick={() => {
               closeDialogForHandoff(manageRef.current);
               onArchives();
