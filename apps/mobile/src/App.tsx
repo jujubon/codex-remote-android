@@ -28,7 +28,8 @@ import { AssistantSwitchOrigin, type AssistantPage } from './components/Assistan
 import type { CopilotOverview } from './components/CopilotScreen';
 import { CopilotUsage, copilotQuotaSummary } from './components/CopilotUsage';
 import { AccountUsagePanel } from './components/AccountUsagePanel';
-import { copilotVisibilityScope, projectPathKey, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
+import { copilotVisibilityScope, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
+import { displayThreadProjects } from './lib/threadProjects';
 import { composerDraftKey, forgetComposerDrafts, saveComposerDraft } from './lib/composerDraft';
 import { emptyAttachmentDraft, forgetAttachmentDrafts, saveAttachmentDraft } from './lib/attachmentDrafts';
 import { loadAttachmentCleanupPreference, saveAttachmentCleanupPreference } from './lib/attachmentPreferences';
@@ -207,11 +208,7 @@ export function App() {
       remote.refreshProjects();
     }
   }, [showNewThread, remote.desktopProjectMenus, remote.phase, remote.projectListState, remote.refreshProjects]);
-  const displayThreads = useMemo(() => remote.threads.map(thread => {
-    if (thread.projectLabel || thread.projectless || thread.assistant === 'antigravity') return thread;
-    const projectLabel = projectLabels.get(projectPathKey(thread.projectRoot || thread.cwd));
-    return projectLabel ? { ...thread, projectLabel } : thread;
-  }), [remote.threads, projectLabels]);
+  const displayThreads = useMemo(() => displayThreadProjects(remote.threads, projectLabels), [remote.threads, projectLabels]);
   const pageThreads = useMemo(() => displayThreads.filter(thread => (thread.assistant ?? 'codex') === homePage), [displayThreads, homePage]);
   useEffect(() => {
     if (remote.phase !== 'connected') return;

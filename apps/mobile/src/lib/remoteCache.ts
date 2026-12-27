@@ -1,6 +1,7 @@
 import type { ModelOption, RemoteMessage, RemoteThread } from '../types/protocol';
 import { asyncQuestionDetail } from './asyncQuestions';
 import { historyReference } from './historyDetail';
+import { hasPartialProjects } from './threadProjects';
 
 export interface CachedHistoryState {
   nextCursor: string | null;
@@ -54,9 +55,7 @@ export function sanitizeMessagesByThread(messagesByThread: Record<string, Remote
 // Older clients saved the host's latest version but discarded project IDs.
 // Keep history and replay cursors, and request a full list before trusting deltas.
 export function resumeThreadIndex(snapshot: RemoteCacheSnapshot): number | undefined {
-  if (snapshot.projectIndexFormat !== 1 || snapshot.threads.some(thread =>
-    thread.assistant !== 'antigravity' && !thread.projectless && thread.projectLabel && !thread.projectId
-  )) return undefined;
+  if (snapshot.projectIndexFormat !== 1 || hasPartialProjects(snapshot.threads)) return undefined;
   return snapshot.threadIndexVersion;
 }
 

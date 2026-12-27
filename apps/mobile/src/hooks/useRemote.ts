@@ -24,6 +24,7 @@ import { HostImagePreviews, imageAccessProblem, type ImageRequest } from '../lib
 import { NotificationGenerationGuard, NotificationOperationQueue, settleGuardedNotification } from '../lib/notificationGuard';
 import { cacheScope, clearRemoteCache, loadRemoteCache, messagesForThread, resumeThreadIndex, type CachedHistoryState } from '../lib/remoteCache';
 import { useRemoteCacheWrites } from './useRemoteCacheWrites';
+import { preserveIndexedProject } from '../lib/threadProjects';
 import type {
   AccountUsage,
   ArchiveResult,
@@ -541,10 +542,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     }
   }, [clearThreadAttentionNotification, updateAttentionNotification]);
 
-  const applyThreadSnapshot = useCallback((snapshot: NormalizedThreadPayload) => {
-    const thread = snapshot.thread;
-    if (!thread || indexSync.wasRemoved(thread.id)) return;
-    const previous = threadsRef.current.find(candidate => candidate.id === thread.id);
+  const applyThreadSnapshot = useCallback((snapshot: NormalizedThreadPayload, desktopEvent = false) => {
+    const incoming = snapshot.thread;
+    if (!incoming || indexSync.wasRemoved(incoming.id)) return;
+    const previous = threadsRef.current.find(candidate => candidate.id === incoming.id);
+    const thread = desktopEvent ? preserveIndexedProject(previous, incoming) : incoming;
     if (previous && keepObservedTurn(snapshot, turnIdsRef.current[thread.id], terminalMessageTurnsRef.current)) {
       replaceThreadsAndSyncAttention(sortThreads(upsertById(threadsRef.current, {
         ...thread, state: previous.state, currentTurnStartedAt: previous.currentTurnStartedAt, updatedAt: Math.max(thread.updatedAt, previous.updatedAt),
@@ -649,7 +651,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           observeCompactionSnapshot({ thread: params.thread }, normalized.thread.id);
           const latestTodo = latestPlanMessage(normalized.messages);
           if (latestTodo) setTodoByThread((current) => ({ ...current, [normalized.thread!.id]: latestTodo }));
-          applyThreadSnapshot(normalized);
+          applyThreadSnapshot(normalized, method === 'desktop/threadSnapshot');
           if (selectedThreadRef.current === normalized.thread.id) {
             const observedTurnId = normalized.currentTurnId ?? normalized.messages.at(-1)?.turnId;
             setMessagesByThread((current) => ({ ...current, [normalized.thread!.id]: reconcileThreadSnapshot(current[normalized.thread!.id] ?? [], normalized.messages, normalized.thread!.id, observedTurnId) }));

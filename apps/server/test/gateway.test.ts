@@ -721,6 +721,67 @@ describe("MobileGateway", () => {
     expect(standaloneWorkspace("D:/work/Codex/2026-12-18/check")).toBe(false);
   });
 
+  it("publishes multi-root membership changes in one delta and keeps both roots together on incremental sync", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cmr-project-batch-"));
+    closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+    const file = join(directory, ".codex-global-state.json");
+    const roots = [join(directory, "first"), join(directory, "second")];
+    await writeFile(file, JSON.stringify({ "local-projects": {} }));
+    const { bridge, port } = await start(undefined, undefined, { codexHome: directory, desktopOnly: true });
+    bridge.threadListData = roots.map((cwd, i) => ({ id: `root-${i}`, cwd, updatedAt: i + 1 }));
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<{ type: string; requestId?: string; version: number; upserts?: unknown[] }> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(message => message.type === "welcome"));
+    ws.send(JSON.stringify({ type: "threads.sync", requestId: "initial" }));
+    await waitFor(() => messages.some(message => message.requestId === "initial"));
+    const baseVersion = messages.find(message => message.requestId === "initial")!.version;
+
+    await writeFile(file, JSON.stringify({ "local-projects": { shared: { name: "随行台", rootPaths: roots } } }));
+    ws.send(JSON.stringify({ type: "threads.sync", requestId: "catch-up", knownVersion: baseVersion }));
+    await waitFor(() => messages.some(message => message.requestId === "catch-up"));
+    const broadcasts = messages.filter(message => message.type === "threads.delta" && !message.requestId);
+    expect(broadcasts).toHaveLength(1);
+    const rows = roots.map((cwd, i) => expect.objectContaining({
+      id: `root-${i}`, cwd, projectId: "shared", projectLabel: "随行台", projectRoot: roots[0],
+    }));
+    for (const change of [broadcasts[0], messages.find(message => message.requestId === "catch-up")]) {
+      expect(change).toMatchObject({ type: "threads.delta", baseVersion, version: broadcasts[0].version });
+      expect(change?.upserts).toHaveLength(2);
+      expect(change?.upserts).toEqual(expect.arrayContaining(rows));
+    }
+    expect(broadcasts[0].version).toBeGreaterThan(baseVersion);
+    ws.close();
+  });
+
+  it.each([true, false])("preserves Desktop assignments on restored and live snapshots before list sync (state readable: %s)", async readable => {
+    const directory = await mkdtemp(join(tmpdir(), "cmr-project-restore-"));
+    closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+    const cwd = join(directory, "another");
+    if (readable) await writeFile(join(directory, ".codex-global-state.json"), JSON.stringify({
+      "local-projects": { shared: { name: "随行台", rootPaths: [directory] }, other: { name: "Other", rootPaths: [cwd] } },
+      "thread-project-assignments": { "thread-1": { projectKind: "local", projectId: "shared" } },
+    }));
+    const desktop = new FakeDesktop();
+    const original = { id: "thread-1", cwd, projectId: "from-ipc", projectLabel: "IPC", projectRoot: cwd };
+    desktop.conversation = { ...desktop.conversation, ...original };
+    const { port } = await start(desktop, undefined, { codexHome: directory, desktopOnly: true });
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+    const messages: Array<{ type: string; method?: string; syncVersion?: string; latestCursor?: number; params?: { thread?: unknown } }> = [];
+    ws.on("message", data => messages.push(JSON.parse(data.toString())));
+    await waitFor(() => messages.some(message => message.type === "welcome"));
+    const welcome = messages.find(message => message.type === "welcome")!;
+    ws.send(JSON.stringify({ type: "sync.resume", requestId: "restore", syncVersion: welcome.syncVersion,
+      cursor: welcome.latestCursor, threadIds: ["thread-1"] }));
+    const snapshots = () => messages.filter(message => message.method === "desktop/threadSnapshot").map(message => message.params?.thread);
+    await waitFor(() => snapshots().length === 1);
+    desktop.emit("snapshot", { ...desktop.conversation, name: "updated" });
+    await waitFor(() => snapshots().length === 2);
+    const membership = readable ? { id: "thread-1", cwd, projectless: false, projectLabel: "随行台", projectId: "shared", projectRoot: directory } : original;
+    expect(snapshots()).toMatchObject([membership, { ...membership, name: "updated" }]);
+    ws.close();
+  });
+
   it("publishes project membership on the first list and pushes changes without opening the thread", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cmr-project-membership-"));
     closers.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));

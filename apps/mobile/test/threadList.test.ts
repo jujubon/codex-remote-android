@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { displayThreadProjects, hasPartialProjects, preserveIndexedProject } from '../src/lib/threadProjects';
+import { resumeThreadIndex } from '../src/lib/remoteCache';
 import {
   PROJECT_AUTO_COLLAPSE_THRESHOLD,
   PROJECT_COLLAPSE_STORAGE_KEY,
@@ -55,6 +57,47 @@ class MemoryStorage {
 }
 
 describe('ThreadList project grouping', () => {
+  const known = { ...thread('indexed', 'D:/other-root', 1), projectId: 'p', projectRoot: 'D:/Code/app', projectLabel: '随行台' };
+  const bare = thread('partial', '\\\\?\\d:\\code\\APP\\', 2);
+
+  it('shows one project before sync and requests a full list even if the partial row has no label', () => {
+    const rows = [bare, known];
+    const display = displayThreadProjects(rows, new Map());
+    expect(groupThreadsByCwd(display)).toEqual([{ cwd: known.projectRoot, items: display }]);
+    expect(display[0]).toMatchObject({ projectId: 'p', projectLabel: '随行台', cwd: bare.cwd });
+    expect(rows[0]?.projectId).toBeUndefined();
+    expect(resumeThreadIndex({ schema: 4, savedAt: 0, threads: rows, threadIndexVersion: 7, projectIndexFormat: 1,
+      syncCursor: 9, selectedThreadId: null, messagesByThread: {}, historyByThread: {} })).toBeUndefined();
+    expect(hasPartialProjects(display)).toBe(false);
+    expect(groupThreadsByCwd(display, path => path === known.projectRoot)[0]?.cwd).toBe('无项目对话');
+  });
+
+  it('uses a known primary root without changing the working folder or grouping by title', () => {
+    const secondary = { ...bare, cwd: 'D:/secondary', projectRoot: 'D:/code/app/', projectLabel: '随行台' };
+    const peer = { ...known, id: 'peer', projectId: 'q', projectRoot: 'D:/Code/peer' };
+    const another = { ...thread('elsewhere', 'D:/Code/unrelated', 5), projectLabel: known.projectLabel };
+    const rows = displayThreadProjects([known, secondary, peer, another], new Map());
+    expect(rows[1]).toMatchObject({ projectId: 'p', cwd: 'D:/secondary', projectRoot: known.projectRoot });
+    expect(rows[3]?.projectId).toBeUndefined();
+    expect(groupThreadsByCwd(rows)).toHaveLength(3);
+  });
+
+  it('does not guess across shared roots, conflicting labels, projectless chats or assistants', () => {
+    const other = { ...known, id: 'second', projectId: 'other' };
+    expect(displayThreadProjects([known, other, bare], new Map())[2]).toBe(bare);
+    const excluded = [{ ...bare, projectLabel: '其他' }, { ...bare, projectless: true },
+      { ...bare, assistant: 'antigravity' as const }, { ...bare, cwd: 'D:/Code/app/nested' }];
+    expect(displayThreadProjects([known, ...excluded], new Map()).slice(1)).toEqual(excluded);
+    expect(hasPartialProjects([known, ...excluded.slice(1)])).toBe(false);
+  });
+
+  it('ignores stale live ownership without dropping task progress', () => {
+    const live = { ...known, projectId: 'old', projectLabel: '旧', projectRoot: 'D:/old', state: 'running' as const };
+    expect(preserveIndexedProject(known, live)).toEqual({ ...known, state: 'running' });
+    expect(preserveIndexedProject({ ...bare, projectless: true }, live)).toMatchObject({ projectless: true, projectId: undefined });
+    expect(preserveIndexedProject(undefined, live)).toBe(live);
+  });
+
   it('groups desktop roots by project identity while retaining the real working directories', () => {
     const project = { projectId: 'p', projectLabel: 'Shared', projectRoot: '/work/a' };
     const first = { ...thread('a', '/work/old', 2), ...project };

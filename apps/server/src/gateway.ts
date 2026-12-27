@@ -467,12 +467,15 @@ export class MobileGateway {
       this.upsertThreadSummary({ ...toThreadSummary(thread), status: this.mergedThreadStatus(id, thread.threadRuntimeStatus ?? thread.status) });
       this.syncDesktopApprovals(id, thread);
       const liveThread = projectDesktopLiveThread(this.projectThreadRuntimeStatus(thread));
-      void this.trustDesktopAttachments(id, liveThread).then(() => {
+      void Promise.all([
+        this.trustDesktopAttachments(id, liveThread),
+        this.membershipKnown ? undefined : this.refreshProjectMembership(),
+      ]).then(() => {
         if (this.desktopThreads.get(id) !== thread) return;
         this.broadcastThread(id, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: liveThread },
+          params: { thread: this.withDesktopSnapshotMembership(liveThread) },
         });
       });
     });
@@ -559,12 +562,13 @@ export class MobileGateway {
       const liveThread = projectDesktopLiveThread(
         this.projectThreadRuntimeStatus(thread),
       );
-      await this.trustDesktopAttachments(threadId, liveThread);
+      // A restored subscription can arrive before the first threads.sync.
+      await Promise.all([this.trustDesktopAttachments(threadId, liveThread), this.refreshProjectMembership()]);
       if (this.socketThreads.get(socket)?.has(threadId))
         this.send(socket, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: liveThread },
+          params: { thread: this.withDesktopSnapshotMembership(liveThread) },
         });
     } catch (error) {
       console.warn(`[desktop-ipc] failed to restore ${threadId}`, error);
@@ -2384,6 +2388,13 @@ export class MobileGateway {
   private membershipKnown = false;
   private projects = desktopProjects({});
 
+  private withDesktopSnapshotMembership(thread: Record<string, unknown>): Record<string, unknown> {
+    // An unavailable Desktop state file is not a project removal.
+    if (!this.membershipKnown) return thread;
+    const { projectless, projectLabel, projectId, projectRoot } = this.withMembership([toThreadSummary(thread)])[0]!;
+    return { ...thread, projectless, projectLabel, projectId, projectRoot };
+  }
+
   private withMembership(threads: ThreadSummary[]): ThreadSummary[] {
     return threads.map(thread => {
       if (thread.assistant === "antigravity") return thread;
@@ -2417,17 +2428,21 @@ export class MobileGateway {
       this.projects = projects;
       this.projectlessIds = next;
       this.membershipKnown = true;
+      // Apply one Desktop revision atomically on the phone, even for multi-root projects.
+      const baseVersion = this.threadIndex.currentVersion;
+      const upserts: ThreadSummary[] = [];
       for (const thread of this.threadIndex.snapshot()) {
         if (thread.assistant === "antigravity") continue;
         const { projectless, projectLabel, projectId, projectRoot } = this.withMembership([thread])[0]!;
         if (thread.projectless === projectless && thread.projectLabel === projectLabel &&
             thread.projectId === projectId && thread.projectRoot === projectRoot) continue;
         const change = this.threadIndex.patch(thread.id, { projectless, projectLabel, projectId, projectRoot });
-        if (change) this.broadcast({
-          type: "threads.delta", baseVersion: change.version - 1, version: change.version,
-          upserts: change.upserts, removedIds: [],
-        });
+        if (change) upserts.push(...change.upserts);
       }
+      if (upserts.length) this.broadcast({
+        type: "threads.delta", baseVersion, version: this.threadIndex.currentVersion,
+        upserts, removedIds: [],
+      });
     })().catch(() => {
       // Desktop can replace its state file while we read it.
     }).finally(() => { this.membershipLoad = undefined; });
