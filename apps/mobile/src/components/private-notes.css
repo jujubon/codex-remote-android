@@ -128,6 +128,19 @@
 .notes-section-heading strong { font-size: .875rem; }
 .notes-section-heading small { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .notes-action-grid, .notes-compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.notes-form .notes-action-grid {
+  position: relative; gap: 2px;
+  border-radius: var(--control-radius); background: var(--surface-subtle);
+}
+.notes-form .notes-action-grid::before {
+  content: ""; position: absolute; top: 25%; bottom: 25%; left: 50%;
+  width: 1px; background: var(--line-strong); pointer-events: none;
+}
+.notes-form .notes-action-grid > button {
+  min-width: 0; border: 0; border-radius: var(--control-radius);
+  background: transparent; color: var(--accent); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere;
+}
+.notes-form .notes-action-grid > button:active:not(:disabled) { background: var(--surface-pressed); }
 .notes-action-grid > button, .notes-ai > button {
   display: flex;
   align-items: center;
@@ -150,7 +163,7 @@
 .notes-editor-photo { grid-template-columns: min(31%, 96px) minmax(0, 1fr); align-items: start; gap: 10px; }
 .notes-photo-controls { min-width: 0; display: grid; gap: 6px; align-self: center; }
 .notes-photo-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.notes-photo-actions .secondary-button { min-height: 44px; padding-inline: 8px; font-size: .8125rem; }
+.notes-photo-actions .dock-link, .notes-photo-heading-actions .dock-link { min-width: 44px; justify-content: center; font-size: .8125rem; }
 .notes-photo-actions .notes-delete { margin: 0; }
 .notes-photo img, .notes-photo-placeholder {
   display: grid;

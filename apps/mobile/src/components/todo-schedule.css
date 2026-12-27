@@ -1,27 +1,35 @@
 .todo-repeat-grid, .todo-weekdays {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  gap: 3px;
+  border-radius: 14px;
+  padding: 3px;
+  background: var(--surface-subtle);
 }
-.todo-weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.todo-weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; padding-inline: 0; }
 .todo-repeat-grid button, .todo-weekdays button, .todo-month-day select {
   min-height: 44px;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
-  color: var(--ink);
-  background: var(--surface);
+  color: var(--muted);
+  background: transparent;
   font: inherit;
   font-size: .875rem;
   padding: 4px;
 }
-.todo-month-day select { padding-inline: 12px; }
+.todo-month-day select { padding-inline: 12px; color: var(--ink); background: var(--surface); border-color: var(--line); }
 .todo-editor .todo-month-day { align-items: center; }
 .todo-repeat-grid [aria-pressed=true], .todo-weekdays [aria-pressed=true] {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
   color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--surface);
   font-weight: 650;
+}
+.todo-weekdays [aria-pressed=true] { background: var(--accent-soft); }
+.todo-repeat-grid button:active, .todo-weekdays button:active { background: var(--surface-pressed); }
+@media (forced-colors: active) {
+  .todo-repeat-grid [aria-pressed=true], .todo-weekdays [aria-pressed=true] { border-color: Highlight; }
 }
 .todo-checklist { margin: 0 12px 0 44px; padding-bottom: 6px; font-size: .8125rem; }
 @media (prefers-reduced-motion: no-preference) {

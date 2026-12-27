@@ -47,9 +47,11 @@ Copy-Item "$root\node_modules\ws" -Destination $modules -Force -Recurse
 # Include MQTT.js and its runtime dependencies only in the Windows package.
 & node.exe (Join-Path $root 'scripts\package-mqtt.mjs') $modules
 if ($LASTEXITCODE -ne 0) { throw 'Could not package MQTT.js' }
-Copy-Item "$root\node_modules\qrcode-generator" -Destination $modules -Force -Recurse
+# Copy production files directly. PowerShell 5.1 -Exclude does not skip nested folders.
+& node.exe (Join-Path $root 'scripts\package-qr-and-zod.mjs') $modules
+if ($LASTEXITCODE -ne 0) { throw 'Could not package qrcode-generator and zod' }
 $copilotPackages = @('@microsoft/copilot-sdk', '@microsoft/copilot-sdk-win32-x64', 'koffi',
-    '@koromix/koffi-win32-x64', 'lossless-json', 'vscode-jsonrpc', 'zod')
+    '@koromix/koffi-win32-x64', 'lossless-json', 'vscode-jsonrpc')
 foreach ($name in $copilotPackages) {
     $package = Join-Path "$root\node_modules" $name
     if (!(Test-Path -LiteralPath (Join-Path $package 'package.json') -PathType Leaf)) {

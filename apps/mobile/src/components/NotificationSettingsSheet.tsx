@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { CodexBackground, type NotificationKind, type NotificationMode } from '../lib/background';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
-import { ChevronRightIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, GaugeIcon } from './Icons';
+import { DisclosurePanel } from './DisclosurePanel';
 import { NotificationDiagnostics } from './NotificationDiagnostics';
+import './notification-settings.css';
 
 const groups: { title: string; rows: [NotificationKind, string, string][] }[] = [
   { title: '助手', rows: [
@@ -28,9 +31,11 @@ const labels: Record<NotificationMode, string> = {
   banner: '可横幅', sound: '有声', silent: '静默', off: '已关闭',
 };
 
-export function NotificationSettingsSheet({ onClose }: { onClose: () => void }) {
+export function NotificationSettingsSheet({ paired = false, onClose }: { paired?: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const checksId = useId();
+  const [expanded, setExpanded] = useState(false);
   const [settings, setSettings] = useState<Awaited<ReturnType<typeof CodexBackground.notificationSettings>>>();
   const [error, setError] = useState('');
 
@@ -61,7 +66,14 @@ export function NotificationSettingsSheet({ onClose }: { onClose: () => void }) 
     <p className="utility-muted">点选一项，在系统里调整横幅、声音或静默。</p>
     {settings && !settings.allowed && <button type="button" className="secondary-button" onClick={() => openSettings()}>开启系统通知</button>}
     {error && <p className="computer-feedback" role="alert" data-tone="error">{error}</p>}
-    <NotificationDiagnostics paired={false} />
+    {Capacitor.getPlatform() === 'android' && <div className="notification-checks">
+      <button type="button" aria-expanded={expanded} aria-controls={checksId} onClick={() => setExpanded(open => !open)}>
+        <GaugeIcon aria-hidden="true" /><span>通知自检</span><ChevronDownIcon aria-hidden="true" />
+      </button>
+      <DisclosurePanel id={checksId} open={expanded}>
+        <NotificationDiagnostics paired={paired} active={expanded} />
+      </DisclosurePanel>
+    </div>}
     {groups.map(group => <section className="notification-settings-group" key={group.title}>
       <h3>{group.title}</h3>
       <div className="setup-card setup-options">

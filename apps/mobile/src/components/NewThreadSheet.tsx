@@ -184,18 +184,18 @@ export function NewThreadSheet({
       <SheetGrip dialogRef={dialog} locked={sending} />
       <div className="session-sheet">
         <div className="sheet-title-row">
-          <h2 id="new-thread-title">新对话</h2>
+          <h2><span id="new-thread-title">新对话</span>{choices.length === 1 && <small className="new-thread-provider">Codex</small>}</h2>
           <button className="icon-button nav-icon-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)} aria-label="关闭"><CloseIcon /></button>
         </div>
         <form className="new-thread-form" onSubmit={submit}>
-          <div role="group" aria-label="选择助手" className="segmented-controls new-thread-assistants"
+          {choices.length > 1 && <div role="group" aria-label="选择助手" className="segmented-controls new-thread-assistants"
             data-count={choices.length} data-selected={choices.indexOf(assistant)}>
             {choices.map(id => <button key={id} type="button" aria-pressed={assistant === id}
               disabled={sending || !!initialPhoto || (id === 'codex' && !!initialPrompt && !desktopOnly)}
               onClick={() => chooseAssistant(id)}>
               {id === 'codex' ? 'Codex' : id === 'antigravity' ? 'Antigravity' : 'Copilot'}
             </button>)}
-          </div>
+          </div>}
           {assistant === 'copilot' ? (
             copilot?.login ? <div className="chat-location">
               <div className="chat-location-heading"><label htmlFor="copilot-category">归属项目</label>

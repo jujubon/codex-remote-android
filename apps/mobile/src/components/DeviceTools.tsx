@@ -120,7 +120,7 @@ export function DeviceTools({ config, status, updateStatus, runningThreadId, con
       {status?.supported === false && <p role="status">此电脑未提供 Windows 设备工具。</p>}
       {section === 'transfer' && canClipboard && <section className="computer-utility" aria-busy={activeTool === 'clipboard'}>
         <ComputerCardHeading title="剪贴板" icon={<ClipboardIcon />} />
-        <div className="device-actions">
+        <div className="device-actions clipboard-actions">
           <button type="button" className="secondary-button" disabled={disabled} onClick={() => void run('clipboard', async () => {
             const text = await readPhoneClipboard();
             if (!text) return '手机剪贴板没有可发送的文本。';

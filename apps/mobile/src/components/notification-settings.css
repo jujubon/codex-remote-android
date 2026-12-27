@@ -1,0 +1,32 @@
+.connection-settings-links { border-top: 1px solid var(--line); }
+.connection-settings-links > button,
+.notification-checks > button {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--ink);
+  background: transparent;
+  text-align: start;
+  font-size: .9375rem;
+  font-weight: 600;
+}
+:is(.connection-settings-links, .notification-checks) > button:active { background: var(--surface-pressed); }
+:is(.connection-settings-links, .notification-checks) > button > span { flex: 1; overflow-wrap: anywhere; }
+:is(.connection-settings-links, .notification-checks) > button > svg { flex: none; width: 19px; height: 19px; color: var(--accent); }
+:is(.connection-settings-links, .notification-checks) > button > svg:last-child { width: 16px; height: 16px; color: var(--muted); }
+.notification-checks > button[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=on] .notification-checks > button > svg:last-child { transition: transform var(--motion-fade) var(--ease-out); }
+}
+.notification-checks .notification-diagnostics { padding: 4px 2px 10px; }
+.notification-checks .computer-check-results { border: 0; border-radius: 0; padding: 0; overflow-wrap: anywhere; }
+.notification-checks .computer-check-results > div { grid-template-columns: minmax(0,1fr) minmax(0,auto); }
+.notification-checks .computer-check-results dd { text-align: end; }
+.notification-checks button { min-height: 44px; white-space: normal; }
+.notification-test-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.notification-test-actions .secondary-button { width: auto; color: var(--accent); border: 0; background: var(--accent-soft); }

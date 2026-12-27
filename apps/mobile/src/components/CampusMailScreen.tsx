@@ -391,9 +391,9 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
             <button className="mail-task-primary" type="button" disabled={!canChange}
               onClick={() => void mailAction(detail.task?.state === 'pending' ? 'complete' : detail.task?.state === 'done' ? 'reopen' : 'add')}>
               {detail.task?.state === 'pending' ? '标为完成' : detail.task?.state === 'done' ? '恢复待办' : '加入待办'}</button>
-            {detail.task?.state === 'pending' && <button className="secondary-button" type="button" disabled={!canChange}
+            {detail.task?.state === 'pending' && <button className="dock-link" type="button" disabled={!canChange}
               onClick={() => void mailAction('snooze')}>{detail.task.remindAt && detail.task.remindAt > Date.now() ? '重新延后 1 小时' : '1 小时后提醒'}</button>}
-            {detail.task?.state === 'review' && <button className="secondary-button" type="button" disabled={!canChange}
+            {detail.task?.state === 'review' && <button className="dock-link" type="button" disabled={!canChange}
               onClick={() => void mailAction('dismiss')}>忽略建议</button>}
           </div>
           {detail.task?.remindAt && detail.task.remindAt > Date.now() ? <small>将在 {dateLabel(detail.task.remindAt)} 提醒</small> : null}

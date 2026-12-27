@@ -22,7 +22,19 @@ const EMQX_KEY = 'codex.remote.emqx-v1';
 const EMQX_REVISION = 'codex.remote.emqx-revision';
 const ROUTING = 'codex.remote.routing';
 export async function setRouteMode(value: Mode) {
-  await Preferences.set({ key: ROUTING, value });
+  await Preferences.set({ key: ROUTING, value: parseMode(value) });
+}
+
+async function savedRouteMode(): Promise<Mode> {
+  try {
+    const { value } = await Preferences.get({ key: ROUTING });
+    // The foreground and the Android notification service share this preference.
+    if (value === 'mqtt') await setRouteMode('smart');
+    return parseMode(value);
+  } catch {
+    // A failed optional preference migration must not block the paired connection.
+    return 'smart';
+  }
 }
 
 export interface RemoteConfig {
@@ -142,7 +154,7 @@ export async function loadRemoteConfig(): Promise<RemoteConfig | null> {
   try { backup = normalizeBackupUrl(backupUrl ?? ''); } catch { /* An invalid optional route must not block the main entry. */ }
   const emqxHost = await savedEmqxHost(pairingToken);
   return { serverUrl, localUrl: localUrl ?? undefined, backupUrl: backup, pairingToken, emqxHost,
-    routeMode: emqxHost ? parseMode((await Preferences.get({ key: ROUTING })).value) : undefined };
+    routeMode: emqxHost ? await savedRouteMode() : undefined };
 }
 
 export async function saveRemoteConfig(config: RemoteConfig, emqxPassword = ''): Promise<RemoteConfig> {
@@ -181,7 +193,7 @@ export async function saveRemoteConfig(config: RemoteConfig, emqxPassword = ''):
   } else {
     window.localStorage.setItem(PAIRING_TOKEN_KEY, pairingToken);
   }
-  return { serverUrl, localUrl, backupUrl, pairingToken, emqxHost, routeMode: emqxHost ? config.routeMode ?? 'smart' : undefined };
+  return { serverUrl, localUrl, backupUrl, pairingToken, emqxHost, routeMode: emqxHost ? parseMode(config.routeMode) : undefined };
 }
 
 export async function clearRemoteConfig(): Promise<void> {

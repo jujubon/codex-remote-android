@@ -324,7 +324,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
         <button type="button" className="dock-link" onClick={async () => {
           try {
             setReminderStatus(await setTodoClockMode(true));
-            setNotice('已开启系统闹钟模式。可在通知自检中关闭或进行锁屏测试。');
+            setNotice('已开启系统闹钟模式。可在「通知设置 → 通知自检」中关闭或试发提醒。');
           } catch { setNotice('无法切换，请检查精确定时权限。'); }
         }}>锁屏提醒延迟？开启系统闹钟模式<ChevronRightIcon /></button>}
       {localError && <p role="alert" className="computer-feedback" data-tone="error">{localError}</p>}

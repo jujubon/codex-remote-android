@@ -3,7 +3,7 @@
   gap: 14px;
   grid-template-columns: minmax(0, 1fr);
 }
-.new-thread-assistants[data-count="1"] { --segments: 1; }
+.new-thread-provider { margin-inline-start:10px; color:var(--muted); font-size:.78em; font-weight:500; }
 .new-thread-assistants[data-count="3"] { --segments: 3; }
 .new-thread-assistants > button { min-width: 0; overflow-wrap: anywhere; }
 .chat-location, .new-thread-message { min-width: 0; display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); }

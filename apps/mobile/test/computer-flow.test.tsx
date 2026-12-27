@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Capacitor } from '@capacitor/core';
 import { expect, test, vi } from 'vitest';
 import { filterClashNodes } from '../src/components/ClashControlsPanel';
 import { ComputerScreen } from '../src/components/ComputerScreen';
+import { NotificationSettingsSheet } from '../src/components/NotificationSettingsSheet';
 import { pairingRetryDelay } from '../src/components/DevicePairingDialog';
 import { BatchProgress } from '../src/components/FileBatch';
 import { ConnectionStatus } from '../src/components/ConnectionStatus';
@@ -87,4 +89,31 @@ test('computer overview obeys independent file and control permissions', () => {
   expect(actions).toContain('aria-label="已连接，查看连接详情"');
   expect(actions.replace(/<[^>]*>/g, '')).toBe('已连接');
   expect(actions.match(/<svg\b/g)).toHaveLength(1);
+});
+
+test('connection links open shared notification settings with diagnostics collapsed on Android', () => {
+  const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+  const details = () => renderToStaticMarkup(<ComputerScreen section="connection"
+    config={{ serverUrl: 'https://example.invalid', pairingToken: 'test' }} phase="connected" detail=""
+    onSection={vi.fn()} backLabel="返回" returningToOverview={false} checkSync={vi.fn()} onReconnect={vi.fn()}
+    onSettings={vi.fn()} hostVersion="" updatesExpanded={false} onToggleUpdates={vi.fn()} onUpdateStarted={vi.fn()}
+    routeLog={[{ at: 1, name: '局域网直连', rtt: 24 }]} onChangeAttachmentCleanup={vi.fn()} />);
+  try {
+    const page = details();
+    expect(page).toContain('连接自检');
+    expect(page).toContain('连接设置');
+    expect(page).toContain('通知设置');
+    expect(page).not.toContain('通知自检');
+    expect(page).toContain('<details class="session-tools">');
+    const sheet = renderToStaticMarkup(<NotificationSettingsSheet paired onClose={vi.fn()} />);
+    expect(sheet).toMatch(/class="notification-checks"><button[^>]+aria-expanded="false"/);
+    expect(sheet).toContain('通知自检');
+    expect(sheet).toContain('试发待办提醒');
+    expect(sheet).toContain('20 秒');
+    expect(sheet).toContain('个人待办');
+    platform.mockReturnValue('web');
+    expect(details()).not.toContain('通知设置');
+  } finally {
+    platform.mockRestore();
+  }
 });

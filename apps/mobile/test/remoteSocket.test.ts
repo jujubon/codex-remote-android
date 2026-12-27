@@ -146,13 +146,17 @@ describe('RemoteSocket foreground recovery', () => {
     client.disconnect();
   });
 
-  it('uses the same lightweight opening over EMQX and handles early pongs without leaving recovery', () => {
+  it('uses lightweight openings over EMQX fallback and handles early pongs without leaving recovery', () => {
     const onStats = vi.fn();
     const client = new RemoteSocket({serverUrl:'https://remote.example', token:'test-token', emqxHost:'mock.emqxsl.cn',
-      routeMode:'mqtt', onStats, onPhase:vi.fn(), onMessage:vi.fn()});
+      routeMode:'smart', onStats, onPhase:vi.fn(), onMessage:vi.fn()});
     client.connect();
     for (let i = 0; i < 3; i++) {
-      const next = TestWebSocket.instances[i];
+      const primary = TestWebSocket.instances[i * 2];
+      expect(primary.url).toBe('wss://remote.example/ws');
+      primary.onclose?.({code:1006});
+      const next = TestWebSocket.instances[i * 2 + 1];
+      expect(next).toBeInstanceOf(EmqxSocket);
       next.welcome();
       for (const id of ['route-0','route-1']) next.receive({type:'pong',id});
       client.resume();

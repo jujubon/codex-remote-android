@@ -117,7 +117,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
         </> : <div className="notes-body-heading">
           <h2>照片记录</h2>
           <div className="notes-photo-heading-actions">
-            {canCompare && <button type="button" className="secondary-button" onClick={() => setCompare(true)}>对比照片</button>}
+          {canCompare && <button type="button" className="dock-link" onClick={() => setCompare(true)}>对比照片</button>}
             <button type="button" className="secondary-button notes-add" disabled={!notes} onClick={add}>
               <PlusIcon aria-hidden="true" />添加照片
             </button>
@@ -263,10 +263,10 @@ function NoteEditor({ note, onSave, onClose }: {
           <label>文件夹<input disabled={busy} value={draft.folder ?? ''} maxLength={36} placeholder="未分类" onChange={e => setDraft({ ...draft, folder: e.target.value })} /></label>
           <label>标签<input disabled={busy} value={tagText} maxLength={300} placeholder="空格分隔" onChange={e => setTagText(e.target.value)} /></label>
         </div>
-        <div className="notes-category">
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => setPreviewText(!previewText)}>
+        <div className="notes-action-grid" role="group" aria-label="正文工具">
+          <button type="button" disabled={busy} onClick={() => setPreviewText(!previewText)}>
             {previewText ? '继续编辑' : 'Markdown 预览'}</button>
-          <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
+          <button type="button" disabled={busy} onClick={async () => {
             setBusy(true); setError('');
             try {
               const result = await privateJournal.dictate();
@@ -288,10 +288,10 @@ function NoteEditor({ note, onSave, onClose }: {
         onChange={event => setDraft({ ...draft, pinned: event.target.checked })} />置顶这条备忘</label>}
       <section className="notes-attachments" aria-label="照片附件">
         <div className="notes-section-heading"><strong>照片</strong><small>{draft.photos.length} / 3</small></div>
-        <div className="notes-action-grid">
-          <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => setCameraOpen(true)}>
+        <div className="notes-action-grid" role="group" aria-label="添加照片">
+          <button type="button" disabled={busy || draft.photos.length >= 3} onClick={() => setCameraOpen(true)}>
             <CameraIcon aria-hidden="true" />拍照</button>
-          <button type="button" className="secondary-button" disabled={busy || draft.photos.length >= 3} onClick={() => picker.current?.click()}>
+          <button type="button" disabled={busy || draft.photos.length >= 3} onClick={() => picker.current?.click()}>
             <FolderIcon aria-hidden="true" />从相册选择</button>
           <input hidden ref={picker} type="file" accept="image/*" onChange={selectPhoto} />
         </div>
@@ -311,9 +311,9 @@ function NoteEditor({ note, onSave, onClose }: {
                     disabled={draft.photos.some(value => value.id !== photo.id && value.angle === angle)}>{photoAngles[angle]}</option>)}
                 </AssistantSelect>}
                 <div className="notes-photo-actions">
-                  {isBody && source && <button type="button" className="secondary-button" disabled={busy}
+                  {isBody && source && <button type="button" className="dock-link" disabled={busy}
                     onClick={() => void crop(photo.id, source)}>裁掉顶部 ¼</button>}
-                  {sources[photo.id] && <button type="button" className="secondary-button" disabled={busy}
+                  {sources[photo.id] && <button type="button" className="dock-link" disabled={busy}
                     onClick={() => setExporting(photo.id)}>导出</button>}
                   <button type="button" className="nav-icon-button notes-delete" aria-label={`移除照片 ${index + 1}`} disabled={busy}
                     onClick={() => setDraft(current => ({ ...current, photos: current.photos.filter(value => value.id !== photo.id) }))}><TrashIcon /></button>

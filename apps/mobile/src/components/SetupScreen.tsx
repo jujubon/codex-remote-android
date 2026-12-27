@@ -16,7 +16,6 @@ interface SetupScreenProps {
   onForget?: () => Promise<void>;
   onClearRemoteData?: () => Promise<void>;
   onFullRefresh?: () => Promise<void>;
-  onPreview?: () => void;
 }
 
 export function backupErrorField(reason: unknown, serverUrl: string, localUrl: string) {
@@ -30,7 +29,7 @@ export function backupErrorField(reason: unknown, serverUrl: string, localUrl: s
   if (reason.message.includes('EMQX')) return 'emqx';
 }
 
-export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData, onPreview }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [backupUrl, setBackupUrl] = useState(initialConfig?.backupUrl ?? '');
@@ -122,10 +121,10 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
         </header>
 
         {!initialConfig && pairingAction}
-        {!initialConfig && <div className="setup-entry-actions">
-          <button className="secondary-button" type="button" aria-expanded={manualOpen} aria-controls="setup-manual" onClick={() => setManualOpen(open => !open)}>手动连接</button>
-          {onPreview && <button className="secondary-button" type="button" onClick={onPreview}>先体验</button>}
-        </div>}
+        {!initialConfig && <button className="setup-manual-link" type="button" aria-expanded={manualOpen}
+          aria-controls="setup-manual" onClick={() => setManualOpen(open => !open)}>
+          {manualOpen ? '收起手动连接' : '手动连接'} <ChevronRightIcon />
+        </button>}
         <DisclosurePanel id="setup-manual" className="setup-manual-panel" open={manualOpen}>
           <form inert={saving} onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
             <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
@@ -258,7 +257,7 @@ export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, 
           </div>}
         </div>}
       </div>
-      {showNotifications && <NotificationSettingsSheet onClose={() => setShowNotifications(false)} />}
+      {showNotifications && <NotificationSettingsSheet paired={!!initialConfig} onClose={() => setShowNotifications(false)} />}
       {showPairing && <DevicePairingDialog onClose={() => setShowPairing(false)} onPaired={config => {
         setShowPairing(false);
         onSaved(config);

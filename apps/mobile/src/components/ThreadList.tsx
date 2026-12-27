@@ -747,14 +747,16 @@ function ThreadListContent({ assistant, accountKey, messageScope, markScope, can
                   updateFilter(filter === label ? '全部项目' : label);
                 }}>{label}</button>)}
             </div>
-            {onConversationSearch && <button type="button" className="management-row management-card" aria-haspopup="dialog" onClick={() => {
-              closeDialogForHandoff(manageRef.current);
-              onConversationSearch();
-            }}><span className="management-icon"><SearchIcon /></span><strong>跨助手搜索与收藏</strong><ChevronRightIcon /></button>}
-            {onArchives && <button type="button" className="management-row management-card" onClick={() => {
-              closeDialogForHandoff(manageRef.current);
-              onArchives();
-            }}><span className="management-icon"><ArchiveIcon /></span><strong>已归档对话</strong><ChevronRightIcon /></button>}
+            {(onConversationSearch || onArchives) && <div className="management-card management-links">
+              {onConversationSearch && <button type="button" className="management-row" aria-haspopup="dialog" onClick={() => {
+                closeDialogForHandoff(manageRef.current);
+                onConversationSearch();
+              }}><span className="management-icon"><SearchIcon /></span><strong>跨助手搜索与收藏</strong><ChevronRightIcon /></button>}
+              {onArchives && <button type="button" className="management-row" onClick={() => {
+                closeDialogForHandoff(manageRef.current);
+                onArchives();
+              }}><span className="management-icon"><ArchiveIcon /></span><strong>已归档对话</strong><ChevronRightIcon /></button>}
+            </div>}
             <fieldset className="management-filter">
               <legend>对话显示</legend>
               <div className="management-segments"

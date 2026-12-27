@@ -30,7 +30,6 @@
 .dock-connection-actions .dock-link { min-height: 44px; }
 .notification-diagnostics { display: grid; gap: 10px; min-width: 0; }
 .notification-diagnostics h3, .notification-diagnostics p { margin: 0; }
-.notification-diagnostics-card:empty { display: none; }
 .dock-overview .connection-status svg { width: 14px; height: 14px; color: var(--muted); }
 .dock-new { display: inline-flex; align-items: center; margin-inline-start: auto; gap: 5px; padding-inline: 12px; font-size: .8125rem; }
 .dock-new svg { width: 17px; height: 17px; }
@@ -128,8 +127,6 @@
 .dock-quota-title b { color: var(--accent); font-variant-numeric: tabular-nums; }
 .dock-meter { display: block; height: 5px; border-radius: 9px; background: var(--surface-pressed); overflow: hidden; }
 .dock-meter > span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
-.dock-preview-detail { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.dock-preview-detail p { margin: 0; color: var(--muted); font-size: .8125rem; }
 .computer-summary .utility-muted { margin: 0; overflow-wrap: anywhere; }
 .computer-summary .computer-utility-header { flex-wrap: wrap; row-gap: 0; }
 .computer-connection-actions { display: flex; align-items: center; margin-inline-start: auto; gap: 6px; }

@@ -1,6 +1,6 @@
 import type { EmqxTraffic } from '../types/protocol';
 
-export const modes = { smart: '智能选择', fast: '速度优先', save: '节省额度', normal: '仅原有线路', mqtt: '仅 EMQX（测试）' };
+export const modes = { smart: '智能选择', fast: '速度优先', save: '节省额度', normal: '仅原有线路' };
 export type Mode = keyof typeof modes;
 export type Kind = 'local' | 'primary' | 'backup' | 'emqx';
 export type RouteStats = {
@@ -23,7 +23,6 @@ export function budget(traffic?: EmqxTraffic, now = new Date()) {
 }
 export function preferRelay(normal: number, mqtt: number, mode: Mode, tier: number) {
   if (mode === 'normal') return false;
-  if (mode === 'mqtt') return true;
   if (tier >= 3 || mode === 'save') return false;
   if (tier === 2) return normal >= 600 && mqtt < normal * .5;
   if (mode === 'fast') return mqtt < normal;

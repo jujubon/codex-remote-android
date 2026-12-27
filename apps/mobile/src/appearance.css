@@ -98,17 +98,34 @@ html[data-theme="dark"][data-accent="blue"] {
 .thread-browser .project-filters { background: var(--surface-pressed); }
 .thread-card { border-bottom-color: var(--line); }
 .connection-status { color: var(--muted); }
-.secondary-button { color: var(--ink); }
-.role-user .message-bubble { color: var(--ink); }
-.conversation-top-bar .back-button,
-.computer-top-bar > .nav-icon-button:first-child {
-  border-radius: var(--control-radius);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
+/* Tonal actions, quiet dismissals and outlined choices have different jobs. */
+.secondary-button { color:var(--ink); }
+.secondary-button:where(:not([aria-pressed], [aria-checked], .assistant-desktop-close, .inbox-clear-button, .message-delete-local, .todo-delete)) {
+  border-color:transparent;
+  background:color-mix(in srgb,var(--accent-soft) 68%,var(--surface));
+  color:var(--accent);
+  border-radius:var(--control-radius);
 }
-.conversation-top-bar .back-button:active,
-.computer-top-bar > .nav-icon-button:first-child:active { background: var(--surface-pressed); }
+:where(.sheet-actions, .startup-update-buttons, .copilot-actions) > .secondary-button:first-child:has(+ .primary-button),
+.computer-utility .inbox-disclosure, .computer-utility .inbox-show-more,
+.computer-utility .inbox-row-actions .secondary-button, .quota-status .secondary-button,
+.cockpit-account-list .secondary-button, .usage-reset-row .secondary-button,
+.message-image-unavailable .secondary-button, .archive-more.secondary-button {
+  background:transparent; border-color:transparent; color:var(--accent);
+}
+.secondary-button:active:enabled:not([aria-pressed], [aria-checked], .assistant-desktop-close, .inbox-clear-button, .message-delete-local, .todo-delete) {
+  background:var(--surface-pressed);
+}
+.role-user .message-bubble { color: var(--ink); }
+:is(.conversation-top-bar, .computer-top-bar, .setup-header) > :is(.back-button, .nav-icon-button):first-child {
+  border:0; background:transparent; color:var(--ink);
+}
+:is(.conversation-top-bar, .computer-top-bar, .setup-header) > :is(.back-button, .nav-icon-button):first-child > svg {
+  width:25px; height:25px;
+}
+:is(.conversation-top-bar, .computer-top-bar, .setup-header) > :is(.back-button, .nav-icon-button):first-child:active {
+  background:var(--surface-pressed);
+}
 .composer:focus-within, .search-field:focus-within,
 .notes-sheet .notes-form :is(input:not([type=checkbox]), textarea):focus,
 .setup-connection :is(input:focus, input:focus-visible) { border-color: var(--focus-line); }

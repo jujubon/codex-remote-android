@@ -9,6 +9,13 @@ describe("setup controls", () => {
   const server = "https://example.test";
   const lan = "http://192.168.1.50:1234";
 
+  it("offers scan and manual pairing without the sample approval flow", () => {
+    const html = renderToStaticMarkup(createElement(SetupScreen, { onSaved: () => {} }));
+    expect(html).toContain("扫码配对");
+    expect(html).toContain("手动连接");
+    expect(html).not.toMatch(/先体验|审批演示/);
+  });
+
   it.each([
     [{}, "可选"],
     [{ localUrl: lan }, "已填写"],

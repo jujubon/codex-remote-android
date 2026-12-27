@@ -1,4 +1,11 @@
 .campus-mail-screen .mail-list-controls { flex-wrap: wrap; }
+.mail-account-list .mail-account-option { border: 0; }
+.mail-account-list .mail-account-option:not([aria-current=true]):not(:active) { background: transparent; }
+.mail-action-buttons .dock-link {
+  justify-self: stretch; justify-content: center; border-radius: var(--control-radius);
+  font-size: .875rem; font-weight: 600;
+}
+.mail-action-buttons .dock-link:active:not(:disabled) { background: var(--surface-pressed); }
 .campus-mail-screen .mail-filters { --segments: 3; }
 .campus-mail-screen .mail-row-meta { flex-wrap: wrap; row-gap: 2px; }
 .campus-mail-screen .mail-row-meta > span { flex: 1 1 6rem; }

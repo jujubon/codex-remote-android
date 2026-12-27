@@ -332,6 +332,13 @@ html[data-scene]:not([data-scene=classic],[data-scene=custom]) .training-screen 
 .training-rest-time output { font-size: 1.3125rem; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .training-rest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
 .training-rest-actions :is(.secondary-button, .training-text-button) { min-width: 44px; padding-inline: 7px; font-size: .75rem; white-space: nowrap; }
+.training-rest-adjust {
+  display: flex; align-items: center; border-radius: 12px;
+  background: var(--surface-subtle); font-variant-numeric: tabular-nums;
+}
+.training-rest-adjust::before { content: ""; width: 1px; height: 17px; background: var(--line-strong); }
+.training-rest-adjust > :first-child { order: -1; }
+.training-rest-adjust button:active { background: var(--surface-pressed); }
 .training-rest[data-finished=true] { padding-block: 0; background: var(--surface-subtle); }
 .training-offline-shell .training-rest[data-finished=true] { padding-bottom: var(--app-safe-bottom); }
 .training-rest-ready { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .8125rem; font-weight: 650; }

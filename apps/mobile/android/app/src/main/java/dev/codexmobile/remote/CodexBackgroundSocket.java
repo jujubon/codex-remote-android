@@ -121,6 +121,11 @@ final class CodexBackgroundSocket {
         return reconnectAttempts > 0 || backupProof != null ? "retrying" : "connecting";
     }
 
+    // A background notification can start before the WebView migrates the saved preference.
+    static String routeMode(String value) {
+        return "normal".equals(value) || "fast".equals(value) || "save".equals(value) ? value : "smart";
+    }
+
     synchronized void start(String nextServerUrl) {
         String normalized = nextServerUrl == null ? "" : nextServerUrl.trim();
         String nextBackup = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
@@ -136,9 +141,8 @@ final class CodexBackgroundSocket {
         String nextRevision = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
                 .getString("codex.remote.emqx-revision", "");
         if (nextRevision == null) nextRevision = "";
-        String mode = context.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE)
-                .getString("codex.remote.routing", "smart");
-        if (nextRevision.isEmpty() || mode == null) mode = "smart";
+        String mode = nextRevision.isEmpty() ? "smart" : routeMode(context
+                .getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE).getString("codex.remote.routing", "smart"));
         if (changed || !nextBackup.equals(backupUrl) || !nextRevision.equals(emqxRevision) || !routing.equals(mode)) {
             routing = mode;
             emqxRevision = nextRevision;
@@ -251,7 +255,6 @@ final class CodexBackgroundSocket {
                 scheduleReconnect();
                 return;
             }
-            if ("mqtt".equals(routing) && tryEmqx()) return;
             openSocket(serverUrl, token, false);
         } catch (Exception ignored) {
             scheduleReconnect();

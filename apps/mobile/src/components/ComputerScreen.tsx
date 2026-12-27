@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { normalizeLocalUrl, type RemoteConfig } from '../lib/configStore';
 import type { CodexCompatibility, ConnectionPhase, DeviceAccess } from '../types/protocol';
 import { useDeviceStatus } from '../hooks/useDeviceStatus';
@@ -9,7 +10,7 @@ import './computer-sections.css';
 import type { RoutePoint } from '../lib/sessionTools';
 import { RouteTimeline } from './SessionTools';
 import { DeviceTools } from './DeviceTools';
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, ShieldIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, SettingsIcon, ShieldIcon, UpdateIcon } from './Icons';
 import type { InboxFile } from '../lib/deviceTools';
 import { compareReleaseVersions, type StartupUpdate } from '../lib/updates';
 import { cacheScope } from '../lib/remoteCache';
@@ -20,12 +21,27 @@ import { ComputerCardHeading } from './ComputerCardHeading';
 import { ClashControlsPanel } from './ClashControlsPanel';
 import { EmqxDiagnostics } from './EmqxDiagnostics';
 import type { Mode, RouteStats } from '../lib/routePolicy';
-import { NotificationDiagnostics } from './NotificationDiagnostics';
+import { NotificationSettingsSheet } from './NotificationSettingsSheet';
 import { CodexConnectionDetails } from './CodexConnectionDetails';
 
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
 export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
 const computerSections = { transfer: '文件中心与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
+
+function ConnectionSettings({ onSettings }: { onSettings: () => void }) {
+  const [notifications, showNotifications] = useState(false);
+  return <>
+    <div className="connection-settings-links">
+      <button type="button" onClick={onSettings}>
+        <SettingsIcon aria-hidden="true" /><span>连接设置</span><ChevronRightIcon aria-hidden="true" />
+      </button>
+      {Capacitor.getPlatform() === 'android' && <button type="button" aria-haspopup="dialog" onClick={() => showNotifications(true)}>
+        <BellIcon aria-hidden="true" /><span>通知设置</span><ChevronRightIcon aria-hidden="true" />
+      </button>}
+    </div>
+    {notifications && <NotificationSettingsSheet paired onClose={() => showNotifications(false)} />}
+  </>;
+}
 
 export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnectedAt, phase, detail, codexCompatibility, deviceAccess, canControl = true, canTransfer = true,
   section, onSection, backLabel, returningToOverview, checkSync, onUseInbox, deleteAttachmentsAfterTurn, onChangeAttachmentCleanup, routeStats, routeLog, onMode, onOptimize,
@@ -166,9 +182,8 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         {routeLog && routeLog.length > 0 && <RouteTimeline rows={routeLog} />}
         <ConnectionDiagnostics key={`${scope}:${phase}:${route}`} config={deviceConfig} sync={checkSync} endpoint={endpoint}
           routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
-        <button type="button" className="secondary-button" onClick={onSettings}>连接设置</button>
+        <ConnectionSettings onSettings={onSettings} />
       </section>}
-      {section === 'connection' && <div className="computer-utility notification-diagnostics-card"><NotificationDiagnostics paired /></div>}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
       {section === 'clash' && canControl && (status?.clashControl === false
         ? <p className="session-settings-note" role="status">当前电脑未启用代理控制，请检查 Windows 配套服务。</p>

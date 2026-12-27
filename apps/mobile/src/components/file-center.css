@@ -86,3 +86,18 @@
   .computer-inbox .inbox-row > :is(.inbox-image-entry, .inbox-file-copy) { flex-basis: 100%; }
   .computer-inbox .inbox-row-actions { min-width: 0; flex-wrap: wrap; max-width: 100%; }
 }
+.file-select-action { display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+.file-select-action svg { width:18px; height:18px; flex:none; }
+.computer-utility .clipboard-actions {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));
+  gap:1px; border-radius:var(--control-radius); background:var(--surface-subtle);
+}
+.computer-utility .clipboard-actions .secondary-button {
+  position:relative; padding-inline:6px; background:transparent; color:var(--accent);
+}
+.computer-utility .clipboard-actions .secondary-button:active:enabled { background:var(--accent-soft); }
+@container computer (width >= 19.5rem) {
+  .clipboard-actions button + button::before {
+    content:""; position:absolute; left:-1px; top:28%; height:44%; width:1px; background:var(--line-strong);
+  }
+}

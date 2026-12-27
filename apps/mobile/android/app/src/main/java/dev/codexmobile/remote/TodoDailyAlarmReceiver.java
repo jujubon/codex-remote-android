@@ -68,7 +68,7 @@ public final class TodoDailyAlarmReceiver extends BroadcastReceiver {
             context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit()
                     .putLong("testReceived", System.currentTimeMillis()).apply();
             if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                showNotification(context, id, time, "随行台 · 锁屏测试提醒，可以直接清除。");
+                showNotification(context, id, time, "随行台 · 这是试发的待办提醒，可以直接清除。");
             }
             return;
         }

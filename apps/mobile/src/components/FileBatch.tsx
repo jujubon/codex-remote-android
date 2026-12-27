@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { shareFileToComputer } from '../lib/deviceTools';
 import type { RemoteConfig } from '../lib/configStore';
 import { runTransfers, startTransfers, type Transfer } from '../lib/fileCenter';
-import { CloseIcon } from './Icons';
+import { CloseIcon, UploadIcon } from './Icons';
 import './file-center.css';
 
 export function useFileBatch<T>(send: (file: T, id: string) => Promise<string>, completed?: () => void, route = '') {
@@ -103,8 +103,10 @@ export function UploadFiles({ config, disabled, onComplete, connected, route = c
       event.currentTarget.value = '';
       if (selected.length && !batch.busy) batch.setRows(current => [...current, ...startTransfers(selected)]);
     }} />
-    <button type="button" className="secondary-button" disabled={disabled || batch.busy}
-      onClick={() => input.current?.click()}>{batch.rows.length ? '继续选择文件' : '分享文件到电脑'}</button>
+    <button type="button" className={batch.rows.length ? 'secondary-button file-select-action' : 'primary-button file-select-action'}
+      disabled={disabled || batch.busy} onClick={() => input.current?.click()}>
+      <UploadIcon aria-hidden="true" />{batch.rows.length ? '继续选择文件' : '分享文件到电脑'}
+    </button>
     <BatchProgress batch={batch} upload disabled={disabled} name={file => file.name} />
   </>;
 }

@@ -245,13 +245,10 @@ export class RemoteSocket {
     const controller = this.contest = new AbortController();
     const mode = this.mode;
     this.lastRace = Date.now();
-    const routes: Parameters<typeof raceRoutes>[0] = [];
-    if (mode !== 'mqtt') {
-      routes.push({ kind:'primary', url:serverUrl });
-      if (backupUrl) routes.push({ kind:'backup', url:verifyLocalRoute(backupUrl,token,3000).then(ok => ok ? backupUrl : undefined) });
-      if (localRoute || (localRoute === undefined && this.canCheckLocalRoute()))
-        routes.push({ kind:'local', url:localRoute || this.findLocalRoute() });
-    }
+    const routes: Parameters<typeof raceRoutes>[0] = [{ kind:'primary', url:serverUrl }];
+    if (backupUrl) routes.push({ kind:'backup', url:verifyLocalRoute(backupUrl,token,3000).then(ok => ok ? backupUrl : undefined) });
+    if (localRoute || (localRoute === undefined && this.canCheckLocalRoute()))
+      routes.push({ kind:'local', url:localRoute || this.findLocalRoute() });
     if (mode !== 'normal') routes.push({ kind:'emqx', url:serverUrl });
     const before = this.lastRequest;
     const stats = { ...this.stats, cellular:this.network?.cellular };
@@ -305,7 +302,7 @@ export class RemoteSocket {
     const generation = ++this.routeGeneration;
     const phase = reconnecting ? 'reconnecting' : 'connecting';
     if (this.options.emqxHost) {
-      this.options.onPhase(phase, this.mode === 'mqtt' ? '正在连接 EMQX' : '正在选择连接线路');
+      this.options.onPhase(phase, '正在选择连接线路');
       this.choose(generation,false,localRoute);
       return;
     }
@@ -390,7 +387,7 @@ export class RemoteSocket {
             this.handshakeTimer = null;
             this.welcomed = true;
             if (socket instanceof EmqxSocket) socket.activate(this.options.token, this.options.serverUrl,
-              typeof this.stats.rtt.primary === 'number' && this.mode !== 'mqtt');
+              typeof this.stats.rtt.primary === 'number');
             this.missedLocalChecks = 0;
             this.preferBackupUntil = kind === 'backup' ? Date.now() + 60_000 : 0;
             this.manualRecovery = false;
@@ -418,7 +415,7 @@ export class RemoteSocket {
               this.publishStats();
               this.slowSamples = delay > 450 ? this.slowSamples + 1 : 0;
               if (!this.contest && !this.suspended && Date.now()-this.lastRace >= 120000 &&
-                  Date.now()-this.lastRequest > 30000 && this.mode !== 'mqtt' &&
+                  Date.now()-this.lastRequest > 30000 &&
                   (this.slowSamples >= 2 || kind === 'emqx')) this.choose(this.routeGeneration);
             }
             if (resuming) {
@@ -510,7 +507,7 @@ export class RemoteSocket {
   }
 
   private async refreshRoute(): Promise<void> {
-    if (this.contest || this.mode === 'mqtt' || this.historySockets.size || this.socket instanceof EmqxSocket && this.socket.hasRequests) return;
+    if (this.contest || this.historySockets.size || this.socket instanceof EmqxSocket && this.socket.hasRequests) return;
     if (!this.canCheckLocalRoute() || this.checkingRoute || !this.welcomed || this.manuallyClosed || this.suspended || document.hidden) return;
     const generation = this.routeGeneration;
     this.checkingRoute = true;

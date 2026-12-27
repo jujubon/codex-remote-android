@@ -156,7 +156,7 @@ export function raceRoutes(routes: {kind: Kind; url: string | Promise<string | u
     const url = route.url;
     if (typeof url !== 'string') {
       void url.then(value => launch(route.kind,value), () => fail(route.kind));
-    } else if (route.kind === 'emqx' && !options.measure && mode !== 'mqtt') {
+    } else if (route.kind === 'emqx' && !options.measure) {
       startRelay = () => { startRelay = undefined; launch('emqx',url); };
       const tier = budget(stats.traffic).tier;
       if (tier < 3 && mode !== 'save') later(() => startRelay?.(), tier >= 2 ? 1150 : mode === 'fast' ? 0 : 250);

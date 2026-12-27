@@ -116,7 +116,6 @@ export function App() {
   const [updatesExpanded, setUpdatesExpanded] = useState(false);
   const visiblePage = computerSection ? 'computer' : homePage;
   const [returningToComputer, setReturningToComputer] = useState(false);
-  const [preview, setPreview] = useState(false);
   const returnToWorkbench = useRef(false);
   const [returningToList, setReturningToList] = useState(false);
   const [tabDestination, setTabDestination] = useState<HomePage>();
@@ -390,7 +389,6 @@ export function App() {
       else if (showNewThread) setShowNewThread(false);
       else if (showSettings) setShowSettings(false);
       else if (remote.selectedThreadId) navigateBack();
-      else if (preview) setPreview(false);
       else if (computerSection) changeComputerSection();
       else if (homePage === 'computer' && updatesExpanded) setUpdatesExpanded(false);
       else if (homePage === 'copilot' && copilotConversation !== undefined) closeCopilot();
@@ -406,7 +404,7 @@ export function App() {
       disposed = true;
       void listener?.remove();
     };
-  }, [changeComputerSection, closeCopilot, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, preview, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
+  }, [changeComputerSection, closeCopilot, closeMail, closeNotes, computerSection, copilotConversation, goToPage, homePage, navigateBack, remote.selectedThreadId, showNewThread, showSettings, updatesExpanded]);
 
 
   useAndroidEntryNavigation(Boolean(config && remote.ready), entry => {
@@ -419,7 +417,6 @@ export function App() {
     remote.selectThread(null);
     setShowNewThread(false);
     setShowSettings(false);
-    setPreview(false);
     if (entry.kind === 'todos') openPersonalTodo(entry.id);
     else if (entry.kind === 'training') goToPage('training');
     else openMail(entry.id);
@@ -562,7 +559,6 @@ export function App() {
     </Suspense></div>;
   }
 
-  if (!config && preview) return <WorkbenchPreview onClose={() => setPreview(false)} />;
 
   if (!config || showSettings) {
     return (
@@ -598,7 +594,6 @@ export function App() {
         onCancel={config ? () => setShowSettings(false) : undefined}
         onOpenTraining={!config ? () => { setShowSettings(false); goToPage('training'); } : undefined}
         onOpenNotes={!config && localNotes ? () => openNotes('workbench') : undefined}
-        onPreview={!config ? () => setPreview(true) : undefined}
         onFullRefresh={config ? async () => {
           await remote.fullRefresh();
           setShowSettings(false);
@@ -1035,34 +1030,4 @@ export function App() {
 
     </>
   );
-}
-
-function WorkbenchPreview({ onClose }: { onClose: () => void }) {
-  const [step, setStep] = useState<'home' | 'approval' | 'continued'>('home');
-  return <main className="app-screen dock-screen">
-    <header className="top-bar dock-top-bar">
-      <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>体验工作台</h1></div>
-      <button type="button" className="nav-icon-button" aria-label="结束体验" onClick={onClose}><CloseIcon /></button>
-    </header>
-    <div className="dock-scroll">
-      <section className="dock-group" aria-label="审批演示">
-        <p className="dock-empty">演示数据 · 体验操作只影响此页面</p>
-        <h2>{step === 'home' ? '待你处理' : '整理项目报告'}</h2>
-        {step === 'home' ? <div className="dock-list">
-          <button type="button" className="dock-list-row" onClick={() => setStep('approval')}>
-            <span className="dock-row-copy"><strong>整理项目报告</strong><small>Codex · 智能焊接项目</small></span>
-            <span className="dock-task-status" data-attention="true">待审批</span>
-          </button>
-        </div> : step === 'approval' ? <div className="dock-preview-detail">
-          <strong>请求读取项目的 README.md</strong><p>工作目录 · D:/Projects/demo</p>
-          <div className="balanced-sheet-actions">
-            <button type="button" className="secondary-button" onClick={() => setStep('home')}>返回</button>
-            <button type="button" className="primary-button" onClick={() => setStep('continued')}>允许（演示）</button>
-          </div>
-        </div> : <div className="dock-preview-detail"><strong role="status">任务继续运行</strong>
-          <button type="button" className="primary-button" onClick={onClose}>返回连接电脑</button>
-        </div>}
-      </section>
-    </div>
-  </main>;
 }

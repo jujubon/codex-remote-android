@@ -6,6 +6,15 @@ import org.junit.Test;
 
 public class CodexBackgroundSocketTest {
     @Test
+    public void retiredRelayPreferenceUsesNormalStartupBeforeTheWebViewRuns() {
+        for (String mode : new String[] {"smart", "normal", "fast", "save"}) {
+            assertEquals(mode, CodexBackgroundSocket.routeMode(mode));
+        }
+        assertEquals("smart", CodexBackgroundSocket.routeMode("mqtt"));
+        assertEquals("smart", CodexBackgroundSocket.routeMode(null));
+    }
+
+    @Test
     public void approvalKeysSeparateNumbersAndStringsAndEscapePrefixes() {
         assertEquals("7", CodexBackgroundSocket.approvalKey(7));
         assertEquals("~7", CodexBackgroundSocket.approvalKey("7"));

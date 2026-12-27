@@ -605,15 +605,17 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       </AssistantSettingsSheet>
       {selected && <AssistantSettingsSheet dialogRef={actionSheet} titleId="copilot-actions-title" title="对话操作"
         closeLabel="关闭对话操作" onClosed={() => {}}>
-        <button className="management-row management-card" type="button" onClick={() => {
-          closeDialogForHandoff(actionSheet.current); setSearchOpen(true);
-        }}><span className="management-icon"><SearchIcon /></span><strong>查找消息与收藏</strong><ChevronRightIcon /></button>
-        {manageConversations && <><button className="management-row management-card" type="button" disabled={!canChat || running} onClick={() => {
-          closeDialogForHandoff(actionSheet.current); setRenameTarget(selected);
-        }}><span className="management-icon"><EditIcon /></span><strong>重命名对话</strong><ChevronRightIcon /></button>
-        <button className="management-row management-card" type="button" disabled={!canChat || running} onClick={() => {
-          closeDialogForHandoff(actionSheet.current); setDeleteTarget(selected);
-        }}><span className="management-icon"><TrashIcon /></span><strong>删除对话</strong><ChevronRightIcon /></button></>}
+        <div className="management-card management-links">
+          <button className="management-row" type="button" onClick={() => {
+            closeDialogForHandoff(actionSheet.current); setSearchOpen(true);
+          }}><span className="management-icon"><SearchIcon /></span><strong>查找消息与收藏</strong><ChevronRightIcon /></button>
+          {manageConversations && <><button className="management-row" type="button" disabled={!canChat || running} onClick={() => {
+            closeDialogForHandoff(actionSheet.current); setRenameTarget(selected);
+          }}><span className="management-icon"><EditIcon /></span><strong>重命名对话</strong><ChevronRightIcon /></button>
+          <button className="management-row management-remove" type="button" disabled={!canChat || running} onClick={() => {
+            closeDialogForHandoff(actionSheet.current); setDeleteTarget(selected);
+          }}><span className="management-icon"><TrashIcon /></span><strong>删除对话</strong><ChevronRightIcon /></button></>}
+        </div>
       </AssistantSettingsSheet>}
       {conversationDialogs}
     </main>;

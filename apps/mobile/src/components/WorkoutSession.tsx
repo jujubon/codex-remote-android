@@ -232,10 +232,10 @@ export function WorkoutRestPanel({ rest, onAdjust, onDismiss }: {
       : <div className="training-rest-ready" role="status"><CheckIcon aria-hidden="true" />组歇结束</div>}
     <div className="training-rest-actions">
       {!remaining && <button type="button" className="secondary-button" onClick={() => onAdjust('repeat')}>再计一轮</button>}
-      {remaining > 0 && <>
-        <button type="button" className="secondary-button" aria-label="减少组歇 30 秒" onClick={() => onAdjust(-30)}>−30 秒</button>
-        <button type="button" className="secondary-button" aria-label="增加组歇 30 秒" onClick={() => onAdjust(30)}>+30 秒</button>
-      </>}
+      {remaining > 0 && <div className="training-rest-adjust" role="group" aria-label="调整组歇">
+        <button type="button" className="training-text-button" aria-label="减少组歇 30 秒" onClick={() => onAdjust(-30)}>−30 秒</button>
+        <button type="button" className="training-text-button" aria-label="增加组歇 30 秒" onClick={() => onAdjust(30)}>+30 秒</button>
+      </div>}
       <button type="button" className="training-text-button" onClick={dismiss}>{remaining ? '跳过' : '收起'}</button>
     </div>
     {remaining > 0 && <div className="training-meter training-rest-meter" aria-hidden="true">
