@@ -58,6 +58,22 @@ html[data-page-wallpaper=true] .home-shell::before {
   filter:brightness(var(--scene-light)) blur(var(--scene-blur));
 }
 html[data-clear-artwork=true] .home-shell::before { filter:none; }
+/* Fade once into the reading surface. Workbench already has an interactive panorama. */
+html[data-page-backdrop=fade] .home-shell::before {
+  inset:0 -12px auto;
+  height:clamp(188px,min(73vw,37dvh),340px);
+  mask-image:linear-gradient(transparent,#000 36%,#0008 66%,transparent);
+  opacity:calc(var(--scene-opacity) * var(--wall-strength) * .95);
+  translate:var(--pan,0px) 0;
+}
+html[data-page-backdrop=fade] .home-shell[data-page=workbench]::before { content:none; }
+.home-shell[data-page=training] { --pan:-5px; }
+.home-shell[data-page=computer] { --pan:-10px; }
+@media (prefers-reduced-motion:no-preference) {
+  html[data-motion=on][data-page-backdrop=fade]:not([data-key-navigation]) .home-shell::before {
+    transition:translate 300ms var(--ease-out);
+  }
+}
 /* Labels in the gutters sit on a photograph, not on a card. */
 html[data-page-wallpaper=true] .home-page :is(.dock-section-heading,.project-list-toolbar,.computer-section-label,.computer-retry) {
   --muted:color-mix(in srgb,var(--ink) 80%,var(--bg));
@@ -71,17 +87,66 @@ html[data-scene]:not([data-scene=classic]) .thread-screen > :is(.thread-browser,
   background:transparent;
 }
 html[data-scene]:not([data-scene=classic]) .home-page .app-screen:not(.conversation-screen) > .main-top-bar {
-  background:linear-gradient(var(--sky),transparent); border-bottom-color:transparent; box-shadow:none;
+  background:linear-gradient(var(--sky),transparent) no-repeat; border-bottom-color:transparent; box-shadow:none;
 }
 html[data-scene]:not([data-scene=classic]) .home-shell .home-nav {
-  background:color-mix(in srgb,var(--header-start) 82%,transparent);
-  border-top-color:color-mix(in srgb,var(--surface) 52%,transparent);
+  background:color-mix(in srgb,var(--header-start) 86%,transparent);
+  border-top-color:color-mix(in srgb,var(--line) 62%,transparent);
 }
 html[data-scene]:not([data-scene=classic]) .home-nav::after { background:none; }
-/* Swipe content has to stay opaque or the archive actions show through it. */
-html[data-scene]:not([data-scene=classic]) .thread-screen .project-swipe {
-  --surface:color-mix(in srgb,var(--header-start) 83%,var(--art-wash));
+/* Keep the full tap area and the same transform for all tab counts and safe insets. */
+.home-shell .home-nav::before {
+  top:8px; bottom:auto; height:28px; border-radius:14px;
+  clip-path:inset(0 max(8%,50% - 28px) round 14px);
+  background:color-mix(in srgb,var(--accent) 10%,var(--accent-soft));
 }
+.home-shell .home-nav button {
+  grid-template-rows:28px auto; align-items:center; align-content:start;
+  padding:2px 0; gap:2px; line-height:1.25;
+}
+/* A raised provider selector and a quieter underline for list filters. */
+.home-shell .assistant-switcher {
+  background:color-mix(in srgb,var(--accent-soft) 62%,var(--panel-tint));
+  border-radius:18px;
+}
+.home-shell .assistant-switcher::before {
+  border-radius:14px;
+  box-shadow:0 1px 4px color-mix(in srgb,var(--ink) 10%,transparent);
+}
+html[data-theme=dark] .home-shell .assistant-switcher { background:var(--surface); }
+html[data-theme=dark] .home-shell .assistant-switcher::before {
+  background:color-mix(in srgb,var(--accent) 16%,var(--accent-soft));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 26%,transparent);
+}
+html[data-theme=dark] .home-shell .assistant-switcher > button[aria-pressed=true] { color:var(--ink); }
+.thread-screen .thread-browser .project-filters {
+  padding-block:0; background:transparent;
+}
+.thread-screen .thread-browser:not([data-compact]) .project-filters { margin-top:4px; }
+.thread-screen .thread-browser .project-filters::before {
+  top:auto; bottom:0; height:3px; clip-path:inset(0 28% round 3px);
+  background:var(--accent); box-shadow:none;
+}
+.thread-screen .thread-browser .project-filters > button:not([aria-pressed=true]) {
+  color:color-mix(in srgb,var(--ink) 78%,var(--bg));
+}
+.thread-screen .thread-browser .project-filters > button[aria-pressed=true] {
+  color:color-mix(in srgb,var(--accent) 73%,var(--ink));
+}
+/* Both nested swipe layers must stay opaque to hide their actions. Tint only the heading. */
+:where(html[data-scene]:not([data-scene=classic])) .thread-screen .project-heading {
+  background:linear-gradient(110deg,color-mix(in srgb,var(--accent-soft) 47%,var(--surface)),var(--surface));
+}
+.thread-screen .thread-list > .project-swipe,
+.thread-screen .thread-list > div > .project-group,
+.thread-screen .recent-thread > .swipe-shell {
+  border-color:color-mix(in srgb,var(--line) 72%,var(--surface));
+  box-shadow:0 2px 9px color-mix(in srgb,var(--ink) 4%,transparent);
+}
+.thread-screen .project-threads > .swipe-shell:not(:last-child) {
+  border-color:color-mix(in srgb,var(--line) 67%,var(--surface));
+}
+html[data-theme=light] .thread-card-agent { background:var(--surface-subtle); }
 html[data-scene]:not([data-scene=classic]) .home-page .dock-screen > .dock-top-bar.main-top-bar {
   min-height:calc(var(--app-safe-top) + 62px);
   background:var(--sky);

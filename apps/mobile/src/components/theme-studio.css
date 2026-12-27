@@ -82,7 +82,7 @@
 .studio-sample:not([data-chat])::before {
   background:linear-gradient(var(--canvas),color-mix(in srgb,var(--canvas) 88%,transparent) 28%,transparent 57%,transparent 68%,var(--canvas));
 }
-.studio-sample[data-extended]::before {
+.studio-sample[data-extended=full]::before {
   background:linear-gradient(var(--canvas),color-mix(in srgb,var(--canvas) 88%,transparent) 28%,transparent 58%);
 }
 .studio-sample > :not(i) { position:relative; pointer-events:none; }

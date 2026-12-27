@@ -108,7 +108,8 @@ html:is([data-material="soft"], [data-material="glass"]) .conversation-screen .c
   }
 }
 .conversation-screen .message-row.role-user:not(.is-failed) .message-bubble {
-  background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, var(--accent) 7%, var(--accent-soft)));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--art-wash, var(--accent-soft)) 38%, var(--accent-soft)),
+    color-mix(in srgb, var(--accent) 7%, var(--accent-soft)));
   border-radius: var(--surface-radius) var(--surface-radius) 6px var(--surface-radius);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--ink);

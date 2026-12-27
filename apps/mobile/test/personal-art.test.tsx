@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { NoteStationery } from '../src/components/NoteStationery';
 import { PersonalArt } from '../src/components/PersonalArt';
+import { TrainingLandscape } from '../src/components/TrainingArt';
 import { SessionTrends } from '../src/components/TrainingProgress';
 import { noteCoverImage, noteCovers } from '../src/lib/noteStationery';
 import { parsePersonalPart, personalParts, previewPersonal } from '../src/lib/personalBackup';
@@ -47,6 +48,22 @@ it('keeps all decorative assets local, out of focus order and screen readers', (
     expect(html).toContain('aria-hidden="true"');
     expect(html).toContain('focusable="false"');
     expect(html).not.toMatch(/<animate|https?:\/\//);
+  }
+});
+
+it('illustrates the selected training scene locally and keeps the original custom and classic artwork', () => {
+  for (const scene of ['forest', 'lake', 'night'] as const) {
+    const html = renderToStaticMarkup(<TrainingLandscape scene={scene} />);
+    expect(html).toContain(`data-landscape="${scene}"`);
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('focusable="false"');
+    expect(html).toContain('var(--art-ink)');
+    expect(html).not.toMatch(/<animate|<image|https?:\/\//);
+  }
+  for (const scene of ['classic', 'custom'] as const) {
+    const html = renderToStaticMarkup(<TrainingLandscape scene={scene} />);
+    expect(html).toContain('data-art="run"');
+    expect(html).not.toContain('data-landscape');
   }
 });
 

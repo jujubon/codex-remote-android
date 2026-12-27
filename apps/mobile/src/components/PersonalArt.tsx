@@ -3,7 +3,7 @@ import './personal-art.css';
 
 type Scene = 'run' | 'journal' | 'checklist' | 'mail' | 'camera' | 'training';
 
-function Runner() {
+export function Runner() {
   return <>
     <path fill="none" stroke="var(--art-ink)" strokeWidth="2" opacity=".36" d="M28 85h35m-20 5h14M64 53h24M49 61h21m-8-4h15"/>
     {/* Rear arm and the propulsive leg. */}

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { defaultsForTheme, saveTheme, useAppearance, useDisplayMode, useEffectLimit, visualsFor, type ThemePref } from '../lib/appearance';
 import { effectLevel, revealTheme, type ThemePoint } from '../lib/appearanceEffects';
-import { artUrl, createView, defaultVisuals, photoColors, sceneNames, sceneVariables, validTime,
+import { artUrl, createView, defaultVisuals, pageBackground, photoColors, sceneNames, sceneVariables, validTime,
   type Mode, type Scene, type SceneView, type Visuals } from '../lib/scenes';
 import { prepareWallpaper, useWallpapers, type PhotoChanges } from '../lib/wallpaper';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
@@ -51,6 +51,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
     !!Object.keys(edits).length || accent !== initial.accent || theme !== initial.theme;
   const level = effectLevel(visual);
   const view = visual[phase];
+  const background = pageBackground(visual, view);
   const photo = phase in edits ? edits[phase] : saved.photos[phase];
   const url = phase in edits ? temp.current[phase] : saved.urls[phase];
   const invalidTime = theme === 'clock' && (!validTime(visual.sunrise) || !validTime(visual.sunset) || visual.sunrise === visual.sunset);
@@ -174,7 +175,7 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
         </div>
         <div className="studio-sample" ref={preview} style={style} data-mode={phase} data-art={view.name}
           data-material={visual.material} data-chat={chat || undefined} data-wallpaper={!chat || visual.chat || undefined}
-          data-extended={!chat && visual.backdrop && view.name !== 'classic' || undefined}
+          data-extended={!chat ? background : undefined}
           data-crop={view.name === 'custom' && !chat || undefined}
           onPointerDown={e => {
             if (!e.isPrimary || busy || view.name !== 'custom' || chat) return;
@@ -228,9 +229,18 @@ export function ThemeStudio({ onClose }: { onClose: (applied: boolean) => void }
         </select></label>
       {theme === 'clock' && <div className="studio-times">{([['sunrise','白天开始'],['sunset','夜晚开始']] as const).map(([key,label]) =>
         <label key={key}>{label}<input type="time" value={visual[key]} onChange={e => update({ [key]: e.target.value })}/></label>)}</div>}
-      <label className="studio-row">风景延伸到页面背景<input type="checkbox" checked={visual.backdrop}
-        onChange={e => { update({ backdrop: e.target.checked }); showChat(false); }} /></label>
-      <small>在工作台、助手列表、健身和电脑等页面显示淡化背景。对话壁纸可单独设置。</small>
+      {view.name !== 'classic' && view.opacity > 0 && <>
+        <h3>页面背景</h3>
+        <div className="studio-options" role="group" aria-label="页面背景">
+          {([['plain','主题配色'],['fade','渐隐风景'],['full','全页壁纸']] as const).map(([id,title]) =>
+            <button key={id} type="button" aria-pressed={background === id} onClick={() => {
+              update({ backdrop: id !== 'plain', wallpaperLayout: id === 'plain' ? undefined : id });
+              showChat(false);
+            }}>{title}</button>)}
+        </div>
+        <small>{background === 'plain' ? '只在工作台顶部保留风景。' : background === 'fade'
+          ? '工作台保留顶部全景，助手、健身和电脑页的风景从页顶淡出。' : '风景延伸至整个页面。'}手动选择后昼夜共用，对话壁纸单独设置。</small>
+      </>}
       <h3>卡片材质</h3>
       <div className="studio-options" role="group" aria-label="卡片材质">
         {([['solid','纯色'],['soft','半透明'],['glass','磨砂玻璃']] as const).map(([id,title]) =>

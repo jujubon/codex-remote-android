@@ -19,13 +19,14 @@
   --harbor-surf: var(--surface);
   --harbor-roof: #1a3e50;
   --harbor-stripe: #e47352;
+  --harbor-tile: #a45a38;
 }
 .connection-beacon .harbor-flash { transform-box: fill-box; transform-origin: center; }
-.connection-beacon :is(.harbor-pines, .harbor-stars) { display: none; }
-html[data-scene="forest"] .connection-beacon { --harbor-far: #8dbfa2; --harbor-rock: #245d50; }
-html[data-scene="forest"] .connection-beacon .harbor-pines,
-html:is([data-scene="night"], [data-theme="dark"]) .connection-beacon[data-signal="lit"] .harbor-stars { display: block; }
+.connection-beacon .harbor-stars { display: none; }
+html:is([data-scene="night"], [data-theme="dark"]) .connection-beacon .harbor-stars { display: block; }
+html[data-theme="dark"] .connection-beacon .harbor-sun { display: none; }
 html:is([data-scene="night"], [data-theme="dark"]) .connection-beacon {
+  --amber: #ffcd82;
   --harbor-sky: #203452;
   --harbor-haze: #536b82;
   --harbor-far: #44617a;
@@ -35,13 +36,49 @@ html:is([data-scene="night"], [data-theme="dark"]) .connection-beacon {
   --harbor-surf: #93c9d0;
   --harbor-stripe: #f29971;
 }
-.computer-link .connection-beacon[data-signal="unlit"] {
+.connection-beacon[data-motif="forest"] {
+  --harbor-sky: color-mix(in srgb, var(--accent) 18%, #ffebbf);
+  --harbor-far: #a1bbb0;
+  --harbor-rock: #39715c;
+  --harbor-roof: #16473d;
+  --harbor-water: #81b7ad;
+  --harbor-stripe: #ca8857;
+}
+.connection-beacon[data-motif="lake"] {
+  --harbor-sky: color-mix(in srgb, var(--accent) 22%, #f4d7fd);
+  --harbor-haze: #ffdcd5;
+  --harbor-far: #ba9ad2;
+  --harbor-rock: #886bab;
+  --harbor-roof: #493669;
+  --harbor-water: #caaddc;
+  --harbor-stripe: #dd748d;
+}
+html[data-theme="dark"] .connection-beacon[data-motif="forest"] {
+  --harbor-sky: #1a393a;
+  --harbor-haze: #779584;
+  --harbor-water: #4d8581;
+  --harbor-far: #4f7d76;
+  --harbor-rock: #245452;
+  --harbor-roof: #123532;
+}
+html[data-theme="dark"] .connection-beacon[data-motif="lake"] {
+  --harbor-sky: #312451;
+  --harbor-haze: #ab80ad;
+  --harbor-water: #7763a6;
+  --harbor-far: #715793;
+  --harbor-rock: #533c76;
+  --harbor-roof: #2e2653;
+}
+html .computer-link .connection-beacon[data-signal="unlit"] {
   --harbor-sky: color-mix(in srgb, var(--muted) 22%, var(--surface));
   --harbor-haze: var(--surface-subtle);
   --harbor-far: var(--line-strong);
   --harbor-water: color-mix(in srgb, var(--muted) 40%, var(--surface));
   --harbor-rock: var(--muted);
   --harbor-stripe: var(--muted);
+  --harbor-tile: var(--line-strong);
+  --harbor-roof: color-mix(in srgb, var(--ink) 70%, var(--muted));
+  --harbor-surf: var(--surface);
 }
 @media (prefers-reduced-motion: reduce) {
   .connection-beacon .harbor-flash { display: none; }

@@ -795,7 +795,7 @@ export function App() {
         />
         <CardArrival journey={cards} thread={conversationCardKey(remote.selectedThread.assistant ?? 'codex', remote.selectedThread.id)} />
         </Suspense>
-      ) : <div className="home-shell" data-from-tab={tabDestination === visiblePage || undefined}>
+      ) : <div className="home-shell" data-page={visiblePage} data-from-tab={tabDestination === visiblePage || undefined}>
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
         <Suspense fallback={loadingView(visiblePage)}>

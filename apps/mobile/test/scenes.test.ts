@@ -1,6 +1,23 @@
 import { expect, it } from 'vitest';
 import { parseAppearance, themeMode, visualsFor } from '../src/lib/appearance';
-import { artUrl, clockMode, defaultVisuals, extractHue, parseVisuals, photoColors, sceneVariables } from '../src/lib/scenes';
+import { artUrl, clockMode, createView, defaultVisuals, extractHue, pageBackground, parseVisuals, photoColors, sceneVariables } from '../src/lib/scenes';
+
+it('adapts older backgrounds without changing private photos, hidden artwork or chat preferences', () => {
+  const photo = createView('custom');
+  const older = parseVisuals({ backdrop:true, chat:false });
+  for (const scene of ['forest','lake','night'] as const) expect(pageBackground(older, createView(scene))).toBe('fade');
+  expect(pageBackground(older, photo)).toBe('full');
+  expect(pageBackground({ ...older, backdrop:false }, photo)).toBe('plain');
+  expect(pageBackground(older, createView('classic'))).toBe('plain');
+  expect(pageBackground(older, { ...photo, opacity:0 })).toBe('plain');
+  for (const wallpaperLayout of ['fade','full','unknown']) {
+    const saved = parseAppearance(JSON.stringify({ theme:'clock', visuals:{ wallpaperLayout, chat:true } }));
+    const restored = visualsFor(parseAppearance(JSON.stringify(saved)));
+    expect(restored.chat).toBe(true);
+    expect(pageBackground(restored, photo)).toBe(wallpaperLayout === 'fade' ? 'fade' : 'full');
+    expect(pageBackground(restored, restored.dark)).toBe(wallpaperLayout === 'full' ? 'full' : 'fade');
+  }
+});
 
 const at = (h: number, m: number) => new Date(2026, 0, 1, h, m);
 it('uses local daylight boundaries independent of the system theme', () => {

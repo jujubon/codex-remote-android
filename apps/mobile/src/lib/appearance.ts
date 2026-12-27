@@ -1,7 +1,7 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
 import { beginDaylightFade, observeEffectLimit, reflectEffects, stopThemeEffect, type EffectLimit } from './appearanceEffects';
-import { clockMode, createView, defaultVisuals, parseVisuals, photoColors, sceneVariables, type Mode, type Visuals } from './scenes';
+import { clockMode, createView, defaultVisuals, pageBackground, parseVisuals, photoColors, sceneVariables, type Mode, type Visuals } from './scenes';
 import { loadWallpapers, storePhotos, wallpaperState, type PhotoChanges } from './wallpaper';
 
 export type ThemePref = 'clock' | 'system' | 'light' | 'dark';
@@ -76,7 +76,9 @@ function apply() {
   root.dataset.tone = visual.autoColor ? 'auto' : 'manual';
   root.dataset.density = current.density;
   root.dataset.material = visual.material;
-  root.dataset.pageWallpaper = String(visual.backdrop && view.name !== 'classic' && view.opacity > 0);
+  const background = pageBackground(visual, view);
+  root.dataset.pageBackdrop = background;
+  root.dataset.pageWallpaper = String(background !== 'plain');
   root.dataset.clearArtwork = String(view.brightness === 100 && view.blur === 0);
   reflectEffects(root, visual, limit);
   root.dataset.chatWallpaper = String(visual.chat && view.name !== 'classic' && view.opacity > 0);

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { beaconState, ConnectionBeacon } from '../src/components/ConnectionBeacon';
+import { beaconState, ConnectionBeacon, ConnectionIllustration } from '../src/components/ConnectionBeacon';
 import { TaskSignal, confirmedTransition, createTaskObservations } from '../src/components/TaskSignal';
 import { HomeNav } from '../src/components/HomeNav';
 import { sheetReleaseFrames, sheetShade } from '../src/hooks/useSheetDrag';
@@ -14,6 +14,21 @@ describe('device feedback', () => {
       const svg = renderToStaticMarkup(<ConnectionBeacon phase={phase} />);
       expect(svg).toContain('aria-hidden="true"');
       expect(svg.includes('harbor-flash')).toBe(phase === 'connected');
+    }
+  });
+
+  it('keeps the selected landscape across signal changes, with just one connected light', () => {
+    for (const scene of ['forest','lake','night','custom','classic'] as const) {
+      const motif = scene === 'forest' || scene === 'lake' ? scene : 'lighthouse';
+      for (const state of ['lit','search','unlit'] as const) {
+        const svg = renderToStaticMarkup(<ConnectionIllustration scene={scene} state={state} />);
+        expect(svg).toContain(`data-motif="${motif}"`);
+        expect(svg).toContain(`data-signal="${state}"`);
+        expect(svg.match(/class="harbor-flash"/g) ?? []).toHaveLength(state === 'lit' ? 1 : 0);
+        expect(svg.includes('stroke="var(--amber)"')).toBe(state === 'search');
+        expect(svg.includes('url(#')).toBe(true);
+        expect(svg).not.toMatch(/<(?:animate|image)\b/);
+      }
     }
   });
 

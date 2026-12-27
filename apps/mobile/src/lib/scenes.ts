@@ -20,8 +20,14 @@ export type Visuals = {
   motion: boolean;
   immersive: boolean;
   backdrop: boolean;
+  wallpaperLayout?: 'fade' | 'full';
   chat: boolean;
 };
+// Preserve the previous off switch and the framing of a user's own photo.
+export function pageBackground(visual: Visuals, view: SceneView) {
+  if (!visual.backdrop || view.name === 'classic' || !view.opacity) return 'plain';
+  return visual.wallpaperLayout ?? (view.name === 'custom' ? 'full' : 'fade');
+}
 export const sceneNames = { lake: '紫霞山湖', night: '星夜灯塔', forest: '晨曦森林', classic: '经典纯净', custom: '自定义壁纸' };
 export const createView = (name: Scene): SceneView => ({
   name, x: 50, y: name === 'custom' || name === 'night' ? 50 : 75, zoom: 100, blur: 0, brightness: 100, opacity: 100,
@@ -50,6 +56,7 @@ export function parseVisuals(value?: Partial<Visuals>, defaults = defaultVisuals
     autoColor: value?.autoColor !== false, motion: value?.motion !== false,
     immersive: value?.motion !== false && value?.immersive === true,
     backdrop: value?.backdrop !== false, chat: value?.chat === true,
+    wallpaperLayout: value?.wallpaperLayout === 'fade' || value?.wallpaperLayout === 'full' ? value.wallpaperLayout : undefined,
   };
 }
 export function clockMode({ sunrise, sunset }: Visuals, now: Date): Mode {
