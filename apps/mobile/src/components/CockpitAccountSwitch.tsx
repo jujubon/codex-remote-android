@@ -314,7 +314,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       <SwitchImpact switchThreads={switchThreads} switchAttention={switchAttention} />
       {mode === 'idle' ? <p>{supportsIdleSwitch
         ? '确认共享桌面和手机任务空闲后，电脑会关闭旧窗口并切换。离开此页后继续等待，可在账号列表取消。'
-        : '当前电脑端不支持预约。请更新电脑端并启用共享桌面。'}</p>
+        : '暂时无法确认可预约的共享桌面。可在电脑任务中心查看占用。普通窗口和 Cockpit 自管窗口请手动切号。'}</p>
         : <p>即使任务仍在运行也会切换。旧窗口仅驻留托盘时将结束桌面主进程。任务可能中断或暂时无法控制，未保存的草稿可能丢失。</p>}
     </ConfirmationDialog>}
   </section>;

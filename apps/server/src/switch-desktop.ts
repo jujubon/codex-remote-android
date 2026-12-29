@@ -61,8 +61,8 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     }, private readonly hasOtherWorkers = otherWorkers) {}
 
   async supportsIdle() {
-    const info = await sharedDescriptor(this.file);
-    return !!(info.instance && info.workerBirth && info.launcher);
+    const [info, state] = await Promise.all([sharedDescriptor(this.file), this.inspect()]);
+    return !!(state.kind === "shared" && state.server === info.pid && info.instance && info.workerBirth && info.launcher);
   }
 
   async idleDesktop(email: string): Promise<IdleDesktop> {

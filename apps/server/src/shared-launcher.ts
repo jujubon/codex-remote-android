@@ -123,11 +123,11 @@ export function startupReceipt(report: (ready: boolean) => void, timeout = 20000
 }
 
 export async function launchDesktop(image: string, bin: string, file: string, alias: string,
-  report: (ready: boolean) => void, args: string[] = []) {
+  report: (ready: boolean) => void, args: string[] = [], expected?: string) {
   const env = { ...process.env };
   delete env.CMR_TOKEN;
   delete env.CMR_DEVICE_ADMIN_KEY;
-  const service = await windowService(file, () => launchProfile(bin, env, [], []), () => startExecution(bin, env))
+  const service = await windowService(file, () => launchProfile(bin, env, [], []), () => startExecution(bin, env), expected)
     .catch(() => undefined);
   if (!service) { report(false); return; }
   const { endpoint, monitor } = service;

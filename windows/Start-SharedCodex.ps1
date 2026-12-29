@@ -1,3 +1,4 @@
+param([ValidatePattern('^[0-9a-f-]{36}$')][string]$Reconnect)
 $ErrorActionPreference = 'Stop'
 $desktop = Get-AppxPackage 'OpenAI.Codex' | Where-Object { $_.Status -eq 'Ok' -and $_.PublisherId -eq '2p2nqsd0c76g0' } | Sort-Object Version -Descending | Select-Object -First 1
 if (!$desktop) { throw 'Install the Windows Codex desktop app first.' }
@@ -19,7 +20,7 @@ if (!(Test-Path -LiteralPath $entry)) { throw 'Shared launcher missing. Extract 
 # Only the switch-only hook takes this path. Do not change an ordinary
 # shortcut's profile or drop a process-specific proxy environment.
 $adapter = Join-Path $env:USERPROFILE '.codex-mobile-remote\CodexShortcut\CockpitCodexCli.exe'
-if ($env:COCKPIT_CODEX_DESKTOP_CLI_PATH -eq $adapter -and (Test-Path -LiteralPath $adapter -PathType Leaf) -and
+if (!$Reconnect -and $env:COCKPIT_CODEX_DESKTOP_CLI_PATH -eq $adapter -and (Test-Path -LiteralPath $adapter -PathType Leaf) -and
     !$env:HTTP_PROXY -and !$env:HTTPS_PROXY -and !$env:ALL_PROXY) {
     $me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
     $shortcut = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"
@@ -46,6 +47,7 @@ $start = New-Object System.Diagnostics.ProcessStartInfo
 $start.FileName = $runtime
 $start.Arguments = '"' + $entry + '" "' + $image + '" "' + $bin + '" "' + $file + '" "' + $aliasPath + '"'
 $start.WorkingDirectory = $PSScriptRoot
+if ($Reconnect) { $start.Arguments += ' ' + $Reconnect }
 $start.CreateNoWindow = $true
 $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true

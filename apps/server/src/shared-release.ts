@@ -44,7 +44,7 @@ async function optional(monitor: Monitor, method: string, params: Record<string,
   }
 }
 
-async function loadedIds(monitor: Monitor) {
+export async function loadedIds(monitor: Monitor) {
   const cursors = new Set<string>(), ids = new Set<string>();
   let cursor: string | undefined;
   for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
@@ -62,9 +62,9 @@ async function loadedIds(monitor: Monitor) {
 }
 
 const counters = ["core.turns.active", "core.mailbox.pending", "app.server_requests.pending", "app.requests.queued"];
-async function quietServer(monitor: Monitor, pid: number, count: number, detached: boolean) {
+async function quietServer(monitor: Monitor, pid: number, count: number, detached: boolean, strict = false) {
   const info = await optional(monitor, "server/diagnostics", {});
-  if (info === unsupported) return !detached;
+  if (info === unsupported) return !detached && !strict;
   if (asRecord(info?.process)?.id !== pid || !Array.isArray(info?.gauges)) return false;
   const values = new Map<string, number>();
   for (const item of info.gauges) {
@@ -78,6 +78,10 @@ async function quietServer(monitor: Monitor, pid: number, count: number, detache
   // A fresh service has not necessarily registered unused counters yet.
   // For a detached child we require positive zero readings for every one.
   if (values.get("app.requests.in_flight") !== 1 || (values.get("core.threads.live") ?? 0) !== count) return false;
+  // With ordinary idle threads the server registers pending request/mailbox
+  // gauges lazily. Manual recovery still needs positive turn/queue readings,
+  // a complete thread inventory and all per-thread checks on both connections.
+  if (strict && (values.get("app.requests.queued") !== 0 || values.get("core.turns.active") !== 0)) return false;
   return counters.every(name => values.get(name) === 0 || (!detached && !values.has(name)));
 }
 
@@ -107,7 +111,7 @@ function detachedChild(thread: Record<string, unknown>, ids: Set<string>) {
 
 // Only after the original desktop transport has ended. Never resume, interrupt,
 // unsubscribe or archive a thread to try to release a writer.
-export async function inspectReleasedService(monitor: Monitor, pid: number): Promise<Inspection> {
+export async function inspectReleasedService(monitor: Monitor, pid: number, strict = false): Promise<Inspection> {
   const list = await loadedIds(monitor);
   if (!list) return { hold: "incomplete" };
   // Avoid walking a full workspace repeatedly while a long-running turn is
@@ -135,6 +139,7 @@ export async function inspectReleasedService(monitor: Monitor, pid: number): Pro
       throw error;
     });
     let turn: Record<string, unknown> | null = null;
+    if (strict && page === unsupported) return { hold: "incomplete" };
     if (page !== unsupported) {
       if (!Array.isArray(page?.data) || page.data.length > 1 || (!page.data.length && page.nextCursor != null))
         return { hold: "incomplete" };
@@ -147,13 +152,13 @@ export async function inspectReleasedService(monitor: Monitor, pid: number): Pro
     }
     if (staleChild && (turn?.status !== "completed" || typeof turn.completedAt !== "number" ||
         !Number.isSafeInteger(turn.completedAt) || turn.completedAt <= 0)) return { hold: "unconfirmed" };
-    if (!await noPendingWork(monitor, threadId, staleChild, ephemeral)) return { hold: "pending" };
+    if (!await noPendingWork(monitor, threadId, strict || staleChild, ephemeral)) return { hold: "pending" };
     detached ||= staleChild;
     stamps.push([threadId, thread.parentThreadId, state?.type, turn?.id, turn?.status, turn?.completedAt]);
   }
   const after = await loadedIds(monitor);
   if (!after || after.length !== list.length || after.some((id, i) => id !== list[i])) return { hold: "incomplete" };
-  if (!await quietServer(monitor, pid, list.length, detached)) return { hold: "unconfirmed" };
+  if (!await quietServer(monitor, pid, list.length, detached, strict)) return { hold: "unconfirmed" };
   return { stamp: JSON.stringify(stamps), detached };
 }
 

@@ -1131,7 +1131,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
           {thread.sharedDetached && thread.sharedTurnId && thread.sharedTurnId === currentTurnId && !readOnly &&
-            <p className="session-settings-note">原窗口已断开。可停止原轮次，继续引导请用原账号重新连接桌面。停止本轮不会提交新任务。</p>}
+            <p className="session-settings-note">原窗口已断开。可停止原轮次，或在电脑任务中心的「占用诊断」中用原账号接回服务。停止本轮不会提交新任务。</p>}
           {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !readOnly &&
             <p className="session-settings-note">已连接桌面当前轮次。可引导或手动停止，断线不会停止任务。</p>}
           {thread.mobileManaged && !thread.sharedTurnId && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}

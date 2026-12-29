@@ -37,6 +37,11 @@ $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile CodexShortcut.' }
 & $compiler /nologo /target:winexe /reference:System.Web.Extensions.dll /reference:System.Management.dll "/out:$stage\CockpitCodexCli.exe" (Join-Path $PSScriptRoot 'CockpitCodexCli.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile CockpitCodexCli.' }
+$wpf = Join-Path (Split-Path -Parent $compiler) 'WPF'
+& $compiler /nologo /target:winexe /codepage:65001 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Xaml.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
+    "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$wpf\WindowsBase.dll" `
+    "/resource:$PSScriptRoot\TaskCenter.xaml,TaskCenter.xaml" "/out:$stage\Task-Center.exe" (Join-Path $PSScriptRoot 'TaskCenter.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile Task-Center.' }
 $serverDist = Join-Path $target 'dist'
 New-Item -Force -ItemType Directory $serverDist | Out-Null
 Get-ChildItem -LiteralPath "$root\apps\server\dist" | Where-Object Name -NotMatch '\(\d+\)\.' |

@@ -134,7 +134,7 @@ function publication(file: string, endpoint: WorkerDescriptor) {
   return (ready: boolean) => publishEndpoint(file, ready ? record : undefined, endpoint.pid, lease);
 }
 
-async function reconnect(file: string, profile: string, check: () => Promise<string | undefined>): Promise<WindowService | undefined> {
+async function reconnect(file: string, profile: string, check: () => Promise<string | undefined>, expected?: string): Promise<WindowService | undefined> {
   const files = await workerFiles(file);
   if (!files.length) return;
   const candidates: WorkerDescriptor[] = [];
@@ -148,6 +148,7 @@ async function reconnect(file: string, profile: string, check: () => Promise<str
   if (!matches.length) return;
   if (matches.length !== 1) throw new Error("Ambiguous execution profile");
   const endpoint = matches[0];
+  if (expected && endpoint.instance !== expected) throw new Error("Different execution service");
   if (endpoint.recoverable) {
     const monitor = await SharedRpc.open(endpoint);
     try {
@@ -192,9 +193,19 @@ async function reconnect(file: string, profile: string, check: () => Promise<str
 
 type Execution = { cli: ChildProcess; monitor: SharedRpc; endpoint: Endpoint };
 export async function windowService(file: string, profile: () => Promise<string | undefined>,
-  start: () => Promise<Execution>): Promise<WindowService> {
+  start: () => Promise<Execution>, expected?: string): Promise<WindowService> {
   const check = () => profile().catch(() => undefined);
   const initial = await check();
+  return exclusiveStartup(file, async () => {
+    if (!initial && (await workerFiles(file)).length) throw new Error("Login unavailable");
+    const reused = initial && await reconnect(file, initial, check, expected);
+    if (reused) return reused;
+    if (expected) throw new Error("Requested execution service is unavailable");
+    return register(file, start, initial, check);
+  });
+}
+
+export async function exclusiveStartup<T>(file: string, run: () => Promise<T>) {
   // Serialize discovery + creation. A second concurrent cold start must not
   // create another shared writer while the first is registering its endpoint.
   const pathKey = digest(resolve(file).toLowerCase());
@@ -204,10 +215,7 @@ export async function windowService(file: string, profile: () => Promise<string 
       guard.once("error", reject);
       guard.listen("\\\\.\\pipe\\RoveDock-start-" + pathKey, resolve);
     });
-    if (!initial && (await workerFiles(file)).length) throw new Error("Login unavailable");
-    const reused = initial && await reconnect(file, initial, check);
-    if (reused) return reused;
-    return await register(file, start, initial, check);
+    return await run();
   } finally { if (guard.listening) guard.close(); }
 }
 

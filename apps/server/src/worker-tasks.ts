@@ -14,18 +14,31 @@ async function open(entry: Worker) {
   return SharedRpc.open(d);
 }
 
-async function task(rpc: Reader, entry: Worker, threadId: string): Promise<WorkerTask | undefined> {
+export async function inspectedThread(rpc: Reader, threadId: string) {
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(threadId)) throw new Error("Unknown thread");
   const meta = asRecord(asRecord(await rpc.request("thread/read", { threadId, includeTurns: false }))?.thread);
-  if (meta?.id !== threadId || asRecord(meta.status)?.type !== "active") return;
+  if (meta?.id !== threadId) throw new Error("Wrong thread");
+  const name = typeof meta.name === "string" ? meta.name : "";
+  const title = name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 78) || "未命名对话";
+  const status = asRecord(meta.status);
+  const flags = Array.isArray(status?.activeFlags) ? status.activeFlags : [];
+  const active = status?.type === "active";
+  const phase = !active ? status?.type === "idle" ? "空闲" : "待核实"
+    : flags.includes("waitingOnApproval") ? "待审批" : flags.includes("waitingOnUserInput") ? "待输入" : "执行中";
+  const summary = { threadId, title, phase, active, child: !!meta.parentThreadId, turnId: "", since: 0 };
+  if (!active) return summary;
   const page = asRecord(await rpc.request("thread/turns/list", {
     threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
   }));
   const latest = Array.isArray(page?.data) && page.data.length === 1 ? asRecord(page.data[0]) : undefined;
   if (latest?.status !== "inProgress" || typeof latest.id !== "string" || !latest.id ||
-      (latest.threadId && latest.threadId !== threadId)) return;
-  const name = typeof meta.name === "string" ? meta.name : "";
-  const title = name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 78) || "未命名对话";
-  return { ...entry, threadId, turnId: latest.id, title };
+      (latest.threadId && latest.threadId !== threadId)) return { ...summary, phase: "待核实" };
+  return { ...summary, turnId: latest.id, since: typeof latest.startedAt === "number" ? latest.startedAt : 0 };
+}
+
+async function task(rpc: Reader, entry: Worker, threadId: string): Promise<WorkerTask | undefined> {
+  const { turnId, title } = await inspectedThread(rpc, threadId);
+  return turnId ? { ...entry, threadId, turnId, title } : undefined;
 }
 
 export async function runningTasks(file: string, connect: Connect = open, list = workerFiles) {
