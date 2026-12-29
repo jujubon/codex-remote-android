@@ -86,9 +86,98 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
   });
 
   afterEach(async () => {
+    const job = cockpit?.status().operation;
+    if (job?.stage === "waiting") cockpit.cancel(job.id);
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(home, { recursive: true, force: true });
     vi.unstubAllEnvs();
+  });
+
+  async function reservable() {
+    const auth = join(home, ".codex", "auth.json");
+    await mkdir(join(home, ".codex"));
+    await writeFile(auth, JSON.stringify({ tokens: { account_id: "fixture-only" } }));
+    const idle = { identity: "old", server: 123, stamp: "stable" };
+    const idleDesktop = vi.fn(async (): Promise<{ identity: string; server: number; stamp?: string }> => idle);
+    const prepare = vi.fn(async () => "old");
+    const confirm = vi.fn(async () => "shared");
+    Object.assign(cockpit, { desktop: { idleDesktop, prepare, confirm }, idlePollMs: 12 });
+    const result = await cockpit.list();
+    expect(result.supportsIdleSwitch).toBe(true);
+    return { idleDesktop, prepare, auth, idle, key: result.accounts[1]!.key };
+  }
+
+  it("does not reserve the bridge until the desktop is quiet twice and mobile work has drained", async () => {
+    const { idleDesktop, prepare, idle, key } = await reservable();
+    idleDesktop.mockResolvedValueOnce({ ...idle, stamp: undefined });
+    acquireIdle.mockReturnValue(false);
+    const result = await cockpit.start(key, false, false, true);
+    expect(result.stage).toBe("waiting");
+    expect(JSON.stringify(cockpit.status())).not.toMatch(/source@example|target@example|source-id|target-id|fixture-only/);
+    await vi.waitFor(() => expect(acquireIdle).toHaveBeenCalledWith(false));
+    expect(idleDesktop.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(releaseIdle).not.toHaveBeenCalled();
+    expect(sentSwitches).toEqual([]);
+    acquireIdle.mockReturnValue(true);
+    await vi.waitFor(() => expect(cockpit.status().operation).toMatchObject({ id: result.id, stage: "verified" }));
+    expect(prepare).toHaveBeenCalledWith(false, false, expect.objectContaining({ ...idle, email: source.email }));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(sentSwitches).toEqual([target.id]);
+    expect(releaseIdle).toHaveBeenCalledOnce();
+    expect(() => cockpit.cancel(result.id)).toThrow("无法取消");
+  });
+
+  it("allows cancellation even with a read in flight and ignores a stale reply", async () => {
+    const { idleDesktop, idle, key } = await reservable();
+    let resolve!: (value: typeof idle) => void;
+    idleDesktop.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const result = await cockpit.start(key, false, false, true);
+    await vi.waitFor(() => expect(idleDesktop).toHaveBeenCalledOnce());
+    await expect(cockpit.start(key, true, true)).rejects.toThrow("取消等待");
+    expect(() => cockpit.cancel("wrong-id")).toThrow("无法取消");
+    expect(cockpit.cancel(result.id).stage).toBe("cancelled");
+    resolve(idle);
+    await new Promise(done => setTimeout(done, 45));
+    expect(idleDesktop).toHaveBeenCalledOnce();
+    expect(acquireIdle).not.toHaveBeenCalled();
+    expect(sentSwitches).toEqual([]);
+  });
+
+  it.each(["auth", "bridge", "desktop", "account", "watcher"])("invalidates a pending switch after external %s changes", async kind => {
+    const { idleDesktop, prepare, auth, idle, key } = await reservable();
+    idleDesktop.mockResolvedValue({ ...idle, stamp: undefined });
+    await cockpit.start(key, false, false, true);
+    await vi.waitFor(() => expect(idleDesktop).toHaveBeenCalled());
+    if (kind === "auth") await writeFile(auth, JSON.stringify({ tokens: { account_id: "other-fixture" } }));
+    if (kind === "bridge") activeEmail = target.email;
+    if (kind === "account") accounts = [source];
+    if (kind === "watcher") cockpit.onExternalLoginChange();
+    idleDesktop.mockResolvedValue(kind === "desktop" ? { ...idle, server: 321 } : idle);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("cancelled"));
+    expect(sentSwitches).toEqual([]);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(acquireIdle).not.toHaveBeenCalled();
+  });
+
+  it.each(["login", "exit", "receipt"])("never retries an uncertain switch after a change in %s", async kind => {
+    const { prepare, key } = await reservable();
+    if (kind === "exit") prepare.mockRejectedValue(new Error("uncertain exit"));
+    if (kind === "login") prepare.mockImplementation(async () => { activeEmail = target.email; return "old"; });
+    if (kind === "receipt") receiptId = "wrong-account";
+    await cockpit.start(key, false, false, true);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("failed"));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(sentSwitches).toEqual(kind === "receipt" ? [target.id] : []);
+    expect(releaseIdle).toHaveBeenCalledOnce();
+    expect(ensureDesktopOpen).not.toHaveBeenCalled();
+  });
+
+  it("cannot opt into tray termination or priority in a reservation", async () => {
+    const { key } = await reservable();
+    await expect(cockpit.start(key, true, false, true)).rejects.toThrow("不支持");
+    await expect(cockpit.start(key, false, true, true)).rejects.toThrow("不支持");
+    expect(sentSwitches).toEqual([]);
   });
 
   it("returns masked labels, sends only the selected account, and verifies it after reconnecting", async () => {

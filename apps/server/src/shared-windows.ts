@@ -18,14 +18,20 @@ function localSecret(mode: "read" | "write", file: string, payload = ""): Promis
   });
 }
 
-export async function sharedDescriptor(file: string): Promise<Endpoint & { pid: number }> {
+export type WorkerDescriptor = Endpoint & {
+  pid: number; instance?: string; profile?: string; account?: string; launcher?: number; lease?: string;
+};
+export async function sharedDescriptor(file: string): Promise<WorkerDescriptor> {
   const row = JSON.parse(await localSecret("read", file));
   if (!Number.isInteger(row.pid) || row.pid < 1 || !Number.isInteger(row.port) || row.port < 1 || row.port > 65535 || typeof row.token !== "string" ||
       !/^[0-9a-f]{64}$/.test(row.token)) throw new Error("Invalid local endpoint");
-  return { port: row.port, token: row.token, pid: row.pid };
+  if (row.instance !== undefined && (typeof row.instance !== "string" || !/^[0-9a-f-]{36}$/.test(row.instance)))
+    throw new Error("Invalid worker identity");
+  return { port: row.port, token: row.token, pid: row.pid, instance: row.instance,
+    profile: row.profile, account: row.account, launcher: row.launcher, lease: row.lease };
 }
 
-export function publishEndpoint(file: string, endpoint?: Endpoint, pid?: number) {
+export function publishEndpoint(file: string, endpoint?: Endpoint, pid?: number, lease?: string) {
   if (!pid) return Promise.reject(new Error("Missing execution service identity"));
-  return localSecret("write", file, JSON.stringify({ ...endpoint, pid }));
+  return localSecret("write", file, JSON.stringify({ ...endpoint, pid, lease }));
 }

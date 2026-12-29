@@ -120,7 +120,7 @@ class FakeBridge extends EventEmitter {
       if ((params as { archived?: boolean }).archived) return { data: [], nextCursor: null };
       return { data: this.threadListData, nextCursor: null };
     }
-    if (method === "thread/resume") {
+    if (method === "thread/read" || method === "thread/resume") {
       return { thread: { id: "thread-1", name: "Test", cwd: "/tmp", turns: [] } };
     }
     if (method === "thread/turns/list") {
@@ -195,10 +195,15 @@ const config: ServerConfig = {
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => { while (closers.length) await closers.pop()?.(); });
 
+const releasedDesktop: typeof desktopAction = async request => request.action === "native-read"
+  ? { snapshot: { thread: { id: request.threadId, status: { type: "notLoaded" } }, turns: [] } }
+  : {};
+
 async function start(desktop?: FakeDesktop, promptQueue?: PromptQueueStore, overrides?: Partial<ServerConfig>,
                      runDesktopAction?: typeof desktopAction, files?: FileTransferManager, completions?: CompletionJournal, devices?: PairedDevices, shared?: SharedTurns) {
   const bridge = new FakeBridge();
-  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue, runDesktopAction, undefined, completions, undefined, devices, shared);
+  const gateway = new MobileGateway(bridge as never, { ...config, ...overrides }, desktop as never, files, promptQueue,
+    runDesktopAction ?? (async () => { throw new Error("Mock desktop unavailable"); }), undefined, completions, undefined, devices, shared);
   const server = createServer();
   server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -211,6 +216,22 @@ async function start(desktop?: FakeDesktop, promptQueue?: PromptQueueStore, over
   return { bridge, gateway, port: address.port };
 }
 
+async function mockOwner(port: number) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
+  closers.push(async () => { ws.terminate(); });
+  const messages: Array<Record<string, unknown>> = [];
+  ws.on("message", data => messages.push(JSON.parse(String(data))));
+  await waitFor(() => messages.some(message => message.type === "welcome"));
+  let number = 0;
+  const send = async (message: object) => {
+    const requestId = "check-" + ++number;
+    ws.send(JSON.stringify({ ...message, requestId }));
+    await waitFor(() => messages.some(row => row.requestId === requestId));
+    return messages.find(row => row.requestId === requestId)!;
+  };
+  return Object.assign(send, { sendOnly: (message: object) => ws.send(JSON.stringify(message)) });
+}
+
 async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
@@ -219,7 +240,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
   }
 }
 
-it("reconnecting to shared Desktop only reads, and controls never fall through to the independent bridge", async () => {
+it.each([false, true])("reconnects read-only and controls only the shared writer (formerly mobile: %s)", async mobile => {
   const actions: string[] = [];
   const shared: SharedTurns = {
     read: async id => ({ source: "native",
@@ -231,8 +252,15 @@ it("reconnecting to shared Desktop only reads, and controls never fall through t
     },
     close() {},
   };
-  const { port, bridge } = await start(undefined, undefined, { desktopOnly: true },
+  const desktop = new FakeDesktop();
+  desktop.owner = false;
+  desktop.ready = mobile;
+  const { port, bridge } = await start(desktop, undefined, { desktopOnly: true },
     async () => { throw new Error("offline"); }, undefined, undefined, undefined, shared);
+  const request = bridge.request.bind(bridge);
+  if (mobile) bridge.request = async (method, params) => method === "thread/read"
+    ? { thread: { id: "thread-1", threadSource: "codex-remote-mobile" } }
+    : request(method, params);
   async function connect() {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["codex-mobile-v1", `token.${Buffer.from(token).toString("base64url")}`]);
     const inbox: Array<{ type: string; requestId?: string; thread?: { thread?: { sharedTurnId?: string } } }> = [];
@@ -241,6 +269,7 @@ it("reconnecting to shared Desktop only reads, and controls never fall through t
     const send = (message: object) => socket.send(JSON.stringify({ threadId: "thread-1", ...message }));
     send({ type: "thread.open", requestId: "open" });
     await waitFor(() => inbox.some(row => row.thread?.thread?.sharedTurnId === "live"));
+    expect(inbox.find(row => row.requestId === "open")?.thread?.thread).toMatchObject({ mobileManaged: false });
     return { socket, inbox, send };
   }
   const first = await connect();
@@ -258,8 +287,64 @@ it("reconnecting to shared Desktop only reads, and controls never fall through t
   second.send({ type: "turn.interrupt", sharedControl: true, turnId: "live", requestId: "manual-stop" });
   await waitFor(() => actions.length === 2);
   expect(actions).toEqual(["steer", "interrupt"]);
-  expect(bridge.calls.some(c => c.method === "turn/start" || c.method === "turn/steer" || c.method === "turn/interrupt")).toBe(false);
+  expect(bridge.calls.some(c => ["thread/resume", "turn/start", "turn/steer", "turn/interrupt"].includes(c.method))).toBe(false);
   second.socket.close();
+});
+
+it("accepts only the original stop while detached, including from stale clients without sharedControl", async () => {
+  const threadId = "thread-1", turnId = "original";
+  const actions: string[] = [];
+  let state: "detached" | "missing" | "finished" = "detached";
+  const shared: SharedTurns = {
+    async read(id) {
+      if (state === "missing") return;
+      const live = state === "detached";
+      return { source: "native", thread: { id, status: { type: live ? "active" : "idle" },
+        sharedDetached: live, sharedTurnId: live ? turnId : undefined },
+        turns: [{ id: turnId, status: live ? "inProgress" : "completed", items: [] }] };
+    },
+    async control(id, turn, guide) { actions.push([id, turn, guide ? "guide" : "stop"].join("/")); },
+    close() {},
+  };
+  const directory = await mkdtemp(join(tmpdir(), "cmr-detached-turn-"));
+  closers.push(async () => rm(directory, { recursive: true, force: true }));
+  const promptQueueFile = join(directory, "queue.json");
+  const queue = await PromptQueueStore.create(promptQueueFile);
+  const item = await queue.enqueue({ threadId, text: "later", clientUserMessageId: "pending", turnParams: { threadId } });
+  const { bridge, port, gateway } = await start(undefined, queue, { desktopOnly: true, promptQueueFile },
+    async request => { actions.push(request.action); return { turn_id: "new" }; }, undefined, undefined, undefined, shared);
+  const send = await mockOwner(port);
+  const turn = { type: "turn.start", text: "continue", clientUserMessageId: "manual" };
+  expect(await send({ ...turn, threadId })).toMatchObject({ type: "error", code: "shared_detached" });
+  expect(await send({ type: "thread.open", threadId })).toMatchObject({
+    type: "thread", thread: { thread: { sharedTurnId: turnId, sharedDetached: true, mobileManaged: false } },
+  });
+  bridge.emit("serverRequest", { id: 56, method: "item/tool/requestUserInput",
+    params: { threadId, turnId, questions: [{ id: "pick", question: "Choose", options: [{ label: "One" }] }] } });
+  for (const operation of [
+    { ...turn, deliveryMode: "queue" }, { ...turn, deliveryMode: "steer", sharedControl: true, expectedTurnId: turnId },
+    { ...turn, attachments: [{ uploadId: "draft" }] }, { ...turn, questionTurnId: turnId },
+    { type: "thread.settings", model: "model-1" }, { type: "thread.compact" }, { type: "thread.handoff" },
+    { type: "archive.set", archived: true }, { type: "prompt.queue.resume" }, { type: "turn.interrupt", turnId },
+  ]) expect(await send({ ...operation, threadId })).toMatchObject({ type: "error", code: "shared_detached" });
+  expect(await send({ type: "prompt.queue.promote", itemId: item.id })).toMatchObject({ type: "error", code: "shared_detached" });
+  expect(await send({ type: "approval.resolve", approvalRequestId: 56, decision: { kind: "answerQuestions", answers: { pick: "One" } } }))
+    .toMatchObject({ type: "error", code: "shared_detached" });
+  await expect(gateway.renameThread(threadId, "test")).rejects.toMatchObject({ code: "shared_detached" });
+  expect(await send({ type: "turn.interrupt", threadId, sharedControl: true, turnId: "wrong" }))
+    .toMatchObject({ type: "error", code: "no_active_turn" });
+  expect(bridge.responses).toEqual([]);
+  expect(queue.list(threadId)).toMatchObject([{ id: item.id, status: "queued" }]);
+  expect(bridge.calls.some(call => ["thread/resume", "thread/compact/start", "turn/interrupt", "turn/steer", "turn/start"].includes(call.method))).toBe(false);
+  expect(actions).toEqual([]);
+  send.sendOnly({ type: "turn.interrupt", threadId, sharedControl: true, turnId });
+  await waitFor(() => actions.length > 0);
+  expect(actions).toEqual(["thread-1/original/stop"]);
+  state = "missing";
+  expect(await send({ ...turn, threadId })).toMatchObject({ type: "error", code: "shared_detached" });
+  state = "finished";
+  expect(await send({ ...turn, threadId })).toMatchObject({ type: "turn.started" });
+  expect(actions).toEqual(["thread-1/original/stop", "native-send"]);
 });
 
 it("limits read-only WebSockets, filters sensitive notifications and closes a revoked device immediately", async () => {
@@ -437,7 +522,7 @@ it("blocks service replacement during login confirmation without blocking reload
 });
 
 it("does not compact on the old login when a priority switch interrupts thread resume", async () => {
-  const { gateway, bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async () => ({}));
+  const { gateway, bridge, port } = await start(undefined, undefined, { desktopOnly: true }, releasedDesktop);
   const request = bridge.request.bind(bridge);
   let switched = false;
   bridge.request = async (method, params) => {
@@ -638,7 +723,7 @@ describe("MobileGateway", () => {
   });
 
   it("recovers phone ownership from thread details when a fresh list omits the mobile source", async () => {
-    const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async () => ({}));
+  const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, releasedDesktop);
     const request = bridge.request.bind(bridge);
     bridge.request = async (method, params) => {
       if (!["thread/read", "thread/resume", "turn/start"].includes(method)) return request(method, params);
@@ -915,7 +1000,7 @@ describe("MobileGateway", () => {
 
   it("classifies standalone chats in the first list and stages a model while Desktop owns the chat", async () => {
     const desktop = new FakeDesktop();
-    const { bridge, port } = await start(desktop, undefined, { desktopOnly: true }, async () => ({}));
+  const { bridge, port } = await start(desktop, undefined, { desktopOnly: true }, releasedDesktop);
     const cwd = join(tmpdir(), "other-companion-install", "mobile-workspaces", "12345678-1234-4123-8123-123456789abc");
     const row = { id: "standalone", cwd, name: "Standalone", status: { type: "notLoaded" } };
     bridge.threadListData.unshift(row, { ...row, id: "real-project", name: "Real project" });
@@ -958,7 +1043,58 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
-  it.each([true, false])("submits only once through Desktop (lost receipt: %s)", async lostReceipt => {
+it("never creates a mobile writer when desktop creation fails or cannot carry the first message", async () => {
+  const actions: string[] = [];
+  const { port, bridge } = await start(undefined, undefined, { desktopOnly: true }, async request => {
+    actions.push(request.action);
+    throw new Error("Desktop unavailable");
+  });
+  const send = await mockOwner(port);
+  const first = { type: "thread.start", preferDesktop: true, cwd: tmpdir(), prompt: "first" };
+  for (const mobileManaged of [true, false]) {
+    expect(await send({ ...first, mobileManaged })).toMatchObject({ type: "error", code: "desktop_create_unavailable" });
+    expect(await send({ ...first, mobileManaged, modelProvider: "custom" })).toMatchObject({ type: "error", code: "desktop_create_unavailable" });
+    expect(await send({ ...first, mobileManaged, attachments: [{ uploadId: "draft" }] }))
+      .toMatchObject({ type: "error", code: "creation_attachments_unsupported" });
+  }
+  expect(actions).toEqual(["native-create-check", "native-create-check"]);
+  expect(bridge.calls.some(call => ["thread/start", "thread/resume", "turn/start"].includes(call.method))).toBe(false);
+});
+
+it("does not resume a former mobile conversation from history, a stale queue or unconfirmed desktop state", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cmr-detached-"));
+  closers.push(async () => rm(directory, { recursive: true, force: true }));
+  const promptQueueFile = join(directory, "queue.json");
+  const queue = await PromptQueueStore.create(promptQueueFile);
+  const threadId = "thread-1";
+  const queued = await queue.enqueue({ threadId, text: "later", clientUserMessageId: "pending", turnParams: { threadId } });
+  let status = "offline";
+  const { port, bridge } = await start(undefined, queue, { desktopOnly: true, promptQueueFile }, async request => {
+    if (request.action !== "native-read" || status === "offline") throw new Error("unavailable");
+    if (status === "unknown") return {};
+    if (status === "wrong") return { snapshot: { thread: { id: "different", status: { type: "notLoaded" } }, turns: [] } };
+    return { snapshot: { thread: { id: threadId, status: { type: status } }, turns: [] } };
+  });
+  const request = bridge.request.bind(bridge);
+  bridge.request = async (method, params) => method === "thread/read"
+    ? { thread: { id: threadId, threadSource: "codex-remote-mobile", status: { type: "notLoaded" } } }
+    : request(method, params);
+  const send = await mockOwner(port);
+  expect(await send({ type: "thread.open", threadId })).toMatchObject({ type: "thread" });
+  expect(await send({ type: "prompt.queue.list", threadId })).toMatchObject({ items: [{ id: queued.id, status: "queued" }] });
+  for (status of ["offline", "idle", "active", "unknown", "wrong"]) {
+    for (const operation of [{ type: "thread.compact" }, { type: "thread.settings", summary: "concise" },
+      { type: "turn.start", text: "next", clientUserMessageId: "send-" + status }]) {
+      expect(await send({ ...operation, threadId })).toMatchObject({ type: "error", code: "desktop_owns_thread" });
+    }
+  }
+  expect(await send({ type: "prompt.queue.promote", itemId: queued.id })).toMatchObject({ type: "error", code: "desktop_owns_thread" });
+  expect(queue.list(threadId)).toMatchObject([{ status: "paused" }]);
+  expect(await send({ type: "thread.handoff", threadId })).toMatchObject({ type: "error", code: "thread_busy" });
+  expect(bridge.calls.some(call => ["thread/resume", "thread/settings/update", "thread/compact/start", "turn/start"].includes(call.method))).toBe(false);
+});
+
+it.each([true, false])("submits only once through Desktop (lost receipt: %s)", async lostReceipt => {
     const actions: string[] = [];
     const { bridge, port } = await start(undefined, undefined, { desktopOnly: true }, async request => {
       actions.push(request.action);
@@ -1015,9 +1151,9 @@ describe("MobileGateway", () => {
     ws.on("message", data => messages.push(JSON.parse(String(data))));
     await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
     const send = (value: Record<string, unknown>) => ws.send(JSON.stringify(value));
-    send({ type: "thread.start", requestId: "new", mobileManaged: true, preferDesktop: true, cwd: directory, prompt: "first" });
+  send({ type: "thread.start", requestId: "new", mobileManaged: true, preferDesktop: false, cwd: directory, prompt: "first" });
     await waitFor(() => messages.some(message => message.requestId === "new"));
-    expect(actions).toContain("native-create-check");
+  expect(actions).not.toContain("native-create-check");
     expect(actions).not.toContain("create");
     send({ type: "thread.handoff", requestId: "busy", threadId: "managed" });
     await waitFor(() => messages.some(message => message.requestId === "busy"));
@@ -1071,6 +1207,25 @@ describe("MobileGateway", () => {
     expect(messages.find(message => message.requestId === "idle")).toMatchObject({ type: "thread.handoff.done", opened: true });
     expect(actions.filter(action => action === "open")).toHaveLength(1);
     expect(started).toBe(2);
+  const afterHandoff = await mockOwner(port);
+  expect(await afterHandoff({ type: "thread.open", threadId: "managed" }))
+    .toMatchObject({ type: "thread", thread: { thread: { mobileManaged: false } } });
+  expect(await afterHandoff({ type: "turn.start", threadId: "managed", text: "after", clientUserMessageId: "after" }))
+    .toMatchObject({ type: "turn.started" });
+  expect(actions).toContain("native-send");
+  expect(bridge.calls.some(call => call.method === "thread/resume")).toBe(false);
+  const restart = await start(undefined, queue, { desktopOnly: true, promptQueueFile: join(directory, "queue.json") }, releasedDesktop);
+  restart.bridge.threadListData = [thread];
+  const fallback = restart.bridge.request.bind(restart.bridge);
+  restart.bridge.request = async (method, params) => method === "thread/read" ? { thread } : fallback(method, params);
+  const reconnected = await mockOwner(restart.port);
+  const list = await reconnected({ type: "threads.list" });
+  expect(list.threads).toMatchObject([{ id: "managed", mobileManaged: false }]);
+  const reopened = await reconnected({ type: "thread.open", threadId: "managed" });
+  expect(reopened).toMatchObject({ type: "thread", thread: { thread: { mobileManaged: false } } });
+  expect(reopened).not.toHaveProperty("thread.thread.threadSource");
+  expect(await reconnected({ type: "thread.compact", threadId: "managed" })).toMatchObject({ type: "error" });
+  expect(restart.bridge.calls.some(call => ["thread/resume", "thread/compact/start"].includes(call.method))).toBe(false);
     ws.close();
   });
   it("authenticates and sends thread data", async () => {
@@ -1599,7 +1754,8 @@ describe("MobileGateway", () => {
 
     ws.send(JSON.stringify({ type: "thread.open", requestId: "open-page", threadId: "thread-1", historyLimit: 20, knownTurnIds: ["turn-new"] }));
     await waitFor(() => messages.some((message) => message.type === "thread" && message.requestId === "open-page"));
-    expect(bridge.calls).toContainEqual({ method: "thread/resume", params: { threadId: "thread-1", excludeTurns: true } });
+  expect(bridge.calls).toContainEqual({ method: "thread/read", params: { threadId: "thread-1", includeTurns: false } });
+  expect(bridge.calls.some(call => call.method === "thread/resume")).toBe(false);
     expect(bridge.calls).toContainEqual({ method: "thread/turns/list", params: { threadId: "thread-1", limit: 20, sortDirection: "desc", itemsView: "full" } });
     expect(messages.find((message) => message.requestId === "open-page")?.history).toMatchObject({ nextCursor: "older", hasMore: true });
     expect(messages.find((message) => message.requestId === "open-page")?.thread).toMatchObject({
@@ -2081,7 +2237,7 @@ describe("MobileGateway", () => {
     ws.close();
   }, 8_000);
 
-  it("sends uploaded image and file references and uses the desktop queue without starting a second turn", async () => {
+  it.each([false, true])("keeps uploads and queues on the native desktop without a follower owner (IPC ready: %s)", async ready => {
     const root = await mkdtemp(join(tmpdir(), "cmr-native-files-"));
     closers.push(() => rm(root, { recursive: true, force: true }));
     let now = Date.now();
@@ -2092,7 +2248,8 @@ describe("MobileGateway", () => {
       mimeType: fileName.endsWith(".png") ? "image/png" : "text/plain",
     })));
     const desktop = new FakeDesktop();
-    desktop.ready = desktop.owner = false;
+    desktop.ready = ready;
+    desktop.owner = false;
     const actions: Parameters<typeof desktopAction>[0][] = [];
     const { bridge, port } = await start(desktop, undefined, { desktopOnly: true }, async request => {
       actions.push(request);
@@ -2103,7 +2260,7 @@ describe("MobileGateway", () => {
     ws.on("message", data => messages.push(JSON.parse(data.toString())));
     await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
     await waitFor(() => messages.some(message => message.type === "welcome"));
-    expect(messages.find(message => message.type === "welcome")).toMatchObject({ desktopIpcReady: false });
+    expect(messages.find(message => message.type === "welcome")).toMatchObject({ desktopIpcReady: ready });
     const base = { type: "turn.start", threadId: "thread-1", text: "Review the files",
       attachments: uploads.map(upload => ({ uploadId: upload.uploadId, localPath: "/untrusted/mobile/path" })) };
     ws.send(JSON.stringify({ ...base, requestId: "send", clientUserMessageId: "message-1" }));
@@ -2189,7 +2346,7 @@ describe("MobileGateway", () => {
     ws.close();
   });
 
-  it("keeps steering the old login's turn but dispatches new queued work only after reload and target confirmation", async () => {
+  it("keeps steering the old login's turn but requires a manual queue resume after ownership was released", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cmr-switch-queue-"));
     closers.push(async () => rm(directory, { recursive: true, force: true }));
     const queue = await PromptQueueStore.create(join(directory, "queue.json"));
@@ -2197,7 +2354,7 @@ describe("MobileGateway", () => {
       async probe() { return true; }, async read() { return undefined; },
       async control() { throw new Error("unused"); }, close() {},
     };
-    const { bridge, gateway, port } = await start(undefined, queue, { desktopOnly: true }, async () => ({}), undefined, undefined, undefined, shared);
+    const { bridge, gateway, port } = await start(undefined, queue, { desktopOnly: true }, releasedDesktop, undefined, undefined, undefined, shared);
     const request = bridge.request.bind(bridge);
     const starts: string[] = [];
     let login = "old";
@@ -2236,6 +2393,10 @@ describe("MobileGateway", () => {
     expect(queue.list("thread-1")).toMatchObject([{ status: "queued" }]);
     login = "new";
     verify(true);
+    await waitFor(() => queue.list("thread-1")[0]?.status === "paused");
+    expect(starts).toEqual([]);
+    expect(bridge.calls.some(c => c.method === "thread/resume")).toBe(false);
+    ws.send(JSON.stringify({ type: "prompt.queue.resume", requestId: "confirmed-resume", threadId: "thread-1" }));
     await waitFor(() => messages.some(m => m.type === "prompt.queue.updated" && Array.isArray(m.items) && !m.items.length));
     expect(starts).toEqual(["new"]);
     expect(bridge.calls.some(c => c.method === "turn/interrupt")).toBe(false);

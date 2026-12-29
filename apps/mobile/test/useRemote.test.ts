@@ -19,6 +19,13 @@ it('accepts desktop controls only for the matching active turn and clears stale 
   expect(read('old')?.sharedTurnId).toBeUndefined();
   expect(read('current', 'interrupted')?.sharedTurnId).toBeUndefined();
   expect({ ...read('current'), ...read() }.sharedTurnId).toBeUndefined();
+  const detached = normalizeThreadPayload({ id: 'thread', sharedDetached: true, sharedTurnId: 'current',
+    turns: [{ id: 'current', status: 'inProgress', items: [] }] }).thread;
+  expect(detached?.sharedDetached).toBe(true);
+  expect({ ...detached, ...read('current') }.sharedDetached).toBe(false);
+  const handed = normalizeThreadPayload({ id: 'thread', threadSource: 'codex-remote-mobile',
+    mobileManaged: false, turns: [] }).thread;
+  expect({ mobileManaged: true, ...handed }.mobileManaged).toBe(false);
 });
 
 it('places same-thread delegated answers in wire order and matches only their own card', () => {

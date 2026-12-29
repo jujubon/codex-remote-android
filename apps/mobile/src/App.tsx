@@ -1038,6 +1038,7 @@ export function App() {
           canUseAntigravity={remote.antigravityAvailable}
           onChangeAssistant={assistant => { setNewAssistant(assistant); if (assistant === 'codex' && remote.desktopProjectMenus) remote.refreshProjects(); }}
           antigravityAttachments={canTransfer && remote.antigravityAttachments}
+          mobileManagedSupported={remote.mobileManagedSupported}
           antigravityModels={antigravityModels}
           codexProjectMenus={remote.desktopProjectMenus} projectStatus={remote.projectStatus}
           projectListState={remote.projectListState} onRefresh={remote.refreshProjects}

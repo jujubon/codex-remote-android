@@ -172,8 +172,10 @@ function handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
   });
 }
 const readCodexLogin = () => codexLoginIdentity(config.codexHome);
-const loginWatch = new CodexLoginWatch(readCodexLogin, deferred =>
-  deferred ? gateway.canReloadCodexBridge() && gateway.pauseForAccountSwitch(true) : gateway.pauseForAccountSwitch(),
+const loginWatch = new CodexLoginWatch(readCodexLogin, deferred => {
+  cockpit.onExternalLoginChange();
+  return deferred ? gateway.canReloadCodexBridge() && gateway.pauseForAccountSwitch(true) : gateway.pauseForAccountSwitch();
+},
   () => bridge.restart(),
   applied => gateway.resumeAfterLoginReload(applied));
 const cockpitBridge = {
@@ -190,7 +192,10 @@ const cockpitBridge = {
   },
 };
 const switchDesktop = sharedTurns ? new WindowsSwitchDesktop(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")) : undefined;
-const cockpit = new CockpitAccounts(cockpitBridge, priority => gateway.pauseForAccountSwitch(priority), (verify, applied, pending) => gateway.resumeAfterAccountSwitch(verify, applied, pending),
+const cockpit = new CockpitAccounts(cockpitBridge, priority => {
+  if (!priority && promptQueue.list().some(item => item.status === "queued" || item.status === "sending")) return false;
+  return gateway.pauseForAccountSwitch(priority);
+}, (verify, applied, pending) => gateway.resumeAfterAccountSwitch(verify, applied, pending),
   wait => device.ensureCodexDesktopOpen(wait, switchDesktop), () => device.openCockpitTools(), config.codexHome, undefined, switchDesktop);
 const fileCleanup = setInterval(() => void Promise.all([files.cleanupExpired(), files.cleanupOrphanedUploads(promptQueue.protectedFilePaths())]).catch((error) => console.warn("[files] cleanup", error)), 60_000);
 fileCleanup.unref();
@@ -491,8 +496,17 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/cockpit/switch") {
-    const { key, confirm, allowTrayExit, switchDuringTasks } = await readJsonBody(request, 1024);
+    const { key, confirm, allowTrayExit, switchDuringTasks, waitForIdle, idleKey, cancelOperationId } = await readJsonBody(request, 1024);
     if (confirm !== true) throw new FileTransferError("INVALID_ARGUMENT", "请确认切换 Codex 账号。", 400);
+    // The new actions intentionally omit key so an older host cannot treat them as immediate switches.
+    if (waitForIdle !== undefined || idleKey !== undefined || cancelOperationId !== undefined) {
+      if (actor.kind !== "owner" || key !== undefined || allowTrayExit !== undefined || switchDuringTasks !== undefined ||
+          (cancelOperationId !== undefined ? waitForIdle !== undefined || idleKey !== undefined : waitForIdle !== true))
+        throw new FileTransferError("INVALID_ARGUMENT", "无法确认预约操作，请刷新账号列表。", 400);
+      if (cancelOperationId !== undefined) json(response, 200, cockpit.cancel(cancelOperationId));
+      else json(response, 202, await cockpit.start(idleKey, false, false, true));
+      return;
+    }
     json(response, 202, await cockpit.start(key, allowTrayExit === true, actor.kind === "owner" && switchDuringTasks === true));
     return;
   }

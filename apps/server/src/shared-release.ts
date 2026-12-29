@@ -13,6 +13,9 @@ type Options = {
   connect?: (endpoint: Endpoint) => Promise<Monitor>;
   delay?: (ms: number) => Promise<void>;
   report?: (reason: Reason) => void;
+  // A new window can attach between any two awaits, even inside a single scan.
+  generation?: () => number | undefined;
+  retire?: (generation: number) => boolean;
 };
 
 // No session IDs, endpoint details, prompts or RPC errors in this local log.
@@ -161,6 +164,13 @@ export async function releaseWhenIdle(cli: Worker, monitor: Monitor, endpoint: E
   let retryMs = 5000;
   try {
     while (alive() && cli.pid) {
+      const generation = options.generation ? options.generation() : 0;
+      if (generation === undefined) {
+        previous = undefined;
+        retryMs = 5000;
+        await delay(1000);
+        continue;
+      }
       let pause: number;
       try {
         if (!monitor.ready) {
@@ -177,11 +187,12 @@ export async function releaseWhenIdle(cli: Worker, monitor: Monitor, endpoint: E
           retryMs = Math.min(30000, retryMs * 2);
           if (scan.hold === "unconfirmed" || scan.hold === "incomplete" || retryMs === 30000) monitor.close();
         } else {
-          if (previous === scan.stamp && alive() && cli.kill()) {
+          const stamp = generation + ":" + scan.stamp;
+          if (previous === stamp && alive() && (options.retire?.(generation) ?? true) && cli.kill()) {
             report?.("released");
             return;
           }
-          previous = scan.stamp;
+          previous = stamp;
           report?.(scan.detached ? "recheck-child" : "recheck");
           retryMs = 5000;
           pause = scan.detached ? 15000 : 3000;

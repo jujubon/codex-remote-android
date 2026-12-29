@@ -1,10 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import { emqxTraffic } from "./emqx-traffic.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DesktopSync, historySnapshot, nativeSnapshot, type DesktopReadMode, type DesktopSnapshot } from "./desktop-sync.js";
 import { desktopAction, DesktopActionError } from "./windows-desktop.js";
 import { mkdir, stat } from "node:fs/promises";
-import { watchFile, unwatchFile } from "node:fs";
+import { readdirSync, watchFile, unwatchFile } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -151,6 +151,7 @@ export class MobileGateway {
       }
 
       if (this.config.desktopOnly) {
+        await this.requireConnectedWriter(threadId);
         try {
           const result = await this.runDesktopAction({ action: "native-rename", threadId, title });
           if (result.thread_id !== threadId || result.title !== title)
@@ -213,6 +214,11 @@ export class MobileGateway {
   private cleaningAttachments = false;
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
+  private readonly detachedTurns = new Map<string, string>();
+  // threadSource records who created a conversation, not who may write it now.
+  private readonly handoffDirectory: string;
+  private readonly desktopHandoffs = new Set<string>();
+  private ownershipUnavailable = false;
   private readonly mobileDispatch = new MobileDispatch(() => {
     this.drainMobileQueues();
     this.publishCodexCompatibility();
@@ -243,6 +249,14 @@ export class MobileGateway {
     private readonly shared?: SharedTurns,
   ) {
     this.projectMembershipPath = join(config.codexHome, ".codex-global-state.json");
+    this.handoffDirectory = join(dirname(config.promptQueueFile), "desktop-handoffs");
+    if (config.desktopOnly) {
+      try {
+        for (const key of readdirSync(this.handoffDirectory)) this.desktopHandoffs.add(key);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.ownershipUnavailable = true;
+      }
+    }
     this.pages = new GatewayHistory(bridge, (socket, message) => this.send(socket, message));
     this.membership = new GatewayProjects(this.projectMembershipPath, !!config.desktopOnly, this.threadIndex,
       this.mobileThreads, this.mobileProjectlessIds, message => this.broadcast(message));
@@ -473,7 +487,7 @@ export class MobileGateway {
         this.broadcastThread(id, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: this.membership.withDesktopSnapshotMembership(liveThread) },
+          params: { thread: this.membership.withDesktopSnapshotMembership(this.projectOwnership(liveThread)) },
         });
       });
     });
@@ -566,7 +580,7 @@ export class MobileGateway {
         this.send(socket, {
           type: "event",
           method: "desktop/threadSnapshot",
-          params: { thread: this.membership.withDesktopSnapshotMembership(liveThread) },
+          params: { thread: this.membership.withDesktopSnapshotMembership(this.projectOwnership(liveThread)) },
         });
     } catch (error) {
       console.warn(`[desktop-ipc] failed to restore ${threadId}`, error);
@@ -766,6 +780,12 @@ export class MobileGateway {
         && this.mobileThreads.has(message.threadId) && this.appServerTurns.currentId(message.threadId) === message.expectedTurnId;
       if (startsWork && this.hostUpdating && !steeringExistingTurn)
         throw new GatewayRequestError("host_updating", "电脑正在更新服务或切换账号，请稍后再发送。");
+      // A request from a stale phone may omit sharedControl entirely. Validate
+      // the destination before touching uploads, preferences or either queue.
+      if (this.shared && this.config.desktopOnly && ((startsWork && message.type !== "thread.start" && "threadId" in message)
+        || (message.type === "turn.interrupt" && message.sharedControl !== true))) {
+        await this.requireConnectedWriter(requiredString(message.threadId, "threadId"));
+      }
       if ((message.type === "sync.resume" || message.type === "thread.open" || message.type === "thread.history")
           && message.historyDetails === true) this.detailClients.add(socket);
       switch (message.type) {
@@ -847,7 +867,8 @@ export class MobileGateway {
         case "archive.list": {
           const page = await this.bridge.request("thread/list", { archived: true, limit: 50,
             cursor: message.cursor ?? null, sourceKinds: THREAD_SOURCE_KINDS, sortKey: "updated_at", sortDirection: "desc" }) as ThreadListResult;
-          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: this.membership.withMembership((page.data ?? []).map(toThreadSummary)), nextCursor: page.nextCursor ?? null });
+          const threads = (page.data ?? []).map(row => this.projectSummary(toThreadSummary(row)));
+          this.send(socket, { type: "archive.result", requestId: message.requestId, threads: this.membership.withMembership(threads), nextCursor: page.nextCursor ?? null });
           break;
         }
         case "archive.set": {
@@ -948,18 +969,20 @@ export class MobileGateway {
             break;
           }
           if (message.assistant !== undefined && message.assistant !== "codex") throw new Error("未知的 AI 助手。");
+          if (message.attachments?.length)
+            throw new GatewayRequestError("creation_attachments_unsupported", "Codex 首条消息暂不支持附件。请先新建对话，再发送附件。");
           if (this.config.desktopOnly) {
             const prompt = requiredString(message.prompt, "首条任务");
             if (message.destination !== undefined && !["projectless", "newProject"].includes(message.destination)) throw new Error("未知的对话位置。");
             const cwd = message.destination ? undefined : requiredAbsolutePath(message.cwd, "cwd");
-            // Only fall back before submission. A lost create receipt is not proof of failure.
-            const source = message.mobileManaged === true
-              ? await this.probeDesktopCreation(message, cwd)
-              : await this.desktopProjectSource(cwd);
-            if (!source) {
+            // An unavailable desktop never grants permission to start a second writer.
+            if (message.mobileManaged === true && (message.preferDesktop === false || message.preferDesktop === undefined)) {
               await this.startMobileThread(socket, message);
               break;
             }
+            const source = message.preferDesktop ? await this.probeDesktopCreation(message, cwd) : await this.desktopProjectSource(cwd);
+            if (!source) throw new GatewayRequestError("desktop_create_unavailable",
+              "暂时无法通过 Codex 桌面新建对话。请检查电脑连接，或明确选择手机托管。");
             const created = await this.runDesktopAction({ action: "create", threadId: source.id, cwd, prompt, destination: message.destination, projectName: message.projectName });
             if (!created.thread_id) throw new Error("桌面未返回新对话编号，请刷新列表核对。");
             this.threadIndexLoadedAt = 0;
@@ -1003,10 +1026,11 @@ export class MobileGateway {
             throw new Error("只有手机托管的 Codex 对话需要移交。");
           const opened = await this.withMobileThread(threadId, async () => {
             if (this.mobileThreadBusy(threadId) || this.promptQueue?.list(threadId).some(item =>
-              item.status === "queued" || item.status === "sending"))
+              ["queued", "sending", "paused", "uncertain"].includes(item.status)))
               throw new GatewayRequestError("thread_busy", "请先处理审批并等任务和队列结束，再转到电脑。");
             await this.releaseMobileThread(threadId);
             await this.waitForMobileUnload(threadId);
+            await this.recordDesktopHandoff(threadId);
             return this.runDesktopAction({ action: "open", threadId }).then(() => true, () => false);
           });
           this.send(socket, { type: "thread.handoff.done", requestId: message.requestId, threadId, opened });
@@ -1035,6 +1059,7 @@ export class MobileGateway {
           await this.ensureDesktopOwner(threadId);
           if (this.desktopIpc?.hasOwner(threadId))
             await this.desktopIpc.compactThread(threadId);
+          else if (this.config.desktopOnly) throw new Error("桌面对话已断开。");
           else await this.bridge.request("thread/compact/start", { threadId });
           this.send(socket, {
             type: "thread.compaction.accepted",
@@ -1059,6 +1084,8 @@ export class MobileGateway {
             && !message.permissionMode && !message.collaborationMode && !message.summary;
           if (mobile && modelOnly) {
             const settings = await this.withMobileThread(threadId, async () => {
+              // This preference is local only. It must not survive a concurrent transfer.
+              if (!this.mobileThreads.has(threadId)) throw new GatewayRequestError("desktop_owns_thread", "该对话已移交电脑。");
               const confirmed = await this.validateModelSelection(threadId, this.mobileModelOverrides.get(threadId)?.model, message.model, message.effort);
               this.mobileModelOverrides.set(threadId, confirmed);
               return confirmed;
@@ -1066,7 +1093,7 @@ export class MobileGateway {
             this.send(socket, { type: "thread.settings.updated", requestId: message.requestId, threadId, settings });
             break;
           }
-          if (this.config.desktopOnly && !mobile && !this.desktopIpc?.ready && modelOnly) {
+          if (!mobile && this.useNativeDesktop(threadId) && modelOnly) {
             const settings = await this.setNativeModelOverride(threadId, message.model, message.effort);
             this.send(socket, { type: "thread.settings.updated", requestId: message.requestId, threadId, settings: { ...settings, mobileSendOnly: true } });
             break;
@@ -1088,6 +1115,7 @@ export class MobileGateway {
           if (mobile) {
             const settings = await this.withMobileThread(threadId, async () => {
               await this.loadMobileThread(threadId);
+              this.mobileDispatch.requireReady();
               await this.bridge.request("thread/settings/update", { threadId, ...threadSettings });
               if (!message.model && !message.effort) return undefined;
               const latest = threadMetadataFromPayload(await this.bridge.request("thread/read", { threadId, includeTurns: false }), threadId);
@@ -1115,6 +1143,7 @@ export class MobileGateway {
               threadId,
               threadSettings,
             );
+          else if (this.config.desktopOnly) throw new Error("桌面对话已断开。");
           else
             await this.bridge.request("thread/settings/update", {
               threadId,
@@ -1142,9 +1171,10 @@ export class MobileGateway {
         case "prompt.queue.resume": {
           if (!this.promptQueue) throw new GatewayRequestError("queue_unavailable", "提示词队列未启用。");
           const threadId = requiredString(message.threadId, "threadId");
+          if (this.config.desktopOnly) await this.requireMobileQueue(threadId);
           await this.promptQueue.resumeThread(threadId);
           this.broadcastQueue(threadId);
-          this.scheduleQueueDrain(threadId);
+          this.scheduleQueueDrain(threadId, true);
           break;
         }
         case "prompt.queue.cancel": {
@@ -1168,6 +1198,10 @@ export class MobileGateway {
           if (stored.status === "paused") throw new GatewayRequestError("queue_paused", "队列已暂停，请先恢复队列。");
           if (this.desktopIpc?.hasOwner(stored.threadId) && !this.isThreadActive(stored.threadId)) {
             throw new GatewayRequestError("desktop_queue_coordination_required", "电脑端 GUI 正在管理该空闲会话；当前协议没有共享队列锁，不能安全地从手机强制启动下一轮。请在任务执行中使用立即引导，或关闭电脑端会话后再发送。");
+          }
+          if (this.config.desktopOnly) {
+            await this.requireConnectedWriter(stored.threadId);
+            await this.requireMobileQueue(stored.threadId);
           }
           if (!this.isThreadActive(stored.threadId)) this.mobileDispatch.requireReady();
           const item = await this.promptQueue.claim(itemId);
@@ -1204,9 +1238,9 @@ export class MobileGateway {
           if (message.deliveryMode != null && !["auto", "steer", "queue"].includes(message.deliveryMode))
             throw new Error("无效的消息发送方式。");
           const mobile = await this.isMobileThread(threadId);
-          const desktopFallback = this.config.desktopOnly && !this.desktopIpc?.ready;
+          const desktopFallback = this.useNativeDesktop(threadId);
           const shared = message.sharedControl === true;
-          if (shared && (!this.shared || !desktopFallback || mobile || !this.socketThreads.get(socket)?.has(threadId)
+          if (shared && (!this.shared || !this.canUseSharedThread(threadId) || !this.socketThreads.get(socket)?.has(threadId)
               || message.deliveryMode !== "steer" || !message.expectedTurnId || !message.clientUserMessageId))
             throw new GatewayRequestError("no_active_turn", "共享轮次未确认，请重新打开对话。");
           if (this.config.desktopOnly && !mobile && !shared && (desktopFallback || message.deliveryMode === "queue")) {
@@ -1291,6 +1325,7 @@ export class MobileGateway {
             : undefined;
           const deliveryMode = message.deliveryMode ?? "auto";
           if (deliveryMode === "queue") {
+            if (this.config.desktopOnly) this.requireMobileOwner(threadId);
             if (!this.promptQueue || !clientUserMessageId) throw new GatewayRequestError("queue_unavailable", "提示词队列不可用或缺少 clientUserMessageId。");
             for (const uploadId of queuedUploadIds) this.files?.pinUpload(uploadId);
             let item: StoredPromptQueueItem;
@@ -1316,7 +1351,7 @@ export class MobileGateway {
             }
             this.send(socket, { type: "prompt.queued", requestId: message.requestId, threadId, item: this.promptQueue.list(threadId).find((candidate) => candidate.id === item.id)! });
             this.broadcastQueue(threadId);
-            this.scheduleQueueDrain(threadId);
+            this.scheduleQueueDrain(threadId, true);
             break;
           }
           const result = await this.questionReceipts.submit(threadId, question, async () => {
@@ -1350,8 +1385,10 @@ export class MobileGateway {
           const threadId = requiredString(message.threadId, "threadId");
           const turnId = requiredString(message.turnId, "turnId");
           if (message.sharedControl === true) {
-            if (!this.config.desktopOnly || !this.shared || this.desktopIpc?.ready || isAntigravityThread(threadId)
-                || !this.socketThreads.get(socket)?.has(threadId) || await this.isMobileThread(threadId))
+            const detached = this.detachedTurns.get(threadId);
+            if (!this.shared || !this.canUseSharedThread(threadId) || isAntigravityThread(threadId)
+              || (detached && detached !== turnId)
+              || !this.socketThreads.get(socket)?.has(threadId))
               throw new GatewayRequestError("no_active_turn", "共享轮次未确认，未停止任务。");
             await this.shared.control(threadId, turnId);
             break;
@@ -1377,6 +1414,7 @@ export class MobileGateway {
               throw new Error("The requested turn is no longer the active Desktop turn.");
             await this.desktopIpc.interruptTurn(threadId, this.config.desktopOnly ? "user-stop" : "user", turnId);
           } else {
+            if (this.config.desktopOnly) throw new Error("桌面对话已断开。");
             await this.bridge.request("turn/interrupt", { threadId, turnId });
           }
           break;
@@ -1500,7 +1538,12 @@ export class MobileGateway {
   }
 
   private drainMobileQueues(): void {
-    for (const threadId of this.mobileThreads) this.scheduleQueueDrain(threadId);
+    if (this.mobileDispatch.blocked) return;
+    for (const threadId of this.mobileThreads) {
+      if (this.config.desktopOnly && !this.subscribedMobileThreads.has(threadId))
+        void this.pausePromptQueue(threadId, "手机已释放这段对话，请确认后手动恢复队列。");
+      else this.scheduleQueueDrain(threadId);
+    }
   }
 
   private async refreshThreadDiff(threadId: string, broadcast: boolean): Promise<GitDiffSnapshot> {
@@ -1580,10 +1623,39 @@ export class MobileGateway {
     return source;
   }
 
+  private handoffKey(threadId: string) {
+    return createHash("sha256").update(threadId).digest("hex");
+  }
+
+  private handedOff(threadId: string) {
+    return this.desktopHandoffs.size > 0 && this.desktopHandoffs.has(this.handoffKey(threadId));
+  }
+
+  private async recordDesktopHandoff(threadId: string) {
+    // The desktop can accept "open" even if its reply is lost. Persist the
+    // transfer first so a reconnect or restart cannot restore the old writer.
+    const key = this.handoffKey(threadId);
+    await mkdir(join(this.handoffDirectory, key), { recursive: true });
+    this.desktopHandoffs.add(key);
+    this.mobileThreads.delete(threadId);
+    this.desktopThreadIds.add(threadId);
+    this.recentMobileStarts.delete(threadId);
+    this.mobileModelOverrides.delete(threadId);
+    const current = this.threadIndex.get(threadId);
+    if (current) this.upsertThreadSummary({ ...current, mobileManaged: false });
+  }
+
+  private projectOwnership(thread: Record<string, unknown>): Record<string, unknown> {
+    if (typeof thread.id !== "string" || (!this.handedOff(thread.id) && !thread.sharedTurnId)) return thread;
+    // Older phones also infer ownership from the original source tag.
+    return { ...thread, ...(isMobileThreadSource(thread.threadSource) ? { threadSource: undefined } : {}),
+      mobileManaged: false, mobileRuntimeActive: false, mobileActiveTurnId: undefined };
+  }
+
   private rememberThreadSource(thread: Record<string, unknown>, authoritative = false) {
     if (typeof thread.id !== "string") return false;
     if (thread.threadSource === MOBILE_PROJECTLESS_SOURCE) this.mobileProjectlessIds.add(thread.id);
-    const mobile = this.mobileThreads.has(thread.id) || isMobileThreadSource(thread.threadSource);
+    const mobile = this.mobileThreads.has(thread.id) || (isMobileThreadSource(thread.threadSource) && !this.handedOff(thread.id));
     if (mobile) {
       this.mobileThreads.add(thread.id);
       this.desktopThreadIds.delete(thread.id);
@@ -1597,7 +1669,7 @@ export class MobileGateway {
   private async isMobileThread(threadId: string): Promise<boolean> {
     if (!this.config.desktopOnly) return false;
     if (this.mobileThreads.has(threadId)) return true;
-    if (this.desktopThreadIds.has(threadId)) return false;
+    if (this.desktopThreadIds.has(threadId) || this.handedOff(threadId)) return false;
     const result = await this.bridge.request("thread/read", { threadId, includeTurns: false }).catch(() => undefined);
     const thread = asRecord(asRecord(result)?.thread);
     return thread?.id === threadId && this.rememberThreadSource(thread, true);
@@ -1612,15 +1684,31 @@ export class MobileGateway {
     });
   }
 
+  private requireMobileOwner(threadId: string) {
+    if (!this.mobileThreads.has(threadId) || this.desktopIpc?.hasOwner(threadId)
+      || (this.ownershipUnavailable && !this.subscribedMobileThreads.has(threadId)))
+      throw new GatewayRequestError("desktop_owns_thread", "无法确认手机仍在托管这段对话，请在 Codex 桌面查看。");
+  }
+
+  private async requireMobileQueue(threadId: string) {
+    await this.isMobileThread(threadId);
+    this.requireMobileOwner(threadId);
+  }
+
   private async loadMobileThread(threadId: string): Promise<void> {
+    this.requireMobileOwner(threadId);
+    this.mobileDispatch.requireReady();
     if (this.subscribedMobileThreads.has(threadId)) return;
-    if (this.desktopIpc?.hasOwner(threadId)) {
-      throw new GatewayRequestError("desktop_owns_thread", "这段对话已在桌面打开，请先在桌面结束或退出这段对话。");
-    }
-    const snapshot = await this.runDesktopAction({ action: "native-read", threadId }).catch(() => undefined);
-    if (conversationIsActive(asRecord(asRecord(snapshot?.snapshot)?.thread) ?? undefined)) {
-      throw new GatewayRequestError("desktop_owns_thread", "桌面正在运行这段对话，请等当前任务结束。");
-    }
+    // Idle is still a loaded desktop writer. An unavailable/malformed reader
+    // (including a missing receipt) is never permission to resume.
+    const snapshot = await this.readDesktopSnapshot(threadId, true).catch(() => undefined);
+    const status = snapshot?.thread.threadRuntimeStatus ?? snapshot?.thread.status;
+    if (!snapshot || statusType(status) !== "notloaded" || activeFlags(status).length
+      || conversationIsActive({ ...snapshot.thread, turns: snapshot.turns })
+      || snapshot.turns.some(turn => turn.status === "interrupted" && !(Number(turn.completedAt ?? turn.completedAtMs) > 0)))
+      throw new GatewayRequestError("desktop_owns_thread", "未确认桌面已释放这段对话，手机没有接管。请在 Codex 桌面查看。");
+    this.requireMobileOwner(threadId);
+    this.mobileDispatch.requireReady();
     try {
       const result = asRecord(await this.bridge.request("thread/resume", { threadId, excludeTurns: true, config: MOBILE_THREAD_CONFIG }));
       if (asRecord(result?.thread)?.id !== threadId) throw new Error("thread id mismatch");
@@ -1667,8 +1755,6 @@ export class MobileGateway {
       if (thread?.id !== threadId || this.mobileThreadBusy(threadId) || statusType(thread.status) === "active")
         throw new GatewayRequestError("handoff_busy", "无法确认对话空闲，请稍后再试。");
       if (statusType(thread.status) === "notloaded") return;
-      // Older hosts may omit runtime status altogether. Allow their configured unload delay.
-      if (!statusType(thread.status) && wait >= 850) return;
     }
     throw new GatewayRequestError("handoff_pending", "电脑仍在释放对话，请稍后再试。");
   }
@@ -1870,7 +1956,6 @@ export class MobileGateway {
   private async ensureDesktopOwner(threadId: string): Promise<void> {
     if (!this.config.desktopOnly || this.desktopIpc?.hasOwner(threadId)) return;
     if (!this.desktopIpc?.ready) throw new Error("电脑 Codex Desktop 当前离线。");
-    await desktopAction({ action: "open", threadId });
     await this.desktopIpc.openConversation(threadId, "local", 8_000, false);
     if (!this.desktopIpc.hasOwner(threadId)) throw new Error("桌面尚未加载此对话，请稍后再试。");
   }
@@ -1921,8 +2006,9 @@ export class MobileGateway {
       if (mirror && batch.answers.every(answer => mirror.items.some(item => item.id === answer.itemId))) return mirror;
     }
     if (context && batch.answers.every(answer => context.items.some(item => item.id === answer.itemId))) return context;
-    if (this.shared && !this.desktopIpc?.ready && !this.mobileThreads.has(threadId)) {
-      const shared = await this.shared.read(threadId).catch(() => undefined);
+    if (this.shared && this.canUseSharedThread(threadId)) {
+      const shared = await this.readSharedThread(threadId).catch(() => undefined);
+      this.checkDetachedTurn(threadId);
       if (shared?.thread.id === threadId) {
         const verified = inspectQuestions(threadId, batch, shared.turns, true);
         if (verified && batch.answers.every(answer => verified.items.some(item => item.id === answer.itemId))) return verified;
@@ -2000,13 +2086,62 @@ export class MobileGateway {
     return receipt as { queueId?: string; turn?: Record<string, unknown> };
   }
 
-  private async readDesktopSnapshot(threadId: string) {
-    if (this.shared && !this.desktopIpc?.ready && !this.mobileThreads.has(threadId)) {
-      const shared = await this.shared.read(threadId).catch(() => undefined);
+  private useNativeDesktop(threadId: string) {
+    return this.config.desktopOnly && (!this.desktopIpc?.ready || !this.desktopIpc.hasOwner(threadId));
+  }
+
+  private canUseSharedThread(threadId: string) {
+    return this.useNativeDesktop(threadId) && !this.subscribedMobileThreads.has(threadId);
+  }
+
+  private checkDetachedTurn(threadId: string): void {
+    if (this.detachedTurns.has(threadId))
+      throw new GatewayRequestError("shared_detached", "原窗口已断开，只能停止原轮次。请重新连接后再操作。");
+  }
+
+  private observeSharedTurn(id: string, data: DesktopSnapshot | undefined) {
+    if (!data || data.thread.id !== id) return;
+    const turnId = data.thread.sharedTurnId;
+    if (data.thread.sharedDetached === true && typeof turnId === "string") {
+      this.detachedTurns.set(id, turnId);
+      return;
+    }
+    const prior = this.detachedTurns.get(id);
+    if (!prior) return;
+    // A lost reader or an unfinished rollout can look like an interruption.
+    // Only a live shared writer or a terminal record releases the restriction.
+    if (turnId || data.turns.some(turn => turn.id === prior &&
+      (["completed", "failed", "cancelled", "canceled"].includes(String(turn.status))
+        || (turn.status === "interrupted" && Number(turn.completedAt ?? turn.completedAtMs) > 0))))
+      this.detachedTurns.delete(id);
+  }
+
+  private async readSharedThread(id: string) {
+    const snapshot = await this.shared?.read(id);
+    this.observeSharedTurn(id, snapshot);
+    return snapshot;
+  }
+
+  private async requireConnectedWriter(id: string) {
+    if (!this.shared || !this.config.desktopOnly || isAntigravityThread(id) || this.subscribedMobileThreads.has(id)) return;
+    await this.readSharedThread(id).catch(() => {
+      throw new GatewayRequestError("shared_unconfirmed", "未能核实原窗口状态，请刷新对话再试。");
+    });
+    this.checkDetachedTurn(id);
+  }
+
+  private async readDesktopSnapshot(threadId: string, verifyOwnership = false) {
+    if (this.shared && this.canUseSharedThread(threadId)) {
+      const shared = await this.readSharedThread(threadId).catch(error => {
+        if (verifyOwnership) throw error;
+        return undefined;
+      });
       if (shared) return shared;
     }
     const result = await this.runDesktopAction({ action: "native-read", threadId });
-    return nativeSnapshot(threadId, result.snapshot);
+    const snapshot = nativeSnapshot(threadId, result.snapshot);
+    this.observeSharedTurn(threadId, snapshot);
+    return snapshot;
   }
 
   private async publishDesktopRead(threadId: string, data: DesktopSnapshot, complete: boolean, valid: () => boolean) {
@@ -2017,9 +2152,9 @@ export class MobileGateway {
       ? threadMetadataFromPayload(await this.bridge.request("thread/read", { threadId, includeTurns: false }, 3000).catch(() => undefined), threadId)
       : undefined);
     if (!valid()) return;
-    const projection = { ...stored, ...thread, turns, status, threadRuntimeStatus: status,
+    const projection = this.projectOwnership({ ...stored, ...thread, turns, status, threadRuntimeStatus: status,
       name: thread.title ?? thread.name ?? stored?.name, mobileRuntimeActive: false,
-      ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) };
+      ...(settings ? { latestThreadSettings: { ...settings, mobileSendOnly: true } } : {}) });
     await this.trustDesktopAttachments(threadId, projection);
     if (!valid()) return;
     const summary = toThreadSummary(projection);
@@ -2052,9 +2187,10 @@ export class MobileGateway {
     question?: QuestionContext,
   ): Promise<unknown> {
     const clientUserMessageId = typeof turnParams.clientUserMessageId === "string" ? turnParams.clientUserMessageId : undefined;
-    if (this.mobileThreads.has(threadId)) {
+    if (this.config.desktopOnly && this.mobileThreads.has(threadId)) {
       return this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify([deliveryMode, turnParams]), () =>
         this.withMobileThread(threadId, async () => {
+          this.requireMobileOwner(threadId);
           if (this.archivedIds.has(threadId)) throw new GatewayRequestError("thread_archived", "请恢复这段已归档对话后再发送。");
           if (deliveryMode === "steer") return this.steerCurrentTurn(threadId, turnParams);
           this.mobileDispatch.requireReady();
@@ -2077,7 +2213,7 @@ export class MobileGateway {
     }
     const desktopOwned = this.desktopIpc?.hasOwner(threadId) === true;
     const result = await this.turnSubmissions.submit(threadId, clientUserMessageId, JSON.stringify(turnParams), async () => {
-      if (this.config.desktopOnly && !this.desktopIpc?.hasOwner(threadId)) throw new Error("桌面对话已断开，请重新打开。");
+      if (this.config.desktopOnly && (!desktopOwned || !this.desktopIpc?.hasOwner(threadId))) throw new Error("桌面对话已断开，请重新打开。");
       if (question && desktopOwned && this.desktopIpc) {
         const conversation = this.desktopIpc.getConversation(threadId);
         const latest = asRecord(canonicalTurns(conversation ?? {}).at(-1));
@@ -2203,9 +2339,11 @@ export class MobileGateway {
       ...(settings ? { latestThreadSettings: { ...asRecord(thread.latestThreadSettings), ...settings } } : {}) };
   }
 
-  private scheduleQueueDrain(threadId: string): void {
+  private scheduleQueueDrain(threadId: string, explicit = false): void {
+    // Background events may continue a queue only on our existing writer.
+    if (this.config.desktopOnly && !explicit && !this.subscribedMobileThreads.has(threadId)) return;
     if (this.hostUpdating || this.mobileDispatch.blocked || !this.promptQueue || this.queueDrains.has(threadId)) return;
-    const drain = Promise.resolve().then(() => this.drainPromptQueue(threadId)).catch((error) => {
+    const drain = Promise.resolve().then(() => this.drainPromptQueue(threadId, explicit)).catch((error) => {
       console.warn("[prompt-queue] drain", threadId, error);
     }).finally(() => {
       this.queueDrains.delete(threadId);
@@ -2213,21 +2351,30 @@ export class MobileGateway {
     this.queueDrains.set(threadId, drain);
   }
 
-  private async drainPromptQueue(threadId: string): Promise<void> {
-    if (this.config.desktopOnly && !await this.isMobileThread(threadId)) return;
+  private async drainPromptQueue(threadId: string, explicit: boolean): Promise<void> {
+    if (this.config.desktopOnly && (!this.mobileThreads.has(threadId)
+      || (!explicit && !this.subscribedMobileThreads.has(threadId)))) return;
     if (!this.promptQueue || this.hostUpdating || this.mobileDispatch.blocked || this.isThreadActive(threadId)) return;
     // Strict single-owner rule: Desktop native queue and Host queue cannot share
     // an atomic lock. Never auto-start while Desktop owns the conversation.
-    if (this.desktopIpc?.hasOwner(threadId)) return;
+    if (this.desktopIpc?.hasOwner(threadId)) {
+      if (this.config.desktopOnly) await this.pausePromptQueue(threadId, "桌面已打开这段对话，手机队列已暂停。");
+      return;
+    }
     const item = await this.promptQueue.claimNext(threadId);
     if (!item) return;
     this.broadcastQueue(threadId);
-    await this.deliverClaimedQueueItem(item, "queue");
+    await this.deliverClaimedQueueItem(item, "queue", explicit);
   }
 
-  private async deliverClaimedQueueItem(item: StoredPromptQueueItem, mode: "queue" | "promote"): Promise<unknown> {
+  private async deliverClaimedQueueItem(item: StoredPromptQueueItem, mode: "queue" | "promote", explicit = true): Promise<unknown> {
     if (!this.promptQueue) throw new GatewayRequestError("queue_unavailable", "提示词队列未启用。");
     try {
+      if (this.config.desktopOnly) {
+        this.requireMobileOwner(item.threadId);
+        if (!explicit && !this.subscribedMobileThreads.has(item.threadId))
+          throw new GatewayRequestError("desktop_owns_thread", "手机已释放这段对话，请手动恢复队列。");
+      }
       if (mode === "queue" && this.isThreadActive(item.threadId)) {
         await this.promptQueue.requeue(item.id, "检测到新的活动 turn，继续等待下一轮，未创建竞争 turn。");
         this.broadcastQueue(item.threadId);
@@ -2244,8 +2391,9 @@ export class MobileGateway {
       return result;
     } catch (error) {
       if (error instanceof GatewayRequestError && (error.code === "account_unverified"
-          || (mode === "queue" && ["queue_turn_active", "desktop_owns_thread"].includes(error.code)))) {
+        || error.code === "desktop_owns_thread" || (mode === "queue" && error.code === "queue_turn_active"))) {
         await this.promptQueue.requeue(item.id, error.message);
+        if (error.code === "desktop_owns_thread") await this.promptQueue.pauseThread(item.threadId, error.message);
         this.broadcastQueue(item.threadId);
         if (mode === "promote") throw error;
         return {};
@@ -2259,6 +2407,7 @@ export class MobileGateway {
 
   private async startQueuedTurn(threadId: string, turnParams: Record<string, unknown>): Promise<unknown> {
     if (await this.isMobileThread(threadId)) return this.submitPreparedTurn(threadId, turnParams, "auto");
+    if (this.config.desktopOnly) throw new GatewayRequestError("desktop_owns_thread", "该对话已由桌面管理，手机队列不会自动启动。");
     this.mobileDispatch.requireReady();
     await this.ensureDesktopOwner(threadId);
     if (this.isThreadActive(threadId)) throw new GatewayRequestError("queue_turn_active", "检测到新的活动 turn，队列继续等待，未创建竞争 turn。");
@@ -2472,7 +2621,8 @@ export class MobileGateway {
       }
       for (const thread of this.antigravity?.list() ?? []) byId.set(thread.id, thread);
       await this.membership.refreshProjectMembership();
-      this.threadIndex.replace(this.membership.withMembership([...byId.values()].filter(thread => !this.archivedIds.has(thread.id))).map((thread) => ({
+      this.threadIndex.replace(this.membership.withMembership([...byId.values()].filter(thread => !this.archivedIds.has(thread.id))
+        .map(thread => this.projectSummary(thread))).map((thread) => ({
         ...thread,
         status: this.mergedThreadStatus(thread.id, thread.status),
       })));
@@ -2530,8 +2680,13 @@ export class MobileGateway {
     });
   }
 
+  private projectSummary(summary: ThreadSummary): ThreadSummary {
+    return summary.mobileManaged && this.handedOff(summary.id) ? { ...summary, mobileManaged: false } : summary;
+  }
+
   private upsertThreadSummary(summary: ThreadSummary): void {
     if (!summary.id || this.archivedIds.has(summary.id)) return;
+    summary = this.projectSummary(summary);
     if (isAbsoluteHostPath(summary.cwd)) this.threadCwds.set(summary.id, summary.cwd);
     if (summary.mobileManaged && summary.projectless === true) this.mobileProjectlessIds.add(summary.id);
     const change = this.threadIndex.upsert(this.membership.withMembership([summary])[0]!);
@@ -2565,7 +2720,7 @@ export class MobileGateway {
     this.updateThreadIndexFromNotification("thread/started", params);
     const [summary] = this.membership.withMembership([toThreadSummary(thread)]);
     this.broadcast({ type: "event", method: "thread/started", params: {
-      ...params, thread: { ...thread, projectless: summary?.projectless, projectLabel: summary?.projectLabel,
+      ...params, thread: { ...this.projectOwnership(thread), projectless: summary?.projectless, projectLabel: summary?.projectLabel,
         projectId: summary?.projectId, projectRoot: summary?.projectRoot },
     } });
   }
@@ -2620,7 +2775,7 @@ export class MobileGateway {
     knownTurnIds?: string[],
   ): Promise<void> {
     const limit = boundedHistoryLimit(requestedLimit);
-    const mobile = await this.isMobileThread(threadId);
+    let mobile = await this.isMobileThread(threadId);
     const desktopThread = !this.subscribedMobileThreads.has(threadId) && this.desktopIpc?.ready
       ? await this.desktopIpc.openConversation(threadId, "local", 2_500, false)
       : null;
@@ -2640,13 +2795,11 @@ export class MobileGateway {
       if (this.config.desktopOnly && !this.subscribedMobileThreads.has(threadId) && !this.desktopIpc?.hasOwner(threadId)) {
         nativeRead = await this.readDesktopSnapshot(threadId).catch(() => undefined);
       }
-      metadataPayload = this.config.desktopOnly
-        ? await this.bridge.request("thread/read", { threadId, includeTurns: false }, nativeRead ? 3500 : undefined)
-          .catch(error => {
-            if (!nativeRead) throw error;
-            return { thread: nativeRead.thread };
-          })
-        : await this.bridge.request("thread/resume", { threadId, excludeTurns: true });
+      metadataPayload = await this.bridge.request("thread/read", { threadId, includeTurns: false }, nativeRead ? 3500 : undefined)
+        .catch(error => {
+          if (!nativeRead) throw error;
+          return { thread: nativeRead.thread };
+        });
       if (nativeRead) {
         const stored = asRecord(asRecord(metadataPayload)?.thread);
         metadataPayload = { thread: { ...stored, ...nativeRead.thread, threadRuntimeStatus: nativeRead.thread.status } };
@@ -2661,10 +2814,11 @@ export class MobileGateway {
         if (!liveTurns.length) throw error;
         return { turns: [], cachedTurns: [], history: undefined };
       });
-    const metadata = threadMetadataFromPayload(metadataPayload, threadId);
+    const metadata = this.projectOwnership(threadMetadataFromPayload(metadataPayload, threadId));
+    if (metadata.sharedTurnId || this.handedOff(threadId)) mobile = false;
     await this.membership.refreshProjectMembership();
     if (metadata.threadSource === MOBILE_PROJECTLESS_SOURCE) this.mobileProjectlessIds.add(threadId);
-    const nativeSettings = this.config.desktopOnly && !mobile && !this.desktopIpc?.ready ? this.nativeDesktopModelOverrides.get(threadId) : undefined;
+    const nativeSettings = !mobile && this.useNativeDesktop(threadId) ? this.nativeDesktopModelOverrides.get(threadId) : undefined;
     const managedSettings = mobile ? this.mobileModelOverrides.get(threadId) : undefined;
     if (nativeSettings || managedSettings) {
       metadata.latestThreadSettings = { ...asRecord(metadata.latestThreadSettings), ...nativeSettings, ...managedSettings,
@@ -2708,7 +2862,6 @@ export class MobileGateway {
       history: page.history,
     });
     this.desktopSync.opened(threadId, metadata.path, nativeRead);
-    this.scheduleQueueDrain(threadId);
   }
 
   private async sendThreadHistoryPage(
@@ -2904,6 +3057,10 @@ export class MobileGateway {
   ): Promise<void> {
     const pending = this.approvals.get(approvalRequestId);
     if (!pending) throw new Error("Approval request is no longer pending.");
+    if (this.shared && this.config.desktopOnly && typeof pending.params?.threadId === "string") {
+      await this.requireConnectedWriter(pending.params.threadId);
+      if (this.approvals.get(approvalRequestId) !== pending) throw new Error("审批内容已变化，请刷新后再确认。");
+    }
     const result = approvalResult(pending.method, decision, pending.params);
     if (pending.params?._desktopOrigin === true) {
       const threadId = requiredString(pending.params.threadId, "threadId");
@@ -2996,7 +3153,7 @@ export class MobileGateway {
   }
 
   private async checkSharedControl() {
-    if (!this.shared?.probe || this.accountSwitching || this.desktopIpc?.ready || this.sharedProbe) return;
+    if (!this.shared?.probe || this.accountSwitching || this.sharedProbe) return;
     const probe = this.shared.probe().catch(() => false).then(ready => {
       if (this.sharedProbe !== probe) return;
       this.sharedProbe = undefined;

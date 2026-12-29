@@ -9,6 +9,7 @@ import { Capacitor } from '@capacitor/core';
 import type { CodexCompatibility, DesktopProject, DeviceAccess } from '../types/protocol';
 import { isPairedDeviceToken } from '../lib/devicePairing';
 import { isAbsoluteHostPath } from '../lib/hostPath';
+import { codexStartMode } from '../lib/chatLocation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { REVOKED_CONNECTION } from '../lib/RemoteSocket';
@@ -114,7 +115,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [desktopOnly, setDesktopOnly] = useState(false);
   const [handoffSupported, setHandoffSupported] = useState(false);
   const [handoffResult, setHandoffResult] = useState<{ threadId: string; text: string }>();
-  const mobileManagedSupportedRef = useRef(false);
+  const [mobileManagedSupported, setMobileManagedSupported] = useState(false);
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
   const [compatibility, setCompatibility] = useState<CodexCompatibility>();
   const [deviceAccess, setDeviceAccess] = useState<DeviceAccess>();
@@ -896,7 +897,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           setHostVersion(message.version);
           setArchiveSupported(message.archiveManagement === true);
           setDesktopOnly(message.desktopOnly === true);
-          mobileManagedSupportedRef.current = message.mobileManagedThreads === true;
+          setMobileManagedSupported(message.mobileManagedThreads === true && message.desktopOnly === true);
           setHandoffSupported(message.threadHandoff === true);
           setHandoffResult(undefined);
           setDesktopIpcReady(message.desktopIpcReady);
@@ -1951,36 +1952,40 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     if (!socketRef.current?.send(response)) setLastError('连接已断开，待办仍保留。');
   }, []);
 
-  const startThread = useCallback(async (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant: Assistant = 'codex', files: File[] = [], onUpload?: UploadReporter) => {
+  const startThread = useCallback(async (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant: Assistant = 'codex', files: File[] = [], onUpload?: UploadReporter, managed = false) => {
     const normalizedCwd = cwd.trim();
     if (!destination && !isAbsoluteHostPath(normalizedCwd)) {
       setLastError('工作目录必须是电脑上的绝对路径');
       return false;
     }
+    const socket = socketRef.current;
+    const mode = assistant === 'antigravity' ? { assistant } : codexStartMode(hostVersion, mobileManagedSupported, managed);
+    if (assistant === 'codex' && files.length) throw new Error('请在 Codex 新聊天创建后添加附件。');
     let attachments: MessageAttachment[];
     try { ({ attachments } = await uploadAttachments(files, undefined, undefined, onUpload)); checkUpload(onUpload?.signal); }
     catch (error) { setLastError(error instanceof Error ? error.message : '文件上传失败'); return false; }
+    if (!socket || socket !== socketRef.current) return false;
     const requestId = createRequestId('thread');
     pendingThreadStartRequestsRef.current.add(requestId);
-    const sent = socketRef.current?.send({
+    const sent = socket.send({
       type: 'thread.start',
       prompt: prompt || (attachments.length ? `请查看这 ${attachments.length} 个附件。` : prompt),
       requestId,
-      ...(assistant === 'antigravity' ? { assistant } : mobileManagedSupportedRef.current ? { mobileManaged: true, preferDesktop: true } : {}),
+      ...mode,
       ...(destination ? { destination, projectName } : { cwd: normalizedCwd }),
       ...(model?.trim() ? { model: model.trim() } : {}),
       ...(modelProvider?.trim() ? { modelProvider: modelProvider.trim() } : {}),
       ...(attachments.length ? { attachments } : {}),
     });
     if (!sent) pendingThreadStartRequestsRef.current.delete(requestId);
-    if (sent && (assistant === 'antigravity' || mobileManagedSupportedRef.current)) {
+    if (sent && (assistant === 'antigravity' || mobileManagedSupported)) {
       return sendReceipts.wait(requestId, assistant === 'antigravity' ? 30_000 : 85_000, () => {
         pendingThreadStartRequestsRef.current.delete(requestId);
         setLastError('未收到新聊天回执，请先刷新项目列表核对，避免重复提交。');
       });
     }
     return Boolean(sent);
-  }, [uploadAttachments, sendReceipts]);
+  }, [uploadAttachments, sendReceipts, hostVersion, mobileManagedSupported]);
 
   const handoffThread = useCallback(async (threadId: string) => {
     const requestId = createRequestId('handoff');
@@ -2183,10 +2188,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   );
   const running = selectedThread?.state === 'running' || selectedThread?.state === 'waiting_input' || selectedThread?.state === 'waiting_approval';
   const isAntigravity = selectedThread?.assistant === 'antigravity';
-  const canSteer = isAntigravity ? false : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady
+  const detached = Boolean(phase === 'connected' && selectedThread?.sharedDetached && selectedThread.sharedTurnId
+    && selectedThread.sharedTurnId === turnIds[selectedThread.id]);
+  const canSteer = isAntigravity || detached ? false : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady
     : !(desktopOnly && desktopIpcReady === false) || Boolean(phase === 'connected' && selectedThread?.sharedTurnId
       && selectedThread.sharedTurnId === turnIds[selectedThread.id]);
-  const canInterrupt = (canSteer || isAntigravity) && Boolean(selectedThreadId && turnIds[selectedThreadId]);
+  const canInterrupt = (canSteer || isAntigravity || detached) && Boolean(selectedThreadId && turnIds[selectedThreadId]);
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {
     const target = attentionForThread(thread, approvals, promptQueueByThread[thread.id] ?? [],
@@ -2214,6 +2221,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     desktopOnly,
     antigravityAvailable,
     antigravityAttachments,
+    mobileManagedSupported,
     canSteer,
     archiveSupported, archiveRequest, deleteAntigravityThread, renameThread,
     desktopProjectMenus, desktopProjects, desktopProjectMap, projectMapTime, projectListState, projectStatus, refreshProjects, serverId: serverIdRef.current,

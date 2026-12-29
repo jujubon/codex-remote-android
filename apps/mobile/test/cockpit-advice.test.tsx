@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AccountQuota, SwitchImpact } from '../src/components/CockpitAccountSwitch';
+import { AccountQuota, switchRequest, SwitchImpact } from '../src/components/CockpitAccountSwitch';
 import { quotaCountdown, recommendCockpitAccount, sortCockpitAccounts, subscriptionInfo, type CockpitAccount } from '../src/lib/cockpitQuota';
 import type { RemoteThread } from '../src/types/protocol';
 
@@ -16,6 +16,12 @@ function account(key: string, hourly: number, weekly: number, plan = 'plus'): Co
 }
 
 describe('Cockpit account guidance', () => {
+  it('keeps reservations incompatible with the old immediate route and requires explicit priority', () => {
+    expect(switchRequest('selected', 'idle', true)).toEqual({ idleKey: 'selected', waitForIdle: true, confirm: true });
+    expect(() => switchRequest('selected', 'idle', false)).toThrow('更新电脑端');
+    for (const supported of [true, false]) expect(switchRequest('selected', 'now', supported))
+      .toEqual({ key: 'selected', confirm: true, allowTrayExit: true, switchDuringTasks: true });
+  });
   it('uses the limiting window, ignores obsolete Pro short limits and leaves ordering alone', () => {
     const list = [account('short', 99, 39), account('long', 25, 100), account('weekly', 0, 80, 'pro_5x')];
     expect(recommendCockpitAccount(list, now)).toMatchObject({ key: 'weekly', reason: expect.stringContaining('80%') });

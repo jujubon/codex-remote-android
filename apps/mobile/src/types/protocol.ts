@@ -284,6 +284,7 @@ export interface RemoteThread {
   mobileManaged?: boolean;
   mobileRuntimeActive?: boolean;
   sharedTurnId?: string;
+  sharedDetached?: boolean;
   mobileSendOnly?: boolean;
   id: string;
   title: string;

@@ -14,7 +14,7 @@ foreach ($dir in @($stage, $target, $modules, $protocol)) { New-Item -Force -Ite
 foreach ($name in @('Start.cmd','Set-CockpitShared.ps1','Set-CockpitDesktopCli.ps1','Set-CodexShortcut.ps1','Start-SharedCodex.cmd','Start-SharedCodex.ps1','Start-VPN.cmd','Start-Tunnel.cmd','Start-CodexMobile.ps1','Enable-Autostart.cmd','Disable-Autostart.cmd',
     'Set-DesktopLifecycle.ps1','Watch-CodexDesktop.ps1','Update-Companion.ps1','Install-LocalUpdate.ps1','Tunnel-Recovery.ps1','Set-CampusMail.cmd','Set-CampusMail.ps1',
     'Phone-Reading-Window.cmd','Phone-Reading-Window.ps1','PhoneReader.Core.ps1','PhoneReader.xaml','Enable-Trusted-LAN.cmd',
-    'Device-Pairing.cmd','Device-Pairing.ps1','Set-EMQX.cmd','Set-EMQX.ps1')) {
+    'Device-Pairing.cmd','Device-Pairing.ps1','Set-EMQX.cmd','Set-EMQX.ps1','Task-Control.cmd')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage -Force
 }
 $launcherBuild = Join-Path $stage ("watch-build-$PID.exe")

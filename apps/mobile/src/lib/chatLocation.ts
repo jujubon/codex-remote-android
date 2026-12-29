@@ -1,5 +1,14 @@
 import { projectPathKey } from './hiddenProjects';
 import { isAbsoluteHostPath } from './hostPath';
+import { compareReleaseVersions } from './updates';
+
+export function codexStartMode(hostVersion: string, supported: boolean, managed = false) {
+  if (managed && !supported) throw new Error('当前连接不支持手机托管，请检查连接或选择桌面运行。');
+  if (!supported) return {};
+  // Before 2.15.0, setting both flags allowed automatic fallback to the mobile bridge.
+  const requiresDesktop = (compareReleaseVersions(hostVersion, '2.15.0') ?? -1) >= 0;
+  return { mobileManaged: managed || requiresDesktop, preferDesktop: !managed };
+}
 
 export type Directory = { path: string; name: string; ambiguous?: boolean };
 export type ChatLocation =

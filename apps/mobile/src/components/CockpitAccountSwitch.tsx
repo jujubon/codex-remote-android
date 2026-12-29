@@ -13,7 +13,15 @@ import { accountWindows, lowQuota, quotaCountdown, quotaSortOptions, recommendCo
 import { ChevronDownIcon, UpdateIcon } from './Icons';
 import './cockpit-quotas.css';
 
-type Operation = { id: string; stage: 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; connection?: 'shared' | 'normal'; message?: string };
+type Operation = { id: string; stage: 'waiting' | 'cancelled' | 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; connection?: 'shared' | 'normal'; message?: string };
+type SwitchMode = 'idle' | 'now';
+
+export function switchRequest(key: string, mode: SwitchMode, supportsIdleSwitch: boolean) {
+  if (mode === 'now') return { key, confirm: true, allowTrayExit: true, switchDuringTasks: true };
+  if (!supportsIdleSwitch) throw new Error('请先更新电脑端，再预约切换。');
+  // An old host only understands "key" and must reject both waiting and cancellation.
+  return { idleKey: key, confirm: true, waitForIdle: true };
+}
 
 interface SwitchActivity {
   switchThreads?: RemoteThread[];
@@ -87,6 +95,8 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const ordered = useMemo(() => accounts && sortCockpitAccounts(accounts, sort, now), [accounts, sort, now]);
   const recommendation = useMemo(() => accounts && accounts.length > 1 && recommendCockpitAccount(accounts, now), [accounts, now]);
   const [selected, setSelected] = useState<Account>();
+  const [supportsIdleSwitch, setSupportsIdleSwitch] = useState(false);
+  const [mode, setMode] = useState<SwitchMode>('idle');
   const [job, setJob] = useState<Operation>();
   const [busy, setBusy] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -98,10 +108,11 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const initiatedSwitch = useRef<string>(undefined);
   latestOnVerified.current = onVerified;
   const switching = job?.stage === 'switching';
+  const waiting = job?.stage === 'waiting';
 
   useEffect(() => {
     // The server also returns the last operation on initial load and manual refresh.
-    if (!job || !initiatedSwitch.current || initiatedSwitch.current !== job.id || job.stage === 'switching') return;
+    if (!job || !initiatedSwitch.current || initiatedSwitch.current !== job.id || job.stage === 'switching' || job.stage === 'waiting') return;
     initiatedSwitch.current = undefined;
     if (job.stage === 'verified') interactionFeedback('switch');
   }, [job]);
@@ -121,9 +132,10 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setError('');
     setQuotaError(undefined);
     try {
-      const list = await deviceRequest<{ accounts: Account[]; operation?: Operation }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
+      const list = await deviceRequest<{ accounts: Account[]; operation?: Operation; supportsIdleSwitch?: boolean }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
       setNow(Date.now());
       setAccounts(list.accounts);
+      setSupportsIdleSwitch(list.supportsIdleSwitch === true);
       setJob(list.operation);
       if (list.operation?.stage === 'verified' && confirmedOperation.current !== list.operation.id) {
         confirmedOperation.current = list.operation.id;
@@ -131,6 +143,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       }
     } catch (failure) {
       setAccounts(undefined);
+      // A queued request can still be cancelled when Cockpit itself is offline.
+      const status = await deviceRequest<{ operation?: Operation }>(config, 'cockpit/status').catch(() => undefined);
+      if (status) setJob(status.operation);
       setAccountError(failure);
     } finally { setBusy(false); setConnecting(false); }
   }, [config]);
@@ -142,13 +157,31 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   }
 
   async function switchAccount(account: Account) {
-    if (busy || switching) throw new Error('请等待当前账号操作结束。');
+    if (busy || switching || waiting) throw new Error('请等待当前账号操作结束。');
+    const body = switchRequest(account.key, mode, supportsIdleSwitch);
     setBusy(true);
     setError('');
     try {
-      const started = await deviceRequest<Operation>(config, 'cockpit/switch', { key: account.key, confirm: true, allowTrayExit: true, switchDuringTasks: true });
+      const started = await deviceRequest<Operation>(config, 'cockpit/switch', body);
       initiatedSwitch.current = started.id;
       setJob(started);
+    } catch (failure) {
+      // Lost receipts must never cause a second POST.
+      await refresh();
+      setAccountError(failure);
+    } finally { setBusy(false); }
+  }
+
+  async function cancelWaiting() {
+    if (!job || !waiting || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await deviceRequest<Operation>(config, 'cockpit/switch', { confirm: true, cancelOperationId: job.id });
+      setJob(result);
+    } catch (failure) {
+      await refresh();
+      setAccountError(failure);
     } finally { setBusy(false); }
   }
 
@@ -169,7 +202,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   }
 
   useEffect(() => {
-    if (!switching) return;
+    if (busy || (!switching && !waiting)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + 200_000;
@@ -177,23 +210,27 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       const result = await deviceRequest<{ operation?: Operation }>(config, 'cockpit/status').catch(() => undefined);
       if (!active) return;
       const next = result?.operation;
-      if (next?.id === job?.id && next && next.stage !== 'switching') {
+      if (next?.id === job?.id && next && next.stage !== job?.stage) {
         setJob(next);
         if (next.stage === 'verified' || next.stage === 'unverified') {
           void refresh();
         }
         return;
       }
-      if ((result && next?.id !== job?.id) || Date.now() >= deadline) {
+      if (result && next?.id !== job?.id) {
+        void refresh();
+        return;
+      }
+      if (!waiting && Date.now() >= deadline) {
         setJob(undefined);
         setError('暂未确认切换结果，请刷新列表或在电脑上核对。');
         return;
       }
-      timer = setTimeout(() => void poll(), 1500);
+      timer = setTimeout(() => void poll(), waiting ? 5000 : 1500);
     }
     timer = setTimeout(() => void poll(), 1200);
     return () => { active = false; clearTimeout(timer); };
-  }, [config, job?.id, refresh, switching]);
+  }, [busy, config, job?.id, job?.stage, refresh, switching, waiting]);
 
   const search = accountFilter.trim().toLowerCase();
   const matches = search ? ordered?.filter(account =>
@@ -221,7 +258,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       </div>
     </div>
     <DisclosurePanel id={panelId} open={expanded}><div className="cockpit-accounts-body">
-      {(error || status) && <p className="computer-feedback" data-tone={error || job?.stage === 'failed' ? 'error' : undefined} role="status">{error || status}</p>}
+      {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
+      {status && <p className="computer-feedback" data-tone={job?.stage === 'failed' ? 'error' : undefined} role="status">{status}</p>}
+      {waiting && <button type="button" className="secondary-button" disabled={busy} onClick={() => void cancelWaiting()}>取消等待</button>}
       {error && !accounts && <button type="button" className="secondary-button" disabled={controlsDisabled}
         onClick={() => void refresh(true)}>启动 Cockpit 并读取账号</button>}
         {ordered && (ordered.length > 3 || accountFilter) && <input className="cockpit-filter"
@@ -252,8 +291,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
                 <button className="nav-icon-button usage-icon-button" type="button" aria-label={`刷新 ${account.label} 的额度`}
                   disabled={controlsDisabled} onClick={() => void refreshAccountQuota(account)}><UpdateIcon aria-hidden="true" /></button>
                 {account.current ? <small className="computer-status-pill" data-tone="success">当前</small>
-                  : <button className="secondary-button" type="button" disabled={controlsDisabled} onClick={() => {
+                  : <button className="secondary-button" type="button" disabled={controlsDisabled || waiting} onClick={() => {
                     setError('');
+                    setMode('idle');
                     setSelected(account);
                   }}>选用</button>}
               </div>
@@ -264,11 +304,18 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
         })}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'
           : busy ? '正在读取账号…' : 'Cockpit Tools 中没有已保存的 Codex 账号。'}</p>}
     </div></DisclosurePanel>
-    {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel="立即切换" pendingLabel="正在请求切换…"
-      disabled={controlsDisabled} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
-      <p>切换到 <strong>{selected.label}</strong>，有任务也会立即切换。请先保存草稿。</p>
+    {selected && <ConfirmationDialog title="切换 Codex 账号？" icon={<UpdateIcon />} confirmLabel={mode === 'idle' ? '预约切换' : '立即切换'} pendingLabel="正在请求切换…"
+      disabled={controlsDisabled || waiting || (mode === 'idle' && !supportsIdleSwitch)} onConfirm={() => switchAccount(selected)} onClose={() => setSelected(undefined)}>
+      <p>切换到 <strong>{selected.label}</strong>。请先保存桌面草稿。</p>
+      <div className="segmented-controls" role="group" aria-label="切换时间" data-selected={mode === 'idle' ? 0 : 1}>
+        <button type="button" aria-pressed={mode === 'idle'} disabled={busy} onClick={() => setMode('idle')}>空闲后切换</button>
+        <button type="button" aria-pressed={mode === 'now'} disabled={busy} onClick={() => setMode('now')}>立即切换</button>
+      </div>
       <SwitchImpact switchThreads={switchThreads} switchAttention={switchAttention} />
-      <p>旧窗口关闭后若仅驻留托盘，将结束旧桌面主进程。独立执行服务会保留，但任务可能中断或暂时无法控制，未保存的草稿可能丢失。</p>
+      {mode === 'idle' ? <p>{supportsIdleSwitch
+        ? '确认共享桌面和手机任务空闲后，电脑会关闭旧窗口并切换。离开此页后继续等待，可在账号列表取消。'
+        : '当前电脑端不支持预约。请更新电脑端并启用共享桌面。'}</p>
+        : <p>即使任务仍在运行也会切换。旧窗口仅驻留托盘时将结束桌面主进程。任务可能中断或暂时无法控制，未保存的草稿可能丢失。</p>}
     </ConfirmationDialog>}
   </section>;
 }

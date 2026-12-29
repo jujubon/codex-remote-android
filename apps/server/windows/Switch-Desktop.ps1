@@ -9,6 +9,27 @@ $main = @($rows | Where-Object { $_.Name -eq 'ChatGPT.exe' -and $_.CommandLine -
 function Result($kind, $identity = '', $server = 0) {
     @{ kind = $kind; identity = $identity; server = $server } | ConvertTo-Json -Compress
 }
+function Find-ReconnectedServer($launchers, $binary) {
+    # A reconnected window belongs to a fresh launcher. Its app-server is
+    # still a child of the original launcher, never of the phone companion.
+    try {
+        if (@($launchers).Count -ne 1) { return }
+        $file = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote\shared-endpoint.dpapi'
+        $encrypted = [IO.File]::ReadAllText($file)
+        if ($encrypted -eq 'offline') { return }
+        $secret = ConvertTo-SecureString $encrypted
+        try { $entry = [Net.NetworkCredential]::new('', $secret).Password | ConvertFrom-Json }
+        finally { $secret.Dispose() }
+        if (!$entry.lease -or !$entry.instance -or $entry.launcher -ne $launchers[0].ProcessId -or
+            $entry.launcherBirth -cne [string](Get-Process -Id $entry.launcher).StartTime.ToUniversalTime().Ticks) { return }
+        $child = $rows | Where-Object { $_.ProcessId -eq $entry.pid -and $_.ExecutablePath -eq $binary -and
+            $_.CommandLine -match 'app-server --listen ws://127\.0\.0\.1:' }
+        if (!$child -or $entry.workerBirth -cne [string](Get-Process -Id $entry.pid).StartTime.ToUniversalTime().Ticks) { return }
+        $original = $rows | Where-Object { $_.ProcessId -eq $child.ParentProcessId -and $_.Name -eq 'node.exe' -and
+            $_.CreationDate -le $child.CreationDate -and $_.CommandLine -match '\\apps\\server\\dist\\start-(shared|cockpit)\.js(?:"|\s|$)' }
+        if ($original) { return $child }
+    } catch { return }
+}
 if ($main.Count -gt 1) { Result 'multiple'; return }
 if (!$main.Count) {
     if ($rows.Name -contains 'CodexShortcut.exe' -or $rows.Name -contains 'ChatGPT.exe') { Result 'starting' } else { Result 'absent' }
@@ -36,8 +57,10 @@ if (!$owner) {
         $cli = Join-Path (Split-Path -Parent $app.ExecutablePath) 'resources\codex.exe'
         $servers = @($rows | Where-Object { $_.ParentProcessId -in $nodes.ProcessId -and $_.ExecutablePath -eq $cli -and
             $_.CommandLine -match 'app-server --listen ws://127\.0\.0\.1:' })
+        if (!$servers.Count) { $servers = @(Find-ReconnectedServer $nodes $cli) }
         if ($servers.Count -eq 1) { Result 'cockpit' $identity $servers[0].ProcessId; return }
         if ($servers.Count -gt 1) { Result 'unknown'; return }
+        Result 'unknown'; return
     }
     Result 'normal' $identity
     return
@@ -45,6 +68,7 @@ if (!$owner) {
 $cli = Join-Path (Split-Path -Parent $app.ExecutablePath) 'resources\codex.exe'
 $servers = @($rows | Where-Object { $_.ParentProcessId -eq $owner.ProcessId -and $_.ExecutablePath -eq $cli -and
     $_.CreationDate -ge $owner.CreationDate -and $_.CommandLine -match 'app-server --listen ws://127\.0\.0\.1:' })
+if (!$servers.Count) { $servers = @(Find-ReconnectedServer @($owner) $cli) }
 if ($servers.Count -ne 1) { Result 'unknown'; return }
 $server = $servers[0].ProcessId
 $identity += "-$($owner.ProcessId)-$server"

@@ -1,0 +1,220 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, unlink } from "node:fs/promises";
+import { createConnection, createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { dirname, join, resolve } from "node:path";
+import { codexLoginIdentity } from "./codex-login-watch.js";
+import { asRecord } from "./gateway-values.js";
+import { publishEndpoint, sharedDescriptor, type WorkerDescriptor } from "./shared-windows.js";
+import { SharedRpc, type Endpoint } from "./shared-turns.js";
+import { releaseLog, releaseWhenIdle } from "./shared-release.js";
+import type { ChildProcess } from "node:child_process";
+
+const folder = (file: string) => join(dirname(file), "shared-workers");
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const workerName = /^([1-9]\d{0,9})-([a-f0-9-]{36})\.dpapi$/;
+
+// Never publish a file path, login, credential or startup flag to the phone.
+// auth.json is read through the same identity check used on account changes.
+export async function launchProfile(bin: string, env: NodeJS.ProcessEnv, flags: string[], prefix: string[]) {
+  const home = resolve(env.CODEX_HOME || join(env.USERPROFILE || homedir(), ".codex"));
+  const identity = await codexLoginIdentity(home);
+  if (!identity) return;
+  let config: string | undefined;
+  try { config = createHash("sha256").update(await readFile(join(home, "config.toml"))).digest("hex"); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  return digest([resolve(bin).toLowerCase(), home.toLowerCase(), identity, config, prefix, flags,
+    env.CODEX_SQLITE_HOME, env.HTTP_PROXY, env.HTTPS_PROXY, env.ALL_PROXY, env.NO_PROXY,
+    env.OPENAI_API_KEY, env.OPENAI_BASE_URL, env.CODEX_API_KEY]);
+}
+
+async function serverAccount(rpc: SharedRpc, pid: number) {
+  const info = asRecord(await rpc.request("server/diagnostics", {}));
+  if (asRecord(info?.process)?.id !== pid) throw new Error("Wrong execution service");
+  const a = asRecord(asRecord(await rpc.request("account/read", { refreshToken: false }))?.account);
+  if (a?.type === "apiKey") return digest(["apiKey"]);
+  if (a?.type === "chatgpt" && typeof a.email === "string" && a.email)
+    return digest([a.type, a.email.toLowerCase(), a.accountId, a.workspaceId]);
+}
+
+export async function workerFiles(file: string) {
+  let names: string[];
+  try { names = await readdir(folder(file)); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+  return names.flatMap(name => {
+    const match = workerName.exec(name);
+    if (!match) return [];
+    const pid = Number(match[1]);
+    try { process.kill(pid, 0); } // no signal, skip records left by a power loss
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return []; }
+    return [{ file: join(folder(file), name), pid, instance: match[2] }];
+  });
+}
+
+export async function otherWorkers(file: string, currentPid: number) {
+  return (await workerFiles(file)).some(w => w.pid !== currentPid);
+}
+
+// One owner runs the idle checks. A second launcher holds a pipe for the entire
+// desktop lifetime. No RPC payload, command or credential is sent on this pipe.
+export class WindowLease {
+  private epoch = 0;
+  private attached = true;
+  private retiring = false;
+  generation = () => this.attached || this.retiring ? undefined : this.epoch;
+  detach() { this.attached = false; this.epoch++; }
+  attach() {
+    if (this.attached || this.retiring) return false;
+    this.epoch++;
+    this.attached = true;
+    return true;
+  }
+  retire = (value: number) => {
+    if (this.generation() !== value) return false;
+    this.retiring = true;
+    return true;
+  };
+}
+
+function pipeName(endpoint: WorkerDescriptor) {
+  return "\\\\.\\pipe\\RoveDock-window-" + digest([endpoint.instance, endpoint.token]);
+}
+function claim(endpoint: WorkerDescriptor) {
+  return new Promise<Socket | undefined>(resolve => {
+    const socket = createConnection(pipeName(endpoint));
+    const fail = () => { socket.destroy(); resolve(undefined); };
+    socket.on("error", fail);
+    socket.once("close", () => resolve(undefined));
+    socket.setTimeout(1800, fail);
+    socket.once("data", data => {
+      socket.setTimeout(0);
+      if (data.toString() === "ok") resolve(socket);
+      else fail();
+    });
+  });
+}
+
+export type WindowService = {
+  endpoint: WorkerDescriptor;
+  monitor: SharedRpc;
+  publish: (ready: boolean) => Promise<string>;
+  finish: () => Promise<void>;
+};
+
+function publication(file: string, endpoint: WorkerDescriptor) {
+  const lease = randomUUID();
+  const record = { ...endpoint, launcher: process.pid };
+  return (ready: boolean) => publishEndpoint(file, ready ? record : undefined, endpoint.pid, lease);
+}
+
+async function reconnect(file: string, profile: string, check: () => Promise<string | undefined>): Promise<WindowService | undefined> {
+  const files = await workerFiles(file);
+  if (!files.length) return;
+  if (files.length > 8) throw new Error("Ambiguous worker set");
+  const candidates = await Promise.all(files.map(async row => {
+    const d = await sharedDescriptor(row.file).catch(() => undefined);
+    if (d?.profile === profile && d.account && d.pid === row.pid && d.instance === row.instance) return d;
+  }));
+  const matches = candidates.filter((d): d is WorkerDescriptor => !!d);
+  if (!matches.length) return;
+  if (matches.length !== 1) throw new Error("Ambiguous execution profile");
+  const endpoint = matches[0];
+  let socket = await claim(endpoint);
+  // A fast restart may see the previous transport finishing its last write.
+  for (let retry = 0; !socket && retry < 4; retry++) {
+    await delay(250);
+    socket = await claim(endpoint);
+  }
+  if (!socket) {
+    if ((await workerFiles(file)).some(row => row.instance === endpoint.instance))
+      throw new Error("Matching worker still attached");
+    return;
+  }
+  const connection = socket;
+  let rpc: SharedRpc | undefined;
+  try {
+    rpc = await SharedRpc.open(endpoint);
+    if (await serverAccount(rpc, endpoint.pid) !== endpoint.account || await check() !== profile || socket.destroyed)
+      throw new Error("Execution profile changed");
+    const monitor = rpc;
+    return { endpoint, monitor, publish: publication(file, endpoint),
+      async finish() { monitor.close(); connection.destroy(); } };
+  } catch {
+    rpc?.close();
+    socket.destroy();
+    throw new Error("Cannot confirm worker identity");
+  }
+}
+
+type Execution = { cli: ChildProcess; monitor: SharedRpc; endpoint: Endpoint };
+export async function windowService(file: string, profile: () => Promise<string | undefined>,
+  start: () => Promise<Execution>): Promise<WindowService> {
+  const check = () => profile().catch(() => undefined);
+  const initial = await check();
+  // Serialize discovery + creation. A second concurrent cold start must not
+  // create another shared writer while the first is registering its endpoint.
+  const pathKey = digest(resolve(file).toLowerCase());
+  const guard = createServer(socket => socket.destroy());
+  try {
+    await new Promise<void>((resolve, reject) => {
+      guard.once("error", reject);
+      guard.listen("\\\\.\\pipe\\RoveDock-start-" + pathKey, resolve);
+    });
+    const reused = initial && await reconnect(file, initial, check);
+    if (reused) return reused;
+    return await register(file, start, initial, check);
+  } finally { if (guard.listening) guard.close(); }
+}
+
+async function register(file: string, start: () => Promise<Execution>, initial: string | undefined,
+  check: () => Promise<string | undefined>): Promise<WindowService> {
+  const { cli, monitor, endpoint } = await start();
+  if (!cli.pid) throw new Error("Missing worker identity");
+  const pid = cli.pid;
+  const instance = randomUUID();
+  const record: WorkerDescriptor = { ...endpoint, pid, instance };
+  const path = join(folder(file), pid + "-" + instance + ".dpapi");
+  const lease = new WindowLease();
+  let active: Socket | undefined;
+  const broker = createServer(socket => {
+    socket.on("error", () => socket.destroy());
+    if (!lease.attach()) return socket.destroy();
+    active = socket;
+    socket.once("close", () => {
+      if (active === socket) { active = undefined; lease.detach(); }
+    });
+    socket.write("ok");
+  });
+  broker.on("error", () => {});
+  try {
+    const account = initial && await serverAccount(monitor, pid).catch(() => undefined);
+    if (account && initial === await check()) Object.assign(record, { profile: initial, account });
+    await mkdir(folder(file), { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      broker.once("error", reject);
+      broker.listen(pipeName(record), () => { broker.off("error", reject); resolve(); });
+    });
+    await publishEndpoint(path, record, pid);
+  } catch {
+    broker.close();
+    monitor.close();
+    if (cli.exitCode === null) cli.kill(); // no desktop input has been accepted
+    throw new Error("Could not register the shared worker");
+  }
+  const clean = () => {
+    broker.close();
+    active?.destroy();
+    void unlink(path).catch(() => {}); // this instance's private, disposable descriptor
+  };
+  cli.once("exit", clean);
+  if (cli.exitCode !== null || cli.signalCode !== null) { clean(); throw new Error("Worker exited"); }
+  return { endpoint: record, monitor, publish: publication(file, record),
+    async finish() {
+      lease.detach();
+      await releaseWhenIdle(cli, monitor, endpoint, {
+        report: releaseLog(file, pid), generation: lease.generation, retire: lease.retire,
+      });
+    },
+  };
+}

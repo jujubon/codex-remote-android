@@ -5,6 +5,7 @@ import { asRecord, GatewayRequestError } from "./gateway-values.js";
 import { nativeSnapshot, type DesktopSnapshot } from "./desktop-sync.js";
 import { statusType, turnInProgress } from "./gateway-thread-projection.js";
 import { sharedDescriptor } from "./shared-windows.js";
+import { workerFiles } from "./shared-registry.js";
 
 export type Endpoint = { port: number; token: string };
 // Never keep the original server text. It can include private desktop data.
@@ -78,7 +79,7 @@ export class SharedRpc {
 
 export async function loadedSnapshot(rpc: Pick<SharedRpc, "request">, threadId: string) {
   let cursor: string | undefined;
-  for (let page = 0; page < 10; page++) {
+  for (let page = 0; page < 100; page++) {
     const list = asRecord(await rpc.request("thread/loaded/list", { cursor, limit: 100 }));
     if (!Array.isArray(list?.data)) return;
     if (list.data.includes(threadId)) {
@@ -104,24 +105,46 @@ export async function loadedSnapshot(rpc: Pick<SharedRpc, "request">, threadId: 
 
 export class SharedTurnClient implements SharedTurns {
   private connection?: Promise<SharedRpc>;
+  private readonly workers = new Map<string, Promise<SharedRpc>>();
+  private readonly pids = new WeakMap<SharedRpc, number>();
+  private readonly launchers = new WeakMap<SharedRpc, number>();
+  private closedGeneration = 0;
   private stamp = "";
   private retryAfter = 0;
   constructor(private readonly descriptor: string,
-    private readonly connect = async (file: string) => SharedRpc.open(await sharedDescriptor(file))) {}
+    private readonly connect = async (file: string): Promise<SharedRpc> => {
+      const endpoint = await sharedDescriptor(file);
+      const rpc = await SharedRpc.open(endpoint);
+      this.pids.set(rpc, endpoint.pid);
+      if (endpoint.launcher) this.launchers.set(rpc, endpoint.launcher);
+      return rpc;
+    }, private readonly list = workerFiles) {}
   close() {
+    this.closedGeneration++;
+    for (const pending of this.workers.values()) void pending.then(rpc => rpc.close(), () => {});
+    this.workers.clear();
+    this.disconnect();
+  }
+  private disconnect() {
     void this.connection?.then(rpc => rpc.close(), () => {});
     this.connection = undefined;
   }
   private async get() {
     const s = await stat(this.descriptor).catch(() => undefined);
     const stamp = s ? s.mtimeMs + ":" + s.size : "";
-    if (stamp !== this.stamp) { this.close(); this.stamp = stamp; this.retryAfter = 0; }
+    if (stamp !== this.stamp) { this.disconnect(); this.stamp = stamp; this.retryAfter = 0; }
     if (!s || s.size < 100 || s.size > 8192 || Date.now() < this.retryAfter) return;
     const pending = this.connection ??= this.connect(this.descriptor);
     const rpc = await pending.catch(() => undefined);
     if (pending !== this.connection) return;
-    if (rpc?.ready) return rpc;
-    this.close();
+    if (rpc?.ready) {
+      const launcher = this.launchers.get(rpc);
+      try {
+        if (launcher) process.kill(launcher, 0);
+        return rpc;
+      } catch { /* Detached worker control is still available below. */ }
+    }
+    this.disconnect();
     this.retryAfter = Date.now() + 3000;
   }
   async probe(): Promise<boolean> {
@@ -131,15 +154,56 @@ export class SharedTurnClient implements SharedTurns {
     const page = asRecord(await rpc.request("thread/loaded/list", { limit: 1 }));
     return rpc.ready && Array.isArray(page?.data) && rpc === await this.connection;
   }
-  async read(id: string) {
+  private async locate(id: string) {
+    const generation = this.closedGeneration;
     const rpc = await this.get();
-    return rpc ? loadedSnapshot(rpc, id) : undefined;
+    let uncertain = false;
+    const current = rpc && await loadedSnapshot(rpc, id).catch(() => { uncertain = true; return undefined; });
+    if (generation !== this.closedGeneration) return;
+    if (rpc && current?.thread.sharedTurnId && rpc === await this.connection)
+      return { rpc, snapshot: current, detached: false };
+    // Only a positive, active owner can supersede a desktop snapshot. Never
+    // subscribe or resume to discover it, even when a window has disappeared.
+    const files = await this.list(this.descriptor);
+    if (generation !== this.closedGeneration) return;
+    for (const [key, pending] of this.workers) {
+      if (files.some(w => w.file === key)) continue;
+      this.workers.delete(key);
+      void pending.then(worker => worker.close(), () => {});
+    }
+    const candidates = files.filter(row => !rpc || row.pid !== this.pids.get(rpc));
+    const found = await Promise.all(candidates.map(async row => {
+      const pending = this.workers.get(row.file) ?? this.connect(row.file);
+      this.workers.set(row.file, pending);
+      const worker = await pending.catch(() => undefined);
+      if (!worker?.ready || (this.pids.has(worker) && this.pids.get(worker) !== row.pid)) {
+        uncertain = true;
+        if (this.workers.get(row.file) === pending) this.workers.delete(row.file);
+        worker?.close();
+        return;
+      }
+      const snapshot = await loadedSnapshot(worker, id).catch(() => { uncertain = true; return undefined; });
+      if (snapshot?.thread.sharedTurnId && worker.ready && this.workers.get(row.file) === pending) {
+        snapshot.thread.sharedDetached = true;
+        return { rpc: worker, snapshot, detached: true };
+      }
+    }));
+    if (generation !== this.closedGeneration) return;
+    const live = found.filter(Boolean);
+    if (live.length > 1 || (!live.length && uncertain))
+      throw new GatewayRequestError("shared_unconfirmed", "未能核实唯一的执行服务，请刷新对话。");
+    return live[0] ?? (rpc && current ? { rpc, snapshot: current, detached: false } : undefined);
+  }
+  async read(id: string) {
+    return (await this.locate(id))?.snapshot;
   }
   async control(threadId: string, turnId: string, steer?: { input: unknown[]; clientUserMessageId: string }) {
-    const rpc = await this.get();
-    const live = rpc && await loadedSnapshot(rpc, threadId).catch(() => undefined);
-    if (!rpc || !turnId || live?.thread.sharedTurnId !== turnId)
+    const owner = await this.locate(threadId).catch(() => undefined);
+    if (!owner || !turnId || owner.snapshot.thread.sharedTurnId !== turnId)
       throw new GatewayRequestError("no_active_turn", "当前轮次已变化或共享服务已断开，未发送操作。请刷新对话。");
+    const { rpc } = owner;
+    if (steer && (owner.detached || await this.get() !== rpc))
+      throw new GatewayRequestError("no_active_turn", "原窗口已断开。只能停止原轮次，请用原账号重新连接后再引导。");
     try {
       const reply = asRecord(steer
         ? await rpc.request("turn/steer", { threadId, expectedTurnId: turnId, input: steer.input, clientUserMessageId: steer.clientUserMessageId })

@@ -508,7 +508,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
   const answerKey = questions[0]?.[0] ? questionGroupKey(questions[0][0]) : inputApproval?.id;
   const controlHint = !antigravity && phase === 'connected' && !readOnly && !selectedAgentId
     ? loginPending ? '正在核对新账号' : running
-      ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? '桌面共享' : thread.mobileManaged ? '手机托管' : '桌面运行',
+      ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? (thread.sharedDetached ? '原窗口已断开' : '桌面共享') : thread.mobileManaged ? '手机托管' : '桌面运行',
           canSteer && canInterrupt ? '可引导、停止' : canSteer ? '可引导' : canInterrupt ? '可停止' : '仅查看进度'].join(' · ')
       : undefined : undefined;
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
@@ -1128,6 +1128,8 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
               </label>}
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
+          {thread.sharedDetached && thread.sharedTurnId && thread.sharedTurnId === currentTurnId && !readOnly &&
+            <p className="session-settings-note">原窗口已断开。可停止原轮次，继续引导请用原账号重新连接桌面。停止本轮不会提交新任务。</p>}
           {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !readOnly &&
             <p className="session-settings-note">已连接桌面当前轮次。可引导或手动停止，断线不会停止任务。</p>}
           {thread.mobileManaged && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}

@@ -7,7 +7,8 @@ import WebSocket from "ws";
 import { cockpitWindows } from "@codex-mobile/protocol";
 import { codexPlan } from "./gateway-model-options.js";
 import type { AppServerBridge } from "./app-server-bridge.js";
-import type { SwitchDesktop } from "./switch-desktop.js";
+import type { IdleDesktop, SwitchDesktop } from "./switch-desktop.js";
+import { codexLoginIdentity } from "./codex-login-watch.js";
 import type { PendingLogin } from "./mobile-dispatch.js";
 import { FileTransferError } from "./file-transfer.js";
 
@@ -15,7 +16,8 @@ type Operation = { operation: "list"; platform: "codex" } |
   { operation: "quota"; platform: "codex"; accountId: string; refresh: boolean } |
   { operation: "switch"; platform: "codex"; accountId: string };
 type Target = { id: string; key: string; email?: string; label: string; plan?: string };
-type SwitchStatus = { id: string; stage: "switching" | "verified" | "unverified" | "failed"; desktop?: "open" | "unconfirmed"; connection?: "normal" | "shared"; message?: string };
+type SwitchStatus = { id: string; stage: "waiting" | "cancelled" | "switching" | "verified" | "unverified" | "failed"; desktop?: "open" | "unconfirmed"; connection?: "normal" | "shared"; message?: string };
+type IdleRequest = { operation: SwitchStatus; login: string; email: string; target: Target; previous?: IdleDesktop };
 type VerifyAccount = () => Promise<boolean>;
 
 function row(value: unknown) {
@@ -176,6 +178,8 @@ async function automation(home: string, command: Operation, timeout?: number): P
 
 export class CockpitAccounts {
   private operation?: SwitchStatus;
+  private readonly idlePollMs = 5000;
+  private idleTimer?: ReturnType<typeof setTimeout>;
   private pendingConfirmation?: { operationId: string; email: string };
   private accepting = false;
   private starting?: Promise<unknown>;
@@ -187,7 +191,7 @@ export class CockpitAccounts {
     private readonly releaseIdle: (verifyUsageAccount?: VerifyAccount, applied?: boolean, pending?: PendingLogin) => void,
     private readonly ensureDesktopOpen: (waitForLauncher: boolean) => Promise<boolean>,
     private readonly openCockpitTools: () => Promise<boolean>,
-    codexHome: string, home = homedir(), private readonly desktop?: SwitchDesktop) {
+    private readonly codexHome: string, home = homedir(), private readonly desktop?: SwitchDesktop) {
     this.home = home;
     this.supported = process.platform === "win32" && resolve(codexHome).toLowerCase() === resolve(home, ".codex").toLowerCase();
   }
@@ -260,7 +264,7 @@ export class CockpitAccounts {
     return { accounts: accounts.map(({ id, key, label, plan }) => ({
       key, label: `${label} · ${key.slice(0, 4)}`, plan: quotas.get(key)?.plan ?? plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
       current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
-    })), operation: this.operation };
+    })), operation: this.operation, supportsIdleSwitch: !!this.desktop?.idleDesktop };
   }
 
   private async savedQuotas(accounts: Target[]) {
@@ -289,15 +293,30 @@ export class CockpitAccounts {
     } finally { this.refreshing.delete(key); }
   }
 
-  async start(key: unknown, allowTrayExit = false, switchDuringTasks = false) {
+  async start(key: unknown, allowTrayExit = false, switchDuringTasks = false, waitForIdle = false) {
     if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new FileTransferError("INVALID_ARGUMENT", "账号编号无效。", 400);
-    if (this.accepting || this.operation?.stage === "switching") throw conflict("已有账号切换正在处理，请稍候。");
+    if (this.accepting || this.operation?.stage === "switching" || this.operation?.stage === "waiting")
+      throw conflict("已有账号切换正在处理，请先核对进度或取消等待。");
     if (this.refreshing.size) throw conflict("正在刷新账号额度，请稍候再切号。");
     this.accepting = true;
     try {
+      const login = waitForIdle ? await codexLoginIdentity(this.codexHome) : undefined;
       const accounts = await this.targets(true);
       const target = accounts.find(account => account.key === key);
       if (!target) throw conflict("账号列表已变化，请刷新后再选择。");
+      if (waitForIdle) {
+        if (switchDuringTasks || allowTrayExit || !this.desktop?.idleDesktop) throw conflict("当前连接不支持空闲后切换。");
+        const email = await this.currentEmail();
+        if (!login || !email || !target.email || email === target.email ||
+            accounts.filter(a => a.email === email).length !== 1 || accounts.filter(a => a.email === target.email).length !== 1)
+          throw conflict("无法唯一确认当前账号与目标账号，未预约。请在电脑上核对。");
+        const operation: SwitchStatus = { id: randomUUID(), stage: "waiting",
+          message: `已预约切换至 ${target.label} · ${target.key.slice(0, 4)}。正在等待桌面和手机任务空闲。` };
+        this.operation = operation;
+        this.pendingConfirmation = undefined;
+        void this.checkIdle({ operation, login, email, target });
+        return operation;
+      }
       if (!this.acquireSwitch(switchDuringTasks)) throw conflict(switchDuringTasks
         ? "电脑正在更新或切换账号，请稍后再试。" : "电脑仍在处理任务或更新，请等当前操作结束再切号。");
       const operation: SwitchStatus = { id: randomUUID(), stage: "switching" };
@@ -310,13 +329,68 @@ export class CockpitAccounts {
 
   status() { return { operation: this.operation }; }
 
-  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean, switchDuringTasks: boolean) {
+  cancel(id: unknown, message = "已取消等待，本次未切换账号。"): SwitchStatus {
+    if (typeof id !== "string" || this.operation?.id !== id || this.operation.stage !== "waiting")
+      throw conflict("这次请求已不在等待中，无法取消。请刷新核对。");
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    return this.operation = { id, stage: "cancelled", message };
+  }
+
+  onExternalLoginChange() {
+    if (this.operation?.stage === "waiting") this.cancel(this.operation.id, "电脑登录已变化，预约已取消。");
+  }
+
+  private async verifyLogin(request: IdleRequest) {
+    if (request.login !== await codexLoginIdentity(this.codexHome) || request.email !== await this.currentEmail())
+      throw conflict("原登录已变化或无法核实，预约已取消。");
+  }
+
+  // In memory only. Waiting does not block sending, approvals, or a switch
+  // started outside RoveDock. Only these read-only checks are retried.
+  private async checkIdle(request: IdleRequest) {
+    const { operation, previous, target, email } = request;
+    if (this.operation !== operation) return;
+    try {
+      await this.verifyLogin(request);
+      if (this.operation !== operation) return;
+      const desktop = await this.desktop!.idleDesktop!(email);
+      if (this.operation !== operation) return;
+      if (previous && (previous.identity !== desktop.identity || previous.server !== desktop.server))
+        throw conflict("桌面已重新启动，预约已取消。");
+      request.previous = desktop;
+      if (desktop.stamp && previous?.stamp === desktop.stamp && !this.refreshing.size) {
+        const accounts = await this.targets();
+        if (!accounts.some(a => a.id === target.id && a.email === target.email) ||
+            accounts.filter(a => a.email === target.email).length !== 1 || accounts.filter(a => a.email === email).length !== 1)
+          throw conflict("账号列表已变化，预约已取消。");
+        await this.verifyLogin(request);
+        if (this.operation !== operation) return;
+        if (!this.refreshing.size && this.acquireSwitch(false)) {
+          const switching: SwitchStatus = { id: operation.id, stage: "switching" };
+          this.operation = switching;
+          void this.complete(switching, target, true, false, false, request);
+          return;
+        }
+      }
+      this.idleTimer = setTimeout(() => void this.checkIdle(request), this.idlePollMs);
+      this.idleTimer.unref();
+    } catch (error) {
+      if (this.operation === operation) this.operation = { id: operation.id, stage: "cancelled",
+        message: error instanceof FileTransferError ? error.message : "无法核实原桌面，预约已取消。请在电脑上核对。" };
+    }
+  }
+
+  private async complete(operation: SwitchStatus, target: Target, identifiable: boolean, allowTrayExit: boolean, switchDuringTasks: boolean, waiting?: IdleRequest) {
     const verifyUsageAccount = async () => identifiable && await this.currentEmail() === target.email;
     let quotaGuard: VerifyAccount | undefined;
     let pending: PendingLogin | undefined;
     let applied = false;
     try {
-      const previous = await this.desktop?.prepare(allowTrayExit, switchDuringTasks);
+      const previous = waiting ? await this.desktop!.prepare(false, false, {
+        ...waiting.previous!, email: waiting.email, checkLogin: () => this.verifyLogin(waiting),
+      }) : await this.desktop?.prepare(allowTrayExit, switchDuringTasks);
+      if (waiting) await this.verifyLogin(waiting);
       const receipt = row(await automation(this.home, { operation: "switch", platform: "codex", accountId: target.id }));
       if (receipt?.accountId !== target.id || receipt.platform !== "codex") throw conflict("切换回执不完整，请在电脑上核对账号。");
       applied = true;

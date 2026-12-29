@@ -29,6 +29,7 @@ interface NewThreadSheetProps {
   initialPrompt?: string;
   initialPhoto?: File;
   desktopOnly: boolean;
+  mobileManagedSupported?: boolean;
   antigravityAttachments?: boolean;
   antigravityModels: AntigravityModelCatalog;
   assistant: AssistantPage;
@@ -44,11 +45,11 @@ interface NewThreadSheetProps {
   models: ModelOption[];
   defaultModel: string;
   onClose: () => void;
-  onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[], onUpload?: UploadReporter) => Promise<boolean> | boolean;
+  onStart: (cwd: string, model?: string, modelProvider?: string, prompt?: string, destination?: 'projectless' | 'newProject', projectName?: string, assistant?: Assistant, files?: File[], onUpload?: UploadReporter, managed?: boolean) => Promise<boolean> | boolean;
 }
 
 export function NewThreadSheet({
-  messageScope, recentThreads = [], initialDirectory, initialPrompt, initialPhoto, desktopOnly, antigravityAttachments, antigravityModels,
+  messageScope, recentThreads = [], initialDirectory, initialPrompt, initialPhoto, desktopOnly, mobileManagedSupported, antigravityAttachments, antigravityModels,
   assistant, canUseAntigravity, onChangeAssistant, codexProjectMenus, projectStatus, directories,
   projectListState, onRefresh, canCreate, copilot, models, defaultModel, onClose, onStart,
 }: NewThreadSheetProps) {
@@ -56,6 +57,9 @@ export function NewThreadSheet({
   const [prompts, setPrompts] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const usingAntigravity = assistant === 'antigravity';
+  const [managed, setManaged] = useState(false);
+  const canManage = desktopOnly && mobileManagedSupported === true;
+  const lostSupport = assistant === 'codex' && managed && !canManage;
   const projectMenus = assistant === 'codex' && codexProjectMenus;
   const hasProjectModes = projectMenus || usingAntigravity;
   const [location, setLocation] = useState<ChatLocation>(() => chatLocation(hasProjectModes, initialDirectory));
@@ -142,7 +146,7 @@ export function NewThreadSheet({
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (sendingRef.current || !canCreate || showSearch) return;
+    if (sendingRef.current || !canCreate || showSearch || lostSupport) return;
     if (event && otherDrafts.length) { setConfirmStart(true); return; }
     if (assistant === 'copilot') {
       if (categoryValid) copilot?.onOpen(category?.name ?? '');
@@ -163,7 +167,7 @@ export function NewThreadSheet({
     if (initialPhoto && (!useAttachments || !files.length)) { setError('请确认支持图片的助手并附上照片。'); return; }
     const attachments = useAttachments ? files : [];
     if (files.length && !useAttachments) { setError('附件功能暂不可用，请恢复连接或移除附件。'); return; }
-    if (needsMessage && !prompt.trim() && !attachments.length) { setError('请输入首条消息或添加附件'); return; }
+    if (needsMessage && !prompt.trim() && !attachments.length) { setError(useAttachments ? '请输入首条消息或添加附件' : '请输入首条消息'); return; }
     if (mode === 'newProject' && !projectName.trim()) { setError('请输入项目名称'); return; }
     sendingRef.current = true;
     setSending(true);
@@ -172,8 +176,10 @@ export function NewThreadSheet({
     const progress = Object.assign((p: AttachmentProgress) => setTransfer(p), { signal: controller.signal });
     try {
       if (await onStart(cwd, model || undefined, usingAntigravity ? undefined : modelProvider || undefined,
-        prompt.trim(), mode === 'projectless' || mode === 'newProject' ? mode : undefined, mode === 'newProject' ? projectName.trim() : undefined, assistant, attachments, progress)) dialog.current?.close();
-      else setError(controller.signal.aborted ? '已取消上传，消息和附件已保留。' : '未能确认新聊天，消息和附件已保留。');
+        prompt.trim(), mode === 'projectless' || mode === 'newProject' ? mode : undefined, mode === 'newProject' ? projectName.trim() : undefined, assistant, attachments, progress, assistant === 'codex' && managed)) dialog.current?.close();
+      else setError(controller.signal.aborted ? '已取消上传，消息和附件已保留。'
+        : assistant === 'codex' && canManage && !managed ? '未能确认桌面新聊天，草稿已保留。请先核对电脑上的对话，确认未创建后可选择手机托管。'
+          : '未能确认新聊天，消息和附件已保留。请先核对，避免重复提交。');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '未能创建新聊天。');
     } finally {
@@ -282,6 +288,15 @@ export function NewThreadSheet({
               </label>}
               {desktopOnly && !hasProjectModes && <small>更新 Windows 配套程序后，即可直接聊天或新建项目。</small>}
             </div>
+            {assistant === 'codex' && (canManage || managed) && <div className="chat-location">
+              <div className="segmented-controls" role="group" aria-label="Codex 运行方式" data-selected={managed ? 1 : 0}>
+                <button type="button" aria-pressed={!managed} disabled={sending} onClick={() => setManaged(false)}>桌面运行</button>
+                <button type="button" aria-pressed={managed} disabled={sending || !canManage} onClick={() => setManaged(true)}>手机托管</button>
+              </div>
+              <small role={lostSupport ? 'alert' : 'status'}>{lostSupport ? '手机托管暂不可用，请检查连接或选择桌面运行。'
+                : managed ? '由电脑配套服务执行，在手机上控制。空闲后可移交桌面。'
+                  : '由电脑上的 Codex 执行，可在桌面操作。创建失败时保留草稿。'}</small>
+            </div>}
             {needsMessage && <div className="new-thread-message">
               <div><label htmlFor="first-message">首条消息</label>
                 <button type="button" className="template-entry" onClick={() => setPrompts(true)} disabled={sending}><ClipboardIcon />常用指令</button>
@@ -333,7 +348,7 @@ export function NewThreadSheet({
               ? <button type="button" className="secondary-button" onClick={() => activeTransfer.current?.abort()}>
                 取消上传 {transfer.percent === undefined ? transfer.index + '/' + transfer.count : transfer.percent + '%'}</button>
               : <button className="secondary-button" type="button" disabled={sending} onClick={() => requestSheetClose(dialog.current)}>取消</button>}
-            <button className="primary-button" type="submit" disabled={sending || showSearch || !canCreate || (assistant === 'copilot'
+            <button className="primary-button" type="submit" disabled={sending || showSearch || !canCreate || lostSupport || (assistant === 'copilot'
               ? !copilot || !categoryValid : missing || (usingAntigravity && !canUseAntigravity))}>
               {assistant === 'copilot' ? copilot?.login ? '下一步' : '前往 Copilot'
                 : sending ? '正在创建…' : initialPrompt ? '确认发送给 ' + (usingAntigravity ? 'Antigravity' : 'Codex') : '开始聊天'}

@@ -134,7 +134,7 @@ export function compactCache(snapshot: RemoteCacheSnapshot): RemoteCacheSnapshot
   const historyByThread = Object.fromEntries(
     Object.entries(sanitized.historyByThread).filter(([threadId]) => allowed.has(threadId)),
   );
-  const threads = sanitized.threads.map(({ sharedTurnId: _transient, ...thread }) => thread);
+  const threads = sanitized.threads.map(({ sharedTurnId: _transient, sharedDetached: _detached, ...thread }) => thread);
   return { ...sanitized, threads, messagesByThread, historyByThread };
 }
 

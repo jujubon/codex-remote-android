@@ -32,7 +32,7 @@ export function elapsed(at: number, now: number) {
 }
 
 export function runSummary(thread: RemoteThread, now: number, connected: boolean) {
-  const control = !connected ? '待核验' : thread.sharedTurnId ? '桌面共享'
+  const control = !connected ? '待核验' : thread.sharedTurnId ? (thread.sharedDetached ? '原窗口已断开' : '桌面共享')
     : thread.mobileManaged ? '手机托管' : thread.assistant === 'antigravity' ? '运行中' : '桌面运行';
   const started = thread.currentTurnStartedAt;
   const time = connected && started && started > 0 ? '已运行 ' + elapsed(started, now) : '';

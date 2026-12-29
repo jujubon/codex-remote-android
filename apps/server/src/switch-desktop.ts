@@ -6,12 +6,18 @@ import { FileTransferError } from "./file-transfer.js";
 import { asRecord } from "./gateway-values.js";
 import { SharedRpc } from "./shared-turns.js";
 import { sharedDescriptor } from "./shared-windows.js";
+import { inspectReleasedService } from "./shared-release.js";
+import { otherWorkers } from "./shared-registry.js";
 
 type Snapshot = { kind: "absent" | "starting" | "multiple" | "unknown" | "normal" | "cockpit" | "shared" | "closed" | "pending" | "changed";
   identity: string; server: number };
 export type DesktopReceipt = "normal" | "shared" | "unconfirmed";
+// Remains on this computer. A new window or owner invalidates a queued switch.
+export type IdleDesktop = { identity: string; server: number; stamp?: string };
+type IdleGuard = IdleDesktop & { email: string; checkLogin: () => Promise<void> };
 export interface SwitchDesktop {
-  prepare(allowTrayExit?: boolean, switchDuringTasks?: boolean): Promise<string>;
+  idleDesktop?(email: string): Promise<IdleDesktop>;
+  prepare(allowTrayExit?: boolean, switchDuringTasks?: boolean, guard?: IdleGuard): Promise<string>;
   canLaunch(): Promise<boolean>;
   confirm(previous: string, email: string): Promise<DesktopReceipt>;
 }
@@ -47,13 +53,51 @@ function blocked(message: string) { return new FileTransferError("INVALID_ARGUME
 
 export class WindowsSwitchDesktop implements SwitchDesktop {
   constructor(private readonly file: string, private readonly inspect = inspectDesktop,
-    private readonly connect = async (pid: number): Promise<Pick<SharedRpc, "request" | "close">> => {
+    private readonly connect = async (pid: number): Promise<Pick<SharedRpc, "request" | "close" | "ready">> => {
       const endpoint = await sharedDescriptor(this.file);
       if (endpoint.pid !== pid) throw new Error("Shared desktop changed");
       return SharedRpc.open(endpoint);
-    }) {}
+    }, private readonly hasOtherWorkers = otherWorkers) {}
 
-  async prepare(allowTrayExit = false, switchDuringTasks = false) {
+  async idleDesktop(email: string): Promise<IdleDesktop> {
+    const old = await this.inspect();
+    if (old.kind === "normal" || old.kind === "cockpit")
+      throw blocked("当前窗口由 Codex 或 Cockpit 管理，无法预约。请在电脑上确认空闲后手动切换。");
+    if (old.kind !== "shared" || !old.identity || !old.server)
+      throw blocked("未确认唯一的共享桌面，无法预约切换。");
+    const { identity, server } = old;
+    const rpc = await this.connect(server);
+    try {
+      const account = asRecord(asRecord(await rpc.request("account/read", { refreshToken: false }))?.account);
+      if (!email || typeof account?.email !== "string" || account.email.toLowerCase() !== email)
+        throw blocked("共享桌面的账号已变化或无法核实，未切换。");
+      if (await this.hasOtherWorkers(this.file, server)) return { identity, server };
+      if (!await this.hasOtherWorkers(this.file, 0))
+        throw blocked("当前桌面未登记执行服务，无法预约。请在任务结束后重新打开共享桌面。");
+      // Read-only. Include queued work, child threads, goals and background terminals.
+      const result = await inspectReleasedService(rpc, server);
+      return { identity, server, stamp: rpc.ready && "stamp" in result && !result.detached ? result.stamp : undefined };
+    } finally { rpc.close(); }
+  }
+
+  async prepare(allowTrayExit = false, switchDuringTasks = false, guard?: IdleGuard) {
+    if (guard) {
+      const checked = await this.idleDesktop(guard.email);
+      if (!checked.stamp || checked.stamp !== guard.stamp || checked.identity !== guard.identity || checked.server !== guard.server)
+        throw blocked("桌面或任务状态已变化，预约已取消。");
+      await guard.checkLogin();
+      // An unattended request never force-exits a tray instance.
+      await this.closeShared(checked.identity, checked.server, false, false);
+      // Window exit and writer release are separate events. A fresh launch or
+      // uncertain worker ownership must never trigger another close attempt.
+      const deadline = Date.now() + 25_000;
+      while (await this.hasOtherWorkers(this.file, 0)) {
+        if (Date.now() >= deadline) throw blocked("旧执行服务尚未释放，未切换。请在电脑上核对。");
+        await delay(750);
+      }
+      if (!await this.canLaunch()) throw blocked("检测到新的桌面窗口，未切换。");
+      return checked.identity;
+    }
     const old = await this.inspect().catch(() => undefined);
     if (old?.kind === "absent") return "";
     if (old?.kind === "multiple") throw blocked("检测到多个 Codex 实例，请在电脑上确认并退出多余实例后再切号。");
@@ -64,15 +108,19 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     const ready = await this.canClose(old.server, switchDuringTasks).catch(() => false);
     if (!ready) throw blocked(switchDuringTasks ? "无法核实共享桌面连接，未切号。请在电脑上检查连接。" :
       "共享桌面仍有任务或未确认空闲，未切号。请稍后再试。");
-    let closed = await this.inspect(old.identity).catch(() => undefined);
+    return this.closeShared(old.identity, old.server, allowTrayExit, switchDuringTasks);
+  }
+
+  private async closeShared(identity: string, server: number, allowTrayExit: boolean, switchDuringTasks: boolean) {
+    let closed = await this.inspect(identity).catch(() => undefined);
     if (closed?.kind === "pending" && allowTrayExit) {
-      closed = await this.inspect(old.identity, () => this.canClose(old.server, switchDuringTasks)).catch(() => undefined);
+      closed = await this.inspect(identity, () => this.canClose(server, switchDuringTasks)).catch(() => undefined);
     }
     // Electron helpers may outlive the main process briefly.
     if (closed?.kind === "closed") {
       for (let attempt = 0; attempt < 4; attempt++) {
         const state = await this.inspect().catch(() => undefined);
-        if (state?.kind === "absent") return old.identity;
+        if (state?.kind === "absent") return identity;
         if (state?.kind !== "starting") break;
         await delay(350);
       }

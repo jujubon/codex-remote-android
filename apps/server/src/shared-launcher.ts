@@ -6,8 +6,7 @@ import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import { SharedRpc, type Endpoint } from "./shared-turns.js";
-import { publishEndpoint } from "./shared-windows.js";
-import { releaseWhenIdle, releaseLog } from "./shared-release.js";
+import { launchProfile, windowService } from "./shared-registry.js";
 
 async function localPort(): Promise<number> {
   const server = createServer();
@@ -128,23 +127,25 @@ export async function launchDesktop(image: string, bin: string, file: string, al
   const env = { ...process.env };
   delete env.CMR_TOKEN;
   delete env.CMR_DEVICE_ADMIN_KEY;
-  const { cli, endpoint, monitor } = await startExecution(bin, env);
+  const service = await windowService(file, () => launchProfile(bin, env, [], []), () => startExecution(bin, env))
+    .catch(() => undefined);
+  if (!service) { report(false); return; }
+  const { endpoint, monitor } = service;
   let writes = Promise.resolve();
   let desktopPid = 0;
   let connected = false;
   const finish = startupReceipt(report);
   const publish = (ready: boolean) => {
     connected = ready;
-    writes = writes.then(() => publishEndpoint(file, ready ? endpoint : undefined, cli.pid))
+    writes = writes.then(() => service.publish(ready))
       .then(() => { if (ready && connected) finish(true); }, () => finish(false));
   };
   const relay = await desktopRelay(endpoint, (local, remote) =>
     fromDesktop(desktopPid, image, remote, local), publish).catch(() => undefined);
   if (!relay || !monitor.ready) {
     relay?.close();
-    monitor.close();
-    cli.kill();
     finish(false);
+    await service.finish();
     return;
   }
   try {
@@ -161,5 +162,5 @@ export async function launchDesktop(image: string, bin: string, file: string, al
     publish(false);
     await writes;
   }
-  await releaseWhenIdle(cli, monitor, endpoint, { report: releaseLog(file, cli.pid) });
+  await service.finish();
 }

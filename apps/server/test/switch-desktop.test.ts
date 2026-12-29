@@ -11,17 +11,78 @@ function fixture(states: State[], status = "idle", email = "target@example.test"
     return state;
   });
   const rpc = {
+    ready: true,
     request: vi.fn(async (method: string) => {
       if (method === "thread/loaded/list") return { data: ["thread"] };
       if (method === "thread/read") return { thread: { id: "thread", status: { type: status } } };
       if (method === "account/read") return { account: { email } };
+      if (method === "thread/turns/list" || method === "thread/queue/list" || method === "thread/backgroundTerminals/list")
+        return { data: [] };
+      if (method === "thread/goal/get") return { goal: null };
+      if (method === "server/diagnostics") return { process: { id: 123 }, gauges: [
+        { name: "core.threads.live", value: 1 }, { name: "app.requests.in_flight", value: 1 },
+      ] };
       throw new Error("unexpected action");
     }),
     close: vi.fn(),
   };
   const connect = vi.fn(async () => rpc);
-  return { desktop: new WindowsSwitchDesktop("", inspect, connect), inspect, rpc, connect };
+  const workers = vi.fn(async (_file: string, current: number) => current === 0 && !inspect.mock.calls.some(([id]) => id === "old"));
+  return { desktop: new WindowsSwitchDesktop("", inspect, connect, workers), inspect, rpc, connect, workers };
 }
+
+describe("unattended desktop replacement", () => {
+  const email = "target@example.test";
+  it.each(["normal", "cockpit", "multiple", "unknown", "starting", "absent"] as const)("cannot schedule a close for %s", async kind => {
+    const { desktop, inspect, connect } = fixture([snapshot(kind, "unrelated")]);
+    await expect(desktop.idleDesktop(email)).rejects.toThrow();
+    expect(inspect.mock.calls).toEqual([[]]);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("requires the same login and an active worker record", async () => {
+    const { desktop, inspect, workers } = fixture([old, old]);
+    await expect(desktop.idleDesktop("other@example.test")).rejects.toThrow("账号");
+    workers.mockResolvedValue(false);
+    await expect(desktop.idleDesktop(email)).rejects.toThrow("未登记");
+    expect(inspect.mock.calls).toEqual([[], []]);
+  });
+  it("holds while a turn or an older service is still running", async () => {
+    const { desktop, inspect, workers } = fixture([old, old], "active");
+    expect((await desktop.idleDesktop(email)).stamp).toBeUndefined();
+    workers.mockResolvedValue(true);
+    expect((await desktop.idleDesktop(email)).stamp).toBeUndefined();
+    expect(inspect.mock.calls).toEqual([[], []]);
+  });
+  it("requires matching independent scans, confirmed exit, worker release, and no replacement window", async () => {
+    const { desktop, inspect, workers } = fixture([old, old, snapshot("closed"), snapshot("absent"), snapshot("absent")]);
+    const checkLogin = vi.fn(async () => {});
+    const idle = await desktop.idleDesktop(email);
+    expect(idle.stamp).toBeTruthy();
+    expect(await desktop.prepare(false, false, { ...idle, email, checkLogin })).toBe("old");
+    expect(inspect.mock.calls).toEqual([[], [], ["old"], [], []]);
+    expect(workers.mock.calls.map(([, id]) => id)).toEqual([123, 0, 123, 0, 0]);
+    expect(checkLogin).toHaveBeenCalledOnce();
+  });
+  it.each(["changed", "pending"] as const)("never escalates or retries a blocked close (%s)", async kind => {
+    const { desktop, inspect } = fixture([old, old, snapshot(kind)]);
+    const idle = await desktop.idleDesktop(email);
+    await expect(desktop.prepare(true, true, { ...idle, email, checkLogin: async () => {} })).rejects.toThrow("未切号");
+    expect(inspect.mock.calls).toEqual([[], [], ["old"]]);
+  });
+  it("stops if a different desktop opens after the old window exits", async () => {
+    const { desktop } = fixture([old, old, snapshot("closed"), snapshot("absent"), snapshot("normal", "new")]);
+    const idle = await desktop.idleDesktop(email);
+    await expect(desktop.prepare(false, false, { ...idle, email, checkLogin: async () => {} })).rejects.toThrow("新的桌面");
+  });
+  it("stops before closing if the desktop identity or the login changes", async () => {
+    const { desktop, inspect } = fixture([old, snapshot("shared", "new"), old]);
+    const idle = await desktop.idleDesktop(email);
+    const changed = { ...idle, email, checkLogin: async () => { throw new Error("login changed"); } };
+    await expect(desktop.prepare(false, false, changed)).rejects.toThrow("状态已变化");
+    await expect(desktop.prepare(false, false, changed)).rejects.toThrow("login changed");
+    expect(inspect.mock.calls).toEqual([[], [], []]);
+  });
+});
 
 describe("shared desktop replacement", () => {
   it("requires a confirmed exit and an empty process inventory before switching", async () => {

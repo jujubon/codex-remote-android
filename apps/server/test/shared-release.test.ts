@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { inspectReleasedService, releaseWhenIdle } from "../src/shared-release.js";
 import { SharedRequestError } from "../src/shared-turns.js";
+import { WindowLease } from "../src/shared-registry.js";
 
 const pid = 1234;
 const endpoint = { port: 12345, token: "synthetic" };
@@ -51,6 +52,40 @@ function orphan(extra: Record<string, Reply> = {}) {
 const worker = () => ({ pid, exitCode: null as number | null, signalCode: null, kill: vi.fn(() => true) });
 const noDelay = async () => {};
 describe("retiring only the original service after desktop exit", () => {
+  it("blocks retirement when a new desktop attaches during the final RPC and resets both idle samples", async () => {
+    const cli = worker(), lease = new WindowLease();
+    expect(lease.attach()).toBe(false);
+    lease.detach();
+    let scans = 0;
+    const make = () => monitor({
+      "server/diagnostics": () => {
+        if (++scans === 2) expect(lease.attach()).toBe(true);
+        return diagnostics();
+      },
+    });
+    await releaseWhenIdle(cli, make(), endpoint, {
+      connect: async () => make(), generation: lease.generation, retire: lease.retire,
+      delay: async ms => {
+        if (ms === 1000) {
+          expect(cli.kill).not.toHaveBeenCalled();
+          lease.detach();
+        }
+      },
+    });
+    expect(scans).toBe(4);
+    expect(cli.kill).toHaveBeenCalledTimes(1);
+    expect(lease.attach()).toBe(false);
+  });
+  it("invalidates an idle check even when a new client has already disconnected", () => {
+    const lease = new WindowLease();
+    lease.detach();
+    const before = lease.generation()!;
+    expect(lease.attach()).toBe(true);
+    expect(lease.attach()).toBe(false);
+    lease.detach();
+    expect(lease.retire(before)).toBe(false);
+    expect(lease.retire(lease.generation()!)).toBe(true);
+  });
   it("requires two full scans over separate connections, including every page", async () => {
     const first = paged(), second = paged(), cli = worker();
     const connect = vi.fn(async () => second);

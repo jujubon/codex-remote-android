@@ -20,12 +20,26 @@ if ($Mode -eq 'write') {
             try { $instance = [Net.NetworkCredential]::new('', $prior).Password | ConvertFrom-Json }
             finally { $prior.Dispose() }
             if ($instance.pid -ne $message.pid) { return }
+            if ($instance.lease -and $instance.lease -cne $message.lease) { return }
             $data = 'offline'
         } else {
+            if ($message.instance) {
+                $worker = Get-Process -Id ([int]$message.pid)
+                if ($worker.ProcessName -ne 'codex') { throw 'Unexpected worker' }
+                $message | Add-Member -NotePropertyName workerBirth -NotePropertyValue ([string]$worker.StartTime.ToUniversalTime().Ticks)
+                if ($message.launcher) {
+                    $launcher = Get-Process -Id ([int]$message.launcher)
+                    $message | Add-Member -NotePropertyName launcherBirth -NotePropertyValue ([string]$launcher.StartTime.ToUniversalTime().Ticks)
+                }
+                $plain = $message | ConvertTo-Json -Compress
+            }
             $secret = ConvertTo-SecureString $plain -AsPlainText -Force
             try { $data = ConvertFrom-SecureString $secret } finally { $secret.Dispose() }
         }
-        [IO.File]::WriteAllText($File, $data, [Text.Encoding]::ASCII)
+        $temp = $File + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        [IO.File]::WriteAllText($temp, $data, [Text.Encoding]::ASCII)
+        if ([IO.File]::Exists($File)) { [IO.File]::Replace($temp, $File, [NullString]::Value) }
+        else { [IO.File]::Move($temp, $File) }
     } finally {
         if ($owned) { $gate.ReleaseMutex() }
         $gate.Dispose()
@@ -37,6 +51,11 @@ try {
     $plain = [Net.NetworkCredential]::new('', $secret).Password
     $row = $plain | ConvertFrom-Json
     $listener = Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort ([int]$row.port) -OwningProcess ([int]$row.pid)
-    if (!$listener -or (Get-Process -Id ([int]$row.pid)).ProcessName -ne 'codex') { throw 'Stale endpoint' }
+    $worker = Get-Process -Id ([int]$row.pid)
+    if (!$listener -or $worker.ProcessName -ne 'codex' -or
+        ($row.workerBirth -and $row.workerBirth -cne [string]$worker.StartTime.ToUniversalTime().Ticks)) { throw 'Stale endpoint' }
+    if ($row.launcher -and $row.launcherBirth -cne [string](Get-Process -Id $row.launcher).StartTime.ToUniversalTime().Ticks) {
+        throw 'Stale window'
+    }
     [Console]::Out.Write($plain)
 } finally { $secret.Dispose() }

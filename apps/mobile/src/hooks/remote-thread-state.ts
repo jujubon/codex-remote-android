@@ -52,7 +52,7 @@ function normalizeSummary(thread: ThreadSummary): RemoteThread {
     projectId: thread.projectId,
     projectRoot: thread.projectRoot,
     ...(typeof thread.projectless === 'boolean' ? { projectless: thread.projectless } : {}),
-    ...(thread.mobileManaged ? { mobileManaged: true } : {}),
+    ...(typeof thread.mobileManaged === 'boolean' ? { mobileManaged: thread.mobileManaged } : {}),
     ...(thread.model ? { model: thread.model } : {}),
     ...(thread.effort ? { effort: thread.effort } : {}),
     modelProvider: thread.modelProvider,
@@ -199,9 +199,11 @@ export function normalizeThreadPayload(payload: unknown): NormalizedThreadPayloa
       parentThreadId: stringValue(threadData.parentThreadId) ?? subagentMetadataFromSource(threadData.source).parentThreadId ?? null,
       agentNickname: stringValue(threadData.agentNickname) ?? subagentMetadataFromSource(threadData.source).agentNickname ?? null,
       agentRole: stringValue(threadData.agentRole) ?? subagentMetadataFromSource(threadData.source).agentRole ?? null,
-      ...(threadData.mobileManaged === true || ['codex-remote-mobile', 'codex-remote-mobile-projectless'].includes(String(threadData.threadSource)) ? { mobileManaged: true } : {}),
+      ...(typeof threadData.mobileManaged === 'boolean' ? { mobileManaged: threadData.mobileManaged }
+        : ['codex-remote-mobile', 'codex-remote-mobile-projectless'].includes(String(threadData.threadSource)) ? { mobileManaged: true } : {}),
       sharedTurnId: currentTurnId && currentTurnId === threadData.sharedTurnId && currentTurnId === record(lastOwnedTurn)?.id
         && isActiveTurnStatus(record(lastOwnedTurn)?.status) ? currentTurnId : undefined,
+      sharedDetached: threadData.sharedDetached === true && currentTurnId === threadData.sharedTurnId,
       ...(typeof threadData.mobileRuntimeActive === 'boolean' ? { mobileRuntimeActive: threadData.mobileRuntimeActive } : {}),
       ...(typeof threadData.projectless === 'boolean' ? { projectless: threadData.projectless }
         : threadData.threadSource === 'codex-remote-mobile-projectless' ? { projectless: true } : {}),

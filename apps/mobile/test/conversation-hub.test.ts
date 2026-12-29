@@ -44,6 +44,7 @@ describe('all conversations', () => {
     expect(attentionRank(thread('a'), { kind: 'input', handling: 'phone' })).toBeLessThan(attentionRank(thread('f', { state: 'error' })));
     const t = thread('a', { currentTurnStartedAt: now / 1000 - 300, sharedTurnId: 'shared' });
     expect(runSummary(t, now, true)).toEqual({ control: '桌面共享', label: '已运行 5 分钟 · 刚刚更新' });
+    expect(runSummary({ ...t, sharedDetached: true }, now, true).control).toBe('原窗口已断开');
     expect(runSummary(t, now, false).control).toBe('待核验');
     expect(runSummary(t, now, false).label).not.toContain('已运行');
   });

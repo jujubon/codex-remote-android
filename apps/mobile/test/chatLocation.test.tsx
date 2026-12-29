@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ComponentProps } from 'react';
 import { NewThreadSheet } from '../src/components/NewThreadSheet';
-import { chatDirectories, chatLocation, copilotProjectNames, directoryMatches, directorySuggestions, selectedProject } from '../src/lib/chatLocation';
+import { chatDirectories, chatLocation, codexStartMode, copilotProjectNames, directoryMatches, directorySuggestions, selectedProject } from '../src/lib/chatLocation';
 
 const known = [{ name: '同名', path: 'D:/Code/repo' }, { name: '同名', path: 'C:/Other/repo' }];
 
@@ -46,6 +46,29 @@ function sheet(overrides: Partial<ComponentProps<typeof NewThreadSheet>> = {}) {
     codexProjectMenus directories={known} projectStatus="" projectListState="ready"
     models={[]} defaultModel="" onClose={noop} onRefresh={noop} onStart={() => false} {...overrides} />);
 }
+
+test('desktop creation is strict on new, old and unknown hosts, and only explicit consent requests mobile control', () => {
+  for (const version of ['2.15.0', '2.15.1', '3.0.0'])
+    expect(codexStartMode(version, true)).toEqual({ mobileManaged: true, preferDesktop: true });
+  for (const version of ['2.14.1', '', 'unavailable'])
+    expect(codexStartMode(version, true)).toEqual({ mobileManaged: false, preferDesktop: true });
+  expect(codexStartMode('2.15.0', true, true)).toEqual({ mobileManaged: true, preferDesktop: false });
+  expect(codexStartMode('2.14.1', true, true)).toEqual({ mobileManaged: true, preferDesktop: false });
+  expect(codexStartMode('2.14.1', false)).toEqual({});
+  expect(() => codexStartMode('2.15.0', false, true)).toThrow('不支持手机托管');
+});
+
+test('offers explicit Codex placement with desktop selected and keeps Antigravity attachments separate', () => {
+  const enabled = { mobileManagedSupported: true };
+  const html = sheet(enabled);
+  expect(html).toMatch(/aria-pressed="true">桌面运行/);
+  expect(html).toMatch(/aria-pressed="false">手机托管/);
+  expect(sheet()).not.toContain('手机托管');
+  expect(sheet({ ...enabled, desktopOnly: false })).not.toContain('手机托管');
+  const ag = sheet({ ...enabled, assistant: 'antigravity', antigravityAttachments: true });
+  expect(ag).not.toContain('手机托管');
+  expect(ag).toContain('new-thread-attachments');
+});
 
 test('disambiguates same-name recent shortcuts visibly without exposing unverified directories', () => {
   const recentThreads = known.map(({ path }, index) => ({

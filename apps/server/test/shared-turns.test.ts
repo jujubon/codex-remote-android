@@ -26,6 +26,30 @@ function session() {
 }
 
 describe("Shared Windows execution", () => {
+  it("allows only a confirmed stop on the previous worker, even after the active endpoint changes", async () => {
+    const current = session(), old = session();
+    current.state.loaded = false;
+    const client = new SharedTurnClient(fileURLToPath(import.meta.url),
+      async file => (file === "previous" ? old.rpc : current.rpc) as unknown as SharedRpc,
+      async () => [{ file: "previous", pid: 19, instance: "prior" }]);
+    expect((await client.read("t"))?.thread).toMatchObject({ sharedTurnId: "live", sharedDetached: true });
+    await expect(client.control("t", "live", { input: [], clientUserMessageId: "test" })).rejects.toMatchObject({ code: "no_active_turn" });
+    old.state.turn = "replaced";
+    await expect(client.control("t", "live")).rejects.toMatchObject({ code: "no_active_turn" });
+    await client.control("t", "replaced");
+    expect(old.actions).toEqual([["turn/interrupt", { threadId: "t", turnId: "replaced" }]]);
+    expect(current.actions).toEqual([]);
+    client.close();
+  });
+  it("does not guess among two reported background owners", async () => {
+    const old = session();
+    const client = new SharedTurnClient("absent", async () => old.rpc as unknown as SharedRpc,
+      async () => ["a", "b"].map((file, pid) => ({ file, pid, instance: file })));
+    await expect(client.read("t")).rejects.toMatchObject({ code: "shared_unconfirmed" });
+    await expect(client.control("t", "live")).rejects.toMatchObject({ code: "no_active_turn" });
+    expect(old.actions).toEqual([]);
+    client.close();
+  });
   it("probes the shared service without reading, resuming or steering a thread", async () => {
     const calls: unknown[] = [];
     const rpc = { ready: true, close() {}, async request(method: string, params: unknown) {

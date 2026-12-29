@@ -1,8 +1,7 @@
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { startExecution } from "./shared-launcher.js";
-import { releaseWhenIdle, releaseLog } from "./shared-release.js";
-import { publishEndpoint } from "./shared-windows.js";
+import { launchProfile, windowService } from "./shared-registry.js";
 
 // Leave non-desktop invocations (including CLI, MCP, and alternate transports)
 // to the installed executable. Keep all desktop-supplied settings in order.
@@ -32,9 +31,10 @@ export async function serveCockpit(bin: string, file: string, args: string[]) {
   delete env.COCKPIT_CODEX_DESKTOP_CLI_PATH;
   delete env.CMR_TOKEN;
   delete env.CMR_DEVICE_ADMIN_KEY;
-  const service = await startExecution(bin, env, launch.flags, launch.prefix).catch(() => undefined);
+  const service = await windowService(file, () => launchProfile(bin, env, launch.flags, launch.prefix),
+    () => startExecution(bin, env, launch.flags, launch.prefix)).catch(() => undefined);
   if (!service) return false;
-  const { cli, monitor, endpoint } = service;
+  const { monitor, endpoint } = service;
   let ws: WebSocket | undefined;
   let committed = false;
   try {
@@ -46,7 +46,7 @@ export async function serveCockpit(bin: string, file: string, args: string[]) {
       socket.once("open", resolve);
       socket.once("close", () => reject(new Error("Desktop transport unavailable")));
     });
-    await publishEndpoint(file, endpoint, cli.pid);
+    await service.publish(true);
     if (socket.readyState !== WebSocket.OPEN || !monitor.ready) return false;
     committed = true;
     await new Promise<void>(done => {
@@ -73,9 +73,11 @@ export async function serveCockpit(bin: string, file: string, args: string[]) {
     // Never replay a desktop request after ownership transferred.
   } finally {
     ws?.terminate();
-    await publishEndpoint(file, undefined, cli.pid).catch(() => undefined);
-    if (!committed) { monitor.close(); cli.kill(); }
-    else await releaseWhenIdle(cli, monitor, endpoint, { report: releaseLog(file, cli.pid) });
+    await service.publish(false).catch(() => undefined);
+    // An uncommitted adapter may be borrowing a busy worker. Only the owner
+    // can retire it, after two independent idle checks.
+    if (committed) await service.finish();
+    else { process.exitCode = 78; void service.finish(); }
   }
   return committed;
 }
