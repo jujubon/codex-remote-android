@@ -122,6 +122,10 @@ export function ArchiveIcon(props: IconProps) {
   return <IconBase {...props}><rect x="3" y="4" width="18" height="5" rx="1.3" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4" /></IconBase>;
 }
 
+export function ExperimentIcon(props: IconProps) {
+  return <IconBase {...props}><path d="M9 3h6m-5 0v6l-6 10a1.5 1.5 0 0 0 1.4 2h13.2a1.5 1.5 0 0 0 1.4-2L14 9V3M7.3 13.5c3-2 6.4 2.5 9.4 0M11 17h.01" /></IconBase>;
+}
+
 export function GaugeIcon(props: IconProps) {
   return <IconBase {...props}><path d="M4.2 18a9 9 0 1 1 15.6 0M12 13l4-4M7 13h.01m5-5h.01m5 5h.01" /><circle cx="12" cy="13" r="1" /></IconBase>;
 }

@@ -32,6 +32,7 @@ import { antigravityUsageReader } from "./antigravity-usage.js";
 import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
 import { HostUpdateWork, startsDeviceWork } from "./host-update-work.js";
+import { Experiments } from "./experiments.js";
 import { CockpitAccounts } from "./cockpit-accounts.js";
 import { codexLoginIdentity, CodexLoginWatch, matchesReloadedAccount } from "./codex-login-watch.js";
 import { asRecord } from "./gateway-values.js";
@@ -111,6 +112,7 @@ const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const hostWork = new HostUpdateWork(() => !copilot?.busy && gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
 const handleDeviceWork = hostWork.guard(handleDevice);
+const experiments = new Experiments();
 const receiveUpload = hostWork.guard(files.receiveUpload.bind(files));
 const routeAntigravity = hostWork.guard(createAntigravityMailRouter());
 const askCopilot = copilot && hostWork.guard(copilot.generateText.bind(copilot));
@@ -379,6 +381,12 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (request.method === "POST" && request.url === "/api/device/experiments") {
+    if (actor.kind !== "owner") { request.resume(); json(response, 403, { error: "仅主设备可以查看实验。" }); return; }
+    const result = await experiments.handle(await readJsonBody(request, 1024));
+    json(response, 200, result);
+    return;
+  }
   if (request.url?.startsWith("/api/device/clash/")) {
     if (!clash) { json(response, 404, { error: "当前电脑未提供代理控制。" }); return; }
     if (request.method === "GET" && request.url === "/api/device/clash/status") {

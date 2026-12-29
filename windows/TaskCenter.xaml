@@ -101,6 +101,13 @@
       <StackPanel Orientation="Horizontal">
         <RadioButton x:Name="Running" IsChecked="True" Content="进行中"/>
         <RadioButton x:Name="Diagnosis" Margin="4,0,0,0" Content="占用诊断"/>
+        <RadioButton x:Name="Experiments" Margin="4,0,0,0" Content="实验管理"/>
+        <ComboBox x:Name="Origin" Visibility="Collapsed" Margin="10,0,0,0" Width="116" FontSize="14" Padding="9,7"
+                  VerticalContentAlignment="Center" SelectedIndex="0" AutomationProperties.Name="实验来源">
+          <ComboBoxItem Tag="local">本机实验</ComboBoxItem>
+          <ComboBoxItem Tag="remote">远端实验</ComboBoxItem>
+          <ComboBoxItem Tag="fleet">科研调度</ComboBoxItem>
+        </ComboBox>
       </StackPanel>
       <Border Grid.Column="1" Background="White" BorderThickness="1" BorderBrush="#D8E2E6" CornerRadius="8" Padding="12,0">
         <Grid>
@@ -149,6 +156,11 @@
             <Button x:Name="Reconnect" Content="接回原服务" Margin="0,10,0,0" Background="#076C5A" BorderBrush="#076C5A" Foreground="White" Visibility="Collapsed"/>
             <Button x:Name="Release" Content="释放空闲服务" Margin="0,8,0,0" Visibility="Collapsed"/>
             <Button x:Name="Stop" Content="停止本轮" BorderBrush="#E8BAB7" Foreground="#A52A2A" Background="#FFF6F5" Margin="0,10,0,0" Visibility="Collapsed"/>
+            <Button x:Name="pause" Content="暂停实验" Margin="0,8,0,0" Visibility="Collapsed"/>
+            <Button x:Name="resume" Content="继续实验" Background="#076C5A" BorderBrush="#076C5A" Foreground="White" Margin="0,8,0,0" Visibility="Collapsed"/>
+            <Button x:Name="hold" Content="暂停后续" Margin="0,8,0,0" Visibility="Collapsed"/>
+            <Button x:Name="allow" Content="允许后续" Margin="0,8,0,0" Visibility="Collapsed"/>
+            <Button x:Name="end" Content="结束实验" Margin="0,8,0,0" BorderBrush="#E8BAB7" Foreground="#A52A2A" Background="#FFF6F5" Visibility="Collapsed"/>
           </StackPanel>
         <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>

@@ -5,6 +5,7 @@ import { FileTransferError } from "./file-transfer.js";
 export function startsDeviceWork(method?: string, url = "") {
   if (method !== "POST") return false;
   const path = url.slice("/api/device/".length);
+  if (path === "experiments") return true;
   return /^(?:copilot\/(?:send|connect|disconnect|model|rename|delete)|body-review|training\/(?:review|backup)|share\/(?:file|link)|mail\/[a-f0-9]{64}\/reply-draft|antigravity\/thread\/delete|thread\/rename)$/.test(path);
 }
 

@@ -71,7 +71,7 @@ type Session = {
 };
 
 const allowedReads = new Set(["status","usage","antigravity/usage","antigravity/models","copilot/usage","audio/mute","display/power","clash/status"]);
-const allowedWrites = new Set(["antigravity/models","audio/mute","display/power","power/lock","power/hold","power/release","clash/open","clash/measure"]);
+const allowedWrites = new Set(["antigravity/models","audio/mute","display/power","power/lock","power/hold","power/release","clash/open","clash/measure","experiments"]);
 
 // The broker carries ciphertext only. The existing local gateway still authenticates
 // the original pairing credential, evaluates permissions and handles revocations.
@@ -156,7 +156,7 @@ export class EmqxChannel {
     let data: unknown = { error: "电脑未确认，请先核对状态再重试。" };
     try {
       const response = await fetch("http://127.0.0.1:" + this.config.port + "/api/device/" + action, {
-        method, redirect: "error", signal: AbortSignal.timeout(24000),
+        method, redirect: "error", signal: AbortSignal.timeout(action === "experiments" ? 32000 : 24000),
         headers: { Authorization: "Bearer " + session.token, "Content-Type": "application/json" },
         body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
       });

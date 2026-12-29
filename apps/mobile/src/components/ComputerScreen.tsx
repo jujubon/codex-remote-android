@@ -11,7 +11,7 @@ import './computer-sections.css';
 import type { RoutePoint } from '../lib/sessionTools';
 import { RouteTimeline } from './SessionTools';
 import { DeviceTools } from './DeviceTools';
-import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, GaugeIcon, MonitorIcon, SettingsIcon, ShieldIcon, UpdateIcon } from './Icons';
+import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, ExperimentIcon, FolderIcon, GaugeIcon, MonitorIcon, SettingsIcon, ShieldIcon, UpdateIcon } from './Icons';
 import type { InboxFile } from '../lib/deviceTools';
 import { compareReleaseVersions, type StartupUpdate } from '../lib/updates';
 import { cacheScope } from '../lib/remoteCache';
@@ -24,10 +24,12 @@ import { EmqxDiagnostics } from './EmqxDiagnostics';
 import type { Mode, RouteStats } from '../lib/routePolicy';
 import { NotificationSettingsSheet } from './NotificationSettingsSheet';
 import { CodexConnectionDetails } from './CodexConnectionDetails';
+import { ExperimentPanel } from './ExperimentPanel';
+import { isPairedDeviceToken } from '../lib/devicePairing';
 
 const permissionLabels = { chat: '聊天', approvals: '审批', files: '文件', control: '电脑控制' } as const;
-export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash';
-const computerSections = { transfer: '文件中心与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制' };
+export type ComputerSection = 'transfer' | 'reader' | 'connection' | 'clash' | 'experiments';
+const computerSections = { transfer: '文件中心与剪贴板', reader: '手机投屏', connection: '连接详情', clash: '代理控制', experiments: '实验管理' };
 
 function ConnectionSettings({ onSettings }: { onSettings: () => void }) {
   const [notifications, showNotifications] = useState(false);
@@ -94,7 +96,8 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
     return /^(http|ws):\/\//i.test(active) ? '直连' : '固定域名';
   }, [active, config.backupUrl, usingEmqx]);
   const transferTitle = canControl && canTransfer ? '文件中心与剪贴板' : canTransfer ? '文件中心' : '剪贴板';
-  const restricted = section === 'transfer' ? !canControl && !canTransfer : (section === 'reader' || section === 'clash') && !canControl;
+  const owner = !deviceAccess && !isPairedDeviceToken(config.pairingToken);
+  const restricted = section === 'experiments' ? !owner : section === 'transfer' ? !canControl && !canTransfer : (section === 'reader' || section === 'clash') && !canControl;
   const { status, updateStatus, failed, retry, checkedAt, live } = useDeviceStatus(deviceConfig, connected, section === 'reader');
   const updatesId = useId();
   useEffect(() => {
@@ -153,6 +156,11 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
             <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
           </button>}
+          {owner && <button type="button" className="dock-list-row" onClick={() => onSection('experiments')}>
+            <span className="dock-row-icon"><ExperimentIcon /></span>
+            <span className="dock-row-copy"><strong>实验管理</strong><small>本机、远端与科研调度</small></span>
+            <ChevronRightIcon />
+          </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
             <span className="dock-row-icon"><ShieldIcon /></span>
             <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
@@ -188,6 +196,9 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
         <ConnectionSettings onSettings={onSettings} />
       </section>}
+      {section === 'experiments' && owner && ((compareReleaseVersions(hostVersion, '2.17.0') ?? 0) < 0
+        ? <p className="computer-feedback" role="status">请先将电脑配套服务更新到 2.17.0 或以上版本。</p>
+        : <ExperimentPanel key={scope + route} config={deviceConfig} connected={connected} />)}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}
       {section === 'clash' && canControl && (status?.clashControl === false
         ? <p className="session-settings-note" role="status">当前电脑未启用代理控制，请检查 Windows 配套服务。</p>

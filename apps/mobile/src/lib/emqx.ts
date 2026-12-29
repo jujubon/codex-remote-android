@@ -15,7 +15,7 @@ export function preferHttpUsage(config: {pairingToken:string;serverUrl:string}, 
     ['usage','copilot/usage','antigravity/usage'].includes(action);
 }
 const actions = new Set(['status', 'usage', 'antigravity/usage', 'antigravity/models', 'copilot/usage',
-  'audio/mute', 'display/power', 'power/lock', 'power/hold', 'power/release', 'clash/status', 'clash/open', 'clash/measure']);
+  'audio/mute', 'display/power', 'power/lock', 'power/hold', 'power/release', 'clash/status', 'clash/open', 'clash/measure', 'experiments']);
 
 export function relayDeviceRequest(config: {pairingToken: string; serverUrl: string}, action: string,
   method: string, body: object | undefined, timeout: number) {

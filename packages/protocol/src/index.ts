@@ -1,3 +1,4 @@
+export type { ExperimentSource, ExperimentOperation, ExperimentItem, ExperimentRequest, ExperimentInventory, ExperimentReceipt } from "./experiments.js";
 export type {
   TrainingBodySample, TrainingBodyTrend, TrainingBodyContext, TrainingGoal, TrainingPhotoEvidence, TrainingProgress, TrainingVerdict,
   TrainingReviewContext, TrainingReviewInput, TrainingReviewMovement,

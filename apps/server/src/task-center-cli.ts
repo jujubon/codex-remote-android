@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { taskCenter } from "./task-center.js";
+import { Experiments } from "./experiments.js";
 
 // One local request on inherited pipes. This is not a network API. Paths,
 // commands, server addresses and credentials are never accepted as input.
@@ -12,7 +13,9 @@ try {
     if (text.length > 1024) throw new Error("Invalid selection");
   }
   const file = join(process.env.LOCALAPPDATA, "CodexMobileRemote", "shared-endpoint.dpapi");
-  const result = await taskCenter(file, JSON.parse(text.replace(/^\uFEFF/, "")));
+  const selection = JSON.parse(text.replace(/^\uFEFF/, ""));
+  const result = selection?.action === "experiments" ? await new Experiments().handle(selection.request)
+    : await taskCenter(file, selection);
   process.stdout.write(JSON.stringify(result));
 } catch {
   process.stdout.write(JSON.stringify({ ok: false, message: "未能核实操作结果。请刷新查看，不会自动重试。" }));

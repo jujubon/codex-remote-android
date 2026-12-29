@@ -70,9 +70,14 @@ it("authenticates a paired device through the local WS, fragments, prevents repl
     await vi.waitFor(() => expect(results.length).toBe(1));
     expect(http).toHaveBeenLastCalledWith("POST","/api/device/antigravity/models",true);
     expect(JSON.parse(client.open(results.shift()!)!.data.toString()).status).toBe(403);
-    send(client.seal(Buffer.from('{"type":"emqx.request","method":"POST","action":"../../admin","id":3}')));
+    const inventory = client.seal(Buffer.from('{"type":"emqx.request","method":"POST","action":"experiments","id":3,"body":{"op":"list","source":"local"}}'));
+    send(inventory); send(inventory);
     await vi.waitFor(() => expect(results.length).toBe(1));
-    expect(http).toHaveBeenCalledTimes(2);
+    expect(http).toHaveBeenLastCalledWith("POST","/api/device/experiments",true);
+    expect(JSON.parse(client.open(results.shift()!)!.data.toString()).status).toBe(403);
+    send(client.seal(Buffer.from('{"type":"emqx.request","method":"POST","action":"../../admin","id":4}')));
+    await vi.waitFor(() => expect(results.length).toBe(1));
+    expect(http).toHaveBeenCalledTimes(3);
     expect(client.open(results.shift()!)!.flags).toBe(4);
     send(hello);
     expect(results.shift()!.toString()).not.toContain(challenge);

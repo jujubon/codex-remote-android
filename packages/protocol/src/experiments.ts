@@ -1,0 +1,44 @@
+export type ExperimentSource = "local" | "remote" | "fleet";
+export type ExperimentOperation = "pause" | "resume" | "hold" | "allow" | "end";
+
+export interface ExperimentItem {
+  id: string;
+  source: ExperimentSource;
+  kind: "cooperative" | "observed" | "fleet";
+  title: string;
+  project: string;
+  state: string;
+  badge: string;
+  detail: string;
+  advice: string;
+  current: number;
+  total: number;
+  held: boolean;
+  active: boolean;
+  actions: ExperimentOperation[];
+  target?: string;
+  pending?: string;
+  receipt?: string;
+  applied?: boolean;
+  at?: number;
+}
+
+export interface ExperimentInventory {
+  ok: true;
+  source: ExperimentSource;
+  checkedAt: number;
+  available: boolean;
+  incomplete: boolean;
+  message: string;
+  rows: ExperimentItem[];
+}
+
+export type ExperimentRequest =
+  | { source: ExperimentSource; op: "list" }
+  | { source: "local" | "remote"; op: ExperimentOperation; id: string; target: string; confirmed: true; endConfirmation?: string };
+
+export interface ExperimentReceipt {
+  ok: boolean;
+  message: string;
+  receipt?: string;
+}

@@ -1,0 +1,51 @@
+.experiment-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--muted) 10%, var(--surface));
+}
+.experiment-tabs button, .experiment-actions button, .experiment-head button {
+  min-height: 44px;
+  min-width: 44px;
+  width: auto;
+  padding: 8px 12px;
+  font-size: .9375rem;
+  overflow-wrap: anywhere;
+}
+.experiment-tabs button { color: var(--muted); background: transparent; border: 0; border-radius: 12px; }
+.experiment-tabs [aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 650; }
+.experiment-label, .experiment-head, .experiment-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.experiment-actions { justify-content: flex-start; margin-top: 4px; }
+.experiment-actions button { flex: 1 1 auto; }
+.experiment-actions [data-end=true] { color: var(--danger, #c64141); order: 1; }
+.experiment-label, .experiment-head, .experiment-note, .experiment-entry p, .experiment-entry small {
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.55;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.experiment-label strong { color: var(--accent); }
+.experiment-label :is([data-state=stale], [data-state=failed], [data-state=unverified]) { color: var(--danger, #c64141); }
+.computer-utility.experiment-entry { min-width: 0; gap: 8px; overflow-wrap: anywhere; line-height: 1.45; }
+.experiment-entry h2 { font-size: 1.125rem; margin: 0; }
+.experiment-entry progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.experiment-challenge { display: grid; gap: 8px; }
+.experiment-challenge input {
+  width: 100%;
+  min-width: 0;
+  font-size: max(1rem, 16px);
+  padding: 10px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}

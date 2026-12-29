@@ -20,6 +20,15 @@ using Tray = System.Windows.Forms;
 
 namespace RoveDock {
     public class Row {
+        public string id { get; set; }
+        public string badge { get; set; }
+        public string project { get; set; }
+        public string kind { get; set; }
+        public string target { get; set; }
+        public string[] actions { get; set; }
+        public string receipt { get; set; }
+        public bool applied { get; set; }
+        public double at { get; set; }
         public string key { get; set; }
         public string title { get; set; }
         public string state { get; set; }
@@ -34,11 +43,14 @@ namespace RoveDock {
         bool attention { get { return (state ?? "").StartsWith("待"); } }
         public string background { get { return attention ? "#FFF0D5" : active || canReconnect ? "#D9F3E9" : "#EAF0F4"; } }
         public string color { get { return attention ? "#88500A" : active || canReconnect ? "#065D4D" : "#425F6E"; } }
-        public string line { get { return source + "   ·   " + detail; } }
+        public string line { get { return (project ?? source) + "   ·   " + detail; } }
         public override string ToString() { return title + " " + state; }
     }
 
     public class Snapshot {
+        public bool available { get; set; }
+        public string source { get; set; }
+        public string receipt { get; set; }
         public bool ok { get; set; }
         public string message { get; set; }
         public string version { get; set; }
@@ -56,7 +68,20 @@ namespace RoveDock {
         public readonly Window View;
         readonly ListBox items;
         readonly TextBox search;
-        readonly RadioButton running, diagnosis;
+        readonly RadioButton running, diagnosis, experiments;
+        readonly ComboBox origin;
+        readonly bool liveMode;
+        bool IsLab { get { return experiments.IsChecked == true; } }
+        string Source { get { return (string)((ComboBoxItem)origin.SelectedItem).Tag; } }
+        string OriginName { get { return (string)((ComboBoxItem)origin.SelectedItem).Content; } }
+        string sentId, sentReceipt, sentAction;
+        static readonly Dictionary<string,string> effects = new Dictionary<string,string> {
+            {"pause", "下一个安全点暂停当前实验，保留原进程。"},
+            {"resume", "核对安全点后在原进程继续计算。后续组的设置不变。"},
+            {"hold", "启动下一组前暂停等待，当前实验的运行或暂停状态不变。"},
+            {"allow", "允许后续组启动。如果正在等待，下一组可立即开始。已暂停的当前实验仍需单独继续。"},
+            {"end", "在下一个安全点结束这次运行及其后续组，无法在这里重新启动。"}
+        };
         readonly DispatcherTimer timer = new DispatcherTimer();
         readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
@@ -78,9 +103,14 @@ namespace RoveDock {
             search = Find<TextBox>("Search");
             running = Find<RadioButton>("Running");
             diagnosis = Find<RadioButton>("Diagnosis");
+            liveMode = live;
+            experiments = Find<RadioButton>("Experiments");
+            origin = Find<ComboBox>("Origin");
             search.TextChanged += delegate { Filter(); };
-            running.Checked += delegate { Filter(); };
-            diagnosis.Checked += delegate { Filter(); };
+            running.Checked += delegate { ChangePage(); };
+            diagnosis.Checked += delegate { ChangePage(); };
+            experiments.Checked += delegate { ChangePage(); };
+            origin.SelectionChanged += delegate { if (IsLab) ChangePage(); };
             items.SelectionChanged += delegate { ShowDetail(); };
             Button("Refresh").IsEnabled = false;
             Button("Copy").IsEnabled = false;
@@ -90,6 +120,10 @@ namespace RoveDock {
             Button("Stop").Click += async delegate { await Confirm("stop"); };
             Button("Reconnect").Click += async delegate { await Confirm("reconnect"); };
             Button("Release").Click += async delegate { await Confirm("release"); };
+            foreach (string name in effects.Keys) {
+                string op = name;
+                Button(op).Click += async delegate { await ConfirmExperiment(op); };
+            }
             Button("Copy").Click += delegate { CopySummary(); };
             View.KeyDown += async delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.F5) { receipt = null; await Refresh(); }
@@ -97,7 +131,7 @@ namespace RoveDock {
             };
             timer.Interval = TimeSpan.FromSeconds(20);
             timer.Tick += async delegate {
-                if (View.IsVisible && !dialog && !busy && DateTime.Now.Subtract(checkedAt).TotalSeconds >= 15) await Refresh();
+                if (!IsLab && View.IsVisible && !dialog && !busy && DateTime.Now.Subtract(checkedAt).TotalSeconds >= 15) await Refresh();
             };
             View.Loaded += async delegate {
                 if (tray == null) CreateTray();
@@ -114,8 +148,29 @@ namespace RoveDock {
             };
         }
 
+        async void ChangePage() {
+            origin.Visibility = Visible(IsLab);
+            Button("Copy").Visibility = Visible(!IsLab);
+            if (!IsLab && snapshot != null && snapshot.source == null) { Filter(); return; }
+            snapshot = null;
+            stale = true;
+            receipt = sentId = sentReceipt = sentAction = null;
+            items.ItemsSource = null;
+            search.Clear();
+            Label("Summary").Text = IsLab ? OriginName + "   ·   正在核对…" : "正在核对共享对话…";
+            Label("EmptyTitle").Text = "正在核对";
+            Label("EmptyHint").Text = "";
+            Find<StackPanel>("Empty").Visibility = Visibility.Visible;
+            Find<Border>("NoticeBox").Visibility = Visibility.Collapsed;
+            ShowDetail();
+            Enabled();
+            if (liveMode) await Refresh();
+        }
+
         public void Present(Snapshot data) {
             if (data == null || !data.ok || data.rows == null) throw new InvalidDataException();
+            if (IsLab ? data.source != Source : data.source != null) throw new InvalidDataException();
+            if (IsLab) { PresentExperiments(data); return; }
             snapshot = data;
             checkedAt = DateTime.Now;
             stale = false;
@@ -128,6 +183,29 @@ namespace RoveDock {
             if (tray != null) tray.Text = "随行台 · " + data.running + " 个运行中的对话";
             Filter();
             Label("Status").Text = receipt ?? (checkedAt.ToString("HH:mm:ss") + " 已核对   ·   最小化到托盘，关闭窗口仅退出任务中心。");
+            Enabled();
+        }
+
+        void PresentExperiments(Snapshot data) {
+            foreach (Row row in data.rows) {
+                if (row.source != Source || String.IsNullOrEmpty(row.id)) throw new InvalidDataException();
+                row.state = row.badge;
+                row.key = row.id;
+                row.canRelease = row.canReconnect = row.canStop = false;
+            }
+            snapshot = data;
+            checkedAt = DateTime.Now;
+            stale = !data.available || data.incomplete;
+            Label("Summary").Text = OriginName + "   ·   " + (data.available ? data.rows.Length + " 项登记" : "状态未知");
+            Label("Notice").Text = data.message;
+            Find<Border>("NoticeBox").Visibility = Visible(!String.IsNullOrEmpty(data.message));
+            Filter();
+            Row ack = data.rows.FirstOrDefault(r => sentReceipt != null && r.id == sentId && r.receipt == sentReceipt);
+            if (ack != null) {
+                receipt = ack.applied ? "已确认「" + sentAction + "」   ·   " + ack.state : "上次操作未执行。" + ack.advice;
+                sentReceipt = null;
+            }
+            Label("Status").Text = receipt ?? (checkedAt.ToString("HH:mm:ss") + "   ·   手动刷新核对最新状态。关闭窗口不会停止实验。");
             Enabled();
         }
 
@@ -146,6 +224,10 @@ namespace RoveDock {
                 active ? "没有运行中的共享对话" : "未发现共享服务";
             Label("EmptyHint").Text = query.Length != 0 ? "换个关键词或清空搜索框。" : active
                 ? "打开「占用诊断」检查已加载的对话及原服务。" : "通过共享快捷方式或已接入的 Cockpit 打开 Codex。普通窗口可继续独立使用。";
+            if (IsLab && query.Length == 0) {
+                Label("EmptyTitle").Text = stale ? "状态待核实" : "暂无登记";
+                Label("EmptyHint").Text = stale ? "请检查来源后刷新。" : "这里只显示已登记的实验或调度记录。";
+            }
             ShowDetail();
         }
 
@@ -167,16 +249,36 @@ namespace RoveDock {
             Button("Stop").Visibility = Visible(row != null && row.canStop);
             Button("Reconnect").Visibility = Visible(row != null && row.canReconnect);
             Button("Release").Visibility = Visible(row != null && row.canRelease);
+            foreach (string op in effects.Keys) Button(op).Visibility = Visible(CanExperiment(row, op));
+            if (!IsLab) return;
+            if (row == null) {
+                Label("TitleText").Text = OriginName;
+                Label("Details").Text = "请从左侧选择一条登记。";
+                Label("Advice").Text = "停止对话不会自动停止实验。挂起和退出情况需按登记单独核对。";
+            } else {
+                string date = row.at > 0 && row.at < 4e9 ? "\n最近记录 " + new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(row.at).ToLocalTime().ToString("MM-dd HH:mm:ss") : "";
+                Label("Details").Text = row.project + "\n" + row.detail + date;
+            }
+            Label("Warning").Text = Source == "fleet" ? "科研调度只读。请分别核对本机和远端实验。" :
+                "仅已接入安全点的运行可操作。命令提交后请刷新核对回执。";
+        }
+
+        bool CanExperiment(Row row, string op) {
+            return IsLab && !stale && snapshot != null && Source != "fleet" && row != null && row.active &&
+                row.source == Source && row.kind == "cooperative" && row.actions != null && row.actions.Contains(op) &&
+                Regex.IsMatch(row.id ?? "", @"\A[0-9a-f]{32}\z") && Regex.IsMatch(row.target ?? "", @"\A[0-9a-f]{64}\z");
         }
 
         void Enabled() {
+            running.IsEnabled = diagnosis.IsEnabled = experiments.IsEnabled = origin.IsEnabled = !busy && !dialog;
+            foreach (string op in effects.Keys) Button(op).IsEnabled = !busy && !stale;
             Button("Refresh").IsEnabled = !busy;
             Button("Copy").IsEnabled = !stale && !busy;
             foreach (string name in new[] { "Stop", "Release", "Reconnect" }) Button(name).IsEnabled = !busy && !stale;
         }
 
         void CopySummary() {
-            if (snapshot == null || stale) return;
+            if (snapshot == null || stale || IsLab) return;
             try {
                 Clipboard.SetText(String.Format("随行台 {0}   {1}\n{2}   服务 {3}   加载 {4}   活动 {5}   完整核对 {6}",
                     snapshot.version, checkedAt.ToString("yyyy-MM-dd HH:mm:ss"), snapshot.desktop,
@@ -189,8 +291,8 @@ namespace RoveDock {
             if (busy || closing || dialog) return;
             busy = true;
             Enabled();
-            Label("Status").Text = "正在核对执行服务与轮次…";
-            try { Present(await Request("list", null)); }
+            Label("Status").Text = IsLab ? "正在核对" + OriginName + "…" : "正在核对执行服务与轮次…";
+            try { Present(IsLab ? await Dispatch(new { action = "experiments", request = new { op = "list", source = Source } }) : await Request("list", null)); }
             catch {
                 stale = true;
                 Find<StackPanel>("Empty").Visibility = snapshot == null ? Visibility.Visible : Find<StackPanel>("Empty").Visibility;
@@ -201,7 +303,7 @@ namespace RoveDock {
 
         async Task Confirm(string action) {
             Row row = Selected;
-            if (row == null || stale || busy || dialog || closing) return;
+            if (IsLab || row == null || stale || busy || dialog || closing) return;
             if (action == "stop" ? !row.canStop : action == "release" ? !row.canRelease : !row.canReconnect) return;
             string prompt = action == "stop" ? "仅停止选中的这一轮？相关命令可能中断，独立实验仍需另行核实。" :
                 action == "release" ? "确认重新核实后释放此空闲服务？发现任务、终端或待办时将取消操作。" :
@@ -231,13 +333,41 @@ namespace RoveDock {
             await Refresh();
         }
 
-        async Task<Snapshot> Request(string action, string key) {
+        async Task ConfirmExperiment(string op) {
+            Row row = Selected;
+            if (busy || closing || dialog || !CanExperiment(row, op)) return;
+            string label = (string)Button(op).Content;
+            string target = OriginName + "   ·   " + row.project + "\n" + row.title + "\n" + row.detail;
+            dialog = true;
+            try {
+                if (MessageBox.Show(View, target + "\n\n" + effects[op] + "\n不会操作对话或其他实验。", label,
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                if (op == "end" && MessageBox.Show(View, target + "\n\n最后确认，永久结束这次运行？", "结束实验",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            } finally { dialog = false; }
+            if (closing || busy || row != Selected || !CanExperiment(row, op)) return;
+            busy = true;
+            Enabled();
+            sentReceipt = null;
+            Label("Status").Text = "正在核对原实验并提交…";
+            try {
+                var reply = await Dispatch(new { action = "experiments", request = new { source = Source, row.id, row.target,
+                    op, confirmed = true, endConfirmation = op == "end" ? "结束" : null } });
+                receipt = reply.message;
+                if (reply.ok) { sentId = row.id; sentReceipt = reply.receipt; sentAction = label; }
+            } catch { receipt = "尚未收到回执。请刷新原实验核实，不会自动重试。"; }
+            finally { busy = false; stale = true; Enabled(); }
+            await Refresh();
+        }
+
+        Task<Snapshot> Request(string action, string key) { return Dispatch(new { action, key }); }
+        async Task<Snapshot> Dispatch(object request) {
             string bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 @".cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe");
             if (!File.Exists(bin)) bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"nodejs\node.exe");
             string entry = Path.Combine(root, @"apps\server\dist\task-center-cli.js");
             if (!File.Exists(bin) || !File.Exists(entry)) throw new FileNotFoundException();
-            string result = await Launch(bin, "\"" + entry + "\"", json.Serialize(new { action, key }), 45000);
+            string result = await Launch(bin, "\"" + entry + "\"", json.Serialize(request), 45000);
             return json.Deserialize<Snapshot>(result);
         }
 
@@ -292,7 +422,8 @@ namespace RoveDock {
         void CreateTray() {
             var menu = new Tray.ContextMenuStrip();
             menu.Items.Add("打开任务中心", null, delegate { Restore(); });
-            menu.Items.Add("查看对话占用", null, delegate { diagnosis.IsChecked = true; Restore(); });
+            menu.Items.Add("查看对话占用", null, delegate { if (!busy && !dialog) diagnosis.IsChecked = true; Restore(); });
+            menu.Items.Add("实验管理", null, delegate { if (!busy && !dialog) experiments.IsChecked = true; Restore(); });
             menu.Items.Add(new Tray.ToolStripSeparator());
             menu.Items.Add("退出任务中心", null, delegate { View.Close(); });
             tray = new Tray.NotifyIcon { Icon = Brand(), Text = "随行台 · 任务中心", ContextMenuStrip = menu, Visible = true };
