@@ -16,6 +16,7 @@ export type DesktopReceipt = "normal" | "shared" | "unconfirmed";
 export type IdleDesktop = { identity: string; server: number; stamp?: string };
 type IdleGuard = IdleDesktop & { email: string; checkLogin: () => Promise<void> };
 export interface SwitchDesktop {
+  supportsIdle?(): Promise<boolean>;
   idleDesktop?(email: string): Promise<IdleDesktop>;
   prepare(allowTrayExit?: boolean, switchDuringTasks?: boolean, guard?: IdleGuard): Promise<string>;
   canLaunch(): Promise<boolean>;
@@ -58,6 +59,11 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
       if (endpoint.pid !== pid) throw new Error("Shared desktop changed");
       return SharedRpc.open(endpoint);
     }, private readonly hasOtherWorkers = otherWorkers) {}
+
+  async supportsIdle() {
+    const info = await sharedDescriptor(this.file);
+    return !!(info.instance && info.workerBirth && info.launcher);
+  }
 
   async idleDesktop(email: string): Promise<IdleDesktop> {
     const old = await this.inspect();
@@ -154,6 +160,10 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     const deadline = Date.now() + 10000;
     do {
       const state = await this.inspect();
+      if (state.kind === "starting" || state.kind === "absent") {
+        await delay(450);
+        continue;
+      }
       if (!state.identity || state.identity === previous) return "unconfirmed";
       if (state.kind === "normal") return "normal";
       if ((state.kind !== "shared" && state.kind !== "cockpit") || !state.server) return "unconfirmed";
@@ -161,7 +171,7 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
       const rpc = await this.connect(state.server).catch(() => undefined);
       if (rpc) {
         try {
-          const account = asRecord(asRecord(await rpc.request("account/read", { refreshToken: false }))?.account);
+          const account = asRecord(asRecord(await rpc.request("account/read", { refreshToken: false }).catch(() => undefined))?.account);
           if (typeof account?.email === "string" && account.email.toLowerCase() === email) {
             const current = await this.inspect();
             if (current.identity === state.identity && current.kind === state.kind && current.server === state.server) return "shared";

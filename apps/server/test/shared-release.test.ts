@@ -52,6 +52,32 @@ function orphan(extra: Record<string, Reply> = {}) {
 const worker = () => ({ pid, exitCode: null as number | null, signalCode: null, kill: vi.fn(() => true) });
 const noDelay = async () => {};
 describe("retiring only the original service after desktop exit", () => {
+  it.each(["false", "throw"])("restores the lease after a failed exit (%s) and samples twice again", async mode => {
+    const cli = worker(), lease = new WindowLease();
+    lease.detach();
+    let tries = 0, scans = 0;
+    const make = () => { scans++; return monitor(); };
+    await releaseWhenIdle(cli, make(), endpoint, {
+      connect: async () => make(), generation: lease.generation, retire: lease.retire,
+      cancelRetirement: lease.cancelRetirement,
+      terminate: async () => {
+        if (++tries === 1) {
+          if (mode === "throw") throw new Error("denied");
+          return false;
+        }
+        return true;
+      },
+      delay: async () => {
+        if (tries === 1 && scans === 2) {
+          expect(lease.attach()).toBe(true);
+          lease.detach();
+        }
+        if (scans > 4) throw new Error("no recovery");
+      },
+    });
+    expect(tries).toBe(2);
+    expect(scans).toBe(4);
+  });
   it("blocks retirement when a new desktop attaches during the final RPC and resets both idle samples", async () => {
     const cli = worker(), lease = new WindowLease();
     expect(lease.attach()).toBe(false);

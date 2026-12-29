@@ -247,6 +247,25 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(cockpit.status().operation?.message).toBeUndefined();
   });
 
+  it("invalidates the deferred desktop receipt after an external login change", async () => {
+    Object.assign(cockpit, { desktop: { prepare: async () => "old", confirm: async () => "shared",
+      supportsIdle: async () => false, idleDesktop: vi.fn() } });
+    restart.mockResolvedValueOnce("deferred");
+    const inventory = await cockpit.list();
+    expect(inventory.supportsIdleSwitch).toBe(false);
+    await cockpit.start(inventory.accounts[1]?.key, true, true);
+    await vi.waitFor(() => expect(cockpit.status().operation?.stage).toBe("unverified"));
+    expect((await cockpit.list()).accounts[1]?.current).toBe(true);
+    cockpit.onExternalLoginChange();
+    activeEmail = target.email;
+    expect((await cockpit.list()).accounts.some(a => a.current)).toBe(false);
+    activeEmail = source.email;
+    cockpit.onLoginReloaded();
+    expect((await cockpit.list()).accounts.map(a => a.current)).toEqual([true, false]);
+    expect(cockpit.status().operation?.message).toContain("再次切号");
+    expect(sentSwitches).toEqual([target.id]);
+  });
+
   it("prevents duplicate requests and refuses to send a switch while work is active", async () => {
     const key = (await cockpit.list()).accounts[1]?.key;
     acquireIdle.mockReturnValue(false);

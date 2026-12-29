@@ -2,9 +2,35 @@ import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { codexLoginIdentity, CodexLoginWatch } from "../src/codex-login-watch.js";
+import { codexLoginIdentity, CodexLoginWatch, matchesReloadedAccount } from "../src/codex-login-watch.js";
 
 describe("desktop Codex account changes", () => {
+  it("does not acknowledge an identity which changed while the new bridge started", async () => {
+    let id = "first";
+    const release = vi.fn();
+    const watch = new CodexLoginWatch(async () => id, () => true, async () => { id = "third"; }, release);
+    await watch.start();
+    watch.stop();
+    watch.deferReload(id = "second");
+    await watch.check();
+    await watch.check();
+    expect(release).toHaveBeenCalledWith(false);
+  });
+
+  it("compares the replacement login with a fresh bridge, including workspace changes", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cmr-login-"));
+    const auth = join(home, "auth.json");
+    try {
+      const jwt = "test." + Buffer.from(JSON.stringify({ sub: "third", email: "third@example.test" })).toString("base64url") + ".test";
+      await writeFile(auth, JSON.stringify({ tokens: { account_id: "team", id_token: jwt } }));
+      const id = (await codexLoginIdentity(home))!;
+      const account = { type: "chatgpt", email: "Third@example.test", accountId: "team" };
+      expect(await matchesReloadedAccount(home, id, account)).toBe(true);
+      expect(await matchesReloadedAccount(home, id, { ...account, accountId: "other" })).toBe(false);
+      expect(await matchesReloadedAccount(home, id, { ...account, email: "second@example.test" })).toBe(false);
+      expect(await matchesReloadedAccount(home, "old", account)).toBe(false);
+    } finally { await rm(auth, { force: true }); await rmdir(home); }
+  });
   it("settles an explicit deferral even if the login still matches the first file read", async () => {
     const restart = vi.fn(async () => undefined);
     const watch = new CodexLoginWatch(async () => "same", () => true, restart, vi.fn());

@@ -1,5 +1,6 @@
 import { useAttentionNotifications } from './useAttentionNotifications';
 import { useConversationUploads } from './useConversationUploads';
+import { sharedControlFor } from '../lib/threadControl';
 import { useMessageStream } from './useMessageStream';
 import { useModelReceipt } from './useModelReceipt';
 import { HistoryRequests } from '../lib/historyRequests';
@@ -1655,6 +1656,12 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const threadId = selectedThreadRef.current;
     const text = content.trim();
     if (!threadId || (!text && files.length === 0 && !inboxId)) return false;
+    const stopOnly = () => sharedControlFor(threadsRef.current.find(t => t.id === threadId), turnIdsRef.current[threadId]) === 'stopOnly';
+    const blocked = '原窗口已断开，只能停止当前轮次。草稿已保留。';
+    if (stopOnly()) {
+      if (!question) setLastError(blocked);
+      return false;
+    }
     const antigravity = threadsRef.current.find(thread => thread.id === threadId)?.assistant === 'antigravity';
     if (!antigravity && usageSwitching.current) {
       if (!question) setLastError('正在切换 Codex 账号，连接恢复后即可发送。');
@@ -1828,6 +1835,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     let dispatched: (() => void) | undefined;
     if (attachmentCount) {
       try {
+        if (stopOnly()) throw new Error(blocked);
         ({ attachments, dispatched } = await uploadAttachments(files, inboxId, threadId, onUpload));
         checkUpload(onUpload?.signal);
       } catch (error) {
@@ -1835,6 +1843,11 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         if (selectedThreadRef.current === threadId) setLastError(error instanceof Error ? error.message : '文件上传失败');
         return false;
       }
+    }
+    if (stopOnly() || (!antigravity && usageSwitching.current)) {
+      updateLocalMessage(() => undefined);
+      if (!question && selectedThreadRef.current === threadId) setLastError(stopOnly() ? blocked : '正在切号，消息没有发送。草稿已保留。');
+      return false;
     }
     const answerReceipt = question ? sendReceipts.wait(requestId, 30_000) : undefined;
     const sent = socketRef.current === socket && socket.send({
@@ -1891,6 +1904,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const thread = threadsRef.current.find(item => item.id === threadId);
     if (!threadId || !thread || thread.assistant === 'antigravity') return;
     const turnId = turnIdsRef.current[threadId];
+    if (sharedControlFor(thread, turnId) === 'stopOnly') return;
     const id = questionReplies.begin(threadId, group, answers, custom, messagesByThreadRef.current[threadId] ?? [], turnId, checkOnly);
     if (!id) return;
     const running = ['running', 'waiting_input', 'waiting_approval'].includes(thread.state);
@@ -2188,11 +2202,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   );
   const running = selectedThread?.state === 'running' || selectedThread?.state === 'waiting_input' || selectedThread?.state === 'waiting_approval';
   const isAntigravity = selectedThread?.assistant === 'antigravity';
-  const detached = Boolean(phase === 'connected' && selectedThread?.sharedDetached && selectedThread.sharedTurnId
-    && selectedThread.sharedTurnId === turnIds[selectedThread.id]);
-  const canSteer = isAntigravity || detached ? false : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady
-    : !(desktopOnly && desktopIpcReady === false) || Boolean(phase === 'connected' && selectedThread?.sharedTurnId
-      && selectedThread.sharedTurnId === turnIds[selectedThread.id]);
+  const sharedOwner = phase === 'connected' && selectedThread ? sharedControlFor(selectedThread, turnIds[selectedThread.id]) : undefined;
+  const detached = sharedOwner === 'stopOnly';
+  const canSteer = isAntigravity || detached ? false : sharedOwner === 'shared' ? true
+    : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady : !(desktopOnly && desktopIpcReady === false);
   const canInterrupt = (canSteer || isAntigravity || detached) && Boolean(selectedThreadId && turnIds[selectedThreadId]);
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {

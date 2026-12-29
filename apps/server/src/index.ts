@@ -33,7 +33,8 @@ import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
 import { HostUpdateWork, startsDeviceWork } from "./host-update-work.js";
 import { CockpitAccounts } from "./cockpit-accounts.js";
-import { codexLoginIdentity, CodexLoginWatch } from "./codex-login-watch.js";
+import { codexLoginIdentity, CodexLoginWatch, matchesReloadedAccount } from "./codex-login-watch.js";
+import { asRecord } from "./gateway-values.js";
 import { Mailboxes } from "./mailboxes.js";
 import { createAntigravityMailRouter } from "./mail-analysis.js";
 import { trainingReviewHandler } from "./training-review.js";
@@ -173,11 +174,17 @@ function handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
 }
 const readCodexLogin = () => codexLoginIdentity(config.codexHome);
 const loginWatch = new CodexLoginWatch(readCodexLogin, deferred => {
-  cockpit.onExternalLoginChange();
-  return deferred ? gateway.canReloadCodexBridge() && gateway.pauseForAccountSwitch(true) : gateway.pauseForAccountSwitch();
+  if (!deferred) cockpit.onExternalLoginChange();
+  return gateway.pauseForLoginReload(deferred);
 },
   () => bridge.restart(),
-  applied => gateway.resumeAfterLoginReload(applied));
+  applied => {
+    if (applied) cockpit.onLoginReloaded();
+    gateway.resumeAfterLoginReload(applied);
+  }, identity => gateway.confirmLoginReload(async () => {
+    const reply = await bridge.request("account/read", { refreshToken: false }, 2500);
+    return matchesReloadedAccount(config.codexHome, identity, asRecord(asRecord(reply)?.account) ?? undefined);
+  }));
 const cockpitBridge = {
   request: bridge.request.bind(bridge),
   async restart() {

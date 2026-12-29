@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import { asRecord, GatewayRequestError } from "./gateway-values.js";
 import { nativeSnapshot, type DesktopSnapshot } from "./desktop-sync.js";
 import { statusType, turnInProgress } from "./gateway-thread-projection.js";
-import { sharedDescriptor } from "./shared-windows.js";
+import { ExpiredWorker, sharedDescriptor } from "./shared-windows.js";
 import { workerFiles } from "./shared-registry.js";
 
 export type Endpoint = { port: number; token: string };
@@ -106,6 +106,7 @@ export async function loadedSnapshot(rpc: Pick<SharedRpc, "request">, threadId: 
 export class SharedTurnClient implements SharedTurns {
   private connection?: Promise<SharedRpc>;
   private readonly workers = new Map<string, Promise<SharedRpc>>();
+  private readonly detached = new Map<string, { file: string; turnId: string }>();
   private readonly pids = new WeakMap<SharedRpc, number>();
   private readonly launchers = new WeakMap<SharedRpc, number>();
   private closedGeneration = 0;
@@ -123,6 +124,7 @@ export class SharedTurnClient implements SharedTurns {
     this.closedGeneration++;
     for (const pending of this.workers.values()) void pending.then(rpc => rpc.close(), () => {});
     this.workers.clear();
+    this.detached.clear();
     this.disconnect();
   }
   private disconnect() {
@@ -160,8 +162,10 @@ export class SharedTurnClient implements SharedTurns {
     let uncertain = false;
     const current = rpc && await loadedSnapshot(rpc, id).catch(() => { uncertain = true; return undefined; });
     if (generation !== this.closedGeneration) return;
-    if (rpc && current?.thread.sharedTurnId && rpc === await this.connection)
+    if (rpc && current?.thread.sharedTurnId && rpc === await this.connection) {
+      this.detached.delete(id);
       return { rpc, snapshot: current, detached: false };
+    }
     // Only a positive, active owner can supersede a desktop snapshot. Never
     // subscribe or resume to discover it, even when a window has disappeared.
     const files = await this.list(this.descriptor);
@@ -172,12 +176,15 @@ export class SharedTurnClient implements SharedTurns {
       void pending.then(worker => worker.close(), () => {});
     }
     const candidates = files.filter(row => !rpc || row.pid !== this.pids.get(rpc));
+    const previous = this.detached.get(id);
+    let ended: { rpc: SharedRpc; snapshot: DesktopSnapshot; detached: true } | undefined;
     const found = await Promise.all(candidates.map(async row => {
       const pending = this.workers.get(row.file) ?? this.connect(row.file);
       this.workers.set(row.file, pending);
-      const worker = await pending.catch(() => undefined);
+      let expired = false;
+      const worker = await pending.catch(error => { expired = error instanceof ExpiredWorker; return undefined; });
       if (!worker?.ready || (this.pids.has(worker) && this.pids.get(worker) !== row.pid)) {
-        uncertain = true;
+        if (!expired) uncertain = true;
         if (this.workers.get(row.file) === pending) this.workers.delete(row.file);
         worker?.close();
         return;
@@ -185,14 +192,28 @@ export class SharedTurnClient implements SharedTurns {
       const snapshot = await loadedSnapshot(worker, id).catch(() => { uncertain = true; return undefined; });
       if (snapshot?.thread.sharedTurnId && worker.ready && this.workers.get(row.file) === pending) {
         snapshot.thread.sharedDetached = true;
-        return { rpc: worker, snapshot, detached: true };
+        return { rpc: worker, snapshot, detached: true, file: row.file };
+      }
+      // A disconnected worker can finish between polls. Only consume the
+      // exact turn's terminal record from that authenticated execution service.
+      if (previous?.file === row.file && snapshot && worker.ready && this.workers.get(row.file) === pending) {
+        const turn = snapshot.turns.at(-1);
+        if (turn?.id === previous.turnId && ["completed", "interrupted", "failed"].includes(String(turn.status))
+          && Number(turn.completedAt ?? turn.completedAtMs) > 0)
+          ended = { rpc: worker, snapshot, detached: true };
       }
     }));
     if (generation !== this.closedGeneration) return;
     const live = found.filter(Boolean);
     if (live.length > 1 || (!live.length && uncertain))
       throw new GatewayRequestError("shared_unconfirmed", "未能核实唯一的执行服务，请刷新对话。");
-    return live[0] ?? (rpc && current ? { rpc, snapshot: current, detached: false } : undefined);
+    if (live[0]) {
+      this.detached.set(id, { file: live[0].file, turnId: String(live[0].snapshot.thread.sharedTurnId) });
+      return live[0];
+    }
+    if (previous && this.detached.get(id) === previous && (ended || !files.some(w => w.file === previous.file)))
+      this.detached.delete(id);
+    return ended ?? (rpc && current ? { rpc, snapshot: current, detached: false } : undefined);
   }
   async read(id: string) {
     return (await this.locate(id))?.snapshot;

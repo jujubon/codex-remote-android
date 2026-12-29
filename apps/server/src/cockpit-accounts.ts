@@ -181,6 +181,7 @@ export class CockpitAccounts {
   private readonly idlePollMs = 5000;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private pendingConfirmation?: { operationId: string; email: string };
+  private loginChanging = false;
   private accepting = false;
   private starting?: Promise<unknown>;
   private readonly refreshing = new Set<string>();
@@ -249,13 +250,14 @@ export class CockpitAccounts {
     const accounts = await this.targets(startIfOffline);
     const savedQuotas = this.savedQuotas(accounts);
     const operation = this.operation;
-    const email = operation?.stage === "switching" ? undefined : await this.currentEmail();
+    const supports = this.desktop?.supportsIdle?.().catch(() => false);
+    const email = operation?.stage === "switching" || this.loginChanging ? undefined : await this.currentEmail();
     if (operation?.stage === "unverified" && operation === this.operation &&
       this.pendingConfirmation?.operationId === operation.id && this.pendingConfirmation.email === email) {
       this.operation = { ...operation, stage: "verified", message: undefined };
       this.pendingConfirmation = undefined;
     }
-    const [quotas, dates] = await Promise.all([savedQuotas, subscriptionDates(this.home).catch(() => undefined)]);
+    const [quotas, dates, registered] = await Promise.all([savedQuotas, subscriptionDates(this.home).catch(() => undefined), supports]);
     // While mobile work drains, the bridge can still report the old login.
     // Only a verified replacement shared desktop may override that value.
     const displayedEmail = operation?.stage === "unverified" && operation.connection === "shared" &&
@@ -263,8 +265,8 @@ export class CockpitAccounts {
     const matches = displayedEmail ? accounts.filter(account => account.email === displayedEmail) : [];
     return { accounts: accounts.map(({ id, key, label, plan }) => ({
       key, label: `${label} · ${key.slice(0, 4)}`, plan: quotas.get(key)?.plan ?? plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
-      current: operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
-    })), operation: this.operation, supportsIdleSwitch: !!this.desktop?.idleDesktop };
+      current: !this.loginChanging && operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
+    })), operation: this.operation, supportsIdleSwitch: !!this.desktop?.idleDesktop && registered !== false };
   }
 
   private async savedQuotas(accounts: Target[]) {
@@ -339,6 +341,17 @@ export class CockpitAccounts {
 
   onExternalLoginChange() {
     if (this.operation?.stage === "waiting") this.cancel(this.operation.id, "电脑登录已变化，预约已取消。");
+    if (this.operation?.stage === "switching") return;
+    this.loginChanging = true;
+    this.pendingConfirmation = undefined;
+    if (this.operation?.stage === "unverified" || this.operation?.stage === "verified")
+      this.operation = { id: this.operation.id, stage: "unverified", message: "电脑已再次切号，正在重新核对当前账号。" };
+  }
+
+  onLoginReloaded() {
+    if (this.loginChanging && this.operation?.stage === "unverified")
+      this.operation = { id: this.operation.id, stage: "unverified", message: "电脑已再次切号，请以当前账号为准。之前的队列需要手动确认。" };
+    this.loginChanging = false;
   }
 
   private async verifyLogin(request: IdleRequest) {
@@ -394,6 +407,7 @@ export class CockpitAccounts {
       const receipt = row(await automation(this.home, { operation: "switch", platform: "codex", accountId: target.id }));
       if (receipt?.accountId !== target.id || receipt.platform !== "codex") throw conflict("切换回执不完整，请在电脑上核对账号。");
       applied = true;
+      this.loginChanging = false;
       quotaGuard = verifyUsageAccount;
       const [reloaded, opened] = await Promise.all([
         this.bridge.restart().then(result => result === "deferred" ? "deferred" as const : true, () => false),

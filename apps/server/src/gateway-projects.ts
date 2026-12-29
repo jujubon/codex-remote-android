@@ -37,7 +37,7 @@ export class GatewayProjects {
   withMembership(threads: ThreadSummary[]): ThreadSummary[] {
     return threads.map(thread => {
       if (thread.assistant === "antigravity") return thread;
-      if (this.mobileThreads.has(thread.id) && !thread.mobileManaged) thread = { ...thread, mobileManaged: true };
+      if (this.mobileThreads.has(thread.id) && thread.mobileManaged === undefined) thread = { ...thread, mobileManaged: true };
       const assigned = this.projects.resolve(thread);
       const projectless = this.mobileProjectlessIds.has(thread.id) || this.projectlessIds.has(thread.id)
         || (!assigned && !thread.mobileManaged && standaloneWorkspace(thread.cwd));

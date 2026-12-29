@@ -181,6 +181,13 @@ describe("shared desktop replacement", () => {
     expect(rpc.request).toHaveBeenCalledWith("account/read", { refreshToken: false });
     expect(rpc.close).toHaveBeenCalledOnce();
   });
+  it("waits for a slow replacement without closing a window or repeating a switch", async () => {
+    const next = snapshot("shared", "next");
+    const { desktop, inspect, rpc } = fixture([snapshot("absent"), snapshot("starting"), next, next]);
+    expect(await desktop.confirm("old", "target@example.test")).toBe("shared");
+    expect(inspect.mock.calls).toEqual([[], [], [], []]);
+    expect(rpc.request).toHaveBeenCalledOnce();
+  });
   it("rejects the wrong account even when the desktop is open", async () => {
     const { desktop } = fixture([snapshot("shared","new"), snapshot("unknown")]);
     expect(await desktop.confirm("old","other@example.test")).toBe("unconfirmed");

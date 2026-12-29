@@ -4,14 +4,14 @@ import { loadedSnapshot, SharedRpc, SharedTurnClient } from "../src/shared-turns
 
 function session() {
   const actions: Array<[string, any]> = [];
-  const state = { loaded: true, status: "active", turn: "live", loseAck: false };
+  const state = { loaded: true, status: "active", turn: "live", loseAck: false, completedAt: 0 };
   const rpc = {
     ready: true, close() {},
     async request(method: string, params: any) {
       switch (method) {
         case "thread/loaded/list": return params.cursor ? { data: state.loaded ? ["t"] : [] } : { data: ["other"], nextCursor: "page2" };
         case "thread/read": return { thread: { id: "t", status: { type: state.status } } };
-        case "thread/turns/list": return { data: [{ id: state.turn, status: "inProgress", items: [] }] };
+        case "thread/turns/list": return { data: [{ id: state.turn, status: state.status === "idle" ? "interrupted" : "inProgress", completedAt: state.completedAt, items: [] }] };
         case "turn/steer":
         case "turn/interrupt":
           actions.push([method, params]);
@@ -26,6 +26,22 @@ function session() {
 }
 
 describe("Shared Windows execution", () => {
+  it("reconciles a detached turn only with its own terminal receipt", async () => {
+    const old = session();
+    const client = new SharedTurnClient("absent", async () => old.rpc as unknown as SharedRpc,
+      async () => [{ file: "old", pid: 19, instance: "prior" }]);
+    expect((await client.read("t"))?.thread.sharedDetached).toBe(true);
+    old.state.status = "idle";
+    expect(await client.read("t")).toBeUndefined();
+    old.state.completedAt = 100;
+    old.state.turn = "other";
+    expect(await client.read("t")).toBeUndefined();
+    old.state.turn = "live";
+    expect((await client.read("t"))?.turns.at(-1)).toMatchObject({ id: "live", status: "interrupted" });
+    expect(await client.read("t")).toBeUndefined();
+    expect(old.actions).toEqual([]);
+    client.close();
+  });
   it("allows only a confirmed stop on the previous worker, even after the active endpoint changes", async () => {
     const current = session(), old = session();
     current.state.loaded = false;

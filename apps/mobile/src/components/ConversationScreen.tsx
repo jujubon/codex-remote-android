@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AttachmentLoader } from '../lib/hostImagePreview';
+import { sharedControlFor } from '../lib/threadControl';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
@@ -506,6 +507,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
   const executing = phase === 'connected' && thread.state === 'running';
   const inputApproval = approvals.find(item => item.method === 'item/tool/requestUserInput' && item.questions?.length);
   const answerKey = questions[0]?.[0] ? questionGroupKey(questions[0][0]) : inputApproval?.id;
+  const stopOnly = sharedControlFor(thread, currentTurnId) === 'stopOnly';
   const controlHint = !antigravity && phase === 'connected' && !readOnly && !selectedAgentId
     ? loginPending ? '正在核对新账号' : running
       ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? (thread.sharedDetached ? '原窗口已断开' : '桌面共享') : thread.mobileManaged ? '手机托管' : '桌面运行',
@@ -1087,7 +1089,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
       <TransientActivity running={executing} assistantName={assistantName} content={reasoning?.content} summaryId={reasoning?.id} startedAt={thread.currentTurnStartedAt} />
       <CompactionStatusBar status={compaction?.phase === 'succeeded' ? null : compaction} onDismiss={onDismissCompaction} />
       <ConversationContextPanel key={thread.id} thread={thread} messages={messages} />
-      {!readOnly && <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
+      {!readOnly && !stopOnly && <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
         onCancel={onCancelQueuedPrompt} onPromote={onPromoteQueuedPrompt} onResume={onResumePromptQueue} running={running} />}
       <AssistantSettingsSheet dialogRef={settingsRef} titleId="session-options" title="对话设置" closeLabel="关闭对话设置"
         onClosed={() => setSettingsOpen(false)}>
@@ -1098,7 +1100,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             <section className="assistant-model-fields" aria-label="任务设置">
               <label className="assistant-model-field">
                 <span>Codex 模型</span>
-                <AssistantSelect aria-label="Codex 模型" value={selectedModel} onValueChange={onSelectModel} disabled={readOnly || phase !== 'connected' || modelPending}>
+                <AssistantSelect aria-label="Codex 模型" value={selectedModel} onValueChange={onSelectModel} disabled={readOnly || stopOnly || phase !== 'connected' || modelPending}>
                   <option value="" disabled>模型未读取</option>
                   {selectedModel && !activeModel && <option value={selectedModel}>{selectedModel}</option>}
                   {models.filter((model) => !model.hidden).map((model) => <option key={model.id} value={model.model}>{model.displayName || model.model}</option>)}
@@ -1106,13 +1108,13 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
               </label>
               <label className="assistant-model-field">
                 <span>思考强度</span>
-                <AssistantSelect aria-label="思考强度" value={selectedEffort} onValueChange={onSelectEffort} disabled={readOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
+                <AssistantSelect aria-label="思考强度" value={selectedEffort} onValueChange={onSelectEffort} disabled={readOnly || stopOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
                   <option value="" disabled>桌面默认</option>
                   {selectedEffort && !effortOptions.some(e => e.reasoningEffort === selectedEffort) && <option value={selectedEffort}>{selectedEffort}</option>}
                   {effortOptions.map((effort) => <option key={effort.reasoningEffort} value={effort.reasoningEffort}>{effort.reasoningEffort}</option>)}
                 </AssistantSelect>
               </label>
-              {canChangePermissionMode && <label className="assistant-model-field">
+              {canChangePermissionMode && !stopOnly && <label className="assistant-model-field">
                 <span>权限 / 审阅</span>
                 <AssistantSelect aria-label="权限 / 审阅" value={selectedPermissionMode} onValueChange={value => {
                   const mode = value as PermissionMode;
@@ -1132,24 +1134,25 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             <p className="session-settings-note">原窗口已断开。可停止原轮次，继续引导请用原账号重新连接桌面。停止本轮不会提交新任务。</p>}
           {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !readOnly &&
             <p className="session-settings-note">已连接桌面当前轮次。可引导或手动停止，断线不会停止任务。</p>}
-          {thread.mobileManaged && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
-          {thread.mobileManaged && onHandoff && !readOnly && !selectedAgentId && <>
+          {thread.mobileManaged && !thread.sharedTurnId && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
+          {thread.mobileManaged && !thread.sharedTurnId && onHandoff && !readOnly && !selectedAgentId && <>
             <button type="button" className="secondary-button" disabled={handingOff || running || phase !== 'connected'}
               onClick={async () => {
                 setHandingOff(true);
                 try { await onHandoff(thread.id); } finally { setHandingOff(false); }
               }}>{handingOff ? '正在移交…' : '转到电脑继续'}</button>
-            <p className="session-settings-note" role="status">{running
+            {!handoffStatus && <p className="session-settings-note" role="status">{running
               ? '请先处理待确认事项，等任务结束后再移交。'
-              : handoffStatus || '空闲时自动释放占用。点此在电脑上打开原对话。'}</p>
+              : '空闲时自动释放占用。点此在电脑上打开原对话。'}</p>}
           </>}
+          {handoffStatus && !selectedAgentId && <p className="session-settings-note" role="status">{handoffStatus}</p>}
           {thread.mobileSendOnly && <p className="session-settings-note">模型与思考强度仅用于手机普通发送。</p>}
           {accountPanel}
           <GitDiffPanel snapshot={gitDiff} onRefresh={onRefreshGitDiff} />
           {notice}
         </>}
       </AssistantSettingsSheet>
-      {confirmFullAccess && settingsOpen && <ConfirmationDialog title="允许完全访问？" icon={<ShieldIcon />}
+      {confirmFullAccess && settingsOpen && !stopOnly && <ConfirmationDialog title="允许完全访问？" icon={<ShieldIcon />}
         confirmLabel="允许完全访问" pendingLabel="正在应用…" disabled={phase !== 'connected'} onClose={() => setConfirmFullAccess(false)}
         onConfirm={async () => {
           if (!await onSelectPermissionMode('full-access')) throw new Error('电脑未确认权限变更，请检查连接或在桌面核对后重试。');
@@ -1219,7 +1222,8 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         <span>原问题已过期，请查看最新对话。</span>
         <button type="button" className="nav-icon-button" aria-label="关闭问题过期提示" onClick={dismissExpiry}><CloseIcon /></button>
       </div>}
-      {(questions.length > 0 || approvals.length > 0) && (
+      {stopOnly && !readOnly && <div className="composer-status" role="status">原窗口已断开。可停止本轮或保存草稿。</div>}
+      {!stopOnly && (questions.length > 0 || approvals.length > 0) && (
         <section className="conversation-attention" aria-label="待处理事项">
           {approvals.map(approval => (
             <div key={approval.id} className="attention-target" tabIndex={-1}
@@ -1236,10 +1240,11 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         </section>
       )}
       {readOnly ? <p className="composer-status device-read-only" role="status">此设备可查看对话。发送消息需要在电脑端授权。</p>
-        : <Composer draftKey={draftKey} answerKey={answerKey} assistantName={assistantName} waitForIdle={antigravity} modelSwitchPending={antigravity && modelPending}
-        allowAttachments={canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
-        onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running} canInterrupt={canInterrupt}
+        : <Composer draftKey={draftKey} answerKey={answerKey} assistantName={assistantName} waitForIdle={antigravity || stopOnly} modelSwitchPending={antigravity && modelPending}
+        allowAttachments={!stopOnly && canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={!stopOnly && canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
+        onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running || stopOnly} canInterrupt={canInterrupt}
         canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {
+          if (stopOnly) return false;
           sendOrigin.current = args[2] === 'queue' ? undefined : composerOrigin(streamRef.current);
           if (args[2] !== 'queue' && (!followingRef.current || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT)) scrollToBottom();
           return onSend(...args);

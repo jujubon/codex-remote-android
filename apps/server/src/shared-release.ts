@@ -16,6 +16,8 @@ type Options = {
   // A new window can attach between any two awaits, even inside a single scan.
   generation?: () => number | undefined;
   retire?: (generation: number) => boolean;
+  cancelRetirement?: (generation: number) => void;
+  terminate?: () => Promise<boolean>;
 };
 
 // No session IDs, endpoint details, prompts or RPC errors in this local log.
@@ -188,9 +190,18 @@ export async function releaseWhenIdle(cli: Worker, monitor: Monitor, endpoint: E
           if (scan.hold === "unconfirmed" || scan.hold === "incomplete" || retryMs === 30000) monitor.close();
         } else {
           const stamp = generation + ":" + scan.stamp;
-          if (previous === stamp && alive() && (options.retire?.(generation) ?? true) && cli.kill()) {
-            report?.("released");
-            return;
+          if (previous === stamp && alive() && (options.retire?.(generation) ?? true)) {
+            let exited = false;
+            try {
+              exited = options.terminate ? await options.terminate() : cli.kill();
+              if (!exited) throw new Error("Worker exit not confirmed");
+              report?.("released");
+              return;
+            } finally {
+              // Sending an exit request can fail. Restore the ability to
+              // reattach and require two fresh idle observations before retry.
+              if (!exited) options.cancelRetirement?.(generation);
+            }
           }
           previous = stamp;
           report?.(scan.detached ? "recheck-child" : "recheck");

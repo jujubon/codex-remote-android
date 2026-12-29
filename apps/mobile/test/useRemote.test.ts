@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { matchPendingUsers } from '../src/hooks/remote-message-sync';
 import { normalizeApproval } from '../src/hooks/remote-approval-state';
 import { heartbeatTrigger } from '../src/lib/heartbeat';
+import { sharedControlFor } from '../src/lib/threadControl';
 import { applyPendingMessageDeltas, canonicalProjectedItems, compactionStatusFromThreadPayload, consumeThreadActivationIntent, contextCompactionItemIdsFromThreadPayload, createSelectedMessagesSelector, dedupeMessages, eventThreadId, isActiveTurnStatus, normalizeThreadPayload, optimisticAttachmentsFromUploads, permissionModeLabel, reconcileMessages, reconcileThreadSnapshot, shouldApplyPermissionModeSnapshot, shouldNotifyThreadCompletion, staleApprovalWireIds, stateFromStatus, turnIdsAfterSnapshot, visibleUserText } from '../src/hooks/useRemote';
 import type { RemoteMessage } from '../src/types/protocol';
 import { canDiscardLocalMessage, keepObservedTurn, orderConversationTurns, upsertLiveItem } from '../src/hooks/useRemote';
@@ -22,6 +23,10 @@ it('accepts desktop controls only for the matching active turn and clears stale 
   const detached = normalizeThreadPayload({ id: 'thread', sharedDetached: true, sharedTurnId: 'current',
     turns: [{ id: 'current', status: 'inProgress', items: [] }] }).thread;
   expect(detached?.sharedDetached).toBe(true);
+  expect(sharedControlFor(detached, 'current')).toBe('stopOnly');
+  expect(sharedControlFor(detached, 'old')).toBeUndefined();
+  expect(sharedControlFor(read('current'), 'current')).toBe('shared');
+  expect(sharedControlFor(read(), undefined)).toBeUndefined();
   expect({ ...detached, ...read('current') }.sharedDetached).toBe(false);
   const handed = normalizeThreadPayload({ id: 'thread', threadSource: 'codex-remote-mobile',
     mobileManaged: false, turns: [] }).thread;

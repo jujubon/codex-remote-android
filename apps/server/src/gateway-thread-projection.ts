@@ -206,7 +206,8 @@ export function toThreadSummary(thread: Record<string, unknown>): ThreadSummary 
   const subAgent = asRecord(source?.subAgent ?? source?.sub_agent);
   const threadSpawn = asRecord(subAgent?.thread_spawn ?? subAgent?.threadSpawn);
   return {
-    ...(isMobileThreadSource(thread.threadSource) || thread.mobileManaged === true ? { mobileManaged: true } : {}),
+    ...(thread.mobileManaged === false || thread.sharedTurnId ? { mobileManaged: false }
+      : isMobileThreadSource(thread.threadSource) || thread.mobileManaged === true ? { mobileManaged: true } : {}),
     ...(thread.threadSource === MOBILE_PROJECTLESS_SOURCE ? { projectless: true } : {}),
     ...(typeof thread.model === "string" ? { model: thread.model } : {}),
     ...(typeof thread.reasoningEffort === "string" ? { effort: thread.reasoningEffort } : {}),

@@ -8,7 +8,7 @@ import { AssistantImages } from "../src/assistant-images.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { MobileGateway, accountUsage, completedAttachmentTurn, desktopAttachmentPaths, isAbsoluteHostPath, projectDesktopLiveThread } from "../src/gateway.js";
 
@@ -517,6 +517,29 @@ it("blocks service replacement during login confirmation without blocking reload
   expect(gateway.pauseForHostUpdate()).toBe(false);
   expect(gateway.pauseForAccountSwitch(true)).toBe(true);
   gateway.resumeAfterAccountSwitch(undefined, true);
+  expect(gateway.pauseForHostUpdate()).toBe(true);
+  gateway.resumeAfterHostUpdate();
+});
+
+it("leaves old queued messages paused on a verified external replacement of a deferred login", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cmr-triple-switch-"));
+  closers.push(async () => rm(directory, { recursive: true, force: true }));
+  const queue = await PromptQueueStore.create(join(directory, "queue.json"));
+  const { gateway, bridge } = await start(undefined, queue);
+  expect(gateway.pauseForAccountSwitch(true)).toBe(true);
+  const stale = vi.fn(async () => false);
+  gateway.resumeAfterAccountSwitch(stale, true, { deferred: true, verify: stale });
+  await queue.enqueue({ threadId: "thread-1", text: "pending", turnParams: {}, clientUserMessageId: "a" });
+  expect(gateway.pauseForLoginReload(false)).toBe(true);
+  expect(await gateway.confirmLoginReload(async () => false)).toBe(false);
+  gateway.resumeAfterLoginReload(false);
+  expect(gateway.pauseForHostUpdate()).toBe(false);
+  expect(gateway.pauseForLoginReload(false)).toBe(true);
+  expect(await gateway.confirmLoginReload(async () => true)).toBe(true);
+  gateway.resumeAfterLoginReload(true);
+  expect(queue.list()[0]?.status).toBe("paused");
+  expect(bridge.calls.some(c => c.method === "turn/start")).toBe(false);
+  expect(stale).not.toHaveBeenCalled();
   expect(gateway.pauseForHostUpdate()).toBe(true);
   gateway.resumeAfterHostUpdate();
 });

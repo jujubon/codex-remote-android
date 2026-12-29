@@ -28,6 +28,13 @@ function Find-ReconnectedServer($launchers, $binary) {
         $original = $rows | Where-Object { $_.ProcessId -eq $child.ParentProcessId -and $_.Name -eq 'node.exe' -and
             $_.CreationDate -le $child.CreationDate -and $_.CommandLine -match '\\apps\\server\\dist\\start-(shared|cockpit)\.js(?:"|\s|$)' }
         if ($original) { return $child }
+        # The original launcher may have crashed. The recovery manager is
+        # recorded only after checking the same worker, profile and login.
+        if ($entry.manager -and $entry.managerBirth -ceq [string](Get-Process -Id $entry.manager).StartTime.ToUniversalTime().Ticks) {
+            $manager = $rows | Where-Object { $_.ProcessId -eq $entry.manager -and $_.Name -eq 'node.exe' -and
+                $_.CommandLine -match '\\apps\\server\\dist\\start-(shared|cockpit)\.js(?:"|\s|$)' }
+            if ($manager) { return $child }
+        }
     } catch { return }
 }
 if ($main.Count -gt 1) { Result 'multiple'; return }

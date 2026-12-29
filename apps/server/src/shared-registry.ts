@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, unlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { codexLoginIdentity } from "./codex-login-watch.js";
 import { asRecord } from "./gateway-values.js";
-import { publishEndpoint, sharedDescriptor, type WorkerDescriptor } from "./shared-windows.js";
+import { ExpiredWorker, publishEndpoint, retireRecovered, sharedDescriptor, type WorkerDescriptor } from "./shared-windows.js";
 import { SharedRpc, type Endpoint } from "./shared-turns.js";
 import { releaseLog, releaseWhenIdle } from "./shared-release.js";
 import type { ChildProcess } from "node:child_process";
@@ -52,8 +52,31 @@ export async function workerFiles(file: string) {
   });
 }
 
+type WorkerFile = Awaited<ReturnType<typeof workerFiles>>[number];
+
+// A dead process can leave a file behind and its PID can be reused. Only
+// exclude an entry after a positive identity check. Ambiguity blocks creation.
+export async function readWorker(row: WorkerFile, read = sharedDescriptor) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const d = await read(row.file);
+      if (d.pid !== row.pid || d.instance !== row.instance || !d.workerBirth)
+        throw new Error("Mismatched worker record");
+      return d;
+    } catch (error) {
+      if (error instanceof ExpiredWorker) return;
+      try { await stat(row.file); }
+      catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return; throw err; }
+      if (attempt) throw new Error("Worker identity not confirmed");
+      await delay(180);
+    }
+  }
+}
+
 export async function otherWorkers(file: string, currentPid: number) {
-  return (await workerFiles(file)).some(w => w.pid !== currentPid);
+  const others = (await workerFiles(file)).filter(w => w.pid !== currentPid);
+  for (const worker of others) if (await readWorker(worker)) return true;
+  return false;
 }
 
 // One owner runs the idle checks. A second launcher holds a pipe for the entire
@@ -74,6 +97,9 @@ export class WindowLease {
     if (this.generation() !== value) return false;
     this.retiring = true;
     return true;
+  };
+  cancelRetirement = (value: number) => {
+    if (this.retiring && value === this.epoch) { this.retiring = false; this.epoch++; }
   };
 }
 
@@ -111,15 +137,32 @@ function publication(file: string, endpoint: WorkerDescriptor) {
 async function reconnect(file: string, profile: string, check: () => Promise<string | undefined>): Promise<WindowService | undefined> {
   const files = await workerFiles(file);
   if (!files.length) return;
-  if (files.length > 8) throw new Error("Ambiguous worker set");
-  const candidates = await Promise.all(files.map(async row => {
-    const d = await sharedDescriptor(row.file).catch(() => undefined);
-    if (d?.profile === profile && d.account && d.pid === row.pid && d.instance === row.instance) return d;
-  }));
-  const matches = candidates.filter((d): d is WorkerDescriptor => !!d);
+  const candidates: WorkerDescriptor[] = [];
+  for (let i = 0; i < files.length; i += 4) {
+    const batch = await Promise.all(files.slice(i, i + 4).map(row => readWorker(row)));
+    for (const d of batch) if (d) candidates.push(d);
+    if (candidates.length > 8) throw new Error("Ambiguous worker set");
+  }
+  if (candidates.some(d => !d.profile || !d.account)) throw new Error("Unidentified worker");
+  const matches = candidates.filter(d => d.profile === profile);
   if (!matches.length) return;
   if (matches.length !== 1) throw new Error("Ambiguous execution profile");
   const endpoint = matches[0];
+  if (endpoint.recoverable) {
+    const monitor = await SharedRpc.open(endpoint);
+    try {
+      const row = files.find(w => w.instance === endpoint.instance)!;
+      if (await serverAccount(monitor, endpoint.pid) !== endpoint.account || await check() !== profile)
+        throw new Error("Original login changed");
+      const verified = await readWorker(row);
+      if (!verified?.recoverable || verified.workerBirth !== endpoint.workerBirth || verified.token !== endpoint.token)
+        throw new Error("Owner changed during recovery");
+      return await manage(file, { ...endpoint, manager: process.pid, recoverable: undefined }, monitor);
+    } catch {
+      monitor.close();
+      throw new Error("Orphaned worker could not be safely recovered");
+    }
+  }
   let socket = await claim(endpoint);
   // A fast restart may see the previous transport finishing its last write.
   for (let retry = 0; !socket && retry < 4; retry++) {
@@ -161,6 +204,7 @@ export async function windowService(file: string, profile: () => Promise<string 
       guard.once("error", reject);
       guard.listen("\\\\.\\pipe\\RoveDock-start-" + pathKey, resolve);
     });
+    if (!initial && (await workerFiles(file)).length) throw new Error("Login unavailable");
     const reused = initial && await reconnect(file, initial, check);
     if (reused) return reused;
     return await register(file, start, initial, check);
@@ -173,7 +217,24 @@ async function register(file: string, start: () => Promise<Execution>, initial: 
   if (!cli.pid) throw new Error("Missing worker identity");
   const pid = cli.pid;
   const instance = randomUUID();
-  const record: WorkerDescriptor = { ...endpoint, pid, instance };
+  const record: WorkerDescriptor = { ...endpoint, pid, instance, manager: process.pid };
+  const account = initial && await serverAccount(monitor, pid).catch(() => undefined);
+  if (account && initial === await check()) Object.assign(record, { profile: initial, account });
+  return manage(file, record, monitor, cli);
+}
+
+async function stopChild(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  if (!child.kill()) return false;
+  return new Promise<boolean>(resolve => {
+    const onExit = () => { clearTimeout(timer); resolve(true); };
+    const timer = setTimeout(() => { child.off("exit", onExit); resolve(false); }, 5000);
+    child.once("exit", onExit);
+  });
+}
+
+async function manage(file: string, record: WorkerDescriptor, monitor: SharedRpc, cli?: ChildProcess): Promise<WindowService> {
+  const { pid, instance } = record;
   const path = join(folder(file), pid + "-" + instance + ".dpapi");
   const lease = new WindowLease();
   let active: Socket | undefined;
@@ -188,8 +249,6 @@ async function register(file: string, start: () => Promise<Execution>, initial: 
   });
   broker.on("error", () => {});
   try {
-    const account = initial && await serverAccount(monitor, pid).catch(() => undefined);
-    if (account && initial === await check()) Object.assign(record, { profile: initial, account });
     await mkdir(folder(file), { recursive: true });
     await new Promise<void>((resolve, reject) => {
       broker.once("error", reject);
@@ -199,21 +258,52 @@ async function register(file: string, start: () => Promise<Execution>, initial: 
   } catch {
     broker.close();
     monitor.close();
-    if (cli.exitCode === null) cli.kill(); // no desktop input has been accepted
+    if (cli?.exitCode === null) cli.kill(); // only a brand new child, never an adopted worker
     throw new Error("Could not register the shared worker");
   }
+  let cleaned = false;
   const clean = () => {
+    if (cleaned) return;
+    cleaned = true;
     broker.close();
     active?.destroy();
     void unlink(path).catch(() => {}); // this instance's private, disposable descriptor
   };
-  cli.once("exit", clean);
-  if (cli.exitCode !== null || cli.signalCode !== null) { clean(); throw new Error("Worker exited"); }
+  cli?.once("exit", clean);
+  if (cli && (cli.exitCode !== null || cli.signalCode !== null)) { clean(); throw new Error("Worker exited"); }
+  const recovered = {
+    pid, signalCode: null, kill: () => false,
+    get exitCode() {
+      if (cleaned) return 0;
+      try { process.kill(pid, 0); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") { clean(); return 0; } }
+      return null;
+    },
+  };
   return { endpoint: record, monitor, publish: publication(file, record),
     async finish() {
       lease.detach();
-      await releaseWhenIdle(cli, monitor, endpoint, {
+      await releaseWhenIdle(cli ?? recovered, monitor, record, {
         report: releaseLog(file, pid), generation: lease.generation, retire: lease.retire,
+        cancelRetirement: lease.cancelRetirement,
+        terminate: async () => {
+          if (cli) return stopChild(cli);
+          const done = await retireRecovered(path, record);
+          if (done) clean();
+          return done;
+        },
+        connect: async () => {
+          if (!cli) {
+            try {
+              const live = await sharedDescriptor(path);
+              if (live.workerBirth !== record.workerBirth || live.manager !== process.pid) throw new ExpiredWorker();
+            } catch (error) {
+              if (error instanceof ExpiredWorker) clean();
+              throw error;
+            }
+          }
+          return SharedRpc.open(record);
+        },
       });
     },
   };

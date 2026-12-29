@@ -98,6 +98,7 @@ export class MobileGateway {
   private pendingUsage?: Promise<AccountUsage>;
   private accountSwitching = false;
   private verifyUsageAccount?: () => Promise<boolean>;
+  private loginSuperseded = false;
 
   readAccountUsage(): Promise<AccountUsage> {
     if (this.accountSwitching) return Promise.reject(new GatewayRequestError("account_switching", "正在切换 Codex 账号，稍后会自动读取新额度。"));
@@ -215,6 +216,7 @@ export class MobileGateway {
   private readonly nativeDesktopModelOverrides = new Map<string, { model: string; effort: string | null }>();
   private readonly mobileThreads = new Set<string>();
   private readonly detachedTurns = new Map<string, string>();
+  private readonly sharedTurnIds = new Map<string, string>();
   // threadSource records who created a conversation, not who may write it now.
   private readonly handoffDirectory: string;
   private readonly desktopHandoffs = new Set<string>();
@@ -1503,12 +1505,42 @@ export class MobileGateway {
   }
 
   resumeAfterAccountSwitch(verifyUsageAccount?: () => Promise<boolean>, applied = false, pending?: PendingLogin): void {
-    if (applied) this.mobileDispatch.replace(pending);
+    if (applied) {
+      this.loginSuperseded = false;
+      this.mobileDispatch.replace(pending);
+    }
     this.finishLoginChange(verifyUsageAccount ?? (applied ? undefined : this.verifyUsageAccount), applied);
   }
 
+  pauseForLoginReload(deferred: boolean): boolean {
+    if (this.accountSwitching || this.hostUpdating) return false;
+    if (!deferred && this.mobileDispatch.blocked && !this.loginSuperseded) {
+      // A second switch outside RoveDock supersedes the phone's target. A
+      // delayed verification for the first account must not release the queue.
+      this.loginSuperseded = true;
+      this.pendingUsage = undefined;
+      this.verifyUsageAccount = async () => false;
+      this.mobileDispatch.replace({ deferred: true });
+    }
+    return deferred || this.loginSuperseded
+      ? this.canReloadCodexBridge() && this.pauseForAccountSwitch(true)
+      : this.pauseForAccountSwitch();
+  }
+
+  async confirmLoginReload(confirmed: () => Promise<boolean>) {
+    if (!this.loginSuperseded) return true;
+    if (!await confirmed()) return false;
+    const queued = this.promptQueue?.list().filter(item => item.status === "queued") ?? [];
+    for (const threadId of new Set(queued.map(item => item.threadId)))
+      await this.pausePromptQueue(threadId, "电脑再次切换了账号，请核对当前账号后再恢复队列。");
+    return true;
+  }
+
   resumeAfterLoginReload(applied: boolean): void {
-    if (applied) this.mobileDispatch.reloaded();
+    if (applied) {
+      this.loginSuperseded = false;
+      this.mobileDispatch.reloaded();
+    }
     this.finishLoginChange(this.mobileDispatch.blocked ? this.verifyUsageAccount : undefined, applied);
   }
 
@@ -1646,7 +1678,7 @@ export class MobileGateway {
   }
 
   private projectOwnership(thread: Record<string, unknown>): Record<string, unknown> {
-    if (typeof thread.id !== "string" || (!this.handedOff(thread.id) && !thread.sharedTurnId)) return thread;
+    if (typeof thread.id !== "string" || (!this.handedOff(thread.id) && !thread.sharedTurnId && !this.sharedTurnIds.has(thread.id))) return thread;
     // Older phones also infer ownership from the original source tag.
     return { ...thread, ...(isMobileThreadSource(thread.threadSource) ? { threadSource: undefined } : {}),
       mobileManaged: false, mobileRuntimeActive: false, mobileActiveTurnId: undefined };
@@ -2102,18 +2134,22 @@ export class MobileGateway {
   private observeSharedTurn(id: string, data: DesktopSnapshot | undefined) {
     if (!data || data.thread.id !== id) return;
     const turnId = data.thread.sharedTurnId;
+    if (typeof turnId === "string" && turnId) this.sharedTurnIds.set(id, turnId);
     if (data.thread.sharedDetached === true && typeof turnId === "string") {
       this.detachedTurns.set(id, turnId);
       return;
     }
-    const prior = this.detachedTurns.get(id);
+    const prior = this.sharedTurnIds.get(id);
     if (!prior) return;
     // A lost reader or an unfinished rollout can look like an interruption.
     // Only a live shared writer or a terminal record releases the restriction.
-    if (turnId || data.turns.some(turn => turn.id === prior &&
+    if (turnId) this.detachedTurns.delete(id);
+    else if (data.turns.some(turn => turn.id === prior &&
       (["completed", "failed", "cancelled", "canceled"].includes(String(turn.status))
-        || (turn.status === "interrupted" && Number(turn.completedAt ?? turn.completedAtMs) > 0))))
+        || (turn.status === "interrupted" && Number(turn.completedAt ?? turn.completedAtMs) > 0)))) {
       this.detachedTurns.delete(id);
+      this.sharedTurnIds.delete(id);
+    }
   }
 
   private async readSharedThread(id: string) {
@@ -2681,7 +2717,7 @@ export class MobileGateway {
   }
 
   private projectSummary(summary: ThreadSummary): ThreadSummary {
-    return summary.mobileManaged && this.handedOff(summary.id) ? { ...summary, mobileManaged: false } : summary;
+    return this.sharedTurnIds.has(summary.id) || this.handedOff(summary.id) ? { ...summary, mobileManaged: false } : summary;
   }
 
   private upsertThreadSummary(summary: ThreadSummary): void {
@@ -2815,7 +2851,7 @@ export class MobileGateway {
         return { turns: [], cachedTurns: [], history: undefined };
       });
     const metadata = this.projectOwnership(threadMetadataFromPayload(metadataPayload, threadId));
-    if (metadata.sharedTurnId || this.handedOff(threadId)) mobile = false;
+    if (metadata.sharedTurnId || this.sharedTurnIds.has(threadId) || this.handedOff(threadId)) mobile = false;
     await this.membership.refreshProjectMembership();
     if (metadata.threadSource === MOBILE_PROJECTLESS_SOURCE) this.mobileProjectlessIds.add(threadId);
     const nativeSettings = !mobile && this.useNativeDesktop(threadId) ? this.nativeDesktopModelOverrides.get(threadId) : undefined;
