@@ -40,6 +40,13 @@ describe("owner experiment controls", () => {
     expect(JSON.stringify(data)).not.toContain("private");
     expect(JSON.stringify(data)).not.toContain('"pid"');
   });
+  it("separates elapsed and CPU time and omits unavailable values", async () => {
+    const { manager, request } = mock();
+    request.mockResolvedValueOnce({ ...response, rows: [{ ...row, elapsed: 3600, cpu: 75, resident: 120, checkpointAt: 123 }] });
+    expect(await manager.handle({ source: "local", op: "list" })).toMatchObject({ rows: [
+      { checkpointAt: 123, resources: "已历时 1 时 0 分  ·  累计 CPU 1 分 15 秒  ·  驻留内存 120 MiB" }] });
+    expect(JSON.stringify(await manager.handle({ source: "local", op: "list" }))).not.toContain("MiB");
+  });
   it("disables controls if any part of an inventory cannot be verified", async () => {
     const { manager, request } = mock();
     request.mockResolvedValueOnce({ ...response, rows: [row, row] });

@@ -10,6 +10,8 @@ import { CompanionUpdates } from "../src/companion-updates.js";
 import { canAccessHttp } from "../src/device-permissions.js";
 import { HostUpdateWork, startsDeviceWork } from "../src/host-update-work.js";
 
+vi.mock("../src/config.js", () => ({ HOST_VERSION: "2.18.0" }));
+
 const script = new URL("../../../windows/Update-Companion.ps1", import.meta.url);
 const version = "99.0.0";
 
@@ -34,6 +36,44 @@ describe("Windows companion update cancellation", () => {
   afterEach(async () => {
     updates.close();
     await rm(home, { recursive: true, force: true });
+  });
+
+  it("limits rollback to the verified pair, requires explicit confirmation and will not adopt a duplicate", async () => {
+    expect(updates.rollbackTarget).toBe("2.17.0");
+    await expect(updates.start("2.17.0", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.18.0", "2.17.0", "yes")).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.18.1", "2.17.0", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.18.0", "2.14.1", true)).rejects.toMatchObject({ httpStatus: 409 });
+    expect(await updates.status()).toBeUndefined();
+    const receipt = await updates.rollback("2.18.0", "2.17.0", true);
+    expect(receipt).toMatchObject({ version: "2.17.0", rollbackFrom: "2.18.0", stage: "pending" });
+    expect(receipt.attemptId).toMatch(/^[a-f0-9]{32}$/);
+    await expect(updates.rollback("2.18.0", "2.17.0", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.start(version, true)).rejects.toMatchObject({ httpStatus: 409 });
+    expect(await updates.cancel(receipt.attemptId)).toEqual({ version: "2.17.0", stage: "cancelled" });
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to rollback during active work or with an old updater", async () => {
+    const pause = vi.fn(() => true);
+    const unknown = new CompanionUpdates(pause, resume, marker, async () => { throw new Error("offline"); });
+    await expect(unknown.rollback("2.18.0", "2.17.0", true)).rejects.toThrow("状态未核实");
+    expect(pause).not.toHaveBeenCalled();
+    const occupied = new CompanionUpdates(() => false, resume, marker);
+    await expect(occupied.rollback("2.18.0", "2.17.0", true)).rejects.toThrow("任务正在运行");
+    await writeFile(updater, "# RoveDock update gate v1");
+    await expect(updates.rollback("2.18.0", "2.17.0", true)).rejects.toThrow("不支持安全回退");
+    expect(await updates.status()).toBeUndefined();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("does not grant diagnostic refresh or rollback to secondary devices", () => {
+    for (const path of ["/api/device/update/rollback", "/api/device/compatibility"]) {
+      expect(canAccessHttp({ kind: "owner" }, "POST", path)).toBe(true);
+      expect(canAccessHttp({ kind: "device", id: "d", label: "test", permissions: ["chat","approvals","files","control"] }, "POST", path)).toBe(false);
+    }
+    expect(startsDeviceWork("POST", "/api/device/update/rollback")).toBe(false);
+    expect(startsDeviceWork("POST", "/api/device/compatibility")).toBe(true);
   });
 
   it("releases the busy guard once and rejects an old cancellation after an immediate same-version retry", async () => {
@@ -173,6 +213,15 @@ function Read-Health { throw 'Unexpected activation' }
     } finally {
       await release("locked"); await release("late"); await job;
     }
+  }, 20000);
+
+  it.skipIf(process.platform !== "win32")("checks the locally pinned prior asset instead of accepting the mocked latest version", async () => {
+    await mkdir(join(home, "apps/server/dist"), { recursive: true });
+    await writeFile(join(home, "apps/server/dist/config.js"), 'export const HOST_VERSION = "2.18.0";');
+    await updates.rollback("2.18.0", "2.17.0", true);
+    await worker("corrupt");
+    await expect(access(join(home, "install"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await updates.status()).toEqual({ version: "2.17.0", stage: "failed", failure: "integrity" });
   }, 20000);
 
   it.skipIf(process.platform !== "win32")("rejects a same-size corrupted archive before claiming installation", async () => {

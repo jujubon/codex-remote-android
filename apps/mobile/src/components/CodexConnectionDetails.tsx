@@ -1,4 +1,11 @@
 import type { CodexCompatibility } from '../types/protocol';
+import { useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import type { RemoteConfig } from '../lib/configStore';
+import { deviceRequest } from '../lib/deviceTools';
+import { connectionReport } from '../lib/connectionReport';
+import { saveBackup } from '../lib/saveBackup';
 import './codex-connection-details.css';
 
 const desktopProtocolLabels = { ready: '已连接', offline: '未连接', disabled: '已关闭', incompatible: '协议待适配' } as const;
@@ -15,13 +22,40 @@ function checkTime(at: number) {
   });
 }
 
-export function CodexConnectionDetails({ status }: { status: CodexCompatibility }) {
+export function CodexConnectionDetails({ status, config, hostVersion }: {
+  status: CodexCompatibility; config?: RemoteConfig; hostVersion?: string;
+}) {
+  const [feedback, setFeedback] = useState('');
+  const [pending, setPending] = useState<'check' | 'save'>();
+  const busy = useRef(false);
   const { desktopReadMode: mode, desktopIpc, diagnostics } = status;
+  const tools = diagnostics?.nativeTools;
+  const launcher = diagnostics?.launcher;
   const archive = diagnostics?.archiveCheck;
   const ready = status.appServer === 'ready';
   const shared = diagnostics?.sharedControl;
   const direct = desktopIpc === 'ready';
+  async function run(action: 'check' | 'save') {
+    if (!config || busy.current) return;
+    busy.current = true;
+    setPending(action);
+    setFeedback('');
+    try {
+      if (action === 'check') {
+        const result = await deviceRequest<{ checked: boolean }>(config, 'compatibility', {});
+        setFeedback(result.checked ? '已核对，请查看最新状态。' : '服务未就绪或正在核对，请稍后再试。');
+      } else {
+        const version = Capacitor.getPlatform() === 'android' ? await CapacitorApp.getInfo().then(i => i.version).catch(() => undefined) : undefined;
+        const result = await saveBackup('RoveDock-Connection-' + new Date().toISOString().slice(0, 10) + '.json',
+          connectionReport(status, hostVersion, version));
+        setFeedback(result === 'requested' ? '已请求下载，请查看浏览器。' : result ? '诊断报告已保存。' : '已取消保存。');
+      }
+    } catch {
+      setFeedback(action === 'save' ? '无法保存，请重新选择位置。' : '未取得检测结果，请稍后重试。');
+    } finally { busy.current = false; setPending(undefined); }
+  }
   return <div className="codex-connection-details">
+    {launcher?.newerDesktop && <p className="computer-feedback" role="status">已检测到新的 Codex 安装。等当前任务结束后正常重开桌面和配套服务，再核对版本。</p>}
     <dl className="computer-check-results" aria-label="Codex 对话状态">
       <div>
         <dt>Codex 对话服务</dt>
@@ -60,6 +94,29 @@ export function CodexConnectionDetails({ status }: { status: CodexCompatibility 
     <details>
       <summary>高级诊断</summary>
       <dl className="computer-check-results">
+        {diagnostics && <>
+          <div>
+            <dt>原生桌面接口</dt>
+            <dd>{tools ? '已识别' : '待核实'}</dd>
+            <small>{tools ? ['读取', tools.send && '发送', tools.create && '新建', tools.open && '打开'].filter(Boolean).join(' · ')
+              : '启动 Codex 后再核对。历史补同步仍可单独工作。'}</small>
+          </div>
+          <div>
+            <dt>引导与停止</dt>
+            <dd>{direct || shared === 'available' ? '按轮次核对' : '待核实'}</dd>
+            <small>审批只在收到有效请求后显示。断开的共享轮次仅可停止，操作前再次核对。</small>
+          </div>
+          <div>
+            <dt>共享重连</dt>
+            <dd>{diagnostics.sharedReconnect === 'supported' ? '支持原服务重连' : diagnostics.sharedReconnect === 'legacy' ? '旧版启动器' : '待核实'}</dd>
+            <small>{diagnostics.sharedReconnect === 'legacy' ? '等任务结束后从新版入口正常启动。' : '重连前须在电脑任务中心确认原账号、服务和窗口状态。'}</small>
+          </div>
+          {launcher && <div>
+            <dt>Cockpit 启动入口</dt>
+            <dd>{launcher.cli && launcher.shortcut ? '已配置' : '部分待核实'}</dd>
+            <small>指定应用{launcher.shortcut ? '已配置' : '待核实'} · 桌面 CLI {launcher.cli ? '已配置' : '待核实'}。检查不会切号。</small>
+          </div>}
+        </>}
         <div>
           <dt>Codex App Server</dt>
           <dd>{ready ? '已就绪' : '未就绪'}</dd>
@@ -76,5 +133,16 @@ export function CodexConnectionDetails({ status }: { status: CodexCompatibility 
         </div>
       </dl>
     </details>
+    {config && <div className="control-check">
+      {diagnostics?.checkedAt && <small>最近检测 {checkTime(diagnostics.checkedAt)} · 只核对接口，不执行对话操作。</small>}
+      <div>
+        {(diagnostics?.checkedAt || launcher) && <button type="button" className="secondary-button"
+          onClick={() => void run('check')} disabled={!!pending || status.readCheck === 'checking'}>{pending === 'check' ? '检测中…' : '重新检测'}</button>}
+        <button type="button" className="secondary-button" disabled={!!pending}
+          onClick={() => void run('save')}>{pending === 'save' ? '正在保存…' : '导出脱敏诊断'}</button>
+      </div>
+      <small>仅保存版本和连接状态，不含账号、路径、地址、对话和日志。</small>
+      {feedback && <p role="status">{feedback}</p>}
+    </div>}
   </div>;
 }

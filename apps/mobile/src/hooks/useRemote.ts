@@ -1,6 +1,6 @@
 import { useAttentionNotifications } from './useAttentionNotifications';
 import { useConversationUploads } from './useConversationUploads';
-import { sharedControlFor } from '../lib/threadControl';
+import { sharedControlFor, turnControls } from '../lib/threadControl';
 import { useMessageStream } from './useMessageStream';
 import { useModelReceipt } from './useModelReceipt';
 import { HistoryRequests } from '../lib/historyRequests';
@@ -119,6 +119,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const [mobileManagedSupported, setMobileManagedSupported] = useState(false);
   const [desktopIpcReady, setDesktopIpcReady] = useState<boolean>();
   const [compatibility, setCompatibility] = useState<CodexCompatibility>();
+  const pendingLogin = useRef(false);
   const [deviceAccess, setDeviceAccess] = useState<DeviceAccess>();
   const [imagePreviews] = useState(() => new HostImagePreviews());
   useEffect(() => () => imagePreviews.clear(), [imagePreviews, config, phase, lastConnectedAt, deviceAccess]);
@@ -890,6 +891,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           setUsage(null);
           if (usageSwitching.current) setUsageStatus('正在切换账号，稍后自动读取新额度。');
           else if (message.codexReady) refreshUsage();
+          pendingLogin.current = message.codexCompatibility?.diagnostics?.loginPending === true;
           setCompatibility(message.codexCompatibility);
           setDeviceAccess(message.deviceAccess);
           setAntigravityAvailable(message.antigravityAvailable === true);
@@ -945,6 +947,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           break;
         }
         case 'codex.compatibility':
+          pendingLogin.current = message.status.diagnostics?.loginPending === true;
           setCompatibility(message.status);
           break;
         case 'status':
@@ -1663,7 +1666,14 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       return false;
     }
     const antigravity = threadsRef.current.find(thread => thread.id === threadId)?.assistant === 'antigravity';
-    if (!antigravity && usageSwitching.current) {
+    const expectedTurnId = deliveryMode === 'steer' ? turnIdsRef.current[threadId] : undefined;
+    const blockedByLogin = () => {
+      if (antigravity || (!usageSwitching.current && !pendingLogin.current)) return false;
+      const target = threadsRef.current.find(t => t.id === threadId);
+      return !expectedTurnId || target?.sharedTurnId || !target?.mobileManaged || !target.mobileRuntimeActive
+        || turnIdsRef.current[threadId] !== expectedTurnId;
+    };
+    if (blockedByLogin()) {
       if (!question) setLastError('正在切换 Codex 账号，连接恢复后即可发送。');
       return false;
     }
@@ -1675,7 +1685,6 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       if (!question) setLastError('正在确认模型设置，请稍后再发送。');
       return false;
     }
-    const expectedTurnId = deliveryMode === 'steer' ? turnIdsRef.current[threadId] : undefined;
     const sharedControl = expectedTurnId && threadsRef.current.find(t => t.id === threadId)?.sharedTurnId === expectedTurnId;
 
     const appendLocalSystemMessage = (title: string, body: string) => {
@@ -1844,7 +1853,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         return false;
       }
     }
-    if (stopOnly() || (!antigravity && usageSwitching.current)) {
+    if (stopOnly() || blockedByLogin()) {
       updateLocalMessage(() => undefined);
       if (!question && selectedThreadRef.current === threadId) setLastError(stopOnly() ? blocked : '正在切号，消息没有发送。草稿已保留。');
       return false;
@@ -1893,7 +1902,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       return false;
     }
     updateLocalMessage(item => item.deliveryState === 'sending'
-      ? { ...item, deliveryState: accepted ? undefined : 'unconfirmed' }
+      ? { ...item, deliveryState: accepted ? undefined : 'unconfirmed', deliveryAcknowledged: accepted || item.deliveryAcknowledged }
       : item);
     if (accepted && selectedThreadRef.current === threadId) interactionFeedback('send');
     return accepted;
@@ -1908,7 +1917,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     const id = questionReplies.begin(threadId, group, answers, custom, messagesByThreadRef.current[threadId] ?? [], turnId, checkOnly);
     if (!id) return;
     const running = ['running', 'waiting_input', 'waiting_approval'].includes(thread.state);
-    const steer = thread.mobileManaged ? thread.mobileRuntimeActive === true && codexReady : !(desktopOnly && desktopIpcReady === false);
+    const steer = turnControls(thread, turnId, true, desktopOnly, desktopIpcReady, codexReady).canSteer;
     const mode = running && turnId && steer && !thread.sharedTurnId ? 'steer' : 'auto';
     void sendMessage(encodeAsyncAnswers(group, answers), [], mode, true, undefined, undefined,
       { requestId: id, turnId: group[0]?.turnId }).then(ok => questionReplies.finish(id, ok), () => questionReplies.finish(id, false));
@@ -1941,10 +1950,10 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const interrupt = useCallback(() => {
     const threadId = selectedThreadRef.current;
-    if (!threadId) return;
+    if (!threadId || threadId !== selectedThreadId) return;
     const turnId = turnIds[threadId];
-    if (!turnId) {
-      setLastError('尚未收到当前 turnId，暂时无法中断');
+    if (!turnId || turnIdsRef.current[threadId] !== turnId) {
+      setLastError('当前轮次已变化，请核实后再停止。');
       return;
     }
     const sent = socketRef.current?.send({
@@ -1955,7 +1964,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       turnId,
     });
     if (!sent) setLastError('连接已断开，重新连接后再停止。');
-  }, [turnIds]);
+  }, [selectedThreadId, turnIds]);
 
   const resolveApproval = useCallback((approvalId: string, decision: ApprovalDecision) => {
     const response = approvalResponse(approvalsRef.current, approvalId, decision, createRequestId('approval'));
@@ -2152,6 +2161,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     resetRemoteCacheState();
     selectedThreadRef.current = null;
     setSelectedThreadId(null);
+    pendingLogin.current = false;
     setCompatibility(undefined);
     setDeviceAccess(undefined);
     await pendingWrites;
@@ -2201,12 +2211,8 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
     [approvals, selectedThreadId, selectedThread?.assistant],
   );
   const running = selectedThread?.state === 'running' || selectedThread?.state === 'waiting_input' || selectedThread?.state === 'waiting_approval';
-  const isAntigravity = selectedThread?.assistant === 'antigravity';
-  const sharedOwner = phase === 'connected' && selectedThread ? sharedControlFor(selectedThread, turnIds[selectedThread.id]) : undefined;
-  const detached = sharedOwner === 'stopOnly';
-  const canSteer = isAntigravity || detached ? false : sharedOwner === 'shared' ? true
-    : selectedThread?.mobileManaged ? selectedThread.mobileRuntimeActive === true && codexReady : !(desktopOnly && desktopIpcReady === false);
-  const canInterrupt = (canSteer || isAntigravity || detached) && Boolean(selectedThreadId && turnIds[selectedThreadId]);
+  const { canSteer, canInterrupt } = turnControls(selectedThread ?? undefined,
+    selectedThread ? turnIds[selectedThread.id] : undefined, phase === 'connected', desktopOnly, desktopIpcReady, codexReady);
 
   const threadAttention = useMemo(() => Object.fromEntries(threads.flatMap(thread => {
     const target = attentionForThread(thread, approvals, promptQueueByThread[thread.id] ?? [],

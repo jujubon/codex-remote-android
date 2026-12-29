@@ -22,7 +22,7 @@ interface CodexBackgroundPluginApi {
   threadNotifications(command: CenterCommand & { scope: string }): Promise<NotificationSnapshot & { notify: boolean }>;
   addListener(eventName: 'threadNotificationsChanged', listener: () => void): Promise<PluginListenerHandle>;
   notifyApproval(options: { threadId: string; title?: string; text?: string; action?: string; alertKind?: 'approval' | 'input'; notificationId?: number }): Promise<void>;
-  notifyCompletion(options: { threadId: string; title?: string; text?: string; action?: string; notificationId?: number; needsAttention: boolean }): Promise<void>;
+  notifyCompletion(options: { threadId: string; title?: string; text?: string; action?: string; notificationId?: number; needsAttention: boolean; completed?: boolean }): Promise<void>;
   cancelNotification(options: { notificationId?: number; kind?: string; threadId?: string }): Promise<void>;
   consumePendingAction(): Promise<{ action: BackgroundAction | null }>;
   addListener(eventName: 'notificationAction', listener: (event: BackgroundAction) => void): Promise<PluginListenerHandle>;

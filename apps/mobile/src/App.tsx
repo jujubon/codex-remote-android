@@ -745,6 +745,10 @@ export function App() {
           onNotificationSettings={id => setNotificationTarget({ id })}
           notificationView={remote.notificationView}
           loginPending={remote.compatibility?.diagnostics?.loginPending}
+          controlUnavailable={(!remote.codexReady && (remote.selectedThread.mobileManaged || !remote.desktopOnly
+            || remote.compatibility?.desktopReadMode === 'unavailable')) || (!remote.running && remote.desktopOnly
+            && !remote.selectedThread.mobileManaged && remote.compatibility?.desktopIpc !== 'ready'
+            && remote.compatibility?.diagnostics?.nativeTools?.send === false)}
           readOnly={!canWriteChat}
           canTransfer={canTransfer}
           canChangePermissionMode={!pairedDevice}

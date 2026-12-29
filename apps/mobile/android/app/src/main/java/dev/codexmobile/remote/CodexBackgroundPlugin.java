@@ -282,7 +282,7 @@ public class CodexBackgroundPlugin extends Plugin {
                     id,
                     NotificationCompat.PRIORITY_HIGH,
                     NotificationCompat.CATEGORY_EVENT,
-                    true);
+                    true, false);
         } catch (RuntimeException error) {
             ledger.removeNotification(id);
             throw error;
@@ -312,7 +312,7 @@ public class CodexBackgroundPlugin extends Plugin {
             boolean needsAttention = Boolean.TRUE.equals(call.getBoolean("needsAttention"));
             showNotification(CodexNotificationChannels.taskChannel(needsAttention), "completion", threadId, action,
                     title, text, id, needsAttention ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_LOW,
-                    NotificationCompat.CATEGORY_EVENT, needsAttention);
+                    NotificationCompat.CATEGORY_EVENT, needsAttention, Boolean.TRUE.equals(call.getBoolean("completed")));
         } catch (RuntimeException error) {
             ledger.releaseCompletion(id);
             call.reject("Unable to show completion notification", error);
@@ -379,7 +379,8 @@ public class CodexBackgroundPlugin extends Plugin {
             int notificationId,
             int priority,
             String category,
-            boolean alert) {
+            boolean alert,
+            boolean completed) {
         CodexNotificationChannels.ensureCreated(getContext());
         Intent activityIntent = new Intent(getContext(), MainActivity.class)
                 .setAction(Intent.ACTION_MAIN)
@@ -411,7 +412,7 @@ public class CodexBackgroundPlugin extends Plugin {
                 != PackageManager.PERMISSION_GRANTED) {
             throw new SecurityException("Notification permission was revoked");
         }
-        NotificationManagerCompat.from(getContext()).notify(notificationId, builder.build());
+        ResultNotice.show(NotificationManagerCompat.from(getContext()), builder, notificationId, ResultNotice.tag(threadId, completed, channel));
         if (alert) CodexNotificationChannels.playVendorAlertFallback(getContext(), channel);
     }
 

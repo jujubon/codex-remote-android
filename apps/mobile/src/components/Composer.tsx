@@ -38,6 +38,8 @@ export type ReviewDraftMemory = { current: { text: string; attachments?: typeof 
 interface ComposerProps {
   assistantName?: string;
   waitForIdle?: boolean;
+  sendBlocked?: boolean;
+  steerOnly?: boolean;
   modelSwitchPending?: boolean;
   allowAttachments?: boolean;
   allowDisconnectedDraft?: boolean;
@@ -57,7 +59,7 @@ interface ComposerProps {
   onInterrupt: () => void;
 }
 
-export function Composer({ draftKey, answerKey, reviewMemory, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
+export function Composer({ draftKey, answerKey, reviewMemory, connected, running, onSend, onInterrupt, canInterrupt, canSteer = true, models, skills, inboxFile: selectedInboxFile, loadInboxPreview, onClearInboxFile, assistantName = 'Codex', waitForIdle = false, sendBlocked = false, steerOnly = false, modelSwitchPending = false, allowAttachments = true, allowDisconnectedDraft = false }: ComposerProps) {
   const [content, setContent] = useState(() => reviewMemory ? reviewMemory.current.text : readComposerDraft(draftKey));
   const [attachmentDraft, setAttachmentDraft] = useState(() => reviewMemory?.current.attachments ?? emptyAttachmentDraft);
   const [draftReady, setDraftReady] = useState(Boolean(reviewMemory));
@@ -191,7 +193,8 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
 
   const deliveryMode = waitForIdle ? 'auto' : effectiveDeliveryMode(running, selectedDeliveryMode, canSteer);
   const waitingForTurn = waitForIdle && running;
-  const readyToSend = connected && draftReady && !modelSwitchPending && !sending && !attachmentError && Boolean(content.trim() || hasAttachments);
+  const readyToSend = connected && !sendBlocked && (!steerOnly || deliveryMode === 'steer') && draftReady
+    && !modelSwitchPending && !sending && !attachmentError && Boolean(content.trim() || hasAttachments);
 
   function changeContent(value: string) {
     setContent(value);
@@ -240,7 +243,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
   const placeholder = sending
     ? '正在发送…'
     : !connected && !allowDisconnectedDraft ? '等待重新连接…' : modelSwitchPending ? '正在保存模型…'
-      : `给 ${assistantName} 发消息…`;
+      : sendBlocked ? '可先写下草稿…' : `给 ${assistantName} 发消息…`;
   const sendLabel = deliveryMode === 'queue' ? '排队' : deliveryMode === 'steer' ? '引导' : '发送';
 
   return (
@@ -266,7 +269,7 @@ export function Composer({ draftKey, answerKey, reviewMemory, connected, running
               className={`queue-mode-option${deliveryMode === 'queue' ? ' is-selected' : ''}`}
               aria-pressed={deliveryMode === 'queue'}
               onClick={() => setSelectedDeliveryMode('queue')}
-              disabled={sending}
+              disabled={sending || steerOnly}
             >
               <strong>排队下一轮</strong>
             </button>

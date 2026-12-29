@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -96,6 +96,21 @@ async function usesSharedLauncher(home: string): Promise<boolean> {
   } catch { return false; }
 }
 
+// Check only the two opt-in launch routes. Do not contact Cockpit or inspect
+// account data, and keep all paths out of the diagnostic payload.
+export async function cockpitLaunchRoutes(home = homedir(), cliPath = process.env.COCKPIT_CODEX_DESKTOP_CLI_PATH) {
+  const dir = join(home, ".codex-mobile-remote", "CodexShortcut");
+  const regular = (name: string) => lstat(join(dir, name)).then(s => s.isFile() && !s.isSymbolicLink(), () => false);
+  if (!await lstat(dir).then(s => s.isDirectory() && !s.isSymbolicLink(), () => false))
+    return { shortcut: false, cli: false };
+  const [configured, shortcut, original, adapter, root] = await Promise.all([
+    usesSharedLauncher(home), regular("CodexShortcut.exe"), regular("Original.lnk"),
+    regular("CockpitCodexCli.exe"), regular("desktop-root.txt"),
+  ]);
+  return { shortcut: configured && shortcut && original, cli: shortcut && adapter && root
+    && cliPath?.toLowerCase() === join(dir, "CockpitCodexCli.exe").toLowerCase() };
+}
+
 async function localStatus(home: string) {
   const preference = await cockpitDirectory(home);
   const directory = preference ?? join(home, ".cockpit_tools");
@@ -177,10 +192,28 @@ async function automation(home: string, command: Operation, timeout?: number): P
 }
 
 export class CockpitAccounts {
-  private operation?: SwitchStatus;
+  private current?: SwitchStatus;
+  private sequence = 0;
+  private history: { at: number; sequence: number; stage: SwitchStatus["stage"]; reason?: string }[] = [];
+  private get operation(): SwitchStatus | undefined { return this.current; }
+  private set operation(value: SwitchStatus) {
+    if (this.current?.id !== value.id) this.sequence++;
+    // Never journal a user-visible message verbatim. A queued request may
+    // contain a personal account label, and providers can return arbitrary text.
+    const message = value.message ?? "";
+    const reason = /再次切号|登录已变化/.test(message) ? "电脑登录已变化"
+      : /任务空闲|托管任务/.test(message) ? "等待已有任务"
+      : /窗口|桌面/.test(message) ? "桌面状态待核实"
+      : /回执/.test(message) ? "切换回执不完整"
+      : value.stage === "failed" ? "切换未完成，请在电脑核对"
+      : value.stage === "unverified" ? "登录状态待核实" : undefined;
+    this.history = [{ at: Date.now(), sequence: this.sequence, stage: value.stage, reason }, ...this.history].slice(0, 12);
+    this.current = value;
+  }
   private readonly idlePollMs = 5000;
   private idleTimer?: ReturnType<typeof setTimeout>;
-  private pendingConfirmation?: { operationId: string; email: string };
+  private pendingConfirmation?: { operationId: string; email: string; previous?: string };
+  private rechecking = false;
   private loginChanging = false;
   private accepting = false;
   private starting?: Promise<unknown>;
@@ -253,7 +286,8 @@ export class CockpitAccounts {
     const supports = this.desktop?.supportsIdle?.().catch(() => false);
     const email = operation?.stage === "switching" || this.loginChanging ? undefined : await this.currentEmail();
     if (operation?.stage === "unverified" && operation === this.operation &&
-      this.pendingConfirmation?.operationId === operation.id && this.pendingConfirmation.email === email) {
+      this.pendingConfirmation?.operationId === operation.id && this.pendingConfirmation.previous === undefined &&
+      this.pendingConfirmation.email === email) {
       this.operation = { ...operation, stage: "verified", message: undefined };
       this.pendingConfirmation = undefined;
     }
@@ -266,7 +300,7 @@ export class CockpitAccounts {
     return { accounts: accounts.map(({ id, key, label, plan }) => ({
       key, label: `${label} · ${key.slice(0, 4)}`, plan: quotas.get(key)?.plan ?? plan, subscriptionUntil: dates?.get(id), quota: quotas.get(key),
       current: !this.loginChanging && operation?.id === this.operation?.id && matches.length === 1 && matches[0]?.key === key,
-    })), operation: this.operation, supportsIdleSwitch: !!this.desktop?.idleDesktop && registered !== false };
+    })), ...this.status(), supportsIdleSwitch: !!this.desktop?.idleDesktop && registered !== false };
   }
 
   private async savedQuotas(accounts: Target[]) {
@@ -329,7 +363,33 @@ export class CockpitAccounts {
     } finally { this.accepting = false; }
   }
 
-  status() { return { operation: this.operation }; }
+  status() {
+    return { operation: this.operation, history: this.history,
+      canRecheck: !!this.pendingConfirmation && !this.loginChanging && this.pendingConfirmation.operationId === this.operation?.id };
+  }
+
+  async recheck(id: unknown) {
+    const job = this.operation, expected = this.pendingConfirmation;
+    if (this.rechecking || this.accepting || this.loginChanging || !expected || !job ||
+        job.id !== id || job.stage !== "unverified" || expected.operationId !== id)
+      throw conflict("当前账号或操作已变化，请刷新列表。");
+    this.rechecking = true;
+    try {
+      const stillCurrent = () => !this.loginChanging && !this.accepting && expected === this.pendingConfirmation && this.operation === job;
+      if (await this.currentEmail() !== expected.email || !stillCurrent()) throw conflict("尚未确认目标登录，未重复切号。");
+      let connection = job.connection;
+      if (expected.previous !== undefined) {
+        const verified = await this.desktop?.confirm(expected.previous, expected.email).catch(() => "unconfirmed" as const);
+        if (!verified || verified === "unconfirmed") throw conflict("尚未确认新窗口，请稍后再核实。");
+        connection = verified;
+      }
+      if (!stillCurrent() || await this.currentEmail() !== expected.email || !stillCurrent())
+        throw conflict("核实期间账号或操作发生变化，请刷新列表。");
+      this.pendingConfirmation = undefined;
+      this.operation = { id: job.id, stage: "verified", connection, desktop: connection ? "open" : job.desktop };
+      return this.status();
+    } finally { this.rechecking = false; }
+  }
 
   cancel(id: unknown, message = "已取消等待，本次未切换账号。"): SwitchStatus {
     if (typeof id !== "string" || this.operation?.id !== id || this.operation.stage !== "waiting")
@@ -432,6 +492,8 @@ export class CockpitAccounts {
             : "unconfirmed")
         : undefined;
       if (connection === "unconfirmed") {
+        if (previous !== undefined && identifiable && target.email)
+          this.pendingConfirmation = { operationId: operation.id, email: target.email, previous };
         this.operation = { id: operation.id, stage: "unverified", desktop: "unconfirmed",
           message: "Cockpit 已应用切换，但尚未核实新窗口和登录账号。请在电脑上核对，避免重复切换。" };
         return;

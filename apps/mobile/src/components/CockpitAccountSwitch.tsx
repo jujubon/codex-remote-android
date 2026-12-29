@@ -15,6 +15,21 @@ import './cockpit-quotas.css';
 
 type Operation = { id: string; stage: 'waiting' | 'cancelled' | 'switching' | 'verified' | 'unverified' | 'failed'; desktop?: 'open' | 'unconfirmed'; connection?: 'shared' | 'normal'; message?: string };
 type SwitchMode = 'idle' | 'now';
+type SwitchEntry = Pick<Operation, 'stage'> & { at: number; sequence: number; reason?: string };
+type SwitchStatus = { operation?: Operation; history?: SwitchEntry[]; canRecheck?: boolean };
+const stages = { waiting: '已预约', switching: '切换中', cancelled: '已取消', verified: '已核实', unverified: '待核实', failed: '未完成' };
+
+export function SwitchHistory({ history }: { history: SwitchEntry[] }) {
+  if (!history.length) return null;
+  return <details className="cockpit-history">
+    <summary>切换记录 · {history.length}</summary>
+    <small>仅保留本次电脑服务运行期间最近 12 条状态。相同序号属于同一次切号。</small>
+    <ol>{history.map(({ at, sequence, stage, reason }, i) => <li key={i}>
+      <time>{new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</time>
+      <span>#{sequence} · {stages[stage]}{reason && ' · ' + reason}</span>
+    </li>)}</ol>
+  </details>;
+}
 
 export function switchRequest(key: string, mode: SwitchMode, supportsIdleSwitch: boolean) {
   if (mode === 'now') return { key, confirm: true, allowTrayExit: true, switchDuringTasks: true };
@@ -98,6 +113,14 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   const [supportsIdleSwitch, setSupportsIdleSwitch] = useState(false);
   const [mode, setMode] = useState<SwitchMode>('idle');
   const [job, setJob] = useState<Operation>();
+  const [history, setHistory] = useState<SwitchEntry[]>([]);
+  const [canRecheck, setCanRecheck] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const updateStatus = useCallback((status: SwitchStatus) => {
+    setJob(status.operation);
+    setHistory(status.history ?? []);
+    setCanRecheck(status.canRecheck === true);
+  }, []);
   const [busy, setBusy] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
@@ -119,11 +142,16 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
 
   useEffect(() => {
     if (!expanded) return;
-    const tick = () => setNow(Date.now());
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      setNow(Date.now());
+      timer = setTimeout(tick, 60_000);
+    };
     tick();
-    const timer = setInterval(tick, 60_000);
     document.addEventListener('visibilitychange', tick);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', tick); };
   }, [expanded]);
 
   const refresh = useCallback(async (startIfOffline = false) => {
@@ -132,11 +160,11 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     setError('');
     setQuotaError(undefined);
     try {
-      const list = await deviceRequest<{ accounts: Account[]; operation?: Operation; supportsIdleSwitch?: boolean }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
+      const list = await deviceRequest<SwitchStatus & { accounts: Account[]; supportsIdleSwitch?: boolean }>(config, 'cockpit/accounts', startIfOffline ? {} : undefined);
       setNow(Date.now());
       setAccounts(list.accounts);
       setSupportsIdleSwitch(list.supportsIdleSwitch === true);
-      setJob(list.operation);
+      updateStatus(list);
       if (list.operation?.stage === 'verified' && confirmedOperation.current !== list.operation.id) {
         confirmedOperation.current = list.operation.id;
         latestOnVerified.current();
@@ -144,16 +172,31 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     } catch (failure) {
       setAccounts(undefined);
       // A queued request can still be cancelled when Cockpit itself is offline.
-      const status = await deviceRequest<{ operation?: Operation }>(config, 'cockpit/status').catch(() => undefined);
-      if (status) setJob(status.operation);
+      const status = await deviceRequest<SwitchStatus>(config, 'cockpit/status').catch(() => undefined);
+      if (status) updateStatus(status);
       setAccountError(failure);
     } finally { setBusy(false); setConnecting(false); }
-  }, [config]);
+  }, [config, updateStatus]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
   function setAccountError(failure: unknown) {
     setError(failure instanceof Error ? failure.message : '暂时无法连接 Cockpit Tools。');
+  }
+
+  async function recheck() {
+    if (!canRecheck || !job || busy || checking || job.stage !== 'unverified') return;
+    setChecking(true);
+    setBusy(true);
+    setError('');
+    try {
+      const status = await deviceRequest<SwitchStatus>(config, 'cockpit/recheck', { operationId: job.id });
+      updateStatus(status);
+      await refresh();
+    } catch (failure) {
+      await refresh();
+      setAccountError(failure);
+    } finally { setChecking(false); setBusy(false); }
   }
 
   async function switchAccount(account: Account) {
@@ -179,6 +222,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     try {
       const result = await deviceRequest<Operation>(config, 'cockpit/switch', { confirm: true, cancelOperationId: job.id });
       setJob(result);
+      await refresh();
     } catch (failure) {
       await refresh();
       setAccountError(failure);
@@ -204,14 +248,18 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
   useEffect(() => {
     if (busy || (!switching && !waiting)) return;
     let active = true;
+    let polling = false;
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + 200_000;
     async function poll() {
-      const result = await deviceRequest<{ operation?: Operation }>(config, 'cockpit/status').catch(() => undefined);
-      if (!active) return;
+      if (!active || document.hidden || polling) return;
+      polling = true;
+      const result = await deviceRequest<SwitchStatus>(config, 'cockpit/status').catch(() => undefined);
+      polling = false;
+      if (!active || document.hidden) return;
       const next = result?.operation;
       if (next?.id === job?.id && next && next.stage !== job?.stage) {
-        setJob(next);
+        updateStatus(result!);
         if (next.stage === 'verified' || next.stage === 'unverified') {
           void refresh();
         }
@@ -228,9 +276,14 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
       }
       timer = setTimeout(() => void poll(), waiting ? 5000 : 1500);
     }
-    timer = setTimeout(() => void poll(), 1200);
-    return () => { active = false; clearTimeout(timer); };
-  }, [busy, config, job?.id, job?.stage, refresh, switching, waiting]);
+    function visible() {
+      clearTimeout(timer);
+      if (!document.hidden) void poll();
+    }
+    if (!document.hidden) timer = setTimeout(() => void poll(), 1200);
+    document.addEventListener('visibilitychange', visible);
+    return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
+  }, [busy, config, job?.id, job?.stage, refresh, switching, waiting, updateStatus]);
 
   const search = accountFilter.trim().toLowerCase();
   const matches = search ? ordered?.filter(account =>
@@ -260,6 +313,9 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
     <DisclosurePanel id={panelId} open={expanded}><div className="cockpit-accounts-body">
       {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
       {status && <p className="computer-feedback" data-tone={job?.stage === 'failed' ? 'error' : undefined} role="status">{status}</p>}
+      {job?.stage === 'unverified' && canRecheck && <button className="secondary-button" type="button"
+        disabled={controlsDisabled} onClick={() => void recheck()}>{checking ? '核实中…' : '重新核实登录与窗口'}</button>}
+      <SwitchHistory history={history} />
       {waiting && <button type="button" className="secondary-button" disabled={busy} onClick={() => void cancelWaiting()}>取消等待</button>}
       {error && !accounts && <button type="button" className="secondary-button" disabled={controlsDisabled}
         onClick={() => void refresh(true)}>启动 Cockpit 并读取账号</button>}

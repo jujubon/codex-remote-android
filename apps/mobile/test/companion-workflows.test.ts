@@ -4,7 +4,7 @@ import { changeMark, parseMarks } from '../src/lib/threadMarks';
 import { issueReason, runningOrder, taskState } from '../src/lib/taskCenter';
 import { checkVolumes, parseVolume } from '../src/lib/backupVolumes';
 import { applyCenterCommand } from '../src/lib/notificationCenter';
-import { hostCompatibility } from '../src/lib/updates';
+import { hostActivationConfirmed, hostCompatibility, verifiedRollbackTarget } from '../src/lib/updates';
 import { defaultWorkbenchLayout, parseWorkbenchLayout } from '../src/lib/workbenchLayout';
 import { recordRoute, readRouteHistory, saveRouteHistory } from '../src/lib/sessionTools';
 import { readReceipts, saveReceipts, similarTransfer } from '../src/lib/fileCenter';
@@ -115,4 +115,14 @@ it('checks the encrypted set manifest, accepts legacy single files, and identifi
   expect(() => checkVolumes([first, { ...last, createdAt: 32 }])).toThrow('不同备份');
   expect(() => checkVolumes([{ ...first, digest: 'c'.repeat(64) }, last])).toThrow('清单不符');
   expect(() => parseVolume({ batch, index: 3, previous: [] })).toThrow();
+});
+
+it('accepts only the offered prior companion and requires an exact live activation receipt', () => {
+  expect(verifiedRollbackTarget('2.18.0', '2.17.0')).toBe('2.17.0');
+  expect(verifiedRollbackTarget('2.18.1', '2.17.0')).toBeUndefined();
+  expect(verifiedRollbackTarget('2.18.0', '2.16.0')).toBeUndefined();
+  expect(verifiedRollbackTarget('2.18.0', undefined)).toBeUndefined();
+  expect(hostActivationConfirmed(true, '2.18.0', '2.17.0')).toBe(false);
+  expect(hostActivationConfirmed(false, '2.17.0', '2.17.0')).toBe(false);
+  expect(hostActivationConfirmed(true, '2.17.0', '2.17.0')).toBe(true);
 });

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { NotificationCenter } from '../hooks/useNotificationCenter';
 import { useThreadMarks } from '../lib/threadMarks';
 import { NoticeSwipe } from './NoticeSwipe';
-import { noticeGroups } from '../lib/noticeGroups';
+import { categories, noticeCategory, prioritizedNotices, type NoticeCategory } from '../lib/noticeGroups';
 import { hubProject } from '../lib/conversationHub';
 import { eventLabels, noticeKey, type AlertMode } from '../lib/notificationCenter';
 import type { RemoteThread } from '../types/protocol';
@@ -40,6 +40,7 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
   const visible = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads]);
   const [project, setProject] = useState('');
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<NoticeCategory>('all');
   const [selected, setSelected] = useState<string[]>();
   const sources = useMemo(() => new Map(threads.map(t => [t.id, hubProject(t)])), [threads]);
   const [unreadOnly, onlyUnread] = useState(false);
@@ -55,11 +56,13 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
   const filtered = events.filter(e => {
     const row = sources.get(e.threadId);
     if (project && project !== row?.projectKey) return false;
+    if (category !== 'all' && noticeCategory(e.kind) !== category) return false;
     return [name(visible.get(e.threadId)), row?.project, eventLabels[e.kind], stamp(e.at)].join(' ')
       .toLowerCase().includes(query.trim().toLowerCase());
   });
   const remaining = filtered.filter(e => !e.read).length;
-  const groups = noticeGroups(filtered, unreadOnly);
+  const groups = prioritizedNotices(filtered, unreadOnly, attention, visible);
+  const filtering = !!(query.trim() || project || category !== 'all');
   const checked = filtered.filter(e => !e.read && selected?.includes(e.threadId)).length;
   useEffect(() => {
     if (!pending) return;
@@ -132,10 +135,15 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
       <div className="route-filters">
         <input type="search" aria-label="搜索通知" placeholder="对话、状态或日期" value={query}
           onChange={e => { setQuery(e.target.value); setSelected(undefined); }} />
+      </div>
+      <div className="notice-filters">
         <select aria-label="通知所属项目" value={project} onChange={e => { setProject(e.target.value); setSelected(undefined); }}>
           <option value="">全部项目</option>
           {project && !projects.has(project) && <option value={project}>项目暂不可用</option>}
           {[...projects].map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+        </select>
+        <select aria-label="通知类型" value={category} onChange={e => { setCategory(e.target.value as NoticeCategory); setSelected(undefined); }}>
+          {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </div>
       <div className="notice-summary">
@@ -144,29 +152,29 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
           <button type="button" aria-pressed={unreadOnly} onClick={() => onlyUnread(true)}>{remaining} 条未读</button>
         </div>
         <button type="button" className="notice-link" disabled={selected ? !checked : !remaining} onClick={() => read()}>
-          {selected ? '已选 ' + checked + ' 条设为已读' : query.trim() || project ? '结果设为已读' : '全部标为已读'}</button>
+          {selected ? '已选 ' + checked + ' 条设为已读' : filtering ? '结果设为已读' : '全部标为已读'}</button>
       </div>
       {(!!remaining || !!selected) && <div className="notice-summary">
         <span className="notice-tip">{selected ? '按对话勾选，5 秒内可撤销' : '左滑标为已读，5 秒内可撤销'}</span>
         <button type="button" className="notice-link" onClick={() => setSelected(selected ? undefined : [])}>{selected ? '取消多选' : '多选'}</button>
       </div>}
-      {!groups.length && <div className="notice-empty"><BellIcon /><strong>{query.trim() || project ? '未找到匹配通知' : unreadOnly ? '未读通知已清空' : '暂无通知'}</strong>
+      {!groups.length && <div className="notice-empty"><BellIcon /><strong>{filtering ? '未找到匹配通知' : unreadOnly ? '未读通知已清空' : '暂无通知'}</strong>
         {unreadOnly ? <button type="button" className="notice-link" onClick={() => onlyUnread(false)}>查看全部通知</button>
           : <span>任务结束或需要处理时，会按对话记录在这里。</span>}</div>}
-      {groups.map(({ id, entries, day }, position) => {
-        const first = entries[0]!;
+      {groups.map(({ id, entries, heading, preview, priority, streak, desktop }, position) => {
         const unread = entries.filter(event => !event.read).length;
         const thread = visible.get(id);
         const active = expanded === id;
         return <section className="notice-group" key={id}>
-          {groups[position - 1]?.day !== day && <h3 className="notice-day">{day}</h3>}
+          {groups[position - 1]?.heading !== heading && <h3 className="notice-day" data-priority={priority}>{heading}</h3>}
           {selected && !!unread && <label className="notice-check"><input type="checkbox" checked={selected.includes(id)}
             onChange={e => setSelected(e.target.checked ? [...selected, id] : selected.filter(value => value !== id))} />
             选择这组的 {unread} 条未读</label>}
           <NoticeSwipe enabled={!selected && !!unread} onRead={() => read(id)}>
           <div className="notice-line">
           <button type="button" className="notice-heading" aria-expanded={active} onClick={() => expand(active ? undefined : id)}>
-            <span><strong>{name(thread)}</strong><small>{eventLabels[first.kind]} · {stamp(first.at)}</small></span>
+            <span><strong>{name(thread)}</strong><small>{streak > 1 ? '连续完成 ' + streak + ' 轮' : eventLabels[preview.kind]}
+              {desktop && ' · 请在电脑处理'} · {stamp(preview.at)}</small></span>
             {!!unread && <b aria-label={unread + ' 条未读'}>{unread}</b>}<ChevronDownIcon aria-hidden="true" />
           </button>
           {thread && <button type="button" className="notice-open" aria-label={'打开对话 ' + name(thread)}

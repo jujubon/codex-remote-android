@@ -144,6 +144,13 @@ class Experiments(unittest.TestCase):
             self.assertEqual((row["state"], row["present"], row["current"]), ("externalPaused", 1, 1))
             self.assertEqual(row["actions"], [])
 
+    def test_group_resources_reject_partial_counts(self):
+        self.assertEqual(rd._metrics([(15, 5.5, 1048576), (31, 6.5, 2097152)]),
+                         {"elapsed": 31, "cpu": 12, "resident": 3})
+        self.assertEqual(rd._metrics([None, (15, 5.5, 1048576)]), {})
+        self.assertEqual(rd._metrics([]), {})
+        self.assertIsNone(rd._usage(self.session.state["pid"], "wrong"))
+
     def test_multiple_readers_cannot_issue_two_commands(self):
         original = self.view()
         barrier = threading.Barrier(4)

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteSocket, REVOKED_CONNECTION } from '../src/lib/RemoteSocket';
+import { linkIntervals, setPowerSaving, statusInterval } from '../src/lib/connectionPacing';
 import { EmqxSocket } from '../src/lib/emqx';
 import { normalizeEmqxHost } from '../src/lib/configStore';
 vi.mock('../src/lib/emqx', () => ({
@@ -74,6 +75,7 @@ describe('RemoteSocket foreground recovery', () => {
   });
 
   afterEach(() => {
+    setPowerSaving(false);
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -297,6 +299,85 @@ describe('RemoteSocket foreground recovery', () => {
     expect(onResume).toHaveBeenCalledTimes(1);
     expect(socket.close).not.toHaveBeenCalled();
     expect(onPhase.mock.calls.map(([phase]) => phase)).toEqual(['connecting', 'connected']);
+    client.disconnect();
+  });
+
+  it('retains a normal cadence until a verified stable minute and immediately restores it after interaction', () => {
+    setPowerSaving(true);
+    const { client, socket } = connectedSocket();
+    function pong() {
+      const last = socket.sent.at(-1);
+      if (last?.type !== 'ping') throw new Error('missing heartbeat');
+      socket.receive({ type: 'pong', id: last.id });
+    }
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(20_000);
+      pong();
+    }
+    vi.advanceTimersByTime(39_999);
+    expect(socket.sent).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(socket.sent).toHaveLength(4);
+    pong();
+    client.send({ type: 'thread.open', threadId: 't' });
+    vi.advanceTimersByTime(20_000);
+    expect(socket.sent).toHaveLength(6);
+    pong();
+    client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops route and heartbeat timers while hidden and probes the same session once on return', () => {
+    const visibility = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal('document', visibility);
+    const { client, socket, onResume } = connectedSocket();
+    visibility.hidden = true;
+    visibility.dispatchEvent(new Event('visibilitychange'));
+    setPowerSaving(true);
+    vi.advanceTimersByTime(180_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(socket.sent).toEqual([]);
+    visibility.hidden = false;
+    visibility.dispatchEvent(new Event('visibilitychange'));
+    client.resume();
+    expect(socket.sent).toHaveLength(1);
+    const ping = socket.sent[0]!;
+    if (ping.type !== 'ping') throw new Error('missing foreground check');
+    socket.receive({ type: 'pong', id: ping.id });
+    expect(onResume).toHaveBeenCalledTimes(1);
+    client.disconnect();
+    visibility.dispatchEvent(new Event('visibilitychange'));
+    setPowerSaving(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not wake a suspended WebView after failure, power or network changes and never repeats a write', () => {
+    const { client, socket } = connectedSocket();
+    client.send({ type: 'turn.start', threadId: 't', text: 'fixture' });
+    socket.onclose?.({ code: 1006 });
+    client.suspend();
+    client.networkChanged({ id: 'mobile', cellular: true });
+    setPowerSaving(true);
+    vi.advanceTimersByTime(300_000);
+    expect(TestWebSocket.instances).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    client.resume();
+    expect(TestWebSocket.instances).toHaveLength(2);
+    const fresh = TestWebSocket.instances[1]!;
+    fresh.welcome();
+    expect(fresh.sent).toEqual([]);
+    client.disconnect();
+  });
+
+  it('retains fast device checks during casting and power operations but backs off repeated failures', () => {
+    expect(statusInterval(true, 8, true)).toBe(5000);
+    expect(statusInterval(false, 0, true)).toBe(120000);
+    expect(statusInterval(false, 0, false)).toBe(60000);
+    expect(statusInterval(false, 1, true)).toBe(5000);
+    expect(statusInterval(false, 9, false)).toBe(30000);
+    expect(statusInterval(false, 9, true)).toBe(60000);
+    expect(linkIntervals(true, false)).toEqual({ heartbeat: 30000, lan: 30000 });
+    expect(linkIntervals(true, true)).toEqual({ heartbeat: 40000, lan: 45000 });
   });
 
   it('reconnects once when the old connection stops returning pongs', () => {

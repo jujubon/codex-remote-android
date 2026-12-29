@@ -10,6 +10,8 @@ export interface ExperimentItem {
   state: string;
   badge: string;
   detail: string;
+  resources?: string;
+  checkpointAt?: number;
   advice: string;
   current: number;
   total: number;

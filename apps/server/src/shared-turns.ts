@@ -21,6 +21,7 @@ export class SharedRequestError extends Error {
 }
 export interface SharedTurns {
   probe?(): Promise<boolean>;
+  reconnectSupport?(): "supported" | "legacy" | undefined;
   read(id: string): Promise<DesktopSnapshot | undefined>;
   control(id: string, turnId: string, steer?: { input: unknown[]; clientUserMessageId: string }): Promise<void>;
   close(): void;
@@ -109,6 +110,8 @@ export class SharedTurnClient implements SharedTurns {
   private readonly detached = new Map<string, { file: string; turnId: string }>();
   private readonly pids = new WeakMap<SharedRpc, number>();
   private readonly launchers = new WeakMap<SharedRpc, number>();
+  private readonly resumable = new WeakMap<SharedRpc, boolean>();
+  private probed?: SharedRpc;
   private closedGeneration = 0;
   private stamp = "";
   private retryAfter = 0;
@@ -117,6 +120,7 @@ export class SharedTurnClient implements SharedTurns {
       const endpoint = await sharedDescriptor(file);
       const rpc = await SharedRpc.open(endpoint);
       this.pids.set(rpc, endpoint.pid);
+      this.resumable.set(rpc, !!(endpoint.instance && endpoint.profile && endpoint.account));
       if (endpoint.launcher) this.launchers.set(rpc, endpoint.launcher);
       return rpc;
     }, private readonly list = workerFiles) {}
@@ -128,6 +132,7 @@ export class SharedTurnClient implements SharedTurns {
     this.disconnect();
   }
   private disconnect() {
+    this.probed = undefined;
     void this.connection?.then(rpc => rpc.close(), () => {});
     this.connection = undefined;
   }
@@ -154,7 +159,14 @@ export class SharedTurnClient implements SharedTurns {
     const rpc = await this.get();
     if (!rpc) return false;
     const page = asRecord(await rpc.request("thread/loaded/list", { limit: 1 }));
-    return rpc.ready && Array.isArray(page?.data) && rpc === await this.connection;
+    if (!rpc.ready || !Array.isArray(page?.data) || rpc !== await this.connection) return false;
+    this.probed = rpc;
+    return true;
+  }
+  reconnectSupport() {
+    if (!this.probed?.ready) return;
+    const capable = this.resumable.get(this.probed);
+    return capable === undefined ? undefined : capable ? "supported" as const : "legacy" as const;
   }
   private async locate(id: string) {
     const generation = this.closedGeneration;

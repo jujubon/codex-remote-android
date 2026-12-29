@@ -118,7 +118,7 @@ describe('Android task and attention alerts', () => {
       threadId: 'thread-1', threadTitle: 'Build Android', status: 'completed', durationMs: 61_000,
     })).resolves.toBe(true);
     expect(mocks.notifyCompletion).toHaveBeenCalledWith(expect.objectContaining({
-      threadId: 'thread-1', title: 'Codex 已完成', text: 'Build Android · 1 分 1 秒', needsAttention: false,
+      threadId: 'thread-1', title: 'Codex 已完成', text: 'Build Android · 1 分 1 秒', needsAttention: false, completed: true,
     }));
     expect(mocks.schedule).not.toHaveBeenCalled();
   });

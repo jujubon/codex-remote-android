@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RemoteAttachment, RemoteMessage } from '../types/protocol';
+import { deliveryLabel as messageDeliveryLabel } from '../lib/threadControl';
 import { DiffView } from './DiffView';
 import { Markdown, stripDesktopDirectives } from './Markdown';
 import { MessageCopyButton } from './MessageCopyButton';
@@ -160,6 +161,7 @@ function AttachmentGallery({ message, onLoad, onDownload }: {
 }
 
 interface MessageBubbleProps {
+  executing?: boolean;
   bookmarked?: boolean;
   focused?: boolean;
   onMessageActions?: (message: RemoteMessage) => void;
@@ -209,6 +211,7 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
     && previous.readingKey === next.readingKey && previous.bookmarked === next.bookmarked
     && previous.focused === next.focused && previous.onMessageActions === next.onMessageActions
     && previous.assistantName === next.assistantName
+    && previous.executing === next.executing
     && left.deliveryAcknowledged === right.deliveryAcknowledged
     && left.deliveryState === right.deliveryState
     && previous.onDiscardLocalMessage === next.onDiscardLocalMessage
@@ -217,7 +220,7 @@ export function messageBubblePropsEqual(previous: MessageBubbleProps, next: Mess
     && previous.onDownloadAttachment === next.onDownloadAttachment;
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, readingKey, bookmarked, focused, onMessageActions, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ message, executing, readingKey, bookmarked, focused, onMessageActions, agentTargets = [], onOpenAgent, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, assistantName = 'Codex' }: MessageBubbleProps) {
   const [detailsOpen, setDetailsOpen] = useState(Boolean(focused));
   useEffect(() => { if (focused) setDetailsOpen(true); }, [focused]);
   const renderLocalImage = useCallback((path: string, label: string) => <AttachmentView key={path}
@@ -226,8 +229,7 @@ export const MessageBubble = memo(function MessageBubble({ message, readingKey, 
 
   const isUser = message.role === 'user';
   const sending = isUser && (message.deliveryState === 'uploading' || message.deliveryState === 'sending');
-  const deliveryLabel = message.deliveryState === 'uploading' ? '上传附件中' : message.deliveryState === 'sending' ? '发送中'
-    : message.deliveryState === 'unconfirmed' ? '送达待确认' : undefined;
+  const deliveryLabel = messageDeliveryLabel(message, executing);
   const isTool = message.role === 'tool';
   const normalizedType = message.itemType?.toLowerCase() ?? '';
   const normalizedName = message.toolName?.toLowerCase() ?? '';

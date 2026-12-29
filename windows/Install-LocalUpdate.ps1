@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Archive,
-    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,
+    [Parameter(Mandatory=$true,ParameterSetName='Upgrade')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,
+    [Parameter(Mandatory=$true,ParameterSetName='Rollback')][switch]$Rollback,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,10 @@ if ($package.PSIsContainer -or $package.Length -gt 150MB -or $package.Name -cnot
     throw 'Select an official Windows companion ZIP (150 MB maximum).'
 }
 $version = $Matches[1]
+if ($Rollback) {
+    if ($version -cne '2.17.0' -or $package.Length -ne 100041679) { throw 'Select the verified Windows 2.17.0 package.' }
+    $Sha256 = 'b3bf7e0f10c4fbcfaf68d2aa0884b7411fba87ad55d9290987bf936ad6f0c386'
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Deny concurrent changes between hashing and extraction.
 $lock = [IO.File]::Open($package.FullName, 'Open', 'Read', 'Read')
@@ -76,8 +81,12 @@ try {
         $reader = [IO.StreamReader]::new($response.GetResponseStream())
         try { $health = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     } finally { $response.Dispose() }
-    if ($health.service -cne 'codex-mobile-remote' -or $health.version -notmatch '^\d+\.\d+\.\d+$' -or
-        [version]$health.version -ge [version]$version) { throw 'Expected an older local companion.' }
+    if ($health.service -cne 'codex-mobile-remote' -or $health.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected companion.' }
+    if ($Rollback) {
+        if ($health.version -cne '2.18.0' -or $config.companion -ne (Join-Path $PSScriptRoot 'Start-CodexMobile.ps1')) {
+            throw 'Open the task center of the active Windows 2.18.0 installation.'
+        }
+    } elseif ([version]$health.version -ge [version]$version) { throw 'Expected an older local companion.' }
     $secret = Get-Content -LiteralPath (Join-Path $state 'pairing.dpapi') | ConvertTo-SecureString
     $mutex = [Threading.Mutex]::new($false, 'Local\CodexRemoteCompanionUpdate')
     $owned = $false
@@ -92,14 +101,17 @@ try {
         $pending = @{version=$version;stage='switching';previousCompanion=$config.companion;nextCompanion=(Join-Path $stage 'Start-CodexMobile.ps1')}
         $temp = "$path.$id.tmp"
         # Same busy check, version gate and dispatch pause as phone-initiated updates.
-        $request = [Net.HttpWebRequest]::Create("$endpoint/api/device/update/start")
+        $operation = if ($Rollback) { 'rollback' } else { 'start' }
+        $request = [Net.HttpWebRequest]::Create("$endpoint/api/device/update/$operation")
         $request.Proxy = $null
         $request.AllowAutoRedirect = $false
-        $request.Timeout = 6000
+        $request.Timeout = if ($Rollback) { 25000 } else { 6000 }
         $request.Method = 'POST'
         $request.ContentType = 'application/json'
         $request.Headers['Authorization'] = 'Bearer ' + [Net.NetworkCredential]::new('', $secret).Password
-        $body = [Text.Encoding]::UTF8.GetBytes((@{version=$version}|ConvertTo-Json -Compress))
+        $payload = @{version=$version}
+        if ($Rollback) { $payload.from='2.18.0'; $payload.confirm=$true }
+        $body = [Text.Encoding]::UTF8.GetBytes(($payload|ConvertTo-Json -Compress))
         $request.ContentLength = $body.Length
         $writer = $request.GetRequestStream()
         try { $writer.Write($body,0,$body.Length) } finally { $writer.Dispose() }
@@ -109,17 +121,33 @@ try {
         }
         try {
             if ([int]$response.StatusCode -ne 202) { throw 'The service did not accept the update.' }
+            if ($Rollback) {
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { $accepted = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            }
         } finally { $response.Dispose() }
         $marker = Read-UpdateMarker
         if ($marker.stage -ne 'pending' -or $marker.version -ne $version) { throw 'Update request changed.' }
+        if ($Rollback) {
+            if ($marker.rollbackFrom -cne '2.18.0' -or $marker.attemptId -cnotmatch '^[a-f0-9]{32}$' -or
+                $marker.attemptId -cne $accepted.attemptId) { throw 'Rollback request changed.' }
+            $pending.attemptId = $marker.attemptId
+            $pending.rollbackFrom = $marker.rollbackFrom
+            # Claim precisely this request. A concurrent cancellation wins if it moved the gate first.
+            $gate = "$path.$($marker.attemptId)"
+            [IO.File]::Move($gate, "$gate.install")
+        }
         try {
-            [IO.Compression.ZipFile]::ExtractToDirectory($package.FullName,$stage)
+            # Keep the persisted path conventional. Deep SDK files may exceed
+            # MAX_PATH even when the verified local installation root is short.
+            [IO.Compression.ZipFile]::ExtractToDirectory($package.FullName,('\\?\' + [IO.Path]::GetFullPath($stage)))
             [IO.File]::WriteAllText($temp,($pending | ConvertTo-Json -Compress))
             [IO.File]::Replace($temp,$path,"$path.$id.bak")
         } catch {
             $failed = @{version=$version;stage='failed';failure='extract'}
             [IO.File]::WriteAllText($temp,($failed | ConvertTo-Json -Compress))
             [IO.File]::Replace($temp,$path,"$path.$id.bak")
+            if ($Rollback) { [IO.File]::Delete("$gate.install") }
             throw
         }
         Write-Output "Verified and staged Windows $version. Desktop lifecycle will activate it and check health."

@@ -1,4 +1,5 @@
 # RoveDock update gate v1
+# RoveDock rollback 2.18.0 to 2.17.0
 $ErrorActionPreference = 'Stop'
 $stateDir = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote'
 $root = Join-Path $stateDir 'DesktopLifecycle'
@@ -92,7 +93,9 @@ function Read-Health([string]$Address) {
 
 function Expand-CompanionArchive([string]$Path, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($Path, $Destination)
+    $localPath = [IO.Path]::GetFullPath($Destination)
+    if ($localPath -notmatch '^[a-z]:\\') { throw 'Expected a local installation path.' }
+    [IO.Compression.ZipFile]::ExtractToDirectory($Path, ('\\?\' + $localPath))
 }
 
 function Save-ReleaseDownload([uri]$Uri, [long]$ExpectedBytes, $Update, [switch]$Metadata) {
@@ -193,20 +196,30 @@ try {
         $marker | Add-Member -NotePropertyName totalBytes -NotePropertyValue $null -Force
         Save-Progress $marker
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $api = "https://api.github.com/repos/$repository/releases/latest"
-        try {
-            $release = Invoke-RestMethod -Uri $api -MaximumRedirection 0 -TimeoutSec 12 -UserAgent 'Codex-Remote-Updater'
-        } catch {
-            Assert-DownloadOpen
-            $release = Save-ReleaseDownload -Uri "https://github.com/$repository/releases/latest/download/RoveDock-release.json" -Metadata
-        }
         $tag = "v$($marker.version)"
-        if ($release.tag_name -cne $tag -or $release.draft -or $release.prerelease) { throw 'Requested version is not the latest release.' }
         $name = "Codex-Remote-Windows-$($marker.version).zip"
-        $assets = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
-        if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or
-            $assets[0].size -le 0 -or $assets[0].size -gt 150MB) { throw 'Update asset metadata is invalid.' }
-        $asset = $assets[0]
+        if ($null -ne $marker.rollbackFrom) {
+            $source = Join-Path $PSScriptRoot 'apps\server\dist\config.js'
+            if (!$gate -or $marker.rollbackFrom -cne '2.18.0' -or $marker.version -cne '2.17.0' -or
+                !(Select-String -LiteralPath $source -SimpleMatch 'HOST_VERSION = "2.18.0"' -Quiet)) {
+                throw 'Unexpected rollback request.'
+            }
+            # Previous verified Windows asset. Never accept a URL, hash or size from the client.
+            $asset = @{ size = 100041679; digest = 'sha256:b3bf7e0f10c4fbcfaf68d2aa0884b7411fba87ad55d9290987bf936ad6f0c386' }
+        } else {
+            $api = "https://api.github.com/repos/$repository/releases/latest"
+            try {
+                $release = Invoke-RestMethod -Uri $api -MaximumRedirection 0 -TimeoutSec 12 -UserAgent 'Codex-Remote-Updater'
+            } catch {
+                Assert-DownloadOpen
+                $release = Save-ReleaseDownload -Uri "https://github.com/$repository/releases/latest/download/RoveDock-release.json" -Metadata
+            }
+            if ($release.tag_name -cne $tag -or $release.draft -or $release.prerelease) { throw 'Requested version is not the latest release.' }
+            $assets = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
+            if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or
+                $assets[0].size -le 0 -or $assets[0].size -gt 150MB) { throw 'Update asset metadata is invalid.' }
+            $asset = $assets[0]
+        }
         $url = "https://github.com/$repository/releases/download/$tag/$name"
         $failureStage = 'download'
         try {

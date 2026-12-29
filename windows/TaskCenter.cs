@@ -29,6 +29,8 @@ namespace RoveDock {
         public string receipt { get; set; }
         public bool applied { get; set; }
         public double at { get; set; }
+        public string resources { get; set; }
+        public double checkpointAt { get; set; }
         public string key { get; set; }
         public string title { get; set; }
         public string state { get; set; }
@@ -37,6 +39,8 @@ namespace RoveDock {
         public string advice { get; set; }
         public bool active { get; set; }
         public bool canStop { get; set; }
+        public bool canOpen { get; set; }
+        public bool canSteer { get; set; }
         public bool canRelease { get; set; }
         public bool canReconnect { get; set; }
         public double since { get; set; }
@@ -118,6 +122,8 @@ namespace RoveDock {
             if (!live) return;
             Button("Refresh").Click += async delegate { receipt = null; await Refresh(); };
             Button("Stop").Click += async delegate { await Confirm("stop"); };
+            Button("OpenThread").Click += async delegate { await WindowAction(false); };
+            Button("Steer").Click += async delegate { await WindowAction(true); };
             Button("Reconnect").Click += async delegate { await Confirm("reconnect"); };
             Button("Release").Click += async delegate { await Confirm("release"); };
             foreach (string name in effects.Keys) {
@@ -125,6 +131,8 @@ namespace RoveDock {
                 Button(op).Click += async delegate { await ConfirmExperiment(op); };
             }
             Button("Copy").Click += delegate { CopySummary(); };
+            Button("Export").Click += delegate { ExportSummary(); };
+            Button("Rollback").Click += async delegate { await Rollback(); };
             View.KeyDown += async delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.F5) { receipt = null; await Refresh(); }
                 if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { search.Focus(); search.SelectAll(); }
@@ -151,6 +159,9 @@ namespace RoveDock {
         async void ChangePage() {
             origin.Visibility = Visible(IsLab);
             Button("Copy").Visibility = Visible(!IsLab);
+            Button("Export").Visibility = Visible(diagnosis.IsChecked == true);
+            Button("Rollback").Visibility = Visible(diagnosis.IsChecked == true);
+            Enabled();
             if (!IsLab && snapshot != null && snapshot.source == null) { Filter(); return; }
             snapshot = null;
             stale = true;
@@ -247,6 +258,9 @@ namespace RoveDock {
                 row.canStop ? "关联命令可能中断，独立实验可能继续运行。" :
                 row.canRelease ? "只释放空闲服务，保留对话记录。" : "";
             Button("Stop").Visibility = Visible(row != null && row.canStop);
+            Button("OpenThread").Visibility = Visible(!IsLab && row != null && row.canOpen);
+            Button("OpenThread").Content = row != null && row.state == "待审批" ? "在原对话查看审批" : "打开原对话";
+            Button("Steer").Visibility = Visible(!IsLab && row != null && row.canSteer);
             Button("Reconnect").Visibility = Visible(row != null && row.canReconnect);
             Button("Release").Visibility = Visible(row != null && row.canRelease);
             foreach (string op in effects.Keys) Button(op).Visibility = Visible(CanExperiment(row, op));
@@ -257,7 +271,10 @@ namespace RoveDock {
                 Label("Advice").Text = "停止对话不会自动停止实验。挂起和退出情况需按登记单独核对。";
             } else {
                 string date = row.at > 0 && row.at < 4e9 ? "\n最近记录 " + new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(row.at).ToLocalTime().ToString("MM-dd HH:mm:ss") : "";
-                Label("Details").Text = row.project + "\n" + row.detail + date;
+                string checkpoint = row.checkpointAt > 0 && row.checkpointAt < 4e9 ? "\n最近核验文件检查点 " +
+                    new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(row.checkpointAt).ToLocalTime().ToString("MM-dd HH:mm:ss") : "";
+                Label("Details").Text = row.project + "\n" + row.detail +
+                    (String.IsNullOrEmpty(row.resources) ? "" : "\n" + row.resources) + checkpoint + date;
             }
             Label("Warning").Text = Source == "fleet" ? "科研调度只读。请分别核对本机和远端实验。" :
                 "仅已接入安全点的运行可操作。命令提交后请刷新核对回执。";
@@ -274,17 +291,72 @@ namespace RoveDock {
             foreach (string op in effects.Keys) Button(op).IsEnabled = !busy && !stale;
             Button("Refresh").IsEnabled = !busy;
             Button("Copy").IsEnabled = !stale && !busy;
-            foreach (string name in new[] { "Stop", "Release", "Reconnect" }) Button(name).IsEnabled = !busy && !stale;
+            Button("Export").IsEnabled = !stale && !busy && !dialog && !IsLab;
+            Button("Rollback").IsEnabled = !stale && !busy && !dialog && !IsLab && snapshot != null
+                && snapshot.version == "2.18.0" && !snapshot.incomplete && snapshot.running == 0;
+            foreach (string name in new[] { "Stop", "Release", "Reconnect", "OpenThread", "Steer" }) Button(name).IsEnabled = !busy && !stale;
+        }
+
+        public static string DiagnosticText(Snapshot data, DateTime observed) {
+            var modes = new[] { "共享桌面", "Cockpit 共享", "普通桌面", "多个窗口", "桌面启动中", "未开桌面", "待核实", "窗口已变更", "已关闭", "待确认" };
+            string version = Regex.IsMatch(data.version ?? "", @"\A\d{1,5}\.\d{1,5}\.\d{1,5}\z") ? data.version : "未知版本";
+            string desktop = modes.Contains(data.desktop) ? data.desktop : "待核实";
+            return String.Format("随行台 {0}   {1}\r\n{2}   服务 {3}   加载 {4}   活动 {5}   完整核对 {6}",
+                version, observed.ToString("yyyy-MM-dd HH:mm:ss"), desktop,
+                data.services, data.loaded, data.running, data.incomplete ? "否" : "是");
         }
 
         void CopySummary() {
             if (snapshot == null || stale || IsLab) return;
             try {
-                Clipboard.SetText(String.Format("随行台 {0}   {1}\n{2}   服务 {3}   加载 {4}   活动 {5}   完整核对 {6}",
-                    snapshot.version, checkedAt.ToString("yyyy-MM-dd HH:mm:ss"), snapshot.desktop,
-                    snapshot.services, snapshot.loaded, snapshot.running, snapshot.incomplete ? "否" : "是"));
+                Clipboard.SetText(DiagnosticText(snapshot, checkedAt));
                 Label("Status").Text = "已复制脱敏摘要，不包含标题、路径、对话编号、进程号或账号。";
             } catch { Label("Status").Text = "剪贴板当前不可用，请稍后再试。"; }
+        }
+
+        void ExportSummary() {
+            if (snapshot == null || stale || IsLab || dialog || busy || closing) return;
+            dialog = true;
+            try {
+                var save = new Microsoft.Win32.SaveFileDialog {
+                    Title = "导出脱敏诊断", Filter = "文本文件 (*.txt)|*.txt", DefaultExt = ".txt",
+                    FileName = "RoveDock-Diagnostics-" + checkedAt.ToString("yyyyMMdd-HHmmss") + ".txt",
+                    OverwritePrompt = false
+                };
+                if (save.ShowDialog(View) != true) return;
+                using (var stream = new FileStream(save.FileName, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(true))) writer.WriteLine(DiagnosticText(snapshot, checkedAt));
+                Label("Status").Text = "已保存，仅包含版本、核对时间、连接状态和数量。";
+            } catch { Label("Status").Text = "无法保存，请使用可写目录中的新文件名。"; }
+            finally { dialog = false; }
+        }
+
+        async Task Rollback() {
+            if (!Button("Rollback").IsEnabled || diagnosis.IsChecked != true || dialog || busy || closing) return;
+            dialog = true;
+            try {
+                var file = new Microsoft.Win32.OpenFileDialog {
+                    Title = "选择官方 Windows 2.17.0 安装包", Filter = "随行台 2.17.0|Codex-Remote-Windows-2.17.0.zip",
+                    CheckFileExists = true, Multiselect = false
+                };
+                if (file.ShowDialog(View) != true || Path.GetFileName(file.FileName) != "Codex-Remote-Windows-2.17.0.zip") return;
+                if (MessageBox.Show(View, "确认将 Windows 配套服务从 2.18.0 回退至 2.17.0？\n\n" +
+                    "校验通过后配套服务会短暂重启。手机应用和 Codex 保持原版本，部分新功能将暂时受限。",
+                    "确认回退", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                busy = true;
+                Enabled();
+                Label("Status").Text = "正在核对任务和安装包…";
+                var check = await Request("list", null);
+                if (check == null || !check.ok || check.incomplete || check.running != 0 || check.version != "2.18.0")
+                    throw new InvalidOperationException();
+                string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                var result = await Launch(ps, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" +
+                    Path.Combine(root, "Install-LocalUpdate.ps1") + "\" -Rollback -Archive \"" + file.FileName + "\"", null, 120000);
+                receipt = result == "" ? "已提交回退。请在手机核对电脑版本，随后打开新安装目录中的任务中心。" :
+                    "未能确认回退。请核对活动安装目录、官方 ZIP、服务版本和任务状态。";
+            } catch { receipt = "回退未获确认。请核对任务和版本，不会自动重试。"; }
+            finally { dialog = false; busy = false; Enabled(); }
+            Label("Status").Text = receipt;
         }
 
         async Task Refresh() {
@@ -299,6 +371,60 @@ namespace RoveDock {
                 Label("EmptyTitle").Text = "未能读取任务";
                 Label("Status").Text = (receipt ?? "") + " 无法刷新，已禁用旧列表操作。请检查配套服务后重试。";
             } finally { busy = false; Enabled(); }
+        }
+
+        string AskForGuidance(Row row) {
+            var editor = new Window { Owner = View, Title = "引导当前轮次", Width = 488, Height = 348,
+                MinWidth = 400, MinHeight = 318, FontFamily = View.FontFamily, FontSize = 14, Background = View.Background,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+            var panel = new DockPanel { Margin = new Thickness(20) };
+            editor.Content = panel;
+            var heading = new TextBlock { Text = row.title, TextWrapping = TextWrapping.Wrap, FontSize = 17,
+                FontWeight = FontWeights.SemiBold, MaxHeight = 52 };
+            DockPanel.SetDock(heading, Dock.Top);
+            panel.Children.Add(heading);
+            var hint = new TextBlock { Text = row.detail + "   ·   仅发给当前轮次，状态变化时取消。", FontSize = 13,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,7,0,14) };
+            DockPanel.SetDock(hint, Dock.Top);
+            panel.Children.Add(hint);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0,16,0,0) };
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            panel.Children.Add(buttons);
+            var cancel = new Button { Content = "取消", IsCancel = true, Style = (Style)View.FindResource(typeof(Button)) };
+            var send = new Button { Content = "发送引导", IsEnabled = false, Margin = new Thickness(10,0,0,0),
+                Style = (Style)View.FindResource(typeof(Button)), Background = Button("OpenThread").Background, Foreground = Button("OpenThread").Foreground };
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(send);
+            var input = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(9),
+                MaxLength = 4000, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            System.Windows.Automation.AutomationProperties.SetName(input, "引导内容");
+            panel.Children.Add(input);
+            input.TextChanged += delegate { send.IsEnabled = !String.IsNullOrWhiteSpace(input.Text); };
+            send.Click += delegate { if (send.IsEnabled) editor.DialogResult = true; };
+            editor.Loaded += delegate { input.Focus(); };
+            return editor.ShowDialog() == true ? input.Text.Trim() : null;
+        }
+
+        async Task WindowAction(bool steer) {
+            var row = Selected;
+            if (IsLab || row == null || stale || busy || dialog || closing || (steer ? !row.canSteer : !row.canOpen)) return;
+            string text = null;
+            if (steer) {
+                dialog = true;
+                try { text = AskForGuidance(row); }
+                finally { dialog = false; }
+                if (String.IsNullOrWhiteSpace(text) || row != Selected || busy || stale || closing) return;
+            }
+            busy = true;
+            Enabled();
+            Label("Status").Text = "正在核对原窗口和轮次…";
+            try {
+                var result = await Dispatch(new { action = steer ? "steer" : "open", key = row.key, text });
+                receipt = result.message;
+            } catch { receipt = "电脑未确认结果，请查看原对话。不会自动重试。"; }
+            finally { busy = false; stale = true; Enabled(); }
+            await Refresh();
         }
 
         async Task Confirm(string action) {

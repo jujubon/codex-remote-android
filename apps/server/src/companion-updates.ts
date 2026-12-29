@@ -7,6 +7,7 @@ import { FileTransferError } from "./file-transfer.js";
 
 type UpdateState = {
   version: string;
+  rollbackFrom?: string;
   stage: "pending" | "downloading" | "switching" | "completed" | "failed" | "cancelled";
   attemptId?: string;
   failure?: 'metadata' | 'download' | 'integrity' | 'extract' | 'activation';
@@ -19,12 +20,15 @@ const staleAttempt = () => new FileTransferError("INVALID_ARGUMENT", "这次更�
 const isUpdating = (state?: UpdateState): state is UpdateState =>
   Boolean(state && ["pending", "downloading", "switching"].includes(state.stage));
 
-async function supportsCancellation(path: string) {
+const rollback = { from: "2.18.0", target: "2.17.0" };
+
+async function supportsCancellation(path: string, reverting = false) {
   // Older lifecycle scripts switch without taking the per-attempt gate.
   try {
     const settings = JSON.parse((await readFile(join(dirname(path), "settings.json"), "utf8")).replace(/^\uFEFF/, ""));
     const script = await readFile(join(dirname(settings.companion), "Update-Companion.ps1"), "utf8");
-    return settings.enabled === true && script.includes("# RoveDock update gate v1");
+    return settings.enabled === true && script.includes("# RoveDock update gate v1")
+      && (!reverting || script.includes("# RoveDock rollback " + rollback.from + " to " + rollback.target));
   } catch { return false; }
 }
 
@@ -57,9 +61,11 @@ export class CompanionUpdates {
   private timer?: NodeJS.Timeout;
 
   constructor(private readonly pause: () => boolean, private readonly resume: () => void,
-    private readonly path = lifecyclePath()) {}
+    private readonly path = lifecyclePath(), private readonly rollbackIdle?: () => Promise<boolean>) {}
 
   get supported(): boolean { return this.path !== undefined; }
+
+  get rollbackTarget() { return this.supported && HOST_VERSION === rollback.from ? rollback.target : undefined; }
 
   async restoreGuard(): Promise<void> {
     const state = await this.status();
@@ -108,14 +114,22 @@ export class CompanionUpdates {
     return { ...state, downloadedBytes, totalBytes };
   }
 
-  async start(version: unknown, cancellable = false): Promise<UpdateState> {
+  start(version: unknown, cancellable = false) { return this.begin(version, cancellable, false); }
+
+  async rollback(from: unknown, version: unknown, confirmed: unknown) {
+    if (confirmed !== true || from !== HOST_VERSION || !this.rollbackTarget || version !== this.rollbackTarget)
+      throw new FileTransferError("INVALID_ARGUMENT", "请重新核对当前版本和回退目标，再确认回退。", 409);
+    return this.begin(version, true, true);
+  }
+
+  private async begin(version: unknown, cancellable: boolean, reverting: boolean): Promise<UpdateState> {
     const path = this.path;
     if (!path) throw new FileTransferError("INVALID_ARGUMENT", "此电脑需要先安装支持手机更新的 Windows 配套服务。", 409);
     if (typeof version !== "string" || !versionPattern.test(version))
       throw new FileTransferError("INVALID_ARGUMENT", "无效的发布版本。", 400);
     const current = HOST_VERSION.split(".").map(Number);
     const target = version.split(".").map(Number);
-    if ((target[0]! - current[0]! || target[1]! - current[1]! || target[2]! - current[2]!) <= 0)
+    if (!reverting && (target[0]! - current[0]! || target[1]! - current[1]! || target[2]! - current[2]!) <= 0)
       throw new FileTransferError("INVALID_ARGUMENT", "电脑配套服务已达到该版本。", 409);
     if (this.accepting) throw new FileTransferError("INVALID_ARGUMENT", "电脑正在接受更新请求，请稍候。", 409);
     this.accepting = true;
@@ -124,12 +138,24 @@ export class CompanionUpdates {
       if (isUpdating(previous)) {
         // A legacy local installer also calls /start, then writes switching
         // directly. It must never adopt a cancellable phone request.
-        if (previous.version === version && (!previous.attemptId || cancellable)) return previous;
+        if (!reverting && previous.version === version && (!previous.attemptId || cancellable)) return previous;
         throw new FileTransferError("INVALID_ARGUMENT", "电脑正在安装另一版本。", 409);
       }
-      const attemptId = cancellable && await supportsCancellation(path) ? randomUUID().replaceAll("-", "") : undefined;
+      const attemptId = cancellable && await supportsCancellation(path, reverting) ? randomUUID().replaceAll("-", "") : undefined;
+      if (reverting && !attemptId) throw new FileTransferError("INVALID_ARGUMENT", "当前电脑更新程序不支持安全回退。", 409);
+      if (reverting && this.rollbackIdle) {
+        const deadline = new AbortController();
+        try {
+          const idle = await Promise.race([
+            this.rollbackIdle().catch(() => false),
+            sleep(12_000, false, { signal: deadline.signal, ref: false }),
+          ]);
+          if (!idle) throw new FileTransferError("INVALID_ARGUMENT", "共享桌面仍有任务或状态未核实，请先到任务中心查看。", 409);
+        } finally { deadline.abort(); }
+      }
       if (!this.pause()) throw new FileTransferError("INVALID_ARGUMENT", "电脑还有任务正在运行，请等本轮结束再更新。", 409);
       const state: UpdateState = { version, stage: "pending" };
+      if (reverting) state.rollbackFrom = HOST_VERSION;
       try {
         if (attemptId) {
           await writeFile(path + "." + attemptId, "", { flag: "wx" });

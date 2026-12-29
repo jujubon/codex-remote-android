@@ -89,3 +89,9 @@
 .cockpit-account-list .cockpit-account-heading { flex-wrap: wrap; }
 .cockpit-account-list .cockpit-account-identity { flex: 1 1 9rem; overflow-wrap: anywhere; }
 .cockpit-account-list .cockpit-actions { margin-inline-start: auto; }
+.cockpit-history { font-size: .875rem; line-height: 1.55; color: var(--muted); }
+.cockpit-history summary { color: var(--accent); font-weight: 600; cursor: pointer; min-height: 44px; padding-block: 11px; }
+.cockpit-history ol { margin: 6px 0; padding: 0; list-style: none; }
+.cockpit-history li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-block: 6px; border-top: 1px solid var(--line); }
+.cockpit-history time { font-variant-numeric: tabular-nums; }
+.cockpit-history li span { flex: 1 1 8rem; color: var(--ink); overflow-wrap: anywhere; }

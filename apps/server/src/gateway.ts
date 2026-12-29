@@ -27,6 +27,7 @@ import {
   type MessageAttachment,
   type ModelOption,
   type ServerMessage,
+  type CodexCompatibility,
   type SkillOption,
   type ThreadSummary,
 } from "@codex-mobile/protocol";
@@ -184,6 +185,12 @@ export class MobileGateway {
   private archiveCheck?: { at: number; state: "ok" | "unavailable" };
   private sharedControl: "available" | "unavailable" | "unknown" = "unknown";
   private sharedProbe?: Promise<void>;
+  private sharedReconnect?: "supported" | "legacy";
+  private nativeTools?: NonNullable<CodexCompatibility["diagnostics"]>["nativeTools"];
+  private launcher?: NonNullable<CodexCompatibility["diagnostics"]>["launcher"];
+  private launcherProbe?: () => Promise<NonNullable<CodexCompatibility["diagnostics"]>["launcher"]>;
+  private checkedAt?: number;
+  private lastManualCheck = 0;
   private archiveRevision = 0;
   private readonly changingArchive = new Set<string>();
   private readonly renamingThreads = new Set<string>();
@@ -306,6 +313,8 @@ export class MobileGateway {
     bridge.on("offline", (error: Error) => {
       this.codexReadCheckEpoch++;
       this.codexReadCheck = undefined;
+      this.nativeTools = this.launcher = this.checkedAt = undefined;
+      this.desktopReaderAvailable = false;
       for (const [requestId, approval] of this.approvals) {
         if (approval.params?._desktopOrigin === true) continue;
         this.approvals.delete(requestId);
@@ -728,6 +737,9 @@ export class MobileGateway {
   startHeartbeat(): NodeJS.Timeout {
     const timer = setInterval(() => {
       if (this.transport.clients.size) void this.reconcileDesktopArchives();
+      if (this.launcherProbe && this.checkedAt && Date.now() - this.checkedAt >= 15 * 60_000
+          && [...this.transport.clients].some(socket => this.transport.actor(socket)?.kind === "owner"))
+        void this.recheckCompatibility();
       if (this.transport.clients.size && this.config.desktopOnly && !this.desktopIpc?.ready) {
         void this.checkStandbyReader();
         if ([...this.transport.clients].some(socket => this.transport.actor(socket)?.kind === "owner")) void this.checkSharedControl();
@@ -1558,6 +1570,7 @@ export class MobileGateway {
 
   private announceAccountSwitch(switching: boolean, applied = false) {
     this.sharedControl = "unknown";
+    this.sharedReconnect = undefined;
     this.sharedProbe = undefined;
     this.publishCodexCompatibility();
     if (!switching && this.transport.clients.size) void this.checkSharedControl();
@@ -1678,6 +1691,13 @@ export class MobileGateway {
   }
 
   private projectOwnership(thread: Record<string, unknown>): Record<string, unknown> {
+    // A healthy IPC handshake says nothing about who owns this turn. Send an
+    // explicit null on history-only reads so stale controls also disappear.
+    if (this.config.desktopOnly && typeof thread.id === "string") {
+      const current = this.desktopIpc?.ready && this.desktopIpc.hasOwner(thread.id)
+        ? activeConversationTurnId(this.desktopIpc.getConversation(thread.id)) : undefined;
+      thread = { ...thread, desktopControlTurnId: current ?? null };
+    }
     if (typeof thread.id !== "string" || (!this.handedOff(thread.id) && !thread.sharedTurnId && !this.sharedTurnIds.has(thread.id))) return thread;
     // Older phones also infer ownership from the original source tag.
     return { ...thread, ...(isMobileThreadSource(thread.threadSource) ? { threadSource: undefined } : {}),
@@ -3127,6 +3147,16 @@ export class MobileGateway {
 
   setCliVersion(version?: string): void { this.cliVersion = version; }
 
+  setLauncherProbe(probe: NonNullable<MobileGateway["launcherProbe"]>) { this.launcherProbe = probe; }
+
+  async recheckCompatibility() {
+    if (!this.bridge.ready || this.hostUpdating || this.accountSwitching || this.codexReadCheck === "checking"
+        || Date.now() - this.lastManualCheck < 5000) return false;
+    this.lastManualCheck = Date.now();
+    await Promise.all([this.checkCodexReadContracts(), this.checkSharedControl()]);
+    return !!this.checkedAt && this.checkedAt >= this.lastManualCheck;
+  }
+
   // A desktop started after the companion can become readable without ever
   // opening the legacy pipe. Recheck only while a client needs the standby path.
   private async checkStandbyReader() {
@@ -3135,8 +3165,11 @@ export class MobileGateway {
         || Date.now() - this.lastReaderCheck < 25_000) return;
     const epoch = this.codexReadCheckEpoch;
     this.lastReaderCheck = Date.now();
-    const available = await this.runDesktopAction({ action: "native-check" }).then(() => true, () => false);
-    if (epoch !== this.codexReadCheckEpoch || this.desktopReadMode || available === this.desktopReaderAvailable) return;
+    const result = await this.runDesktopAction({ action: "native-check" }).catch(() => undefined);
+    const available = !!result;
+    if (epoch !== this.codexReadCheckEpoch || this.desktopReadMode
+        || (available === this.desktopReaderAvailable && JSON.stringify(this.nativeTools) === JSON.stringify(result?.nativeTools))) return;
+    this.nativeTools = result?.nativeTools;
     this.desktopReaderAvailable = available;
     this.publishCodexCompatibility();
   }
@@ -3167,34 +3200,40 @@ export class MobileGateway {
   async checkCodexReadContracts(): Promise<void> {
     const epoch = ++this.codexReadCheckEpoch;
     this.codexReadCheck = "checking";
+    this.checkedAt = undefined;
+    this.nativeTools = this.launcher = undefined;
     this.lastReaderCheck = Date.now();
     this.publishCodexCompatibility();
     const reader = this.config.desktopOnly && process.platform === "win32"
-      ? this.runDesktopAction({ action: "native-check" }).then(() => true, () => false)
+      ? this.runDesktopAction({ action: "native-check" }).catch(() => undefined)
       : undefined;
+    const launcher = this.launcherProbe?.().catch(() => undefined);
     const results = await Promise.allSettled([
-      this.bridge.request("thread/list", { limit: 1 }),
-      this.bridge.request("model/list", { limit: 1 }),
+      this.bridge.request("thread/list", { limit: 1 }, 7000),
+      this.bridge.request("model/list", { limit: 1 }, 7000),
     ]);
     if (epoch !== this.codexReadCheckEpoch) return;
     this.codexReadCheck = results.every(result => result.status === "fulfilled" && Array.isArray(asRecord(result.value)?.data))
       ? "passed" : "failed";
     this.publishCodexCompatibility();
-    if (reader) {
-      const available = await reader;
-      if (epoch !== this.codexReadCheckEpoch || this.desktopReadMode) return;
-      this.desktopReaderAvailable = available;
-      this.publishCodexCompatibility();
-    }
+    const [result, routes] = await Promise.all([reader, launcher]);
+    if (epoch !== this.codexReadCheckEpoch) return;
+    this.launcher = routes;
+    this.nativeTools = result?.nativeTools;
+    if (reader && !this.desktopReadMode) this.desktopReaderAvailable = !!result;
+    this.checkedAt = Date.now();
+    this.publishCodexCompatibility();
   }
 
   private async checkSharedControl() {
-    if (!this.shared?.probe || this.accountSwitching || this.sharedProbe) return;
+    if (!this.shared?.probe || this.accountSwitching || this.sharedProbe) return this.sharedProbe;
     const probe = this.shared.probe().catch(() => false).then(ready => {
       if (this.sharedProbe !== probe) return;
       this.sharedProbe = undefined;
       const next = ready ? "available" : "unavailable";
-      if (this.sharedControl === next) return;
+      const reconnect = ready ? this.shared?.reconnectSupport?.() : undefined;
+      if (this.sharedControl === next && this.sharedReconnect === reconnect) return;
+      this.sharedReconnect = reconnect;
       this.sharedControl = next;
       this.publishCodexCompatibility();
     });
@@ -3206,6 +3245,8 @@ export class MobileGateway {
     const status = codexCompatibility(this.bridge.ready, this.desktopIpc, this.config.desktopVersion, this.cliVersion);
     const diagnostics = owner && this.config.desktopOnly ? {
       sharedControl: this.sharedControl,
+      sharedReconnect: this.sharedReconnect, nativeTools: this.nativeTools,
+      launcher: this.launcher, checkedAt: this.checkedAt,
       loginPending: this.accountSwitching || this.mobileDispatch.blocked,
       archiveCheck: this.archiveCheck,
     } : undefined;

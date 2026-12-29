@@ -180,6 +180,10 @@ export type CodexCompatibility = {
   readCheck?: "checking" | "passed" | "failed";
   diagnostics?: {
     sharedControl: "available" | "unavailable" | "unknown";
+    sharedReconnect?: "supported" | "legacy";
+    nativeTools?: { send: boolean; create: boolean; open: boolean };
+    launcher?: { shortcut: boolean; cli: boolean; newerDesktop: boolean };
+    checkedAt?: number;
     loginPending: boolean;
     archiveCheck?: { at: number; state: "ok" | "unavailable" };
   };

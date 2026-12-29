@@ -7,6 +7,7 @@ import { EmqxSocket } from './emqx';
 import { budget, type Mode, type RouteStats } from './routePolicy';
 import { raceRoutes, rememberTraffic, type Candidate } from './routeRace';
 import { closeReason, ReconnectPolicy, type ConnectionStats } from './reconnectPolicy';
+import { linkIntervals, onPowerChange } from './connectionPacing';
 
 interface RemoteSocketOptions {
   serverUrl: string;
@@ -24,7 +25,6 @@ interface RemoteSocketOptions {
   onPhase: (phase: ConnectionPhase, detail?: string) => void;
 }
 
-const HEARTBEAT_INTERVAL = 20_000;
 const PROBE_TIMEOUT = 10_000;
 export const REVOKED_CONNECTION = '这台设备的授权已撤销，请重新扫码配对。';
 type Route = { kind: 'local' | 'primary' | 'backup' | 'emqx'; url: string };
@@ -51,6 +51,9 @@ export class RemoteSocket {
   private welcomed = false;
   private networkListenersInstalled = false;
   private routeTimer: number | null = null;
+  private stopWatchingPower?: () => void;
+  private confirmed = false;
+  private connectedAt = 0;
   private routeGeneration = 0;
   private failedLocalRoute?: { url: string; retryAfter: number };
   private preferBackupUntil = 0;
@@ -150,12 +153,18 @@ export class RemoteSocket {
   suspend(): void {
     this.suspended = true;
     this.clearProbe();
+    this.stopMaintenance();
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
   }
 
   resume(): void {
     this.suspended = false;
-    if (this.manuallyClosed || !this.online() || this.contest) return;
+    if (this.manuallyClosed || !this.online() || document.hidden) return;
+    if (this.contest && !this.welcomed) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.welcomed) {
+      this.connectedAt = Date.now();
+      this.restartMaintenance();
       if (!this.probe?.resuming) this.checkConnection(true);
     } else if (this.socket?.readyState !== WebSocket.CONNECTING && this.socket?.readyState !== WebSocket.OPEN) {
       this.reconnectNow(true);
@@ -164,7 +173,11 @@ export class RemoteSocket {
 
   send(message: ClientMessage): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.welcomed) return false;
-    if (message.type !== 'ping') this.lastRequest = Date.now();
+    if (message.type !== 'ping') {
+      const wasIdle = this.idle();
+      this.lastRequest = Date.now();
+      if (wasIdle) this.restartMaintenance();
+    }
     if (message.type === 'thread.open' || message.type === 'thread.history' || message.type === 'sync.resume') {
       message = { ...message, historyDetails: true };
     }
@@ -292,6 +305,7 @@ export class RemoteSocket {
   }
 
   private async open(reconnecting: boolean, localRoute?: string | null): Promise<void> {
+    if (this.suspended || document.hidden) return;
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
     if (!this.online()) {
       this.manualRecovery = false;
@@ -401,11 +415,14 @@ export class RemoteSocket {
               this.publishStats();
             } else this.notifyStats();
             this.options.onPhase('connected', message.codexReady ? undefined : 'Bridge 已连接，但 Codex app-server 尚未就绪');
-            this.startHeartbeat();
+            this.confirmed = false;
+            this.connectedAt = Date.now();
+            this.restartMaintenance();
           }
           if (message.type === 'pong' && this.probe && message.id === this.probe.id) {
             const { resuming } = this.probe;
             this.clearProbe();
+            this.confirmed = true;
             const wasLight = this.recovery.lightHistory;
             this.recovery.confirmed();
             if (wasLight !== this.recovery.lightHistory && !this.options.emqxHost) this.notifyStats();
@@ -485,15 +502,21 @@ export class RemoteSocket {
   private readonly handleNetworkOnline = (): void => {
     if (this.network || this.manuallyClosed) return;
     if (!this.suspended) this.resume();
-    else if (!this.socket) this.reconnectNow(true);
+  };
+
+  private readonly visibilityChanged = () => {
+    if (document.hidden) {
+      this.stopMaintenance();
+      this.clearProbe();
+    } else if (!this.suspended) this.resume();
   };
 
   private installNetworkListeners(): void {
     if (this.networkListenersInstalled) return;
     window.addEventListener('offline', this.handleNetworkOffline);
     window.addEventListener('online', this.handleNetworkOnline);
-    if (this.options.localUrl || supportsLanDiscovery(this.options.serverUrl))
-      this.routeTimer = window.setInterval(() => void this.refreshRoute(), 10_000);
+    document.addEventListener?.('visibilitychange', this.visibilityChanged);
+    this.stopWatchingPower = onPowerChange(() => this.restartMaintenance());
     this.networkListenersInstalled = true;
   }
 
@@ -501,8 +524,10 @@ export class RemoteSocket {
     if (!this.networkListenersInstalled) return;
     window.removeEventListener('offline', this.handleNetworkOffline);
     window.removeEventListener('online', this.handleNetworkOnline);
-    if (this.routeTimer !== null) window.clearInterval(this.routeTimer);
-    this.routeTimer = null;
+    document.removeEventListener?.('visibilitychange', this.visibilityChanged);
+    this.stopWatchingPower?.();
+    this.stopWatchingPower = undefined;
+    this.stopMaintenance();
     this.networkListenersInstalled = false;
   }
 
@@ -550,17 +575,39 @@ export class RemoteSocket {
   }
 
   private scheduleReconnect(reason?: string): void {
+    if (this.suspended || document.hidden) {
+      this.options.onPhase('reconnecting', '回到前台后重新连接');
+      return;
+    }
     const delay = this.recovery.retryDelay();
     const timing = `${Math.ceil(delay / 1000)} 秒后重试`;
     this.options.onPhase('reconnecting', reason ? `${reason}，${timing}` : timing);
     this.reconnectTimer = window.setTimeout(() => this.open(true), delay);
   }
 
-  private startHeartbeat(): void {
-    this.stopHeartbeat();
-    this.heartbeatTimer = window.setInterval(() => {
-      if (!this.suspended && !document.hidden && !this.probe) this.checkConnection(false);
-    }, HEARTBEAT_INTERVAL);
+  private idle(): boolean {
+    return this.confirmed && !this.recovery.lightHistory && !this.slowSamples &&
+      Date.now() - Math.max(this.lastRequest, this.connectedAt) >= 60_000;
+  }
+
+  private restartMaintenance(): void {
+    this.stopMaintenance();
+    this.scheduleMaintenance();
+  }
+
+  private scheduleMaintenance(): void {
+    if (this.suspended || this.manuallyClosed || !this.welcomed || document.hidden) return;
+    const { heartbeat, lan } = linkIntervals(this.idle());
+    if (this.heartbeatTimer === null) this.heartbeatTimer = window.setTimeout(() => {
+      this.heartbeatTimer = null;
+      if (!this.probe && !this.suspended && !document.hidden) this.checkConnection(false);
+      this.scheduleMaintenance();
+    }, heartbeat);
+    if (this.routeTimer === null && this.canCheckLocalRoute()) this.routeTimer = window.setTimeout(() => {
+      this.routeTimer = null;
+      void this.refreshRoute();
+      this.scheduleMaintenance();
+    }, this.missedLocalChecks ? 10_000 : lan);
   }
 
   private checkConnection(resuming: boolean): void {
@@ -596,9 +643,11 @@ export class RemoteSocket {
     this.probe = null;
   }
 
-  private stopHeartbeat(): void {
-    if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+  private stopMaintenance(): void {
+    if (this.heartbeatTimer !== null) window.clearTimeout(this.heartbeatTimer);
+    if (this.routeTimer !== null) window.clearTimeout(this.routeTimer);
     this.heartbeatTimer = null;
+    this.routeTimer = null;
   }
 
   private clearTimers(): void {
@@ -611,6 +660,6 @@ export class RemoteSocket {
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.clearProbe();
-    this.stopHeartbeat();
+    this.stopMaintenance();
   }
 }

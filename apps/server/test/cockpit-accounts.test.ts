@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
-import { CockpitAccounts } from "../src/cockpit-accounts.js";
+import { CockpitAccounts, cockpitLaunchRoutes } from "../src/cockpit-accounts.js";
 
 describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation", () => {
   const source = { id: "source-id", email: "source@example.test", plan: "plus" };
@@ -195,6 +195,22 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect((await cockpit.list()).accounts[1]?.current).toBe(true);
   });
 
+  it("checks both launch routes separately and never dispatches a switch or returns account data", async () => {
+    const folder = join(home, ".codex-mobile-remote", "CodexShortcut");
+    await mkdir(folder, { recursive: true });
+    const adapter = join(folder, "CockpitCodexCli.exe");
+    await writeFile(join(home, ".cockpit_tools", "config.json"), JSON.stringify({
+      codex_restart_specified_app_on_switch: true, private: "sensitive",
+      codex_specified_app_path: join(folder, "CodexShortcut.exe"),
+    }));
+    expect(await cockpitLaunchRoutes(home, adapter)).toEqual({ shortcut: false, cli: false });
+    for (const file of ["CodexShortcut.exe", "Original.lnk", "CockpitCodexCli.exe", "desktop-root.txt"])
+      await writeFile(join(folder, file), "fixture");
+    expect(await cockpitLaunchRoutes(home, adapter)).toEqual({ shortcut: true, cli: true });
+    expect(await cockpitLaunchRoutes(home, "elsewhere")).toEqual({ shortcut: true, cli: false });
+    expect(sentSwitches).toEqual([]);
+  });
+
   it.each([true, false])("waits only for the installed shared launcher after a switch (%s)", async shared => {
     await writeFile(join(home, ".cockpit_tools", "config.json"), JSON.stringify({
       codex_restart_specified_app_on_switch: true,
@@ -225,6 +241,39 @@ describe.skipIf(process.platform !== "win32")("Cockpit Tools account automation"
     expect(confirm).toHaveBeenCalledWith("old", target.email);
     expect((await cockpit.list()).operation?.stage).toBe(stage);
     expect(ensureDesktopOpen).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks a late window without sending a second switch or retaining private labels", async () => {
+    const prepare = vi.fn(async () => "old");
+    const confirm = vi.fn().mockResolvedValueOnce("unconfirmed").mockResolvedValueOnce("shared");
+    Object.assign(cockpit, { desktop: { prepare, confirm } });
+    const job = await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    await vi.waitFor(() => expect(cockpit.status().canRecheck).toBe(true));
+    expect((await cockpit.list()).operation?.stage).toBe("unverified");
+    await expect(cockpit.recheck("stale")).rejects.toThrow();
+    const result = await cockpit.recheck(job.id);
+    expect(result.operation).toMatchObject({ stage: "verified", connection: "shared" });
+    expect(result.history.map(entry => entry.stage)).toEqual(["verified", "unverified", "switching"]);
+    expect(JSON.stringify(result.history)).not.toContain(target.email);
+    expect(JSON.stringify(result.history)).not.toContain(job.id);
+    await expect(cockpit.recheck(job.id)).rejects.toThrow();
+    expect(sentSwitches).toEqual([target.id]);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(ensureDesktopOpen).toHaveBeenCalledOnce();
+  });
+
+  it("drops an outdated reply when the desktop changes accounts mid-check", async () => {
+    const confirm = vi.fn().mockResolvedValueOnce("unconfirmed").mockImplementationOnce(async () => {
+      cockpit.onExternalLoginChange();
+      return "shared";
+    });
+    Object.assign(cockpit, { desktop: { prepare: async () => "old", confirm } });
+    const job = await cockpit.start((await cockpit.list()).accounts[1]?.key);
+    await vi.waitFor(() => expect(cockpit.status().canRecheck).toBe(true));
+    await expect(cockpit.recheck(job.id)).rejects.toThrow();
+    expect(cockpit.status().operation?.stage).toBe("unverified");
+    expect(cockpit.status().canRecheck).toBe(false);
+    expect(sentSwitches).toEqual([target.id]);
   });
 
   it("passes manual priority once and verifies the new desktop while a mobile worker drains", async () => {

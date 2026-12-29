@@ -187,7 +187,8 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         {deviceAccess && <p className="computer-feedback">
           {deviceAccess.label} · {deviceAccess.permissions.map(permission => permissionLabels[permission]).join(' · ') || '只读'}
         </p>}
-        {connected && codexCompatibility && <CodexConnectionDetails status={codexCompatibility} />}
+        {connected && codexCompatibility && <CodexConnectionDetails key={scope + route}
+          config={owner ? deviceConfig : undefined} hostVersion={hostVersion} status={codexCompatibility} />}
         {config.emqxHost && routeStats && onMode && onOptimize &&
           <EmqxDiagnostics key={config.emqxHost} mode={config.routeMode ?? 'smart'} stats={routeStats}
             connected={connected} backup={!!config.backupUrl} onMode={onMode} onOptimize={onOptimize} />}

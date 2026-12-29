@@ -407,6 +407,10 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   overflow-wrap: anywhere;
 }
 .session-controls .session-project[data-control] + .session-summary { flex-shrink: 1; max-width: 46%; }
+.session-controls .session-project[data-control="warning"] { color: var(--warning, #ab691d); }
+.session-controls .session-project[data-control="error"] { color: var(--danger, #bc4545); }
+.session-controls .session-project[data-control="muted"] { color: var(--muted); }
+.approval-connection { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-height: 480px) {
   .conversation-title h1 { -webkit-line-clamp: 1; }
 }
@@ -505,6 +509,8 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   scrollbar-color: var(--muted-light) transparent;
 }
 .process-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.process-page { display: flex; gap: 6px; flex-wrap: wrap; justify-content: space-between; align-items: center; color: var(--muted); font-size: .8125rem; }
+.process-page button { color: var(--accent); min-width: 44px; min-height: 44px; padding: 6px; border: 0; background: transparent; font-weight: 600; }
 .turn-process .tool-call-group-items > .message-row { padding-block: 4px; border: 0; }
 .turn-process .tool-call-group-items > .is-progress { padding-block: 9px; }
 .process-compaction {
@@ -2078,7 +2084,10 @@ button.connection-status[data-explicit-reconnect] {
 .attachment-draft-text pre { max-height: 55dvh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .attachment-draft-preview small { color: var(--muted); }
 .computer-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; font-size: .8125rem; }
-.computer-versions dt { color: var(--muted); }
+.computer-versions dt { color: var(--muted); white-space: nowrap; }
+@media (max-width: 350px) {
+  .computer-versions { grid-template-columns: 1fr; }
+}
 .computer-versions dd { margin: 0; text-align: end; font-weight: 600; overflow-wrap: anywhere; }
 .computer-update-content { display: grid; gap: 8px; padding: 0 10px 10px; }
 .computer-updates-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }

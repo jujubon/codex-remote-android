@@ -98,6 +98,7 @@ export async function notifyTurnFinished(options: {
         action: 'openThread',
         notificationId: id,
         needsAttention,
+        completed: status === 'completed',
       });
       return true;
     } catch {

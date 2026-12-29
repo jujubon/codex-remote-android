@@ -135,12 +135,14 @@ function sameJsonLikeValue(left: unknown, right: unknown): boolean {
 }
 
 function sameRemoteMessage(left: RemoteMessage, right: RemoteMessage): boolean {
+  if (left === right) return true;
   return left.id === right.id
     && left.threadId === right.threadId
     && left.turnId === right.turnId
     && left.role === right.role
     && left.content === right.content
     && left.createdAt === right.createdAt
+    && left.timestampSource === right.timestampSource
     && left.completedAt === right.completedAt
     && left.durationMs === right.durationMs
     && left.turnDurationMs === right.turnDurationMs
@@ -177,6 +179,8 @@ export function createSelectedMessagesSelector(): SelectedMessagesSelector {
 
     const oldThreadId = previousThreadId;
     const oldResult = previousResult;
+    const oldSource = previousSource;
+    const oldTodo = previousTodo;
     previousThreadId = selectedThreadId;
     previousSource = source;
     previousTodo = todo;
@@ -186,6 +190,25 @@ export function createSelectedMessagesSelector(): SelectedMessagesSelector {
       return previousResult;
     }
 
+    // A one-to-one, already validated projection can reuse its order for
+    // in-place-position updates. New ids, thread changes and user echoes must
+    // go back through ownership, duplicate and correlation checks.
+    if (oldThreadId === selectedThreadId && source && oldSource && source.length === oldSource.length &&
+        oldTodo === todo && oldResult.length === source.length + (todo ? 1 : 0)) {
+      let updated: RemoteMessage[] | undefined;
+      let valid = true;
+      for (let i = 0; i < source.length; i++) {
+        const item = source[i]!;
+        if (item === oldSource[i]) continue;
+        const prior = oldResult[i]!;
+        if (item.threadId !== selectedThreadId || item.id !== prior.id || item.role !== prior.role || item.role === 'user') {
+          valid = false;
+          break;
+        }
+        if (!sameRemoteMessage(prior, item)) (updated ??= oldResult.slice())[i] = item;
+      }
+      if (valid) return previousResult = updated ?? oldResult;
+    }
     const sourceWithTodo = todo ? [...(source ?? EMPTY_SELECTED_MESSAGES), todo] : (source ?? EMPTY_SELECTED_MESSAGES);
     const projected = dedupeMessages(messagesForThread(selectedThreadId, sourceWithTodo));
     if (projected.length === 0) {
@@ -246,12 +269,20 @@ export function applyPendingMessageDeltas(
     if (bucket) bucket.push(delta);
     else byThread.set(delta.threadId, [delta]);
   }
-  const next = { ...current };
+  let next = current;
   for (const [threadId, deltas] of byThread) {
-    const items = [...messagesForThread(threadId, current[threadId] ?? [])];
-    const indexById = new Map(items.map((item, index) => [item.id, index]));
+    // Filtering already returns a new array. Most frames only change the tail
+    // item, so building a map for every message in the conversation is wasteful.
+    const original = current[threadId] ?? [];
+    const items = messagesForThread(threadId, original);
+    let changed = items.length !== original.length;
+    const indexById = deltas.length > 3 ? new Map<string, number>() : undefined;
+    if (indexById) for (let i = 0; i < items.length; i++) indexById.set(items[i]!.id, i);
     for (const delta of deltas) {
-      const index = indexById.get(delta.itemId);
+      let index = indexById?.get(delta.itemId);
+      if (!indexById) for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i]!.id === delta.itemId) { index = i; break; }
+      }
       if (index != null) {
         const previous = items[index]!;
         if (previous.status !== 'streaming') continue;
@@ -265,8 +296,10 @@ export function applyPendingMessageDeltas(
         };
       } else {
         const insertAt = liveInsertIndex(items, delta.turnId);
-        for (let i = insertAt; i < items.length; i++) indexById.set(items[i]!.id, i + 1);
-        indexById.set(delta.itemId, insertAt);
+        if (indexById) {
+          for (let i = insertAt; i < items.length; i++) indexById.set(items[i]!.id, i + 1);
+          indexById.set(delta.itemId, insertAt);
+        }
         items.splice(insertAt, 0, {
           id: delta.itemId,
           threadId,
@@ -280,17 +313,22 @@ export function applyPendingMessageDeltas(
           itemType: delta.itemType,
         });
       }
+      changed = true;
     }
-    next[threadId] = items;
+    if (changed) {
+      if (next === current) next = { ...current };
+      next[threadId] = items;
+    }
   }
   return next;
 }
 
 export function latestPlanMessage(messages: RemoteMessage[]): RemoteMessage | undefined {
-  return [...messages].reverse().find((message) => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
     const itemType = message.itemType?.toLowerCase() ?? '';
-    return itemType.includes('plan') || itemType.includes('todo') || message.toolName === '计划';
-  });
+    if (itemType.includes('plan') || itemType.includes('todo') || message.toolName === '计划') return message;
+  }
 }
 
 function pendingUser(message: RemoteMessage): boolean {

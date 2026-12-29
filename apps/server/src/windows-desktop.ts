@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 type DesktopAction = { action: "native-check" } | {
   action: "open" | "create" | "projects" | "native-create-check" | "native-read" | "native-send" | "native-model-check" | "native-project-create" | "native-archive" | "native-rename";
   threadId: string;
+  desktopIdentity?: string;
   cwd?: string;
   prompt?: string;
   questionContext?: import('./async-questions.js').QuestionContext;
@@ -23,6 +24,7 @@ type DesktopAction = { action: "native-check" } | {
 };
 
 interface DesktopActionResult {
+  nativeTools?: { send: boolean; create: boolean; open: boolean };
   thread_id?: string;
   title?: string;
   projects?: { path: string; name: string }[];
@@ -56,7 +58,8 @@ export async function desktopAction(request: DesktopAction): Promise<DesktopActi
   const fallback = request.action.startsWith("native-") && request.action !== "native-project-create";
   return new Promise<DesktopActionResult>((resolve, reject) => {
     const child = execFile(process.env.CMR_PYTHON || "python", ["-B", "-X", "utf8", script], {
-      timeout: ["native-read", "native-check", "native-create-check"].includes(request.action) ? 5000 : fallback ? 20_000 : 60_000,
+      timeout: ["native-read", "native-check", "native-create-check"].includes(request.action) ? 5000 :
+        fallback || (request.action === "open" && request.desktopIdentity) ? 20_000 : 60_000,
       windowsHide: true, maxBuffer: fallback ? 4 * 1024 * 1024 : 1024 * 1024,
     }, (error, stdout) => {
       if (error) return reject(new DesktopActionError("桌面操作回执不可用，请刷新对话核对结果。", true));

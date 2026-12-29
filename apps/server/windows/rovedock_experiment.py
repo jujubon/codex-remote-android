@@ -212,6 +212,8 @@ class Experiment:
             except (OSError, ValueError):
                 return "checkpoint_missing"
             s.update(state="paused", verified=True, checkpoint="file" if checkpoint else "memory")
+            if checkpoint:
+                s["checkpointAt"] = int(time.time())
         elif op == "resume":
             try:
                 valid = self._proof == _checkpoint(checkpoint)
@@ -321,12 +323,66 @@ def _matches_birth(actual, expected):
             and boot + int(ticks) / os.sysconf("SC_CLK_TCK") <= int(timestamp) <= time.time())
 
 
+def _win_usage(pid, birth):
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = w.HANDLE
+    k.OpenProcess.argtypes = (w.DWORD, w.BOOL, w.DWORD)
+    k.GetProcessTimes.argtypes = (w.HANDLE,) + (ctypes.POINTER(w.FILETIME),) * 4
+    k.CloseHandle.argtypes = (w.HANDLE,)
+    k.K32GetProcessMemoryInfo.argtypes = (w.HANDLE, w.LPVOID, w.DWORD)
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("faults", w.DWORD)] + [
+            (name, ctypes.c_size_t) for name in ("peak", "working", "p1", "p2", "p3", "p4", "p5", "p6")]
+
+    handle = k.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        times = [w.FILETIME() for _ in range(4)]
+        counters = Counters()
+        counters.size = ctypes.sizeof(counters)
+        if not k.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+            return None
+        start, end, kernel, user = [(t.dwHighDateTime << 32) | t.dwLowDateTime for t in times]
+        if end or str(start) != birth or not k.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.size):
+            return None
+        return (max(0, int(time.time() - (start / 1e7 - 11644473600))), (kernel + user) / 1e7, counters.working)
+    finally:
+        k.CloseHandle(handle)
+
+
+def _usage(pid, birth):
+    # Read per-process counters only for a previously matched identity. Discard
+    # missing samples rather than claiming a partial sum is the entire group.
+    try:
+        if os.name == "nt":
+            return _win_usage(pid, birth)
+        fields = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+        if fields[0] in ("Z", "X") or _identity(pid)[0] != birth or birth.rsplit(".", 1)[-1] != fields[19]:
+            return None
+        hz = os.sysconf("SC_CLK_TCK")
+        age = float(Path("/proc/uptime").read_text().split()[0]) - int(fields[19]) / hz
+        return (max(0, int(age)), (int(fields[11]) + int(fields[12])) / hz, int(fields[21]) * os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, IndexError, ValueError, AttributeError, ZeroDivisionError):
+        return None
+
+
+def _metrics(samples):
+    if not samples or not all(samples):
+        return {}
+    return dict(elapsed=max(row[0] for row in samples), cpu=int(sum(row[1] for row in samples)),
+                resident=sum(row[2] for row in samples) // 1048576)
+
+
 def _observed(groups):
     pids = {m["pid"] for g in groups for m in g["members"]}
     threads = _win_threads(pids) if os.name == "nt" and pids else {}
     rows = []
     for group in groups:
         present = paused = unknown = 0
+        samples = []
         for member in group["members"]:
             pid = member["pid"]
             birth, status = _identity(pid)
@@ -336,6 +392,7 @@ def _observed(groups):
             if not _matches_birth(birth, member["birth"]):
                 continue
             present += 1
+            samples.append(_usage(pid, birth))
             if os.name == "nt":
                 counts = threads.get(pid)
                 if not counts or "unknown" in counts:
@@ -350,7 +407,8 @@ def _observed(groups):
                  else "mixed" if paused else "observed")
         rows.append(dict(id=group["id"], state=state, label=_text(group["label"], 70),
                          project=_text(group["project"], 42), current=paused, present=present,
-                         total=len(group["members"]), unknown=unknown, actions=[], kind="observed"))
+                         total=len(group["members"]), unknown=unknown, actions=[], kind="observed",
+                         **(_metrics(samples) if not unknown else {})))
     return rows
 
 
@@ -362,6 +420,7 @@ def _session(root, now):
             not _TOKEN.fullmatch(s["rev"]) or type(s["held"]) is not bool):
         raise ValueError("invalid session")
     state = s["state"]
+    metrics = {}
     if state not in _FINAL:
         birth, os_state = _identity(s["pid"])
         if not birth:
@@ -370,6 +429,10 @@ def _session(root, now):
             state = "lost"
         elif os_state in ("T", "t") or not -10 <= now - _number(s["at"]) <= 600:
             state = "stale"
+        if state not in {"lost", "unverified"}:
+            metrics = _metrics([_usage(s["pid"], birth)])
+    if _number(s.get("started")) and state not in {"lost", "unverified"}:
+        metrics["elapsed"] = max(0, int((s["at"] if state in _FINAL else now) - s["started"]))
     actions = _actions(s) if state == s["state"] else []
     pending = None
     inbox = root / "request.json"
@@ -386,7 +449,7 @@ def _session(root, now):
                 receipt=s.get("receipt") if _ID.fullmatch(str(s.get("receipt"))) else None,
                 result=s.get("result") if s.get("result") in ("applied", "expired", "checkpoint_missing", "checkpoint_changed") else None,
                 checkpoint=s.get("checkpoint") if s.get("checkpoint") in ("file", "memory") else None,
-                **{k: _number(s.get(k)) for k in ("current", "total", "at", "started", "group")})
+                **metrics, **{k: _number(s.get(k)) for k in ("current", "total", "at", "started", "group", "checkpointAt")})
 
 
 def _bridge(data, folder=None):

@@ -15,7 +15,16 @@ from async_questions import OPEN, rejected_question
 from endpoint_hint import discover_native_endpoints
 
 
-def current_desktop_tools(required_tools=('read_thread', 'send_message_to_thread')):
+def matches_window(expected, identity, created):
+    if not isinstance(expected, str) or not re.fullmatch(r'\d+-\d{18,19}(?:-\d+-\d+)?', expected):
+        return False
+    pid, ticks, *_ = expected.split('-')
+    # CIM reports UTC .NET ticks at microsecond precision, the pipe helper
+    # returns creation time as Unix seconds. Require the same live process.
+    return identity.partition(':')[0] == pid and abs((int(ticks) - 621355968000000000) / 10_000_000 - created) < 0.001
+
+
+def current_desktop_tools(required_tools=('read_thread', 'send_message_to_thread'), *, catalog=None, window=None):
     # WindowsApps is managed by MSIX; the pipe name alone never establishes identity.
     packages = Path(os.environ['ProgramFiles']) / 'WindowsApps'
     required = set(required_tools)
@@ -24,14 +33,19 @@ def current_desktop_tools(required_tools=('read_thread', 'send_message_to_thread
             continue
         try:
             with WindowsDesktopPipe(1.5, path=path) as pipe:
-                ident, _, image = pipe_server_identity(pipe)
+                ident, created, image = pipe_server_identity(pipe)
+            if window is not None and not matches_window(window, ident, created):
+                continue
             relative = Path(image).resolve(strict=True).relative_to(packages)
             if (len(relative.parts) != 3
                     or not re.fullmatch(r'OpenAI\.Codex_[0-9.]+_(?:x64|arm64)__2p2nqsd0c76g0', relative.parts[0], re.I)
                     or relative.parts[1].lower() != 'app' or relative.name.lower() not in ('chatgpt.exe', 'codex.exe')):
                 continue
             tools = NativeAppTools(endpoint=path)
-            if required <= tools.capabilities(ident):
+            available = tools.capabilities(ident)
+            if required <= available:
+                if catalog is not None:
+                    catalog.update(available)
                 return tools, ident
         except (OSError, ValueError, TimeoutError, DesktopControlError):
             continue
@@ -101,8 +115,13 @@ def run(request):
         return {'state': 'confirmed'}
     if request['action'] == 'native-check':
         # Check the verified tool catalogue only, without opening a conversation.
-        current_desktop_tools(('read_thread',))
-        return {'state': 'confirmed'}
+        catalog = set()
+        current_desktop_tools(('read_thread',), catalog=catalog)
+        return {'state': 'confirmed', 'nativeTools': {
+            'send': 'send_message_to_thread' in catalog,
+            'create': {'create_thread', 'send_message_to_thread'} <= catalog,
+            'open': 'navigate_to_codex_page' in catalog,
+        }}
     if request['action'] == 'projects':
         try:
             tools, identity = project_desktop_tools(('read_thread', 'list_projects'))
@@ -155,7 +174,13 @@ def run(request):
     thread = request['threadId']
     operation = uuid.uuid4().hex
     if request['action'] == 'open':
-        tools, identity = project_desktop_tools(('read_thread', 'navigate_to_codex_page'))
+        required = ('read_thread', 'navigate_to_codex_page')
+        if 'desktopIdentity' in request:
+            if not request['desktopIdentity']:
+                raise ValueError('missing-window')
+            tools, identity = current_desktop_tools(required, window=request['desktopIdentity'])
+        else:
+            tools, identity = project_desktop_tools(required)
         return tools.open_thread(thread, identity, operation)
     if request['action'] != 'create':
         raise ValueError('unknown action')

@@ -1575,6 +1575,31 @@ it.each([true, false])("submits only once through Desktop (lost receipt: %s)", a
     ws.close();
   });
 
+  it("rechecks only read contracts and exposes the launch and reconnection results to the owner", async () => {
+    let probes = 0;
+    const actions: string[] = [];
+    const shared: SharedTurns = {
+      async probe() { probes++; return true; }, reconnectSupport() { return "legacy"; },
+      async read() { throw new Error("no conversation expected"); }, async control() { actions.push("unexpected"); }, close() {},
+    };
+    const { bridge, gateway } = await start(undefined, undefined, { desktopOnly: true }, async r => {
+      actions.push(r.action);
+      return { nativeTools: { send: true, create: false, open: true } };
+    }, undefined, undefined, undefined, shared);
+    const routes = { cli: false, shortcut: true, newerDesktop: true };
+    gateway.setLauncherProbe(async () => routes);
+    expect(await gateway.recheckCompatibility()).toBe(true);
+    expect(await gateway.recheckCompatibility()).toBe(false);
+    expect(probes).toBe(1);
+    expect(actions).toEqual(process.platform === "win32" ? ["native-check"] : []);
+    expect(bridge.calls.map(r => r.method)).toEqual(["thread/list", "model/list"]);
+    const checked = gateway as unknown as { codexCompatibilityStatus(owner: boolean): { diagnostics?: unknown } };
+    expect(checked.codexCompatibilityStatus(true).diagnostics).toMatchObject({
+      launcher: routes, sharedReconnect: "legacy", sharedControl: "available", checkedAt: expect.any(Number),
+    });
+    expect(checked.codexCompatibilityStatus(false).diagnostics).toBeUndefined();
+  });
+
   it.skipIf(process.platform !== "win32")("detects a desktop that becomes readable after the initial check", async () => {
     const desktop = new FakeDesktop();
     desktop.owner = desktop.ready = false;

@@ -1,4 +1,5 @@
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { hostActivationConfirmed, verifiedRollbackTarget } from '../lib/updates';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -232,6 +233,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const [phoneProgress, setPhoneProgress] = useState<PhoneUpdateProgress>();
   const [dismissed, setDismissed] = useState(false);
   const [confirmation, setConfirmation] = useState<RemoteRelease>();
+  const [rollbackTarget, setRollbackTarget] = useState<string>();
+  const [rollback, setRollback] = useState<{ from: string; version: string }>();
   const appliedRequest = useRef<StartupUpdate | undefined>(undefined);
   const native = Capacitor.getPlatform() === 'android';
   useEffect(() => {
@@ -264,15 +267,17 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       const revision = hostRevision.current;
-      const result = await deviceRequest<{ update?: HostUpdate }>(config, 'update/status').catch(() => undefined);
+      const result = await deviceRequest<{ update?: HostUpdate; rollbackTarget?: string }>(config, 'update/status').catch(() => undefined);
       if (!valid) return;
       if (revision !== hostRevision.current) {
         if (watchingHost) timer = setTimeout(() => void refresh(), 900);
         return;
       }
       const update = result?.update;
-      if (watchingHost && hostUpdate && !hostUpdateRunning(update) && update?.version !== hostUpdate.version) {
-        if (connected && (compareReleaseVersions(hostVersion, hostUpdate.version) ?? -1) >= 0) {
+      setRollbackTarget(verifiedRollbackTarget(hostVersion, result?.rollbackTarget));
+      if (watchingHost && hostUpdate && !hostUpdateRunning(update)
+          && (update?.version !== hostUpdate.version || update.stage === 'completed')) {
+        if (hostActivationConfirmed(connected, hostVersion, hostUpdate.version)) {
           setHostUpdate({ version: hostUpdate.version, stage: 'completed' });
           setHostUnknown(false);
         } else if (++misses >= 4) {
@@ -343,18 +348,29 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
     }
   }
 
-  async function updateHost(target: RemoteRelease) {
+  async function updateHost(target: { version: string }, rollbackFrom?: string) {
+    if (rollbackFrom && (!connected || hostVersion !== rollbackFrom || !hostUpdateSupported ||
+        !verifiedRollbackTarget(hostVersion, target.version) || rollbackTarget !== target.version || hostUnknown || watchingHost))
+      throw new Error('电脑状态已变化，请重新核对版本。');
     setInstalling('host');
     setError('');
+    setDismissed(false);
     try {
       const revision = ++hostRevision.current;
-      const started = await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version, cancellable: true });
+      const started = rollbackFrom
+        ? await deviceRequest<HostUpdate>(config, 'update/rollback', { from: rollbackFrom, version: target.version, confirm: true })
+        : await deviceRequest<HostUpdate>(config, 'update/start', { version: target.version, cancellable: true });
+      if (started.version !== target.version) throw new Error('电脑返回的版本不匹配，请重新核对。');
       if (revision === hostRevision.current) {
         hostRevision.current++;
         setHostUnknown(false);
         setHostUpdate(started);
         setPhoneStatus('');
+        if (rollbackFrom) setRelease(undefined);
       }
+    } catch (failure) {
+      retryStatus(n => n + 1);
+      throw failure;
     } finally { setInstalling(undefined); }
   }
 
@@ -428,6 +444,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const showActions = available && !pending;
   const transient = !pending && !showActions && !phoneStatus && tone !== 'error';
   const canCheck = !busy && !pending;
+  const canRollback = canCheck && connected && hostUpdateSupported && !hostUnknown
+    && verifiedRollbackTarget(hostVersion, rollbackTarget);
   return <section className="computer-update-content" aria-label="当前设备版本" aria-busy={busy || pending}>
     <dl className="computer-versions">
       <div className="computer-setting-row"><dt>手机</dt><dd>{mobileVersion || (native ? '待读取' : '浏览器预览')}
@@ -439,6 +457,8 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
     <p className="utility-muted version-compatibility">{hostCompatibility(hostVersion, mobileVersion, connected, release)}</p>
+    {canRollback && <button type="button" className="secondary-button update-check-button"
+      onClick={() => setRollback({ from: hostVersion, version: canRollback })}>回退电脑服务至 {canRollback}…</button>}
     {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
       onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}
     <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>
@@ -473,6 +493,12 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
       confirmLabel="更新电脑" pendingLabel="正在请求更新…" disabled={!connected}
       onConfirm={() => updateHost(confirmation)} onClose={() => setConfirmation(undefined)}>
       <p>安装 <strong>{confirmation.version}</strong> 时电脑配套服务会短暂重启，完成后手机会自动重连。</p>
+    </ConfirmationDialog>}
+    {rollback && <ConfirmationDialog title="回退 Windows 配套服务？" icon={<UpdateIcon />} tone="danger"
+      confirmLabel="确认回退" pendingLabel="正在请求回退…" disabled={canRollback !== rollback.version || rollback.from !== hostVersion}
+      onConfirm={() => updateHost(rollback, rollback.from)} onClose={() => setRollback(undefined)}>
+      <p>将从 {rollback.from} 回退到 <strong>{rollback.version}</strong>。配套服务会短暂重启，手机自动重连。请先等当前任务结束。</p>
+      <p>Codex 桌面和手机应用保持原版本。切号复核、兼容性检测和实验资源显示等新版功能将暂时受限。</p>
     </ConfirmationDialog>}
   </section>;
 }

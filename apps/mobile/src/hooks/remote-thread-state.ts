@@ -204,6 +204,9 @@ export function normalizeThreadPayload(payload: unknown): NormalizedThreadPayloa
       sharedTurnId: currentTurnId && currentTurnId === threadData.sharedTurnId && currentTurnId === record(lastOwnedTurn)?.id
         && isActiveTurnStatus(record(lastOwnedTurn)?.status) ? currentTurnId : undefined,
       sharedDetached: threadData.sharedDetached === true && currentTurnId === threadData.sharedTurnId,
+      desktopControlTurnId: threadData.desktopControlTurnId === undefined ? undefined
+        : currentTurnId && currentTurnId === threadData.desktopControlTurnId && currentTurnId === record(lastOwnedTurn)?.id
+          && isActiveTurnStatus(record(lastOwnedTurn)?.status) ? currentTurnId : null,
       ...(typeof threadData.mobileRuntimeActive === 'boolean' ? { mobileRuntimeActive: threadData.mobileRuntimeActive } : {}),
       ...(typeof threadData.projectless === 'boolean' ? { projectless: threadData.projectless }
         : threadData.threadSource === 'codex-remote-mobile-projectless' ? { projectless: true } : {}),

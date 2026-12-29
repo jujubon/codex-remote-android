@@ -33,7 +33,8 @@ import { UsageResets } from "./usage-resets.js";
 import { CompanionUpdates } from "./companion-updates.js";
 import { HostUpdateWork, startsDeviceWork } from "./host-update-work.js";
 import { Experiments } from "./experiments.js";
-import { CockpitAccounts } from "./cockpit-accounts.js";
+import { idleForRollback } from "./task-center.js";
+import { CockpitAccounts, cockpitLaunchRoutes } from "./cockpit-accounts.js";
 import { codexLoginIdentity, CodexLoginWatch, matchesReloadedAccount } from "./codex-login-watch.js";
 import { asRecord } from "./gateway-values.js";
 import { Mailboxes } from "./mailboxes.js";
@@ -109,6 +110,10 @@ const sharedTurns = config.desktopOnly && process.platform === "win32"
 const gateway = new MobileGateway(bridge, config, desktopIpc, files, promptQueue, undefined, antigravity, completions, cliVersion, pairedDevices, sharedTurns);
 const copilot = process.platform === "win32" ? await CopilotCompanion.open(join(dirname(config.promptQueueFile), "copilot"))
   .catch(() => { console.warn("[copilot] could not open the local conversation store"); return undefined; }) : undefined;
+if (process.platform === "win32" && config.desktopOnly) gateway.setLauncherProbe(async () => {
+  const [routes, installation] = await Promise.all([cockpitLaunchRoutes(), resolveStoreCodex(config.codexBin)]);
+  return { ...routes, newerDesktop: !!installation && installation.binary.toLowerCase() !== config.codexBin.toLowerCase() };
+});
 bridge.on("ready", () => { void gateway.checkCodexReadContracts(); });
 const hostWork = new HostUpdateWork(() => !copilot?.busy && gateway.pauseForHostUpdate(), () => gateway.resumeAfterHostUpdate());
 const handleDeviceWork = hostWork.guard(handleDevice);
@@ -134,7 +139,8 @@ if (campusMail) {
   gateway.mailAlerts = routine => campusMail.alerts(routine);
   campusMail.start();
 }
-const updates = new CompanionUpdates(() => hostWork.begin(), () => hostWork.end());
+const updates = new CompanionUpdates(() => hostWork.begin(), () => hostWork.end(), undefined,
+  () => idleForRollback(join(dirname(config.promptQueueFile), "shared-endpoint.dpapi")));
 await updates.restoreGuard().catch(error => console.warn("[updates] Could not restore update guard", error));
 const heartbeat = gateway.startHeartbeat();
 const device = new DeviceTools(
@@ -381,6 +387,12 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse, ba
 }
 
 async function handleDevice(request: IncomingMessage, response: ServerResponse, actor: Actor): Promise<void> {
+  if (request.method === "POST" && request.url === "/api/device/compatibility") {
+    request.resume();
+    if (actor.kind !== "owner") { json(response, 403, { error: "仅主设备可以核对兼容性。" }); return; }
+    json(response, 200, { checked: await gateway.recheckCompatibility() });
+    return;
+  }
   if (request.method === "POST" && request.url === "/api/device/experiments") {
     if (actor.kind !== "owner") { request.resume(); json(response, 403, { error: "仅主设备可以查看实验。" }); return; }
     const result = await experiments.handle(await readJsonBody(request, 1024));
@@ -505,6 +517,12 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     json(response, 200, cockpit.status());
     return;
   }
+  if (request.method === "POST" && request.url === "/api/device/cockpit/recheck") {
+    if (actor.kind !== "owner") { request.resume(); json(response, 403, { error: "仅主设备可核实切号。" }); return; }
+    const { operationId } = await readJsonBody(request, 512);
+    json(response, 200, await cockpit.recheck(operationId));
+    return;
+  }
   if (request.method === "POST" && request.url === "/api/device/cockpit/quota") {
     const { key } = await readJsonBody(request, 1024);
     json(response, 200, await cockpit.refreshQuota(key));
@@ -547,7 +565,14 @@ async function handleDevice(request: IncomingMessage, response: ServerResponse, 
     return;
   }
   if (request.method === "GET" && request.url === "/api/device/update/status") {
-    json(response, 200, { update: await updates.status(actor.kind === "owner") });
+    json(response, 200, { update: await updates.status(actor.kind === "owner"),
+      rollbackTarget: actor.kind === "owner" ? updates.rollbackTarget : undefined });
+    return;
+  }
+  if (request.method === "POST" && request.url === "/api/device/update/rollback") {
+    if (actor.kind !== "owner") { request.resume(); json(response, 403, { error: "仅主设备可以回退电脑服务。" }); return; }
+    const { from, version, confirm } = await readJsonBody(request, 1024);
+    json(response, 202, await updates.rollback(from, version, confirm));
     return;
   }
   if (request.method === "POST" && request.url === "/api/device/update/start") {

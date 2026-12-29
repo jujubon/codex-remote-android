@@ -21,8 +21,8 @@ public class TrainingBackupPlugin extends Plugin {
     public void save(PluginCall call) {
         String name = call.getString("name", "");
         String data = call.getString("data", "");
-        if (!name.matches("RoveDock-(?:Training|Personal)-\\d{4}-\\d{2}-\\d{2}(?:-\\d{1,4})?\\.json") || data.isEmpty() || data.length() > 8_000_000) {
-            call.reject("备份文件无效。");
+        if (!name.matches("RoveDock-(?:Training|Personal|Connection)-\\d{4}-\\d{2}-\\d{2}(?:-\\d{1,4})?\\.json") || data.isEmpty() || data.length() > 8_000_000) {
+            call.reject("保存的文件无效。");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -45,7 +45,7 @@ public class TrainingBackupPlugin extends Plugin {
                 stream.write(call.getString("data", "").getBytes(StandardCharsets.UTF_8));
                 stream.flush();
             } catch (IOException | RuntimeException error) {
-                call.reject("备份写入失败。", error);
+                call.reject("文件写入失败。", error);
                 return;
             }
             call.resolve(new JSObject().put("saved", true));

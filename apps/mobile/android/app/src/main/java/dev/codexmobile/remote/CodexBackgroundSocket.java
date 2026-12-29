@@ -46,7 +46,6 @@ import okhttp3.WebSocketListener;
 final class CodexBackgroundSocket {
     private static final String WIRE_PROTOCOL = "codex-mobile-v1";
     private static final String TOKEN_KEY = "codex.remote.pairing-token";
-    private static final long MAX_RECONNECT_MS = 20_000L;
     private static final long COMPLETION_FALLBACK_DELAY_MS = 900L;
     private static final long COMPLETION_DEDUPE_MS = 2_500L;
 
@@ -60,6 +59,7 @@ final class CodexBackgroundSocket {
             .pingInterval(20, TimeUnit.SECONDS)
             .build();
     private final OkHttpClient proofClient = client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build();
+    private final OkHttpClient savingClient = client.newBuilder().pingInterval(35, TimeUnit.SECONDS).build();
     private final Map<String, String> threadTitles = new ConcurrentHashMap<>();
     private final Map<String, String> desiredAttention = new ConcurrentHashMap<>();
     private final Map<String, String> notifiedAttention = new ConcurrentHashMap<>();
@@ -249,6 +249,10 @@ final class CodexBackgroundSocket {
 
     private synchronized void connect() {
         if (stopped || serverUrl.isEmpty() || socket != null || backupProof != null) return;
+        if (BackgroundPacing.offline(context)) {
+            scheduleReconnect();
+            return;
+        }
         try {
             String token = SecureTokenPlugin.readStoredValue(context, TOKEN_KEY);
             if (token == null || token.isEmpty()) {
@@ -271,7 +275,9 @@ final class CodexBackgroundSocket {
         for (Runnable timer : approvalReminders.values()) handler.removeCallbacks(timer);
         approvalReminders.clear();
         welcomed = false;
-        WebSocket active = client.newWebSocket(request, new Listener(epoch, backup));
+        // Pick a cadence on open, without interrupting a healthy connection.
+        OkHttpClient transport = BackgroundPacing.saving(context) ? savingClient : client;
+        WebSocket active = transport.newWebSocket(request, new Listener(epoch, backup));
         socket = active;
         welcomeTimeout = () -> {
             synchronized (CodexBackgroundSocket.this) {
@@ -372,7 +378,9 @@ final class CodexBackgroundSocket {
     private synchronized void scheduleReconnect() {
         if (stopped || socket != null) return;
         reconnectAttempts += 1;
-        long delay = Math.min(MAX_RECONNECT_MS, 800L << Math.min(reconnectAttempts - 1, 5));
+        boolean offline = BackgroundPacing.offline(context);
+        long delay = BackgroundPacing.retryDelay(reconnectAttempts,
+                !offline && reconnectAttempts > 5 && BackgroundPacing.saving(context), offline);
         handler.removeCallbacks(reconnectRunnable);
         handler.postDelayed(reconnectRunnable, delay);
     }
@@ -827,7 +835,7 @@ final class CodexBackgroundSocket {
         if (!manager.areNotificationsEnabled()) return false;
         String channel = CodexNotificationChannels.taskChannel(needsAttention);
         if (!notificationLedger.claimCompletion(id)) return true;
-        if (post(id, channel, "completion", threadId, "openThread", title, text)) return true;
+        if (post(id, channel, "completion", threadId, "openThread", title, text, "completed".equals(eventKind))) return true;
         notificationLedger.releaseCompletion(id);
         return false;
     }
@@ -984,6 +992,10 @@ final class CodexBackgroundSocket {
     }
 
     private boolean post(int id, String channel, String kind, String threadId, String action, String title, String text) {
+        return post(id, channel, kind, threadId, action, title, text, false);
+    }
+
+    private boolean post(int id, String channel, String kind, String threadId, String action, String title, String text, boolean completed) {
         if ("approval".equals(kind)) {
             String type = action.startsWith("openQueue") ? "queue"
                     : CodexNotificationChannels.INPUTS.equals(channel) ? "input" : "approval";
@@ -1018,7 +1030,7 @@ final class CodexBackgroundSocket {
             builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
         }
         try {
-            NotificationManagerCompat.from(context).notify(id, builder.build());
+            ResultNotice.show(NotificationManagerCompat.from(context), builder, id, ResultNotice.tag(threadId, completed, channel));
             CodexNotificationChannels.playVendorAlertFallback(context, channel);
             if ("approval".equals(kind)) notificationLedger.putNotification(id, threadId);
             return true;

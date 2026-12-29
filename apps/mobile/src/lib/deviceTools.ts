@@ -115,11 +115,11 @@ export async function deviceRequest<T>(config: RemoteConfig, action: string, bod
     || (action === 'antigravity/models' && body === undefined)
     || (['audio/mute', 'display/power'].includes(action) && body === undefined) ? 'GET' : 'POST';
   const timeoutMs = action === 'copilot/send' && body && 'attachments' in body && body.attachments ? 90_000
-    : action === 'experiments' ? 35_000
+    : action === 'experiments' ? 35_000 : action === 'compatibility' || action === 'update/rollback' ? 25_000
     : action === 'body-review' ? 120_000 : action === 'training/review' ? 118_000
     : /^mail\/[a-f0-9]{64}\/reply-draft$/.test(action) ? 112_000 : action === 'training/backup' ? 60_000
     : ['inbox/clear', 'thread/rename'].includes(action) ? 60_000 : action === 'reader/open-remote' ? 25_000 : ['antigravity/usage', 'antigravity/models'].includes(action) ? 22_000
-    : ['cockpit/accounts', 'cockpit/switch', 'cockpit/quota'].includes(action) ? 30_000 : action.startsWith('usage/reset/') ? 25_000
+    : ['cockpit/accounts', 'cockpit/switch', 'cockpit/quota', 'cockpit/recheck'].includes(action) ? 30_000 : action.startsWith('usage/reset/') ? 25_000
     : action.startsWith('copilot/') || action.startsWith('clash/') ? 24_000 : action === 'reader/open-local' ? 18_000 : action === 'usage' ? 18_000 : 12_000;
   const preferDirect = method === 'GET' && preferHttpUsage(config,action);
   const relay = !preferDirect && relayDeviceRequest(config, action, method, body, timeoutMs);

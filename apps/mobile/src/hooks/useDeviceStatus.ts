@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest, type CodexDesktopState, type DeviceStatus } from '../lib/deviceTools';
+import { statusInterval } from '../lib/connectionPacing';
 
 export function useDeviceStatus(config: RemoteConfig, connected: boolean, watchReader = false) {
   const [status, setStatus] = useState<DeviceStatus>();
@@ -27,29 +28,32 @@ export function useDeviceStatus(config: RemoteConfig, connected: boolean, watchR
   useEffect(() => { setStatus(undefined); setCheckedAt(0); setLive(false); setFailed(false); }, [config]);
   useEffect(() => {
     if (!connected) { setLive(false); return; }
-    const resumed = () => { if (document.visibilityState === 'visible') retry(); else setLive(false); };
-    document.addEventListener('visibilitychange', resumed);
-    return () => document.removeEventListener('visibilitychange', resumed);
-  }, [connected, retry]);
-  useEffect(() => {
-    if (!connected) return;
-    let active = true;
-    let receivedStatus = false;
+    let generation = 0;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      if (!document.hidden) {
-        const before = revision.current;
-        const next = await deviceRequest<DeviceStatus>(config, 'status').catch(() => undefined);
-        if (active && !document.hidden && before === revision.current) {
-          setFailed(!next);
-          if (next) { receivedStatus = true; setStatus(next); setCheckedAt(Date.now()); setLive(true); }
-          else setLive(false);
-        }
+      if (document.hidden) return;
+      const ticket = ++generation;
+      const before = revision.current;
+      const next = await deviceRequest<DeviceStatus>(config, 'status').catch(() => undefined);
+      if (ticket !== generation || document.hidden) return;
+      if (before === revision.current) {
+        failures = next ? 0 : failures + 1;
+        setFailed(!next);
+        if (next) { setStatus(next); setCheckedAt(Date.now()); setLive(true); }
+        else setLive(false);
       }
-      if (active) timer = setTimeout(() => void refresh(), poll || !receivedStatus ? 5000 : 60_000);
+      timer = setTimeout(() => void refresh(), statusInterval(poll, failures));
     }
+    function pause() { ++generation; clearTimeout(timer); }
+    function resumed() {
+      pause();
+      if (document.hidden) setLive(false);
+      else { failures = 0; void refresh(); }
+    }
+    document.addEventListener('visibilitychange', resumed);
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    return () => { pause(); document.removeEventListener('visibilitychange', resumed); };
   }, [config, connected, poll, refreshId]);
 
   return { status, updateStatus, updateCodexDesktop, failed, retry, checkedAt, live: live && connected && !failed };

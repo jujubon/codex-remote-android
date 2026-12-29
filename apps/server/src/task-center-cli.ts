@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { taskCenter } from "./task-center.js";
 import { Experiments } from "./experiments.js";
 
@@ -10,10 +11,11 @@ try {
   process.stdin.setEncoding("utf8");
   for await (const data of process.stdin) {
     text += data;
-    if (text.length > 1024) throw new Error("Invalid selection");
+    if (text.length > 32768) throw new Error("Invalid selection");
   }
   const file = join(process.env.LOCALAPPDATA, "CodexMobileRemote", "shared-endpoint.dpapi");
   const selection = JSON.parse(text.replace(/^\uFEFF/, ""));
+  if (selection?.action === "open") process.env.CMR_PYTHON = fileURLToPath(new URL("../../../python/python.exe", import.meta.url));
   const result = selection?.action === "experiments" ? await new Experiments().handle(selection.request)
     : await taskCenter(file, selection);
   process.stdout.write(JSON.stringify(result));

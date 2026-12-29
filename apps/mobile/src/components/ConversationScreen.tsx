@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AttachmentLoader } from '../lib/hostImagePreview';
-import { sharedControlFor } from '../lib/threadControl';
+import { conversationControl, sharedControlFor } from '../lib/threadControl';
 import type { ApprovalDecision, ApprovalRequest, CompactionStatus, ConnectionPhase, GitDiffSnapshot, ModelOption, PermissionMode, PromptDeliveryMode, PromptQueueItem, RemoteMessage, RemoteThread, SkillOption, ThreadState } from '../types/protocol';
 import { ApprovalCard, AsyncQuestionCard } from './ApprovalCard';
 import { pendingTranscript, questionGroupKey, questionGroups, questionKey } from '../lib/asyncQuestions';
@@ -18,6 +18,7 @@ import { ArchiveIcon, ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon
 import { AntigravityModelPicker } from './AntigravityModelPicker';
 import type { AntigravityModelCatalog } from '../hooks/useAntigravityModels';
 import { MessageBubble } from './MessageBubble';
+import { ProcessWindow } from './ProcessWindow';
 import { AssistantIllustration } from './AssistantIllustration';
 import { chatTail, composerOrigin, useChatArrival, useMenuSource } from './chatMotion';
 import { GitDiffPanel } from './GitDiffPanel';
@@ -41,6 +42,7 @@ interface ConversationScreenProps extends MessageToolOptions {
   antigravityModels: AntigravityModelCatalog;
   draftKey: string;
   loginPending?: boolean;
+  controlUnavailable?: boolean;
   inboxFile?: InboxFile[];
   loadInboxPreview: (id: string, signal: AbortSignal) => Promise<Blob>;
   onClearInboxFile: (id: string) => void;
@@ -372,6 +374,36 @@ export function resolveConversationEntryAgentNames(
   });
 }
 
+// Keep a single immutable prefix for this screen. A reply can reorder earlier
+// items in its turn, so the entire trailing turn always goes through the normal
+// sorter. Replayed, prepended, interleaved or edited history is rechecked.
+export function createConversationView() {
+  let previous: { turn: string; history: RemoteMessage[]; threads: RemoteThread[]; entries: ConversationEntry[] } | undefined;
+  function render(messages: RemoteMessage[], threads: RemoteThread[], running?: string) {
+    return resolveConversationEntryAgentNames(groupConversationMessages(orderConversationTurns(messages), running), threads);
+  }
+  return (messages: RemoteMessage[], running: string | undefined, threads: RemoteThread[]) => {
+    const turn = messages.at(-1)?.turnId;
+    if (!turn || messages.length < 100) {
+      previous = undefined;
+      return render(messages, threads, running);
+    }
+    let split = messages.length - 1;
+    while (split > 0 && messages[split - 1]!.turnId === turn) split--;
+    if (!previous || previous.turn !== turn || split !== previous.history.length ||
+        previous.threads.length !== threads.length || previous.threads.some((item, i) => item !== threads[i]) ||
+        previous.history.some((item, i) => item !== messages[i])) {
+      const history = messages.slice(0, split);
+      if (!split || history.some(item => item.turnId === turn)) {
+        previous = undefined;
+        return render(messages, threads, running);
+      }
+      previous = { turn, history, threads, entries: render(history, threads) };
+    }
+    return previous.entries.concat(render(messages.slice(split), threads, running));
+  };
+}
+
 export function subagentsFromConversationEntries(entries: ConversationEntry[]): AgentTarget[] {
   const agents = new Map<string, AgentTarget>();
   for (const entry of entries) for (const agent of entry.agentTargets) mergeAgentTarget(agents, agent);
@@ -439,7 +471,7 @@ export function visibleConversationContentKey(
 // Store row IDs and offsets for this session only.
 const readingPositions = new Map<string, { key: string; offset: number }>();
 
-export function ConversationScreen({ notificationView, onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelProblem, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
+export function ConversationScreen({ notificationView, onAnswerQuestions, questionOutcomes, messageScope, focusMessageId, onReviewDraft, reviewTargets, onNotificationSettings, draftKey, loginPending, controlUnavailable, inboxFile, loadInboxPreview, onClearInboxFile, attention, attentionStatus, onArchive, onTaskPower, accountPanel, onRefreshUsage, notice, thread, messages, subagents: threadSubagents, approvals, compaction, promptQueue, gitDiff, models, skills, modelProblem, modelPending, selectedModel, selectedEffort, selectedPermissionMode, permissionModeStatus, phase, phaseDetail, running, canInterrupt, canSteer, currentTurnId, historyHasMore, historyLoading, selectedAgentId, onSelectAgent, onBack, onLoadOlderHistory, onReconnect, onSend, onCancelQueuedPrompt, onPromoteQueuedPrompt, onResumePromptQueue, onRefreshGitDiff, onInterrupt, onHandoff, handoffStatus, onSelectModel, onSelectEffort, onSelectPermissionMode, onResolveApproval, onDismissCompaction, onOpenThread, onLoadAttachment, onDownloadAttachment, onDiscardLocalMessage, antigravityAttachments, antigravityModels, readOnly = false, canTransfer = true, canChangePermissionMode = true }: ConversationScreenProps) {
   const readingKey = JSON.stringify([draftKey, selectedAgentId]);
   const restore = useRef(attention ? undefined : readingPositions.get(readingKey));
   const screenRef = useRef<HTMLElement>(null);
@@ -508,17 +540,23 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
   const inputApproval = approvals.find(item => item.method === 'item/tool/requestUserInput' && item.questions?.length);
   const answerKey = questions[0]?.[0] ? questionGroupKey(questions[0][0]) : inputApproval?.id;
   const stopOnly = sharedControlFor(thread, currentTurnId) === 'stopOnly';
-  const controlHint = !antigravity && phase === 'connected' && !readOnly && !selectedAgentId
-    ? loginPending ? '正在核对新账号' : running
-      ? [(thread.sharedTurnId && thread.sharedTurnId === currentTurnId) ? (thread.sharedDetached ? '原窗口已断开' : '桌面共享') : thread.mobileManaged ? '手机托管' : '桌面运行',
-          canSteer && canInterrupt ? '可引导、停止' : canSteer ? '可引导' : canInterrupt ? '可停止' : '仅查看进度'].join(' · ')
-      : undefined : undefined;
+  const control = conversationControl(thread, currentTurnId, { connected: phase === 'connected', running,
+    canInterrupt, canSteer, loginPending, readOnly, unavailable: controlUnavailable });
+  const controlHint = selectedAgentId ? undefined : control.label;
+  const blockComposer = control.blocked && !control.steerOnly;
+  const executingMessage = useMemo(() => {
+    if (!executing || !currentTurnId) return;
+    for (let i = visibleMessages.length - 1; i >= 0; --i) {
+      const msg = visibleMessages[i];
+      if (msg.role === 'user' && msg.turnId === currentTurnId && msg.status !== 'failed'
+          && (!msg.id.startsWith('local_') || msg.deliveryAcknowledged)) return msg.id;
+    }
+  }, [executing, currentTurnId, visibleMessages]);
   const reasoning = useMemo(() => executing ? latestReasoning(messages, currentTurnId) : undefined, [currentTurnId, executing, messages]);
+  const conversationView = useMemo(createConversationView, [thread.id]);
   const conversationEntries = useMemo(
-    () => resolveConversationEntryAgentNames(groupConversationMessages(
-      orderConversationTurns(visibleMessages), executing ? currentTurnId : undefined,
-    ), threadSubagents),
-    [threadSubagents, visibleMessages, executing, currentTurnId],
+    () => conversationView(visibleMessages, executing ? currentTurnId : undefined, threadSubagents),
+    [conversationView, threadSubagents, visibleMessages, executing, currentTurnId],
   );
   const anchoredEntryEnd = useMemo(() => frozenEntryEnd?.key
     ? conversationEntries.findIndex(entry => conversationEntryKey(entry) === frozenEntryEnd.key) + 1 : 0,
@@ -886,7 +924,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             aria-label="对话操作" aria-haspopup="dialog" onClick={() => actionsRef.current?.showModal()}><MoreIcon /></button>
         </div>
         <div className="session-controls">
-          <span key={controlHint ?? 'project'} className="session-project" data-control={!!controlHint || undefined}>
+          <span key={controlHint ?? 'project'} className="session-project" data-control={controlHint ? control.tone : undefined}>
             {controlHint ?? (thread.projectless || !thread.cwd ? '无项目对话' : thread.projectLabel || thread.cwd.split(/[\\/]/).filter(Boolean).at(-1))}
           </span>
           <button className="session-summary" type="button" aria-label={antigravity ? 'Antigravity 对话设置' : '模型、权限与额度'} aria-haspopup="dialog" onClick={openSettings}>
@@ -1020,6 +1058,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             )}
             {renderedWindow.entries.map((entry) => entry.type === 'message' ? (
               <MessageBubble readingKey={conversationEntryKey(entry)} key={conversationEntryKey(entry)} message={entry.message} assistantName={assistantName}
+                executing={entry.message.id === executingMessage}
                 onMessageActions={setActionMessage} focused={focusedId === entry.message.id} bookmarked={saved.has(entry.message.id)}
                 agentTargets={entry.agentTargets} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} onDiscardLocalMessage={onDiscardLocalMessage} />
             ) : entry.messages.length === 0 ? (
@@ -1054,24 +1093,21 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
                   </> : <>
                     <ChevronRightIcon className="tool-group-disclosure" />
                     <strong>工具调用 · {entry.messages.length}</strong>
-                    <small>{entry.messages.map((message) => message.toolName || '工具').slice(0, 3).join('、')}{entry.messages.length > 3 ? '…' : ''}</small>
+                    <small>{entry.messages.slice(0, 3).map((message) => message.toolName || '工具').join('、')}{entry.messages.length > 3 ? '…' : ''}</small>
                     <span className="tool-group-summary-actions">
                       <span className="tool-group-action">展开</span>
                     </span>
                   </>}
                 </summary>
-                {expandedToolGroupIds.has(entry.id) && (
-                  <div className={`tool-call-group-items${entry.type === 'process' ? ' process-scroll' : ''}`}
-                    tabIndex={entry.type === 'process' ? 0 : undefined}
-                    role={entry.type === 'process' ? 'region' : undefined}
-                    aria-label={entry.type === 'process' ? '本轮执行过程' : undefined}>
-                    {entry.messages.map((message) => isContextCompactionItem({ type: message.itemType })
-                      ? <p className="process-compaction" key={message.id} data-message-id={message.id} data-located={focusedId === message.id || undefined}>{message.content}</p>
-                      : <MessageBubble key={message.id} message={message} assistantName={assistantName}
-                        onMessageActions={setActionMessage} focused={focusedId === message.id} bookmarked={saved.has(message.id)}
-                        agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />)}
-                  </div>
-                )}
+                {expandedToolGroupIds.has(entry.id) && (() => {
+                  const renderItem = (message: RemoteMessage) => isContextCompactionItem({ type: message.itemType })
+                    ? <p className="process-compaction" key={message.id} data-message-id={message.id} data-located={focusedId === message.id || undefined}>{message.content}</p>
+                    : <MessageBubble key={message.id} message={message} assistantName={assistantName}
+                      onMessageActions={setActionMessage} focused={focusedId === message.id} bookmarked={saved.has(message.id)}
+                      agentTargets={entry.agentTargetsByMessage[message.id] ?? []} onOpenAgent={onOpenThread} onLoadAttachment={onLoadAttachment} onDownloadAttachment={onDownloadAttachment} />;
+                  return entry.type === 'process' ? <ProcessWindow items={entry.messages} focusedId={focusedId}>{renderItem}</ProcessWindow>
+                    : <div className="tool-call-group-items">{entry.messages.map(renderItem)}</div>;
+                })()}
               </details>
             ))}
             {needsDesktop && <p className="attention-target desktop-attention" tabIndex={-1}
@@ -1089,7 +1125,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
       <TransientActivity running={executing} assistantName={assistantName} content={reasoning?.content} summaryId={reasoning?.id} startedAt={thread.currentTurnStartedAt} />
       <CompactionStatusBar status={compaction?.phase === 'succeeded' ? null : compaction} onDismiss={onDismissCompaction} />
       <ConversationContextPanel key={thread.id} thread={thread} messages={messages} />
-      {!readOnly && !stopOnly && <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
+      {!control.blocked && <PromptQueuePanel items={promptQueue} attention={attention?.kind === 'queue' ? attention : undefined}
         onCancel={onCancelQueuedPrompt} onPromote={onPromoteQueuedPrompt} onResume={onResumePromptQueue} running={running} />}
       <AssistantSettingsSheet dialogRef={settingsRef} titleId="session-options" title="对话设置" closeLabel="关闭对话设置"
         onClosed={() => setSettingsOpen(false)}>
@@ -1100,7 +1136,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
             <section className="assistant-model-fields" aria-label="任务设置">
               <label className="assistant-model-field">
                 <span>Codex 模型</span>
-                <AssistantSelect aria-label="Codex 模型" value={selectedModel} onValueChange={onSelectModel} disabled={readOnly || stopOnly || phase !== 'connected' || modelPending}>
+                <AssistantSelect aria-label="Codex 模型" value={selectedModel} onValueChange={onSelectModel} disabled={control.blocked || modelPending}>
                   <option value="" disabled>模型未读取</option>
                   {selectedModel && !activeModel && <option value={selectedModel}>{selectedModel}</option>}
                   {models.filter((model) => !model.hidden).map((model) => <option key={model.id} value={model.model}>{model.displayName || model.model}</option>)}
@@ -1108,13 +1144,13 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
               </label>
               <label className="assistant-model-field">
                 <span>思考强度</span>
-                <AssistantSelect aria-label="思考强度" value={selectedEffort} onValueChange={onSelectEffort} disabled={readOnly || stopOnly || phase !== 'connected' || modelPending || effortOptions.length === 0}>
+                <AssistantSelect aria-label="思考强度" value={selectedEffort} onValueChange={onSelectEffort} disabled={control.blocked || modelPending || effortOptions.length === 0}>
                   <option value="" disabled>桌面默认</option>
                   {selectedEffort && !effortOptions.some(e => e.reasoningEffort === selectedEffort) && <option value={selectedEffort}>{selectedEffort}</option>}
                   {effortOptions.map((effort) => <option key={effort.reasoningEffort} value={effort.reasoningEffort}>{effort.reasoningEffort}</option>)}
                 </AssistantSelect>
               </label>
-              {canChangePermissionMode && !stopOnly && <label className="assistant-model-field">
+              {canChangePermissionMode && !control.blocked && <label className="assistant-model-field">
                 <span>权限 / 审阅</span>
                 <AssistantSelect aria-label="权限 / 审阅" value={selectedPermissionMode} onValueChange={value => {
                   const mode = value as PermissionMode;
@@ -1130,13 +1166,13 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
               </label>}
               {permissionModeStatus && <div className="permission-mode-status" role="status" aria-live="polite">{permissionModeStatus}</div>}
             </section>}
-          {thread.sharedDetached && thread.sharedTurnId && thread.sharedTurnId === currentTurnId && !readOnly &&
+          {stopOnly && canInterrupt && !readOnly &&
             <p className="session-settings-note">原窗口已断开。可停止原轮次，或在电脑任务中心的「占用诊断」中用原账号接回服务。停止本轮不会提交新任务。</p>}
-          {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !readOnly &&
+          {thread.sharedTurnId && thread.sharedTurnId === currentTurnId && canSteer && !control.blocked &&
             <p className="session-settings-note">已连接桌面当前轮次。可引导或手动停止，断线不会停止任务。</p>}
           {thread.mobileManaged && !thread.sharedTurnId && <p className="session-settings-note">模型与思考强度在手机发起的下一轮生效。</p>}
           {thread.mobileManaged && !thread.sharedTurnId && onHandoff && !readOnly && !selectedAgentId && <>
-            <button type="button" className="secondary-button" disabled={handingOff || running || phase !== 'connected'}
+            <button type="button" className="secondary-button" disabled={handingOff || running || control.blocked}
               onClick={async () => {
                 setHandingOff(true);
                 try { await onHandoff(thread.id); } finally { setHandingOff(false); }
@@ -1222,29 +1258,32 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
         <span>原问题已过期，请查看最新对话。</span>
         <button type="button" className="nav-icon-button" aria-label="关闭问题过期提示" onClick={dismissExpiry}><CloseIcon /></button>
       </div>}
-      {stopOnly && !readOnly && <div className="composer-status" role="status">原窗口已断开。可停止本轮或保存草稿。</div>}
+      {stopOnly && !readOnly && canInterrupt && <div className="composer-status" role="status">原窗口已断开。可停止本轮或保存草稿。</div>}
       {!stopOnly && (questions.length > 0 || approvals.length > 0) && (
         <section className="conversation-attention" aria-label="待处理事项">
           {approvals.map(approval => (
             <div key={approval.id} className="attention-target" tabIndex={-1}
               data-attention-kind={approvalAttention(approval.method, approvalKey(approval.wireId)).kind} data-attention-id={approvalKey(approval.wireId)}>
-              <ApprovalCard approval={approval} permissionMode={selectedPermissionMode} onResolve={onResolveApproval} />
+              <fieldset className="approval-connection" disabled={phase !== 'connected'}>
+                <ApprovalCard approval={approval} permissionMode={selectedPermissionMode} onResolve={onResolveApproval} />
+              </fieldset>
             </div>
           ))}
           {questions.map(group => (
             <div key={questionGroupKey(group[0]!)} className="attention-target" tabIndex={-1} data-attention-kind="input" data-attention-id={group[0]!.id}>
-              <AsyncQuestionCard questions={group} disabled={readOnly || phase !== 'connected' || !!loginPending || modelPending}
+              <AsyncQuestionCard questions={group} disabled={control.blocked || modelPending}
                 outcomes={questionOutcomes} onAnswer={answer} />
             </div>
           ))}
         </section>
       )}
       {readOnly ? <p className="composer-status device-read-only" role="status">此设备可查看对话。发送消息需要在电脑端授权。</p>
-        : <Composer draftKey={draftKey} answerKey={answerKey} assistantName={assistantName} waitForIdle={antigravity || stopOnly} modelSwitchPending={antigravity && modelPending}
+        : <Composer draftKey={draftKey} answerKey={answerKey} assistantName={assistantName} waitForIdle={antigravity || blockComposer} modelSwitchPending={antigravity && modelPending}
+        sendBlocked={blockComposer} steerOnly={control.steerOnly} allowDisconnectedDraft
         allowAttachments={!stopOnly && canTransfer && (!antigravity || antigravityAttachments === true)} inboxFile={!stopOnly && canTransfer ? inboxFile : undefined} loadInboxPreview={loadInboxPreview}
         onClearInboxFile={onClearInboxFile} connected={phase === 'connected'} running={running || stopOnly} canInterrupt={canInterrupt}
-        canSteer={canSteer} models={models} skills={skills} onSend={(...args) => {
-          if (stopOnly) return false;
+        canSteer={canSteer && !blockComposer} models={models} skills={skills} onSend={(...args) => {
+          if (blockComposer || (control.steerOnly && args[2] !== 'steer')) return false;
           sendOrigin.current = args[2] === 'queue' ? undefined : composerOrigin(streamRef.current);
           if (args[2] !== 'queue' && (!followingRef.current || renderedEntryLimit > DEFAULT_RENDERED_ENTRY_LIMIT)) scrollToBottom();
           return onSend(...args);

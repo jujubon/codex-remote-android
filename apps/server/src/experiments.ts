@@ -17,6 +17,21 @@ const valid = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f
 const target = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 const operation = (op: unknown): op is ExperimentOperation => typeof op === "string" && Object.hasOwn(verbs, op);
 
+function duration(seconds: number) {
+  if (seconds < 60) return seconds + " 秒";
+  const min = Math.floor(seconds / 60);
+  return min < 60 ? min + " 分 " + seconds % 60 + " 秒" : Math.floor(min / 60) + " 时 " + min % 60 + " 分";
+}
+
+function resources(r: Record<string, unknown>, external: boolean) {
+  const result: string[] = [];
+  if (r.elapsed === count(r.elapsed)) result.push((external ? "最长存续 " : "已历时 ") + duration(count(r.elapsed)));
+  if (r.cpu === count(r.cpu) && r.resident === count(r.resident)) {
+    result.push("累计 CPU " + duration(count(r.cpu)), "驻留内存 " + r.resident + " MiB");
+  }
+  return result.join("  ·  ") || undefined;
+}
+
 export function parseExperimentRequest(body: unknown): ExperimentRequest | undefined {
   const r = asRecord(body);
   if (!r || (r.source !== "remote" && r.source !== "local" && r.source !== "fleet")) return;
@@ -63,6 +78,7 @@ function mapItem(value: unknown, source: "local" | "remote"): ExperimentItem | u
   return { source, id: r.id, kind: r.kind, project: clean(r.project, 42) || "未命名项目", title: clean(r.label, 70) || "实验",
     state: r.state, badge: pending ? "待回执" : states[r.state], active, detail, advice, current, total, held,
     pending, actions, target: actions.length && target(r.target) ? r.target : undefined, at: count(r.at) || undefined,
+    resources: resources(r, external), checkpointAt: external ? undefined : count(r.checkpointAt) || undefined,
     ...(!external && valid(r.receipt) ? { receipt: r.receipt, applied: r.result === "applied" } : {}) };
 }
 

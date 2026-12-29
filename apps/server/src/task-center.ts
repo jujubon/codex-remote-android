@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { asRecord } from "./gateway-values.js";
@@ -9,18 +9,21 @@ import { publishEndpoint, retireRecovered, sharedDescriptor, type WorkerDescript
 import { inspectDesktop } from "./switch-desktop.js";
 import { inspectedThread, stopTask } from "./worker-tasks.js";
 import { HOST_VERSION } from "./config.js";
+import { desktopAction } from "./windows-desktop.js";
 
 type Entry = Awaited<ReturnType<typeof workerFiles>>[number];
 type Reader = Pick<SharedRpc, "request" | "close" | "ready">;
 type Item = Awaited<ReturnType<typeof inspectedThread>>;
 type Service = { entry: Entry; endpoint: WorkerDescriptor; connected: boolean; legacy: boolean };
-type Desktop = Pick<Awaited<ReturnType<typeof inspectDesktop>>, "kind" | "server">;
+type Desktop = Pick<Awaited<ReturnType<typeof inspectDesktop>>, "kind" | "server"> & { identity?: string };
 type Row = {
   key: string; title: string; state: string; source: string; detail: string; advice: string;
   active: boolean; canStop: boolean; canRelease: boolean; canReconnect: boolean; since: number;
+  canOpen?: boolean; canSteer?: boolean;
 };
 export type CenterIO = {
   inspect(): Promise<Desktop>;
+  navigate?(threadId: string, desktopIdentity: string): Promise<void>;
   list: typeof workerFiles;
   worker: (entry: Entry) => Promise<WorkerDescriptor | undefined>;
   current: typeof sharedDescriptor;
@@ -30,6 +33,7 @@ export type CenterIO = {
 };
 
 export const localCenterIO: CenterIO = {
+  async navigate(threadId, desktopIdentity) { await desktopAction({ action: "open", threadId, desktopIdentity }); },
   inspect: inspectDesktop, list: workerFiles, worker: readWorker, current: sharedDescriptor,
   open: SharedRpc.open, wait: delay,
   async release(entry, endpoint) {
@@ -43,9 +47,9 @@ export const localCenterIO: CenterIO = {
   },
 };
 
-function key(d: WorkerDescriptor, item?: Item) {
+function key(d: WorkerDescriptor, item?: Item, desktopIdentity?: string) {
   return createHash("sha256").update(JSON.stringify([d.instance, d.pid, d.port, d.workerBirth,
-    item?.threadId, item?.turnId])).digest("hex");
+    item?.threadId, item?.turnId, desktopIdentity])).digest("hex");
 }
 function same(a: WorkerDescriptor | undefined, b: WorkerDescriptor): a is WorkerDescriptor {
   return !!a && key(a) === key(b) && a.token === b.token;
@@ -114,6 +118,24 @@ async function idleSample(io: CenterIO, service: Service) {
   } finally { rpc.close(); }
 }
 
+// Both entry points must use the same read-only checks. The companion has
+// no right to stop or release a shared writer in order to satisfy this guard.
+export async function idleForRollback(file: string, io: CenterIO = localCenterIO) {
+  const { desktop, services, incomplete } = await discover(file, io);
+  if (incomplete || !["absent", "normal", "shared", "cockpit"].includes(desktop.kind)) return false;
+  for (const service of services) {
+    const rpc = await checkedReader(io, service.endpoint);
+    try {
+      const scan = await inspectReleasedService(rpc, service.endpoint.pid, true);
+      if (!rpc.ready || !("stamp" in scan) || scan.detached) return false;
+    } finally { rpc.close(); }
+  }
+  const final = await discover(file, io);
+  return !final.incomplete && desktop.identity === final.desktop.identity && desktop.kind === final.desktop.kind &&
+    desktop.server === final.desktop.server && services.length === final.services.length &&
+    services.every(old => final.services.some(row => same(old.endpoint, row.endpoint)));
+}
+
 export async function releaseIdleOrphan(file: string, service: Service, io: CenterIO = localCenterIO) {
   if (service.connected || service.legacy || !service.endpoint.recoverable) return false;
   const first = await idleSample(io, service);
@@ -139,12 +161,47 @@ const notices: Partial<Record<Desktop["kind"], string>> = {
 };
 const changed = { ok: false, message: "任务或窗口状态已变，未执行操作。请刷新核对。" };
 
+// A desktop action is valid only for the same displayed writer, window and
+// turn. Do not resume, cold-start, enqueue, or automatically retry a mutation.
+async function useWindow(file: string, io: CenterIO, desktop: Desktop, service: Service,
+  item: Item, guide?: string) {
+  if (!desktop.identity || !service.connected) return changed;
+  const now = await io.inspect();
+  if (now.kind !== desktop.kind || now.identity !== desktop.identity || now.server !== service.endpoint.pid) return changed;
+  const current = await io.current(file);
+  if (!same(current, service.endpoint)) return changed;
+  const rpc = await checkedReader(io, current);
+  try {
+    const ids = await loadedIds(rpc);
+    if (!ids?.includes(item.threadId)) return changed;
+    const fresh = await inspectedThread(rpc, item.threadId);
+    if (fresh.turnId !== item.turnId || fresh.active !== item.active || fresh.phase !== item.phase || !rpc.ready
+        || !same(await io.current(file), current)) return changed;
+    if (guide === undefined) {
+      if (!io.navigate) return changed;
+      try { await io.navigate(item.threadId, desktop.identity); }
+      catch { return { ok: false, message: "原窗口未确认打开。请在 Codex 中核对，未发送新消息。" }; }
+      return { ok: true, message: "原窗口已确认打开这段对话。" };
+    }
+    if (!fresh.turnId || fresh.phase !== "执行中") return changed;
+    const result = await rpc.request("turn/steer", {
+      threadId: item.threadId, expectedTurnId: fresh.turnId,
+      clientUserMessageId: randomUUID(), input: [{ type: "text", text: guide, text_elements: [] }],
+    }).catch(() => undefined);
+    if (asRecord(result)?.turnId !== fresh.turnId)
+      return { ok: false, message: "未收到匹配的引导回执，请先核对原对话。不会自动重发。" };
+    return { ok: true, message: "原服务已确认收到当前轮次的引导。" };
+  } finally { rpc.close(); }
+}
+
 export async function taskCenter(file: string, request: unknown, io: CenterIO = localCenterIO) {
   const query = asRecord(request);
   const action = query?.action;
-  if (!query || !["list", "reconnect", "stop", "release"].includes(String(action))
+  if (!query || typeof action !== "string" || !["list", "reconnect", "stop", "release", "open", "steer"].includes(action)
     || (action !== "list" && (typeof query.key !== "string" || !/^[0-9a-f]{64}$/.test(query.key))))
     throw new Error("Invalid local request");
+  const guide = typeof query.text === "string" ? query.text.trim() : "";
+  if (action === "steer" && (!guide || guide.length > 4000 || guide.includes("\0"))) throw new Error("Invalid steering text");
   const { desktop, services, incomplete: partial } = await discover(file, io);
   let incomplete = partial;
   const rows: Row[] = [];
@@ -178,7 +235,13 @@ export async function taskCenter(file: string, request: unknown, io: CenterIO = 
       state: !result || result.incomplete ? "待核实" : active.length ? "使用中" : canRelease ? "可释放" : connected ? "已连接" : "待复核",
       advice, active: false, canStop: false, canRelease, canReconnect, since: 0 });
     for (const item of items) {
-      const target = key(d, item);
+      const target = key(d, item, connected ? desktop.identity : undefined);
+      const canUse = !!(connected && !partial && !result?.incomplete && desktop.identity &&
+        /^\d+-\d{18,19}(?:-\d+-\d+)?$/.test(desktop.identity) && item.phase !== "待核实");
+      const canOpen = canUse && !!io.navigate && !item.child;
+      const canSteer = canUse && !!item.turnId && item.phase === "执行中";
+      if (target === query.key && (action === "open" && canOpen || action === "steer" && canSteer))
+        return useWindow(file, io, desktop, service, item, action === "steer" ? guide : undefined);
       if (action === "stop" && target === query.key && item.active && item.turnId) {
         const now = legacy ? await io.current(file) : await io.worker(entry);
         if (!same(now, d)) return changed;
@@ -188,7 +251,7 @@ export async function taskCenter(file: string, request: unknown, io: CenterIO = 
       rows.push({ key: target, title: item.title, state: item.phase, source,
         detail: (item.child ? "子对话" : "对话") + "  ·  " + item.threadId.slice(0, 8),
         advice: item.active ? advice : "已加载的对话可能在其他窗口显示为占用。" + advice,
-        active: item.active, canStop: !!item.turnId, canReconnect: false, canRelease: false, since: item.since });
+        active: item.active, canStop: !!item.turnId, canOpen, canSteer, canReconnect: false, canRelease: false, since: item.since });
     }
   }
   if (action !== "list") return changed;

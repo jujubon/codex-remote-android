@@ -97,6 +97,8 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
       <div className="experiment-label"><span>{row.project}</span><strong data-state={row.state}>{row.badge}</strong></div>
       <h2>{row.title}</h2>
       <div>{row.detail}</div>
+      {row.resources && <small>{row.resources}</small>}
+      {row.checkpointAt && <small>最近核验的文件检查点 {new Date(row.checkpointAt * 1000).toLocaleString()}</small>}
       {row.kind === 'cooperative' && row.total > 0 && <progress aria-label="实验进度" value={row.current} max={row.total} />}
       <p>{row.advice}</p>
       {row.at && <small>最近记录 {new Date(row.at * 1000).toLocaleString()}</small>}

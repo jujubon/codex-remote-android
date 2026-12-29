@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { Visuals } from './scenes';
+import { setPowerSaving } from './connectionPacing';
 import './appearance-effects.css';
 
 export type EffectLevel = 'quiet' | 'live' | 'immersive';
@@ -29,6 +30,7 @@ export function observeEffectLimit(onChange: (limit: EffectLimit) => void,
   function refresh() {
     if (stopped) return;
     const low = hint?.low ?? (battery?.charging === false && battery.level <= 0.2);
+    setPowerSaving(!!hint?.saver || !!low);
     onChange(reduced?.matches ? 'system' : hint?.saver ? 'saver' : low ? 'battery' : null);
   }
   reduced?.addEventListener?.('change', refresh);

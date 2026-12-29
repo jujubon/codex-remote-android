@@ -8,3 +8,7 @@
 }
 .codex-connection-details small { line-height: 1.5; overflow-wrap: anywhere; }
 .codex-connection-details > details dd { color: var(--muted); }
+.control-check { display: grid; gap: 8px; padding: 4px 0 12px; color: var(--muted); }
+.control-check > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.control-check .secondary-button { flex: 1 1 8em; min-height: 44px; white-space: normal; }
+.control-check p { margin: 0; font-size: .875rem; }

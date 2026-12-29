@@ -14,7 +14,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/** Optional hints for decorative motion. Never forward the system broadcast or the battery level. */
+/** Optional hints for motion and connection timing. Never forward the broadcast or battery level. */
 @CapacitorPlugin(name = "MotionPower")
 public class MotionPowerPlugin extends Plugin {
     private BroadcastReceiver receiver;
