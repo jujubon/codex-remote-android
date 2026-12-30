@@ -115,8 +115,8 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
     footer={pending && <div className="notice-undo" role="status"><span>已标为已读</span>
       <button type="button" className="dock-link" onClick={() => setPending(undefined)}>撤销</button></div>}>
     {settings ? <>
-      {!initialThreadId && <button type="button" className="notice-link" disabled={busy}
-        onClick={() => { select(undefined); report(''); }}><ArrowLeftIcon />返回通知中心</button>}
+      <button type="button" className="notice-link" disabled={busy}
+        onClick={() => { select(undefined); report(''); }}><ArrowLeftIcon />{initialThreadId ? '查看全部提醒' : '返回通知中心'}</button>
       <h3 className="notice-thread">{name(visible.get(settings))}</h3>
       <div className="notice-modes" role="group" aria-label="提醒方式">
         {modes.map(([mode, label, description]) => {
@@ -130,7 +130,7 @@ export function NotificationCenterSheet({ center, scope, threads, attention, ini
           </button>;
         })}
       </div>
-      <p className="notice-hint">只影响此手机的系统提醒。所有事件仍会在通知中心显示。</p>
+      <p className="notice-hint">只影响此手机的系统提醒。静音后仍会显示未读数字。</p>
     </> : <>
       <div className="route-filters">
         <input type="search" aria-label="搜索通知" placeholder="对话、状态或日期" value={query}

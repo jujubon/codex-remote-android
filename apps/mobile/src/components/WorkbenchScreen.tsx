@@ -1,3 +1,4 @@
+import { UnreadBadge } from './UnreadBadge';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { Assistant, ConnectionPhase, RemoteThread } from '../types/protocol';
@@ -22,7 +23,7 @@ import {
 } from '../lib/workbenchLayout';
 import { DisclosurePanel } from './DisclosurePanel';
 import { attentionRank, epochMs, runSummary, elapsed } from '../lib/conversationHub';
-import { ShieldIcon, BellIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
+import { ShieldIcon, ChevronDownIcon, ArchiveIcon, AlertIcon, ChatIcon, ChevronRightIcon, ClipboardIcon, DumbbellIcon, EditIcon, MailIcon, PlusIcon, SettingsIcon } from './Icons';
 import type { CopilotOverview } from './CopilotScreen';
 
 const LayoutSheet = lazy(() => import('./WorkbenchLayoutSheet').then(m => ({ default: m.WorkbenchLayoutSheet })));
@@ -42,7 +43,7 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
 }
 
 export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, expandedTasks, onRefresh, events, onSettings, onReconnect,
-  onNotifications, unread = 0, onNew, onThread, onCopilot, onAssistant, onTasks, messageScope, providerScope, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
+  onNew, onThread, onCopilot, onAssistant, onTasks, messageScope, providerScope, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
   codexReady: boolean;
   detail: string;
@@ -59,8 +60,6 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   events?: AlertEvent[];
   onSettings: () => void;
   onReconnect: () => void;
-  onNotifications?: () => void;
-  unread?: number;
   onNew: () => void;
   onThread: (id: string, target?: AttentionTarget) => void;
   onCopilot: (id: string) => void;
@@ -210,7 +209,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         target?.kind === 'approval' || thread.state === 'waiting_approval' ? <ShieldIcon /> :
         target?.kind === 'input' || thread.state === 'waiting_input' ? <ChatIcon /> :
         target || thread.state === 'error' || thread.state === 'quota_limited' ? <AlertIcon /> : <ChatIcon />}</span>
-      <span className="dock-row-copy"><strong>{taskTitle(thread)}</strong>
+      <span className="dock-row-copy"><span className="dock-unread-title"><strong>{taskTitle(thread)}</strong><UnreadBadge count={thread.unread} /></span>
         <small>{assistants[thread.assistant ?? 'codex']}{project ? ` · ${project}` : ''}{target?.handling === 'desktop' ? ' · 到电脑处理' : ''}</small>
         {signal && confirmed && <span className="visually-hidden">本轮已完成</span>}
         {progress?.label && <small>{progress.label}</small>}
@@ -331,17 +330,13 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     <header className="top-bar main-top-bar dock-top-bar">
       <div className="dock-identity"><img src="/logo.svg?v=5" alt="" className="top-logo" /><h1>工作台</h1></div>
       <div className="dock-header-actions">
-        {onTasks && <button type="button" className="dock-link dock-tasks" aria-haspopup="dialog" data-due={dueLater || undefined}
-          aria-label={dueLater ? '任务中心，有稍后提醒已到时间' : undefined} onClick={() => onTasks()}>任务中心</button>}
+        {dueLater && onTasks && <button type="button" className="dock-link dock-tasks" aria-haspopup="dialog" data-due={dueLater || undefined}
+          onClick={() => onTasks()}>到期提醒</button>}
         <button type="button" className="nav-icon-button" aria-label="自定义工作台布局" aria-haspopup="dialog" onClick={openLayout}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M11 10v11" />
           </svg>
         </button>
-        {onNotifications && <button type="button" className="nav-icon-button dock-bell" onClick={onNotifications}
-          aria-label={'通知中心' + (unread ? '，' + unread + ' 条未读' : '')}>
-          <BellIcon />{unread > 0 && <span key={unread} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
-        </button>}
         <button className="nav-icon-button" type="button" aria-label="设置" onClick={onSettings}><SettingsIcon /></button>
       </div>
     </header>

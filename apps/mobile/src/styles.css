@@ -121,7 +121,14 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .state-label-waiting_approval { color: var(--amber); background: #fff7df; }
 .state-label-error { color: var(--red); background: #fff1ef; }
 .thread-meta code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #969690; font-family: "SFMono-Regular", Consolas, monospace; font-size: 8.5px; }
-.unread-badge { min-width: 18px; height: 18px; margin-top: 1px; padding: 0 5px; border-radius: 9px; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 9px; font-weight: 650; }
+.unread-badge {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: 1.7em; height: 1.7em; padding-inline: .42em; border-radius: 1em;
+  background: #ce233d; color: white; font: 700 .72rem/1 system-ui;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.dock-unread-title { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.dock-task-row .dock-unread-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chevron { align-self: center; width: 16px; height: 16px; color: #aaa9a3; stroke-width: 1.5; }
 .empty-state { min-height: 58vh; display: grid; place-content: center; justify-items: center; text-align: center; padding: 30px; }
 .empty-glyph { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-subtle); }

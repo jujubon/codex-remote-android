@@ -1,3 +1,4 @@
+import { UnreadBadge } from './UnreadBadge';
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { RemoteMessage, RemoteThread } from '../types/protocol';
 import type { CopilotOverview } from './CopilotScreen';
@@ -96,7 +97,7 @@ export function ConversationHub({ scope, threads, messages, attention, connected
           <button key={JSON.stringify([t.assistant,t.id,t.messageId])} type="button" className="dock-list-row hub-row"
             onClick={() => { position.current = { ...options, scroll: list.current?.scrollTop ?? 0 }; onOpen(t); }}>
             <span className="dock-row-icon"><ChatIcon /></span>
-            <span className="dock-row-copy"><strong>{t.title}</strong>
+            <span className="dock-row-copy"><span className="dock-unread-title"><strong>{t.title}</strong><UnreadBadge count={t.unread} /></span>
               <small>{assistantNames[t.assistant]} · {t.project}</small>
               {t.excerpt && <small className="hub-excerpt">{t.excerpt}</small>}
               <small>{when.format(t.at)}{t.status && <b> · {t.status}</b>}</small>

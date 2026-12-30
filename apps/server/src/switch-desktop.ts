@@ -110,7 +110,7 @@ export class WindowsSwitchDesktop implements SwitchDesktop {
     // Ordinary desktop shutdown belongs to Cockpit. Never close an unrelated profile.
     if ((old?.kind === "normal" || old?.kind === "cockpit") && old.identity) return old.identity;
     if (old?.kind !== "shared" || !old.identity || !old.server)
-      throw blocked("无法确认旧窗口归属，未切号。请先在电脑上正常退出 Codex。");
+      throw blocked("暂时无法识别当前 Codex 窗口，未切号。请稍后重试，或检查电脑是否打开了其他配置的窗口。");
     const ready = await this.canClose(old.server, switchDuringTasks).catch(() => false);
     if (!ready) throw blocked(switchDuringTasks ? "无法核实共享桌面连接，未切号。请在电脑上检查连接。" :
       "共享桌面仍有任务或未确认空闲，未切号。请稍后再试。");

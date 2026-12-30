@@ -16,10 +16,8 @@ function account(key: string, hourly: number, weekly: number, plan = 'plus'): Co
 }
 
 describe('Cockpit account guidance', () => {
-  it('keeps reservations incompatible with the old immediate route and requires explicit priority', () => {
-    expect(switchRequest('selected', 'idle', true)).toEqual({ idleKey: 'selected', waitForIdle: true, confirm: true });
-    expect(() => switchRequest('selected', 'idle', false)).toThrow('更新电脑端');
-    for (const supported of [true, false]) expect(switchRequest('selected', 'now', supported))
+  it('confirms a manual switch without reserving an idle window', () => {
+    expect(switchRequest('selected'))
       .toEqual({ key: 'selected', confirm: true, allowTrayExit: true, switchDuringTasks: true });
   });
   it('uses the limiting window, ignores obsolete Pro short limits and leaves ordering alone', () => {
@@ -79,7 +77,7 @@ describe('manual account switch preview', () => {
     expect(html).toContain('待审批 2');
     expect(html).toContain('运行中 1');
     expect(html).toContain('待回复 1');
-    expect(html).toContain('无法确认账号归属');
+    expect(html).toContain('仅列出这台手机能看到的任务');
     expect(html).not.toMatch(/other|copilot:skip|hiddenName/);
   });
 

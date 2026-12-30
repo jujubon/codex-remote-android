@@ -66,7 +66,17 @@ if (!$owner) {
             $_.CommandLine -match 'app-server --listen ws://127\.0\.0\.1:' })
         if (!$servers.Count) { $servers = @(Find-ReconnectedServer $nodes $cli) }
         if ($servers.Count -eq 1) { Result 'cockpit' $identity $servers[0].ProcessId; return }
-        if ($servers.Count -gt 1) { Result 'unknown'; return }
+        # The adapter can fall back to the packaged CLI over native stdio.
+        # Only Cockpit may replace that window. Never request a shared close.
+        if (!$servers.Count -and !$nodes.Count -and $adapter.Count -eq 1) {
+            $native = @($rows | Where-Object {
+                $_.ParentProcessId -eq $adapter[0].ProcessId -and $_.ExecutablePath -eq $cli -and
+                $_.CreationDate -ge $adapter[0].CreationDate -and
+                $_.CommandLine -match '(?:^|\s)"?app-server"?(?:\s|$)' -and
+                $_.CommandLine -notmatch '--(startup-oauth|listen|user-data-dir|profile-directory)\b'
+            })
+            if ($native.Count -eq 1) { Result 'normal' $identity; return }
+        }
         Result 'unknown'; return
     }
     Result 'normal' $identity

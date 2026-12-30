@@ -158,7 +158,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           </button>}
           {owner && <button type="button" className="dock-list-row" onClick={() => onSection('experiments')}>
             <span className="dock-row-icon"><ExperimentIcon /></span>
-            <span className="dock-row-copy"><strong>实验管理</strong><small>本机、远端与科研调度</small></span>
+            <span className="dock-row-copy"><strong>实验管理</strong><small>查看训练进度、资源占用和暂停状态</small></span>
             <ChevronRightIcon />
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>

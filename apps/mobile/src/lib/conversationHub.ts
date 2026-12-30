@@ -15,7 +15,7 @@ export const emptyHub = (): HubPosition => ({
 });
 export type HubItem = {
   id: string; assistant: AssistantPage; title: string; detail: string; at: number;
-  startedAt?: number; completedAt?: number; reason?: string;
+  unread?: number; startedAt?: number; completedAt?: number; reason?: string;
   project: string; projectKey: string; running: boolean; waiting: boolean; issue?: boolean; status: string;
 };
 type Bookmark = { assistant: AssistantPage; threadId: string; messageId: string; savedAt: number };
@@ -66,7 +66,7 @@ export function hubItems(threads: RemoteThread[], attention: Record<string, Atte
       : t.state === 'error' ? '执行异常' : t.state === 'quota_limited' ? '额度受限' : '';
     const running = t.state === 'running';
     return { assistant, id: t.id, title: t.title.trim() || t.preview.trim().slice(0, 100) || '未命名对话',
-      detail: t.preview, at: epochMs(t.updatedAt), ...hubProject(t),
+      unread: t.unread, detail: t.preview, at: epochMs(t.updatedAt), ...hubProject(t),
       startedAt: t.currentTurnStartedAt ? epochMs(t.currentTurnStartedAt) : undefined,
       reason: t.state === 'quota_limited' ? '额度受限' : undefined,
       running, waiting: Boolean(status),

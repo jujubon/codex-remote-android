@@ -20,7 +20,7 @@ const staleAttempt = () => new FileTransferError("INVALID_ARGUMENT", "这次更�
 const isUpdating = (state?: UpdateState): state is UpdateState =>
   Boolean(state && ["pending", "downloading", "switching"].includes(state.stage));
 
-const rollback = { from: "2.18.0", target: "2.17.0" };
+const rollback = { from: "2.19.0", target: "2.18.0" };
 
 async function supportsCancellation(path: string, reverting = false) {
   // Older lifecycle scripts switch without taking the per-attempt gate.

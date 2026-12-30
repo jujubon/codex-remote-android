@@ -82,6 +82,9 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
   }
 
   return <>
+    <p className="experiment-note">{source === 'fleet'
+      ? '这里列出科研计划的安排。想知道训练是否还在跑，请查看本机或远端。'
+      : '在这里查看训练是否还在跑、用了多少内存。停止对话后，独立训练可能继续。只有带操作按钮的实验才能在这里暂停或继续。'}</p>
     <div className="experiment-head">
       <span role="status">{loading ? (submitting.current ? '正在提交…' : '正在核对' + origins[source] + '…')
         : data?.available ? data.rows.length + ' 项 · ' + time(data.checkedAt) + ' 核对' : '状态未知'}</span>
@@ -107,8 +110,6 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
           data-end={op === 'end'} aria-haspopup="dialog" onClick={() => { setTyped(''); setPick({ row, op }); }}>{labels[op]}</button>)}
       </div>}
     </section>)}
-    <p className="experiment-note">{source === 'fleet' ? '调度记录只读。请在本机或远端分别核对实际进程。'
-      : '停止对话不会停止实验。只有接入安全点的实验可以操作，请刷新核对回执。'}</p>
     {pick && <ConfirmationDialog title={labels[pick.op]} icon={<ExperimentIcon />} confirmLabel={labels[pick.op]}
       pendingLabel="正在提交…" tone={pick.op === 'end' ? 'danger' : 'normal'}
       disabled={loading || (pick.op === 'end' && typed !== '结束')} onConfirm={confirm} onClose={() => setPick(undefined)}>

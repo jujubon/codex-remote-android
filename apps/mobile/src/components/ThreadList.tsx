@@ -1,3 +1,4 @@
+import { UnreadBadge } from './UnreadBadge';
 import { ThreadWindow } from './ThreadWindow';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
@@ -260,6 +261,7 @@ function ThreadRow({
   const children = childrenByParent.get(thread.id) ?? [];
   const isAgent = Boolean(thread.parentThreadId || thread.agentNickname || thread.agentRole);
   const titleId = useId();
+  const unreadId = titleId + '-unread';
   const title = isAgent ? thread.agentNickname || thread.title || 'Subagent' : thread.title || '未命名任务';
   const childrenCollapsed = !expandedParents.has(thread.id);
   const completedDuration = thread.lastTurnDurationMs != null
@@ -273,7 +275,7 @@ function ThreadRow({
         className={`thread-card ${isAgent ? 'thread-card-agent' : ''}`}
         style={rowStyle}
       >
-        <button className="thread-open-button" type="button" aria-labelledby={titleId}
+        <button className="thread-open-button" type="button" aria-labelledby={thread.unread ? titleId + ' ' + unreadId : titleId}
           data-thread-menu={!isAgent && onMenu ? thread.id : undefined}
           aria-keyshortcuts={wrap && !isAgent ? 'ArrowLeft' : undefined} onClick={() => onSelect(thread.id, attention)} />
         <span className={`thread-state state-${thread.state}`} aria-hidden={thread.state === 'not_loaded'} aria-label={threadStateLabel(thread.state)}><span /></span>
@@ -281,6 +283,7 @@ function ThreadRow({
           <span className="thread-title-row">
             <span className="thread-title-group">
               <strong id={titleId}>{title}</strong>
+              <UnreadBadge count={thread.unread} id={unreadId} />
             </span>
             <span className="thread-time">{thread.state === 'running' && thread.currentTurnStartedAt
               ? <ElapsedTime startedAt={thread.currentTurnStartedAt} />
@@ -306,7 +309,6 @@ function ThreadRow({
             {children.length > 0 && <span className="agent-count">{children.length} 个 Subagent</span>}
           </span>
         </span>
-        {Boolean(thread.unread) && <span className="unread-badge">{thread.unread}</span>}
       </div>;
   return (
     <>
@@ -834,6 +836,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
           const isPinned = pinned.includes(key);
           const title = cwd === NO_PROJECT ? NO_PROJECT : items[0]?.projectLabel || projectName(cwd);
           const collapsed = collapsedFor(key, items, projectCollapsePreferences);
+          const unread = collapsed ? items.reduce((sum, thread) => sum + thread.unread, 0) : 0;
           const id = `project:${key}`;
           const group = (
             <section className={`project-group ${collapsed ? 'project-group-collapsed' : ''}`}>
@@ -844,7 +847,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
                   onClick={() => toggleProject(key, items)}
                   aria-expanded={!collapsed}
                   aria-keyshortcuts={cwd !== NO_PROJECT ? 'ArrowLeft' : undefined}
-                  aria-label={`${title}，${isPinned ? '已置顶，' : ''}${items.length} 个任务，${collapsed ? '展开目录' : '折叠目录'}`}
+                  aria-label={`${title}，${isPinned ? '已置顶，' : ''}${items.length} 个任务，${unread ? unread + ' 条未读，' : ''}${collapsed ? '展开目录' : '折叠目录'}`}
                 >
                   {cwd === NO_PROJECT ? <span className="project-symbol"><ChatIcon /></span> :
                     <ProjectArt id={art.id(key)} cover={art.get(key)} pin={isPinned && <PinIcon />} />}
@@ -853,7 +856,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
                     {assistant !== 'copilot' && cwd !== NO_PROJECT && <code title={cwd}>{compactPath(cwd)}</code>}
                   </span>
                   <span className="project-heading-meta">
-                    <span className="project-task-count">{items.length}</span>
+                    {unread ? <UnreadBadge count={unread} /> : <span className="project-task-count">{items.length}</span>}
                     <ChevronDownIcon className="project-chevron" />
                   </span>
                 </button>

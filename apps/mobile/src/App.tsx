@@ -1,3 +1,4 @@
+import { withUnread } from './lib/unread';
 import { TransferContext, useTransferDesk } from './hooks/useTransferDesk';
 import { clearReceipts } from './lib/fileCenter';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -213,8 +214,10 @@ export function App() {
       remote.refreshProjects();
     }
   }, [showNewThread, remote.desktopProjectMenus, remote.phase, remote.projectListState, remote.refreshProjects]);
-  const displayThreads = useMemo(() => displayThreadProjects(remote.threads, projectLabels, remote.desktopProjectMap),
+  const projects = useMemo(() => displayThreadProjects(remote.threads, projectLabels, remote.desktopProjectMap),
     [remote.threads, projectLabels, remote.desktopProjectMap]);
+  const displayThreads = useMemo(() => withUnread(projects, remote.notificationCenter.events),
+    [projects, remote.notificationCenter.events]);
   const pageThreads = useMemo(() => displayThreads.filter(thread => (thread.assistant ?? 'codex') === homePage), [displayThreads, homePage]);
   useEffect(() => {
     if (remote.phase !== 'connected') return;
@@ -837,7 +840,6 @@ export function App() {
             scrollPosition={workbenchScroll} expandedTasks={expandedTasks} onRefresh={remote.checkConversationSync}
             events={remote.notificationCenter.events}
             onSettings={() => setShowSettings(true)}
-            onNotifications={() => setNotificationTarget({})} unread={remote.notificationCenter.unread}
             onNew={() => openNewThread(choices.includes(lastAssistantPage.current) ? lastAssistantPage.current : 'codex')}
             onThread={(id, target) => openRootThread(id, target, true, 'workbench')} onReconnect={remote.reconnect}
             onCopilot={id => openCopilot(id, undefined, 'workbench')}
