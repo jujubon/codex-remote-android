@@ -23,7 +23,7 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
       <div className="usage-heading">
         <div className="usage-title">
           <GaugeIcon aria-hidden="true" />
-          <h3>账号与额度</h3>
+          <h3>剩余额度</h3>
           {usage?.plan && <span className="usage-plan">{usage.plan.toUpperCase()}</span>}
         </div>
         <button type="button" className="nav-icon-button usage-icon-button" aria-label="刷新额度"
@@ -50,7 +50,7 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
     </div>
     {assistant === 'codex' && <CodexResetNotice />}
     {resetConfig && usage?.resetCredits && <UsageResetCards resets={usage.resetCredits} config={resetConfig} refresh={onReset ?? refresh} />}
-    {resetConfig && usage && !usage.resetCredits && <p className="usage-note">当前额度接口未返回重置卡信息。</p>}
+    {resetConfig && usage && !usage.resetCredits && <p className="usage-note">未获取到重置卡信息。</p>}
     {resetConfig && <CockpitAccountSwitch switchThreads={switchThreads} switchAttention={switchAttention} key={resetConfig.serverUrl} config={resetConfig} onVerified={onReset ?? refresh} />}
   </section>;
 }

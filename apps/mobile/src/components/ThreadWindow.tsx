@@ -22,6 +22,12 @@ interface Props {
   children: (t: RemoteThread) => ReactNode;
 }
 
+// A child's first layout effect can run before the parent scroll ref
+// is attached. Bind immediately so a preloaded long list can scroll.
+export function threadScrollHost(scroll: Props['scroll'], list: HTMLElement | null) {
+  return scroll.current ?? list?.closest<HTMLElement>('.thread-list');
+}
+
 // Row heights include multi-line badges and expanded child agents. Keep
 // measured sizes in the page's return position, never in persistent storage.
 export function ThreadWindow(props: Props) {
@@ -34,8 +40,8 @@ function MeasuredRows({ rows, scroll, heights, children, estimate }: Props) {
   const [range, setRange] = useState({ start: 0, end: 22, before: 0, after: Math.max(0, rows.length - 22) * estimate });
   const { start, end, before, after } = range;
   useLayoutEffect(() => {
-    const host = scroll.current;
     const list = container.current;
+    const host = threadScrollHost(scroll, list);
     if (!host || !list) return;
     let frame = 0;
     let offsets: number[] = [];

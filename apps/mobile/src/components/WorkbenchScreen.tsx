@@ -49,7 +49,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   detail: string;
   threads: RemoteThread[];
   attention: Record<string, AttentionTarget>;
-  quotas: Record<Assistant, Quota> & { copilot?: Quota };
+  quotas: Partial<Record<Assistant | 'copilot', Quota>>;
   canCreate: boolean;
   mail?: MailSummary;
   mailTasks?: MailTodo[];
@@ -163,6 +163,25 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     mailPending ? `邮件 ${mailPending} 项待处理` : '',
   ].filter(Boolean).join(' · ') || '暂无待处理';
 
+  const quotaProviders = (Object.keys(assistants) as (keyof typeof assistants)[]).filter(key => quotas[key]);
+  const stale = quotaProviders.filter(key => {
+    const at = quotas[key]?.checkedAt;
+    return at && now.getTime() - epochMs(at) > 300_000;
+  });
+  const checkedTimes = quotaProviders.map(key =>
+    key === 'codex' && !codexReady ? undefined : quotas[key]?.checkedAt);
+  const firstCheck = checkedTimes[0];
+  // A single timestamp in the heading is unambiguous only if every provider
+  // was checked in that minute. The sheet always shows the exact timestamp.
+  const sharedCheck = phase === 'connected' && !stale.length && firstCheck && checkedTimes.every(at =>
+    !!at && Math.floor(epochMs(at) / 60000) === Math.floor(epochMs(firstCheck) / 60000)) ? firstCheck : undefined;
+  function checkedTime(at: number) {
+    const date = new Date(epochMs(at));
+    return date.toDateString() === now.toDateString()
+      ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' 更新'
+      : elapsed(at, now.getTime()) + '前更新';
+  }
+
   function quotaButton(assistant: keyof typeof assistants, weekly = false) {
     const quota = quotas[assistant];
     if (!quota) return null;
@@ -180,10 +199,8 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
-      {!!quota.checkedAt && !unavailable && <time className="dock-checked">
-        {new Date(epochMs(quota.checkedAt)).toDateString() === now.toDateString()
-          ? new Date(epochMs(quota.checkedAt)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' 更新'
-          : elapsed(quota.checkedAt, now.getTime()) + '前更新'}
+      {!!quota.checkedAt && !unavailable && !sharedCheck && <time className="dock-checked">
+        {checkedTime(quota.checkedAt)}
       </time>}
     </button>;
   }
@@ -265,14 +282,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const recentRows = activity.filter(t => !t.running && !pinned(t)).slice(0, compact ? 1 : 3).map(activityRow);
 
   const checked = quotas[quotaAssistant]?.checkedAt;
-  const stale = (Object.keys(assistants) as (keyof typeof assistants)[]).filter(key => {
-    const at = quotas[key]?.checkedAt;
-    return at && now.getTime() - at > 300_000;
-  });
   const lastBackup = useMemo(() => backup ? undefined : readBackupReceipt('personal'), [backup]);
-  const shortcuts: Record<ToolId, { icon: ReactNode; title?: string; detail: string; open: () => void }> = {
+  const shortcuts: Record<ToolId, { icon: ReactNode; detail: string; open: () => void }> = {
     todos: { icon: <ClipboardIcon />, detail: todoSummary, open: () => onTodos() },
-    training: { icon: <DumbbellIcon />, title: trainingTitle, detail: toolNames.training, open: onTraining },
+    training: { icon: <DumbbellIcon />, detail: trainingTitle === '健身' ? '' : trainingTitle, open: onTraining },
     mail: { icon: <MailIcon />, detail: mailLabel, open: () => onMail?.() },
     backup: { icon: <ArchiveIcon />, detail: lastBackup
       ? '上次导出 ' + new Date(lastBackup.at).toLocaleDateString('zh-CN') : '加密导出 · 换机导入', open: () => setBackup(true) },
@@ -280,11 +293,15 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   };
   const visibleTools = availableWorkbenchTools(layout, { mail: Boolean(onMail), notes: Boolean(onNotes) })
     .filter(id => !layout.hiddenTools.includes(id));
+  const canJoinRunning = !recentRows.length && running.length > 0 && running.length <= runningLimit
+    && layout.modules.some(m => m.id === 'running' && m.mode === 'open')
+    && layout.modules.some(m => m.id === 'continue' && m.mode === 'open');
+  const allConversations = <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>;
   const modules: Record<ModuleId, { title?: string; count?: number; action?: ReactNode; content: ReactNode }> = {
     running: {
       title: phase === 'connected' ? '正在运行' : '断线前运行',
       count: running.length,
-      action: running.length > runningLimit && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
+      action: canJoinRunning ? allConversations : running.length > runningLimit && <button type="button" className="dock-link" aria-expanded={showRunning} aria-controls={runningId}
             onClick={() => setShowRunning(v => !v)}>{showRunning ? '收起' : '查看全部'} <ChevronRightIcon /></button>,
       content: <div className="dock-list">
           {running.slice(0, runningLimit).map(activityRow)}
@@ -294,23 +311,22 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         </div>,
     },
     continue: {
-      action: <button className="dock-link" type="button" onClick={onAssistant}>全部对话 <ChevronRightIcon /></button>,
-      content: recentRows.length ? <div className="dock-list">{recentRows}</div>
-          : running.length || important.length ? null : <p className="dock-empty">{phase === 'connected' ? '暂无可继续的对话' : '连接电脑后可查看任务'}</p>,
+      action: allConversations,
+      content: <div className="dock-list">{recentRows}</div>,
     },
     usage: {
-      action: phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
+      action: phase === 'connected' && stale.length > 0 ? <small className="dock-usage-age">
             {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
-          </small>,
-      content: <div className="dock-quota-grid" data-layout={layout.quotaLayout}>
-          <div className="dock-quota-card">
+          </small> : sharedCheck && <time className="dock-checked">{checkedTime(sharedCheck)}</time>,
+      content: <div className="dock-quota-grid dock-list" data-layout={layout.quotaLayout}>
+          {quotas.codex && <div className="dock-quota-card">
             {quotaButton('codex')}
             {quotaButton('codex', true)}
-          </div>
-          <div className="dock-quota-card">
+          </div>}
+          {(quotas.antigravity || quotas.copilot) && <div className="dock-quota-card">
             {quotaButton('antigravity')}
             {quotaButton('copilot')}
-          </div>
+          </div>}
         </div>,
     },
     shortcuts: {
@@ -319,7 +335,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
           const tool = shortcuts[id];
           return <button key={id} type="button" className="dock-list-row" onClick={tool.open}>
             <span className="dock-row-icon">{tool.icon}</span>
-            <span className="dock-row-copy"><strong>{tool.title ?? toolNames[id]}</strong><small>{tool.detail}</small></span>
+            <span className="dock-row-copy"><strong>{toolNames[id]}</strong>
+              {tool.detail && <small className="dock-tool-detail">{tool.detail}</small>}
+            </span>
             <ChevronRightIcon />
           </button>;
         })}
@@ -379,12 +397,21 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         <div className="dock-list">{important.map(activityRow)}</div>
       </section>}
       {layout.modules.map(({ id, mode }) => {
-        if (mode === 'hidden' || (id === 'running' && !running.length)) return null;
+        if (mode === 'hidden' || (id === 'running' && !running.length) || (id === 'usage' && !quotaProviders.length)) return null;
+        // Keep the list shortcut even if every conversation is pinned, active
+        // or awaiting approval. Do not leave a heading above an empty panel.
+        if (id === 'continue' && !recentRows.length && mode === 'open') {
+          if (canJoinRunning) return null;
+          return <div key={id} id="dock-continue" className="dock-all-conversations">
+            {!activity.length && <span>{phase === 'connected' ? '暂无近期对话' : '连接后查看对话'}</span>}
+            {allConversations}
+          </div>;
+        }
         const { title, count, action, content } = modules[id];
         const expanded = mode === 'open';
         const heading = 'dock-' + id;
         const panel = heading + '-content';
-        return <section key={id} className={'dock-group dock-module ' + (id === 'shortcuts' ? 'dock-shortcuts' : '')} aria-labelledby={heading}>
+        return <section key={id} className={'dock-group dock-module ' + (id === 'shortcuts' ? 'dock-shortcuts' : '')} aria-labelledby={heading} data-module={id}>
           <div className="dock-section-heading">
             <h2 id={heading}>
               <button type="button" className="dock-module-toggle" aria-controls={panel} aria-expanded={expanded}

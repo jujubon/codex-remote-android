@@ -1,0 +1,363 @@
+/* Keep project swipe layers opaque. The separators belong to measured
+   rows, with no extra margins outside the virtual list's height cache. */
+.thread-screen .thread-provider-bar .assistant-switcher {
+  margin-bottom: 5px;
+  border-radius: 12px;
+}
+.thread-screen .assistant-switcher::before,
+.conversation-hub .hub-choice button[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--ui-hairline);
+  border-radius: 9px;
+}
+.thread-screen .thread-browser .project-search-row,
+.conversation-hub .hub-query {
+  border-radius: 12px;
+}
+.thread-screen .project-search-row:not(:focus-within) {
+  box-shadow: inset 0 0 0 1px var(--ui-hairline);
+}
+.thread-screen .thread-browser .project-filters::before {
+  height: 2px;
+  clip-path: inset(0 29% round 2px);
+}
+.thread-screen .thread-browser .project-filters > button:not([aria-pressed=true]) {
+  color: var(--muted);
+  font-weight: 500;
+}
+.thread-screen .project-list-toolbar {
+  min-height: 32px;
+  margin-top: 2px;
+  font-size: .78125rem;
+}
+.thread-screen .thread-list > .project-swipe,
+.thread-screen .thread-list > div > .project-group,
+.thread-screen .recent-thread > .swipe-shell {
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+  border-color: var(--ui-hairline);
+}
+.thread-screen .project-heading {
+  border-bottom-color: var(--ui-hairline);
+}
+.thread-screen .project-heading .project-heading-button {
+  min-height: 58px;
+  padding-block: 8px;
+  gap: 9px;
+}
+html[data-density="compact"] .thread-screen .project-heading .project-heading-button {
+  min-height: 52px;
+  padding-block: 6px;
+}
+.thread-screen .project-heading-copy { gap: 3px; }
+.thread-screen .project-heading-copy strong {
+  font-size: .96875rem;
+  font-weight: 680;
+  line-height: 1.35;
+}
+.thread-screen .project-heading-copy code {
+  font-family: inherit;
+  font-size: .71875rem;
+  line-height: 1.35;
+}
+.thread-screen .project-task-count {
+  height: auto;
+  min-width: 1em;
+  padding: 0;
+  background: transparent;
+  font-size: .75rem;
+}
+.thread-screen .project-heading-meta { gap: 6px; }
+.thread-screen .project-threads > .swipe-shell:not(:last-child),
+.thread-screen .thread-window .thread-card {
+  border-color: var(--ui-hairline);
+}
+.thread-screen .thread-card .thread-state {
+  width: 14px;
+  height: 1.25rem;
+  margin: 0;
+}
+.thread-screen .thread-state:is(.state-idle,.state-not_loaded) > span {
+  width: 4px;
+  height: 4px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.thread-screen .thread-title-row { gap: 7px; }
+.thread-screen .thread-title-group { gap: 4px; }
+.thread-screen .thread-title-group strong {
+  font-size: .9375rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.thread-screen .thread-title-group:has(.unread-badge) strong { font-weight: 680; }
+.thread-screen .thread-title-row .thread-time {
+  color: var(--muted);
+  font-size: .71875rem;
+}
+.thread-screen .thread-card .thread-preview {
+  margin-top: 3px;
+  font-size: .84375rem;
+  line-height: 1.46;
+}
+.thread-screen .thread-card-agent .thread-title-row strong { font-size: .875rem; }
+.thread-screen .thread-card-agent .thread-preview { font-size: .8125rem; }
+.thread-screen .thread-meta {
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.thread-screen .thread-meta > span {
+  font-size: .71875rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.thread-screen .thread-meta .state-label-running {
+  background: transparent;
+  padding: 0;
+  font-weight: 600;
+  color: var(--green);
+}
+.thread-screen .recent-thread > small {
+  font-size: .78125rem;
+  font-weight: 500;
+}
+.thread-screen .thread-actions-list > button:not([aria-pressed=true]):not(:active) {
+  background: var(--ui-panel);
+  box-shadow: inset 0 0 0 1px var(--ui-hairline);
+}
+
+/* Assistant, user, and Copilot answers share a reading scale. Keep the
+   tool transcript and metadata visually separate from the actual reply. */
+.conversation-screen .conversation-title h1 { font-weight: 650; line-height: 1.35; }
+.conversation-screen .message-stream .message-label {
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+}
+.conversation-screen .message-label strong { font-size: .78125rem; font-weight: 600; }
+.conversation-screen .message-label .message-meta,
+.conversation-screen .message-label time {
+  font-size: .71875rem;
+  font-variant-numeric: tabular-nums;
+}
+.conversation-screen .message-label .message-meta {
+  flex-wrap: wrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.conversation-screen .message-row.role-user .message-bubble {
+  border-radius: var(--ui-radius) var(--ui-radius) 5px var(--ui-radius);
+  background: var(--accent-soft);
+  color: var(--ink);
+  border: none;
+}
+.conversation-screen .message-stream .message-bubble :is(.markdown-content,.answer-plain),
+.conversation-screen .copilot-user-message {
+  font-size: 1rem;
+  line-height: 1.72;
+}
+.conversation-screen .message-stream .message-bubble .markdown-content p {
+  font-size: inherit;
+  line-height: inherit;
+  margin-block: 0 .75em;
+}
+.conversation-screen .message-stream .message-bubble .markdown-content p:last-child { margin-bottom: 0; }
+.conversation-screen .message-stream .message-row.is-progress .markdown-content { font-size: .875rem; }
+.conversation-screen .message-bubble .markdown-content :is(h1,h2,h3,h4) {
+  color: var(--ink);
+  font-weight: 675;
+  line-height: 1.45;
+  margin-block: 1.25em .48em;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.conversation-screen .message-bubble .markdown-content > :first-child { margin-top: 0; }
+.conversation-screen .markdown-content h1 { font-size: 1.25em; }
+.conversation-screen .markdown-content h2 { font-size: 1.125em; }
+.conversation-screen .markdown-content h3 { font-size: 1.0625em; }
+.conversation-screen .markdown-content h4 { font-size: 1em; }
+.conversation-screen .message-bubble .markdown-content :is(ul,ol) { padding-inline-start: 1.5em; }
+.conversation-screen .message-bubble .markdown-content li { margin-block: .35em; }
+.conversation-screen .message-bubble .markdown-content blockquote {
+  border-inline-start: 3px solid var(--line-strong);
+  padding-inline-start: .8em;
+  color: var(--muted);
+}
+.conversation-screen .message-bubble .markdown-content :not(pre) > code {
+  color: inherit;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  border: none;
+  font-size: .9em;
+}
+.conversation-screen .message-stream .code-block {
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-small-radius);
+  background: var(--surface-subtle);
+  margin-block: .85em;
+}
+.conversation-screen .code-block .code-tools {
+  padding-inline: 12px 4px;
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.conversation-screen .code-tools button { flex: none; font: inherit; color: var(--accent); }
+.conversation-screen .message-stream .code-block .markdown-code,
+.conversation-screen .message-stream .code-block .markdown-code code {
+  font-size: .84375rem;
+  line-height: 1.65;
+  color: var(--ink);
+  background: transparent;
+}
+.conversation-screen .code-block .markdown-code {
+  padding: 2px 12px 12px;
+  overscroll-behavior-x: contain;
+  tab-size: 2;
+}
+.conversation-screen .message-stream .markdown-table-wrap {
+  border-color: var(--ui-hairline);
+  border-radius: var(--ui-small-radius);
+  overscroll-behavior-x: contain;
+}
+.conversation-screen .message-stream .markdown-table-wrap table { font-size: .875rem; }
+.conversation-screen .message-stream .tool-call-group { border-color: var(--ui-hairline); }
+.conversation-screen .message-stream .turn-process > summary {
+  padding-inline: 2px;
+  border: none;
+  border-radius: var(--ui-small-radius);
+  background: transparent;
+}
+.conversation-screen .message-stream .turn-process > summary:active {
+  background: var(--surface-pressed);
+}
+.conversation-screen .message-stream .tool-call-group > summary strong,
+.conversation-screen .message-stream .turn-process .process-label {
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.conversation-screen .message-stream .turn-process .process-label:not([data-active]) { color: var(--muted); }
+.conversation-screen .message-stream .tool-call-group > summary small,
+.conversation-screen .message-stream .tool-call-group .process-count,
+.conversation-screen .message-stream .tool-call-group:not([open]) .tool-group-action,
+.conversation-screen .message-stream .tool-call-group[open] .tool-group-action::after {
+  font-size: .75rem;
+}
+.conversation-screen .message-stream .message-detail-card > summary { min-height: 44px; }
+.conversation-screen .message-stream .message-detail-card > summary .event-kind {
+  font-size: .71875rem;
+  font-weight: 500;
+  border-color: transparent;
+}
+.conversation-screen .message-stream .event-summary :is(strong,small) { font-size: .75rem; }
+.conversation-screen .message-detail-card[open] > summary .event-summary small::after {
+  margin-inline-start: .75em;
+  font: 500 .71875rem/1.4 system-ui, sans-serif;
+  color: var(--accent);
+}
+.conversation-screen .message-detail-card > summary .message-meta { font-size: .71875rem; }
+.conversation-screen .message-stream .message-detail-content pre {
+  font-size: .8125rem;
+  line-height: 1.6;
+  border-color: var(--ui-hairline);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+.conversation-screen .activity-status { border: 0; background: transparent; }
+.conversation-screen .activity-status .activity-wave { background: transparent; }
+.conversation-screen .activity-status .activity-copy { font-size: .8125rem; }
+
+/* Keep measurement and textarea padding in lockstep. The send and stop
+   buttons keep their existing hit targets in both composer layouts. */
+.conversation-screen .composer {
+  border-radius: 16px;
+  box-shadow: none;
+  border-color: var(--line-strong);
+}
+.conversation-screen .composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.conversation-screen .composer :is(.composer-input,.composer-measure) { font-size: max(1rem, 16px); }
+.conversation-screen .composer .send-button { border-radius: 12px; }
+.conversation-screen .composer .attach-button:not(:active):not([aria-expanded=true]) { background: transparent; }
+.conversation-screen .composer-running-controls .delivery-mode-picker {
+  border-color: var(--ui-hairline);
+  border-radius: 12px;
+}
+
+/* Cross-assistant search and creation share the list typography. */
+.conversation-hub .hub-choice { border-radius: 12px; }
+.conversation-hub .hub-selects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 380px) {
+  .conversation-hub .hub-choice button { padding-inline: 2px; }
+}
+.conversation-hub .hub-query:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.conversation-hub .hub-query input:focus { outline: none; box-shadow: none; }
+.conversation-hub .hub-facets button[aria-pressed=true] {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 680;
+  border-radius: 0;
+  box-shadow: inset 0 -2px var(--accent);
+}
+.conversation-hub .hub-scroll .dock-list {
+  border-color: var(--ui-hairline);
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+}
+.conversation-hub .hub-scroll .hub-row {
+  min-height: 54px;
+  border-color: var(--ui-hairline);
+  align-items: center;
+  padding-block: 11px;
+}
+.conversation-hub .hub-row .dock-row-icon { background: transparent; color: var(--muted); }
+.conversation-hub .hub-row .dock-row-copy { gap: 3px 8px; }
+@media (min-width: 380px) {
+  .conversation-hub .hub-row .dock-row-copy {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .conversation-hub .hub-row :is(.dock-unread-title, .hub-excerpt) { grid-column: 1 / -1; }
+  .conversation-hub .hub-row .dock-row-copy small:last-child { grid-area: 2 / 2; }
+}
+.conversation-hub .hub-row .dock-row-copy strong { font-size: .9375rem; font-weight: 500; }
+.conversation-hub .hub-row .dock-unread-title:has(.unread-badge) strong { font-weight: 680; }
+.conversation-hub .hub-row .dock-row-copy small { font-size: .78125rem; line-height: 1.45; }
+.conversation-hub .hub-row .dock-row-copy .hub-excerpt { color: var(--muted); }
+.conversation-hub .hub-summary { margin-block: 8px; }
+@media (min-width: 660px) and (max-height: 520px) {
+  /* Leave space to see results while changing filters in landscape. */
+  .conversation-hub .hub-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.message-find-sheet .message-find-list button {
+  min-height: 52px;
+  border-color: var(--ui-hairline);
+}
+.message-find-sheet .message-find-scope,
+.message-find-sheet .message-find-list small {
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+.message-find-sheet .message-find-list mark {
+  border-radius: 3px;
+  font-weight: 600;
+}
+.conversation-hub .hub-query input,
+.new-thread-dialog .new-thread-form :is(textarea,input:not([type=file])) { font-size: max(1rem, 16px); }
+.new-thread-dialog .new-thread-form .advanced-toggle:not(:active) {
+  background: transparent;
+  border-color: var(--ui-hairline);
+}
+.new-thread-dialog .new-thread-form .sheet-actions button { border-radius: 12px; }
+.thread-screen .copilot-list-state .copilot-card,
+.conversation-screen .copilot-feed > .copilot-card {
+  border-radius: var(--ui-radius);
+  border-color: var(--ui-hairline);
+  padding: 14px;
+  box-shadow: none;
+}
+.conversation-screen .copilot-card :is(h2,p,small),
+.thread-screen .copilot-card :is(h2,p,small) { overflow-wrap: anywhere; }

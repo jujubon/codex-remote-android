@@ -104,7 +104,8 @@ export function PersonalBackupSheet({ onClose, onImported }: { onClose: () => vo
           <div>{(Object.keys(labels) as (keyof Categories)[]).map(k => <label className="backup-category" key={k}>
             <input type="checkbox" checked={categories[k]} disabled={busy} onChange={e => set({ ...categories, [k]: e.target.checked })}/>{labels[k]}
           </label>)}</div>}
-        <p className="utility-muted">仅在本机加解密。每份最多 8 MB，照片较多时分卷保存，末卷内含加密清单。恢复时可多选同一批文件。草稿、历史版本和回收站不在备份内。请另存口令，遗忘后无法找回。</p>
+        <p className="utility-muted">仅在本机加解密。照片较多时自动分卷，每卷最多 8 MB，末卷含加密清单。恢复时可多选同一批文件。草稿、历史版本和回收站不在备份内。</p>
+        <p className="backup-passphrase-note">请另存口令，遗忘后无法找回。</p>
         <label>备份口令<input type="password" required autoComplete={opening ? 'current-password' : 'new-password'} maxLength={200}
           value={password} disabled={busy} onChange={e => change(e.target.value)}/></label>
         {!opening && <label>确认口令<input type="password" required autoComplete="new-password" maxLength={200} value={repeat}

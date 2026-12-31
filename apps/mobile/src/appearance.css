@@ -92,7 +92,6 @@ html[data-theme="dark"][data-accent="blue"] {
   line-height: 1.4;
 }
 .project-heading strong { font-size: .90625rem; }
-.dock-quota-card { border-radius: var(--surface-radius); box-shadow: var(--surface-shadow); }
 .dock-row-icon, .computer-card-icon, .project-symbol { border-radius: var(--control-radius); }
 .thread-meta .state-label { font-size: .6875rem; border-radius: 6px; }
 .thread-browser .project-filters { background: var(--surface-pressed); }

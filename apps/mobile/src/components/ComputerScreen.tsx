@@ -129,7 +129,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
       </div>}
       {!section && <>
         <div className="computer-utility computer-summary">
-          <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
+          <ComputerCardHeading title="连接状态" icon={<GaugeIcon />}>
             <div className="computer-connection-actions">
               <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect
                 onDetails={() => onSection('connection')} />
@@ -139,7 +139,9 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
             <div>
               <p className="utility-muted" role="status">{connected ? routeLabel : detail || (phase === 'reconnecting' ? '正在重新连接电脑…'
                 : phase === 'offline' ? '电脑连接已断开' : phase === 'error' ? '未能连接电脑' : '正在等待电脑连接')}</p>
-              {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
+              {lastConnectedAt && <p className="utility-muted">最近连通 <time title={new Date(lastConnectedAt).toLocaleString()}>{new Date(lastConnectedAt).toLocaleString('zh-CN', {
+                month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+              })}</time></p>}
             </div>
             <ConnectionBeacon key={scope} phase={phase} />
           </div>
@@ -150,26 +152,25 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
         <div className="dock-list">
           {(canControl || canTransfer) && <button type="button" className="dock-list-row" onClick={() => onSection('transfer')}>
             <span className="dock-row-icon"><FolderIcon /></span><span className="dock-row-copy"><strong>{transferTitle}</strong>
-              <small>{canTransfer && transfers?.batch.rows.length ? '传输队列 · ' + transfers.batch.rows.filter(t => t.state === 'saved').length + '/' + transfers.batch.rows.length
-                : canControl && canTransfer ? '发送文件、收件箱与剪贴板' : canTransfer ? '发送文件与手机收件箱' : '互传剪贴板文字'}</small></span><ChevronRightIcon />
+              {canTransfer && !!transfers?.batch.rows.length && <small>传输队列 · {transfers.batch.rows.filter(t => t.state === 'saved').length}/{transfers.batch.rows.length}</small>}</span><ChevronRightIcon />
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('reader')}>
-            <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong><small>同一 Wi-Fi 与跨网投屏</small></span><ChevronRightIcon />
+            <span className="dock-row-icon"><MonitorIcon /></span><span className="dock-row-copy"><strong>手机投屏</strong></span><ChevronRightIcon />
           </button>}
           {owner && <button type="button" className="dock-list-row" onClick={() => onSection('experiments')}>
             <span className="dock-row-icon"><ExperimentIcon /></span>
-            <span className="dock-row-copy"><strong>实验管理</strong><small>本机与远端的实验进度</small></span>
+            <span className="dock-row-copy"><strong>实验管理</strong></span>
             <ChevronRightIcon />
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
             <span className="dock-row-icon"><ShieldIcon /></span>
-            <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
+            <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge · 系统代理与 TUN</small></span>
             <ChevronRightIcon />
           </button>}
           <button type="button" className="dock-list-row computer-updates-toggle" aria-expanded={updatesExpanded}
             aria-controls={updatesId} onClick={onToggleUpdates}>
             <span className="dock-row-icon"><UpdateIcon /></span>
-            <span className="dock-row-copy"><strong>版本与更新</strong><small>检查手机和电脑版本</small></span>
+            <span className="dock-row-copy"><strong>版本与更新</strong></span>
             <ChevronDownIcon aria-hidden="true" />
           </button>
           <DisclosurePanel id={updatesId} open={updatesExpanded}>

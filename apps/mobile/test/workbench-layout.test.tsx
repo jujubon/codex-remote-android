@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   availableWorkbenchTools, defaultWorkbenchLayout, moveModule, moveWorkbenchTool, parseWorkbenchLayout, readWorkbenchLayout,
@@ -50,14 +51,15 @@ test('storage unavailability preserves a usable default and exposes failed write
   expect(writeWorkbenchLayout(defaultWorkbenchLayout())).toBe(false);
 });
 
-function render(layout = defaultWorkbenchLayout(), canCreate = true, availability = full) {
+function render(layout = defaultWorkbenchLayout(), canCreate = true, availability = full,
+  overrides: Partial<ComponentProps<typeof WorkbenchScreen>> = {}) {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layout) });
   const noop = () => {};
   return renderToStaticMarkup(<WorkbenchScreen phase="connected" detail="" threads={[]} attention={{}}
     mailTasks={[{ id: 'fake', title: '审批样例', state: 'pending', mailbox: 'qq', receivedAt: 1 }]}
     quotas={{ codex: { panel: null }, antigravity: { panel: null } }} canCreate={canCreate} codexReady
     scrollPosition={{ current: 0 }} onConnection={noop} onNew={noop} onSettings={noop} onReconnect={noop}
-    onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={availability.mail ? noop : undefined} onTodos={noop} onNotes={availability.notes ? noop : undefined} />);
+    onThread={noop} onCopilot={noop} onAssistant={noop} onTraining={noop} onMail={availability.mail ? noop : undefined} onTodos={noop} onNotes={availability.notes ? noop : undefined} {...overrides} />);
 }
 
 test('even a fully hidden layout retains signposts, new conversation, actions and recovery entry', () => {
@@ -125,4 +127,31 @@ test('module order follows DOM focus order and collapsed panels become inert', (
   expect(html).toMatch(/id="dock-usage-content" inert=""/);
   expect(html).not.toContain('备份与恢复');
   expect(html).toContain('备忘录');
+});
+
+test('empty modules leave one route to the full list without overriding hidden sections', () => {
+  const layout = defaultWorkbenchLayout();
+  const threads = [{ id: 'a', title: '正在整理数据', preview: '', updatedAt: Date.now(), state: 'running' as const,
+    unread: 0, cwd: 'project', modelProvider: 'test', parentThreadId: null, agentNickname: null, agentRole: null, source: null }];
+  for (const visible of [layout, setModuleMode(layout, 'running', 'collapsed'), setModuleMode(layout, 'running', 'hidden')]) {
+    const html = render(visible, true, full, { threads, quotas: {} });
+    expect(html.match(/全部对话/g)).toHaveLength(1);
+    expect(html).not.toContain('dock-continue-content');
+    expect(html).not.toContain('dock-usage-content');
+  }
+  expect(render(setModuleMode(layout, 'continue', 'hidden'), true, full, { threads })).not.toContain('全部对话');
+  expect(render(layout, true, full, { threads: [{ ...threads[0]!, state: 'idle' }] })).toContain('dock-continue-content');
+});
+
+test('quota groups use available providers and share only matching fresh timestamps', () => {
+  const now = Math.floor(Date.now() / 60000) * 60000;
+  const codex = { panel: null, checkedAt: now };
+  const single = render(undefined, true, full, { quotas: { codex } });
+  expect(single.match(/class="dock-quota-card"/g)).toHaveLength(1);
+  expect(single.match(/class="dock-quota-button"/g)).toHaveLength(2);
+  const snapshot = (checkedAt: number) => render(undefined, true, full,
+    { quotas: { codex, antigravity: { panel: null, checkedAt } } });
+  expect(snapshot(now + 1).match(/class="dock-checked"/g)).toHaveLength(1);
+  expect(snapshot(now - 60000).match(/class="dock-checked"/g)).toHaveLength(3);
+  expect(snapshot(now - 360000)).toContain('待刷新');
 });

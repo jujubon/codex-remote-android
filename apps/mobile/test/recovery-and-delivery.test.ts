@@ -5,7 +5,7 @@ import { uploadRemoteFile } from '../src/lib/fileTransfer';
 import { composerDraftKey, forgetComposerDrafts, readComposerDraft, saveComposerDraft, temporaryDraft, textDraftKeys } from '../src/lib/composerDraft';
 import { loadRemoteCache, saveRemoteCache } from '../src/lib/remoteCache';
 import { openLocalDatabase, writeLocal } from '../src/lib/localDatabase';
-import { threadWindow } from '../src/components/ThreadWindow';
+import { threadScrollHost, threadWindow } from '../src/components/ThreadWindow';
 import { projectOwners } from '../src/lib/hiddenProjects';
 
 afterEach(() => {
@@ -159,6 +159,17 @@ it('maps all uniquely owned roots to the same stable project, never ambiguously 
     expect(identify('desktop:one')).toBe('desktop:one');
   }
   expect(projectOwners([project, { ...project, id: 'two' }])('E:/other')).toBe('E:/other');
+});
+
+it('binds a preloaded virtual list before its parent ref is attached and honors an explicit host', () => {
+  const owner = {} as HTMLElement;
+  const closest = vi.fn().mockReturnValue(owner);
+  const list = { closest } as unknown as HTMLElement;
+  expect(threadScrollHost({ current: null }, list)).toBe(owner);
+  expect(closest).toHaveBeenCalledWith('.thread-list');
+  const explicit = {} as HTMLElement;
+  expect(threadScrollHost({ current: explicit }, list)).toBe(explicit);
+  expect(closest).toHaveBeenCalledTimes(1);
 });
 
 it('measures a bounded set of variable-height rows at the start, middle and end', () => {

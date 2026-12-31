@@ -1,0 +1,177 @@
+/* Shared phone surfaces. Colour, wallpaper, material, density and motion are
+   still selected by appearance.ts. Keep primary actions distinct from status. */
+html {
+  --ui-radius: 14px;
+  --ui-small-radius: 10px;
+  --ui-panel: var(--surface);
+  --ui-section-title: .875rem;
+  --ui-hairline: color-mix(in srgb, var(--muted) 19%, transparent);
+  --surface-radius: var(--ui-radius);
+  --control-radius: var(--ui-small-radius);
+  --panel-title-size: .9375rem;
+  --panel-title-weight: 600;
+}
+html[data-density=compact] { --ui-radius: 12px; --ui-small-radius: 9px; }
+html[data-theme=dark] { --ui-hairline: color-mix(in srgb, var(--muted) 16%, transparent); }
+
+/* Retain a sliding selection and the native safe areas without a capsule
+   behind every active icon. Labels carry the selection even in reduced motion. */
+.home-shell .home-nav {
+  border-top-color: var(--ui-hairline);
+  padding-block: 5px calc(var(--app-safe-bottom) + 5px);
+}
+.home-shell .home-nav::before {
+  top: 0; height: 2px; border-radius: 0;
+  clip-path: inset(0 max(12%, 50% - 14px) round 2px);
+  background: var(--accent);
+}
+.home-shell .home-nav button {
+  font-size: clamp(.6875rem, 2.95vw, .8125rem);
+  font-weight: 480; color: var(--muted);
+  grid-template-rows: 26px auto; align-content: center;
+  gap: 2px; padding: 3px 0; min-height: 50px;
+}
+.home-shell .home-nav button > svg { width: 21px; height: 21px; }
+.home-shell .home-nav button[aria-current=page] { color: var(--accent); font-weight: 650; }
+.home-shell .home-nav button[aria-current=page] > svg { stroke-width: 2.05; }
+html[data-density=compact] .home-shell .home-nav button { min-height: 46px; gap: 1px; }
+.home-page .main-top-bar { border-bottom-color: transparent; }
+:is(.app-screen, .session-dialog) :is(.primary-button, .secondary-button) {
+  font-weight: 600;
+}
+.primary-button:not(.assistant-desktop-close) { border-radius: 12px; box-shadow: none; }
+html[data-theme] :is(.dock-screen .dock-overview .dock-new, .thread-top-bar .new-thread-button)::before {
+  border-radius: 11px;
+}
+:is(.assistant-sheet-header, .session-dialog > header) h2 {
+  font-size: 1.0625rem; font-weight: 620; letter-spacing: 0; line-height: 1.4;
+}
+.session-dialog .sheet-actions { border-color: var(--ui-hairline); }
+.sheet-actions :is(.primary-button, .secondary-button) {
+  min-height: 46px; border-radius: 12px;
+}
+:where(.session-dialog, .app-screen) :is(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), textarea, select) {
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .session-dialog input:is([type=text], [type=url], [type=password], [type=search], [type=email], :not([type])),
+  .session-dialog textarea { font-size: max(16px, 1rem); }
+}
+
+/* One surface per group. Preserve the existing glass/solid background so
+   lists don't cover the user's artwork. Use separators inset to the text. */
+html[data-theme] .home-page .dock-list, .dock-list {
+  border-radius: var(--ui-radius); box-shadow: none;
+  border-color: color-mix(in srgb, var(--line) 64%, transparent);
+}
+.dock-list > .dock-list-row, .dock-screen .dock-list .dock-task-row {
+  --row-inset: 14px;
+  --glyph-size: 21px;
+  --row-gap: 11px;
+  min-height: 52px;
+  column-gap: var(--row-gap); padding-inline: var(--row-inset);
+  padding-block: 10px; color: var(--ink);
+}
+.dock-list-row .dock-row-icon {
+  background: transparent;
+  width: var(--glyph-size, 21px); height: 24px; border-radius: 0;
+  color: var(--muted);
+}
+.dock-row-icon > svg, .dock-row-icon .task-signal .task-glyph { width: 19px; height: 19px; }
+.dock-list-row > svg { width: 15px; height: 15px; color: var(--muted-light); }
+.dock-list-row .dock-row-copy strong { font-size: .9375rem; font-weight: 550; line-height: 1.4; }
+.dock-list-row .dock-row-copy small { font-size: .8125rem; line-height: 1.45; }
+.dock-list > .dock-list-row + .dock-list-row, .dock-extra-tasks .dock-list-row {
+  border-top: 0; position: relative;
+}
+.dock-list > .dock-list-row + .dock-list-row::after, .dock-extra-tasks .dock-list-row::after {
+  content: ""; position: absolute; top: 0; height: 1px;
+  inset-inline: calc(var(--row-inset) + var(--glyph-size) + var(--row-gap)) 0;
+  background: var(--ui-hairline); pointer-events: none;
+}
+html[data-density=compact] .dock-list .dock-list-row { padding-block: 7px; min-height: 48px; }
+@media (max-width: 350px) {
+  .dock-list > .dock-list-row, .dock-screen .dock-list .dock-task-row {
+    --row-inset: 11px; --glyph-size: 18px; --row-gap: 8px;
+  }
+}
+
+/* The horizon remains the only image in the workbench header. Keep the
+   interactive area unobstructed and the controls at their original anchors. */
+.dock-screen .dock-scroll { gap: 12px; }
+.dock-screen .dock-group { gap: 3px; }
+.dock-screen .dock-group.dock-shortcuts { margin-block-start: 0; }
+.dock-scroll .dock-section-heading {
+  min-height: 34px; padding-inline: 3px; gap: 3px 10px;
+}
+.dock-section-heading h2, .dock-section-heading .dock-module-toggle {
+  font-size: var(--ui-section-title); font-weight: 590; line-height: 1.4;
+  color: var(--muted);
+}
+.dock-section-heading h2 small {
+  font-size: .8125rem; font-weight: 500; margin-inline-start: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.dock-module-toggle svg { width: 13px; height: 13px; }
+.dock-screen .dock-section-heading .dock-link { font-size: .8125rem; font-weight: 500; gap: 2px; }
+.dock-screen .dock-link svg { width: 14px; height: 14px; }
+.dock-all-conversations {
+  display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap;
+  padding-inline: 3px; color: var(--muted); font-size: .8125rem;
+}
+.dock-all-conversations .dock-link { margin-inline-start: auto; font-size: inherit; }
+.dock-screen .dock-group[data-module=running] .dock-row-icon,
+.dock-screen .dock-group[data-module=running] .dock-module-toggle { color: var(--accent); }
+.dock-screen .dock-group[data-module=running] .dock-row-copy strong,
+.dock-screen .dock-group[aria-labelledby=dock-attention] .dock-row-copy strong { font-weight: 640; }
+.dock-screen .dock-group[aria-labelledby=dock-attention] h2 { color: var(--ink); }
+html[data-scene] .dock-screen .dock-group[aria-labelledby=dock-attention] .dock-row-icon,
+html[data-scene] .dock-screen .dock-list .dock-task-status { background: transparent; }
+.dock-screen .dock-task-row .dock-task-status {
+  padding: 0; font-weight: 500; font-size: .8125rem; line-height: 1.4;
+}
+.dock-screen .dock-row-copy { gap: 2px; }
+.dock-screen .dock-shortcuts .dock-row-copy {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px;
+}
+.dock-shortcuts .dock-row-copy strong { flex: 0 0 auto; }
+.dock-shortcuts .dock-tool-detail { margin-inline-start: auto; text-align: end; }
+.dock-screen .dock-shortcuts .dock-row-icon { color: var(--accent); }
+
+/* Keep the two saved provider groups, including reverse and stacked layouts,
+   within one frame. A missing provider leaves no blank column. */
+.dock-screen .dock-quota-grid {
+  gap: 0; padding: 2px 4px;
+}
+.dock-screen .dock-quota-grid > .dock-quota-card {
+  border: none; box-shadow: none; border-radius: 0;
+  background: transparent; grid-auto-rows: minmax(48px, 1fr);
+}
+.dock-quota-grid > .dock-quota-card:only-child { grid-column: 1 / -1; }
+.dock-screen .dock-quota-grid .dock-quota-button {
+  padding: 9px 11px; gap: 6px; min-height: 48px;
+  border-radius: var(--ui-small-radius);
+}
+.dock-quota-button .dock-quota-title {
+  font-size: .8125rem; line-height: 1.35; gap: 2px 6px;
+}
+.dock-quota-title strong { font-weight: 520; }
+.dock-quota-title b { font-weight: 640; }
+.dock-quota-button .dock-meter { height: 4px; }
+.dock-section-heading .dock-checked, .dock-screen .dock-checked {
+  color: var(--muted); font-size: .75rem; font-weight: 450;
+}
+.dock-quota-grid .dock-quota-button:only-child { grid-column: 1/-1; }
+@media (min-width: 351px) {
+  .dock-quota-grid .dock-quota-card:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 350px) {
+  .dock-screen .dock-quota-grid { grid-template-columns: minmax(0, 1fr); }
+  .dock-screen .dock-quota-grid .dock-quota-button {
+    grid-template-columns: 1fr minmax(46px, .55fr);
+    align-items: center; column-gap: 14px;
+  }
+  .dock-quota-title b { margin-inline-start: auto; }
+  .dock-quota-button .dock-checked { grid-column: 1/-1; }
+  .dock-quota-button:only-child small { grid-column: 1/-1; }
+}

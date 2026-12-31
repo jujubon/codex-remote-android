@@ -10,10 +10,10 @@ import './notification-settings.css';
 
 const groups: { title: string; rows: [NotificationKind, string, string][] }[] = [
   { title: '助手', rows: [
-    ['approval', '审批与队列问题', '命令、文件和权限审批，队列失败或暂停'],
-    ['input', '等待输入', '助手需要你补充信息'],
-    ['taskProblem', '任务异常', '执行失败、额度耗尽或上下文压缩失败'],
-    ['taskResult', '任务完成与中断', '查看执行结果和已停止的任务'],
+    ['approval', '审批与队列问题', '命令、文件、权限审批及队列异常'],
+    ['input', '等待输入', '助手需要你回复时提醒'],
+    ['taskProblem', '任务异常', '执行失败、额度耗尽或压缩失败'],
+    ['taskResult', '任务完成与中断', '任务结束或被停止时提醒'],
   ] },
   { title: '提醒', rows: [
     ['todo', '个人待办', '单次和每日定时提醒'],
@@ -63,7 +63,7 @@ export function NotificationSettingsSheet({ paired = false, onClose }: { paired?
 
   return <AssistantSettingsSheet dialogRef={dialog} titleId={titleId} title="通知设置" closeLabel="关闭通知设置" onClosed={onClose}
     className="notification-settings-sheet">
-    <p className="utility-muted">点选一项，在系统里调整横幅、声音或静默。</p>
+    <p className="utility-muted">点按下列项目，前往系统设置提醒方式。</p>
     {settings && !settings.allowed && <button type="button" className="secondary-button" onClick={() => openSettings()}>开启系统通知</button>}
     {error && <p className="computer-feedback" role="alert" data-tone="error">{error}</p>}
     {Capacitor.getPlatform() === 'android' && <div className="notification-checks">

@@ -831,8 +831,9 @@ export function App() {
               } : undefined,
               codex: { pro: isCodexPro(codexUsage.usage?.plan), checkedAt: codexUsage.usage?.checkedAt, percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
                 panel: <AccountUsagePanel {...codexUsage} assistant="codex" />, refresh: codexUsage.refresh },
-              antigravity: { checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
-                panel: <AccountUsagePanel {...antigravityUsage} assistant="antigravity" />, refresh: antigravityUsage.refresh },
+              antigravity: remote.antigravityAvailable || antigravityUsage.usage ? {
+                checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
+                panel: <AccountUsagePanel {...antigravityUsage} assistant="antigravity" />, refresh: antigravityUsage.refresh } : undefined,
             }}
             canCreate={canCreate} mail={connected ? workbenchActivity.mail?.summary : undefined}
             mailTasks={connected && !pairedDevice ? workbenchActivity.mail?.tasks : undefined}

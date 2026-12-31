@@ -9,6 +9,10 @@ import './workbench.css';
 import './appearance.css';
 import './interaction-feedback.css';
 import './landscape.css';
+import './ui.css';
+import './conversation-ui.css';
+import './device-ui.css';
+import './personal-ui.css';
 import { initAppearance } from './lib/appearance';
 
 configureAppViewport(Capacitor.getPlatform());
