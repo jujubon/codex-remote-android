@@ -207,7 +207,7 @@ namespace RoveDock {
             snapshot = data;
             checkedAt = DateTime.Now;
             stale = !data.available || data.incomplete;
-            Label("Summary").Text = OriginName + "   ·   " + (data.available ? data.rows.Length + " 项登记" : "状态未知");
+            Label("Summary").Text = OriginName + "   ·   " + (data.available ? data.rows.Length + " 条记录" : "状态未知");
             Label("Notice").Text = data.message;
             Find<Border>("NoticeBox").Visibility = Visible(!String.IsNullOrEmpty(data.message));
             Filter();
@@ -267,7 +267,7 @@ namespace RoveDock {
             if (!IsLab) return;
             if (row == null) {
                 Label("TitleText").Text = OriginName;
-                Label("Details").Text = "请从左侧选择一条登记。";
+                Label("Details").Text = "请从左侧选择一条实验记录。";
                 Label("Advice").Text = "停止对话不会自动停止实验。挂起和退出情况需按登记单独核对。";
             } else {
                 string date = row.at > 0 && row.at < 4e9 ? "\n最近记录 " + new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(row.at).ToLocalTime().ToString("MM-dd HH:mm:ss") : "";
@@ -277,7 +277,7 @@ namespace RoveDock {
                     (String.IsNullOrEmpty(row.resources) ? "" : "\n" + row.resources) + checkpoint + date;
             }
             Label("Warning").Text = Source == "fleet" ? "科研调度只读。请分别核对本机和远端实验。" :
-                "仅已接入安全点的运行可操作。命令提交后请刷新核对回执。";
+                "自动识别的实验仅可查看。已接入安全点的实验可操作，请刷新核对回执。";
         }
 
         bool CanExperiment(Row row, string op) {
@@ -293,7 +293,7 @@ namespace RoveDock {
             Button("Copy").IsEnabled = !stale && !busy;
             Button("Export").IsEnabled = !stale && !busy && !dialog && !IsLab;
             Button("Rollback").IsEnabled = !stale && !busy && !dialog && !IsLab && snapshot != null
-                && snapshot.version == "2.20.0" && !snapshot.incomplete && snapshot.running == 0;
+                && snapshot.version == "2.21.0" && !snapshot.incomplete && snapshot.running == 0;
             foreach (string name in new[] { "Stop", "Release", "Reconnect", "OpenThread", "Steer" }) Button(name).IsEnabled = !busy && !stale;
         }
 
@@ -336,18 +336,18 @@ namespace RoveDock {
             dialog = true;
             try {
                 var file = new Microsoft.Win32.OpenFileDialog {
-                    Title = "选择官方 Windows 2.19.0 安装包", Filter = "随行台 2.19.0|Codex-Remote-Windows-2.19.0.zip",
+                    Title = "选择官方 Windows 2.20.0 安装包", Filter = "随行台 2.20.0|Codex-Remote-Windows-2.20.0.zip",
                     CheckFileExists = true, Multiselect = false
                 };
-                if (file.ShowDialog(View) != true || Path.GetFileName(file.FileName) != "Codex-Remote-Windows-2.19.0.zip") return;
-                if (MessageBox.Show(View, "确认将 Windows 配套服务从 2.20.0 回退至 2.19.0？\n\n" +
+                if (file.ShowDialog(View) != true || Path.GetFileName(file.FileName) != "Codex-Remote-Windows-2.20.0.zip") return;
+                if (MessageBox.Show(View, "确认将 Windows 配套服务从 2.21.0 回退至 2.20.0？\n\n" +
                     "校验通过后配套服务会短暂重启。手机应用和 Codex 保持原版本，部分新功能将暂时受限。",
                     "确认回退", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 busy = true;
                 Enabled();
                 Label("Status").Text = "正在核对任务和安装包…";
                 var check = await Request("list", null);
-                if (check == null || !check.ok || check.incomplete || check.running != 0 || check.version != "2.20.0")
+                if (check == null || !check.ok || check.incomplete || check.running != 0 || check.version != "2.21.0")
                     throw new InvalidOperationException();
                 string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                 var result = await Launch(ps, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" +

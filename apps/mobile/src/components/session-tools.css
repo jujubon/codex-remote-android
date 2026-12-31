@@ -3,7 +3,24 @@
 .session-tools label {display:flex;align-items:center;gap:8px}
 .session-tools input[type=checkbox] {width:18px;height:18px;accent-color:var(--accent)}
 .session-tools small,.route-event time{color:var(--muted)}
-.route-event,.session-clip{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
-.route-event span,.session-clip button:first-child{flex:1;min-width:0}
+details.session-tools { min-width: 0; margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+details.session-tools summary {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  cursor: pointer; touch-action: manipulation; list-style: none; user-select: none;
+}
+details.session-tools summary::-webkit-details-marker { display: none; }
+details.session-tools summary:active { color: var(--accent); }
+details.session-tools summary svg { width: 16px; height: 16px; color: var(--muted); }
+details.session-tools[open] summary svg { transform: rotate(180deg); }
+details.session-tools small, .route-event time { font-size: .8125rem; }
+details.session-tools > small { display: block; margin-block: 6px; }
+.route-event {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 10px;
+  padding-block: 9px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.route-event > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; }
+.route-event > small { grid-column: 1 / -1; }
+.session-clip{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.session-clip button:first-child{flex:1;min-width:0}
 .session-clip button{min-height:44px;background:none;border:0;color:var(--accent);font-size:14px}
 .session-clip button:first-child{text-align:left;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

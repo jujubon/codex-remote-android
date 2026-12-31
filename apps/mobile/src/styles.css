@@ -320,7 +320,6 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .state-label-unknown { color: #686862; background: #f3f3f0; border-color: #d9d9d3; }
 /* Readability and Android touch targets */
 .primary-button, .secondary-button { min-height: 48px; }
-.secret-input button { width: 42px; height: 42px; top: 2px; right: 2px; }
 .message-label { font-size: 10px; }
 .message-detail-card > summary { min-height: 40px; }
 .message-detail-card > summary span { font-size: 10.5px; }

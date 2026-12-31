@@ -16,6 +16,18 @@ describe("setup controls", () => {
     expect(html).not.toMatch(/先体验|审批演示/);
   });
 
+  it("keeps the paired setup focused on configuration, pairing and local data", () => {
+    const html = renderToStaticMarkup(createElement(SetupScreen, {
+      initialConfig: { serverUrl: server, pairingToken: "fixture" },
+      onSaved: () => {}, onFullRefresh: async () => {},
+    }));
+    expect(html).toContain('aria-label="连接参数"');
+    expect(html).toContain("扫码配对");
+    expect(html).toContain("本机数据");
+    expect(html).not.toMatch(/近期线路变化|线路记录|状态切换/);
+    expect(html).toContain('type="password"');
+  });
+
   it.each([
     [{}, "可选"],
     [{ localUrl: lan }, "已填写"],

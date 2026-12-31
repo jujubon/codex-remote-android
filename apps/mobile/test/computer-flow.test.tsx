@@ -104,7 +104,10 @@ test('connection links open shared notification settings with diagnostics collap
     expect(page).toContain('连接设置');
     expect(page).toContain('通知设置');
     expect(page).not.toContain('通知自检');
-    expect(page).toContain('<details class="session-tools">');
+    expect(page).toMatch(/<details class="session-tools"><summary>线路记录<svg/);
+    expect(page).toContain('局域网直连');
+    expect(page).toContain('24 ms');
+    expect(page).not.toContain('近期线路变化');
     const sheet = renderToStaticMarkup(<NotificationSettingsSheet paired onClose={vi.fn()} />);
     expect(sheet).toMatch(/class="notification-checks"><button[^>]+aria-expanded="false"/);
     expect(sheet).toContain('通知自检');

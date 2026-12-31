@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Experiments, parseExperimentRequest } from "../src/experiments.js";
-import { sourcesFrom, type Sources } from "../src/experiment-sources.js";
+import { experimentRoots, sourcesFrom, type Sources } from "../src/experiment-sources.js";
 import { canAccessHttp } from "../src/device-permissions.js";
 import { startsDeviceWork } from "../src/host-update-work.js";
 
@@ -88,5 +88,53 @@ describe("owner experiment controls", () => {
     expect(a.message).toContain("等待安全点");
     expect(b.ok).toBe(false);
     expect(request).toHaveBeenCalledOnce();
+  });
+});
+
+describe("read-only experiment discovery", () => {
+  it("accepts only local project roots and no caller-supplied search locations", () => {
+    const roots = experimentRoots({ "local-projects": {
+      a: { name: "Example", rootPaths: ["D:\\work", "\\\\host\\share", "/tmp"] },
+    }, "other": "private" });
+    expect(roots).toEqual([{ name: "Example", path: "D:\\work" }]);
+    expect(parseExperimentRequest({ source: "local", op: "list", roots })).toBeUndefined();
+    expect(parseExperimentRequest({ source: "remote", op: "list", discover: true })).toBeUndefined();
+  });
+  it("only forwards verified measurement fields and never actions or process data", async () => {
+    const { manager, request } = mock();
+    const data = { ...row, kind: "detected", state: "externalPaused", present: 3,
+      target, argv: ["private"], cwd: "private", receipt: id, counter: {
+        value: 42, total: 90, unit: "step", at: 1798200000, verified: 0, phase: "collect", source: "private",
+      } };
+    request.mockResolvedValueOnce({ ...response, discovery: "ok", rows: [data] });
+    const view = await manager.handle({ op: "list", source: "remote" });
+    expect(view).toMatchObject({ discovery: "ok", rows: [{ kind: "detected", current: 42, total: 90, progressUnit: "步",
+      badge: "已暂停", at: 1798200000, progressNote: "采集 · 已核验 0 步", actions: [] }] });
+    expect(JSON.stringify(view)).not.toMatch(/private|argv|pid|target|receipt|cwd/i);
+  });
+  it("does not fabricate progress from time, process counts or malformed data", async () => {
+    const { manager, request } = mock();
+    for (const counter of [undefined, { value: 20, total: 10, unit: "step", at: 120 },
+      { value: 1, total: 10, unit: "unknown", at: 120 }, { total: 20, unit: "step", at: 120 }]) {
+      request.mockResolvedValueOnce({ ...response, rows: [{ ...row, kind: "detected", state: "observed", counter }] });
+      expect(await manager.handle({ op: "list", source: "local" })).toMatchObject({
+        rows: [{ current: 0, total: 0, detail: "暂无进度记录", actions: [] }],
+      });
+    }
+  });
+  it("distinguishes separate launches without displaying operating system identifiers", async () => {
+    const { manager, request } = mock();
+    const sample = { ...row, kind: "detected", state: "observed" };
+    request.mockResolvedValueOnce({ ...response, rows: [sample, { ...sample, id: "b".repeat(32) }] });
+    expect(await manager.handle({ op: "list", source: "local" })).toMatchObject({
+      rows: [{ title: "Test Run · 111111" }, { title: "Test Run · bbbbbb" }],
+    });
+  });
+  it("marks discovery failure independently of existing registrations", async () => {
+    const { manager, request } = mock();
+    request.mockResolvedValueOnce({ ...response, discovery: "unavailable" });
+    expect(await manager.handle({ op: "list", source: "local" })).toMatchObject({
+      discovery: "unavailable", message: expect.stringContaining("暂时无法"), rows: [{ kind: "cooperative" }],
+    });
   });
 });

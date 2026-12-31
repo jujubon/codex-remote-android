@@ -812,16 +812,15 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   box-shadow: var(--surface-shadow);
 }
 .setup-connection { gap: 14px; padding: clamp(13px, 4vw, 18px); }
-.setup-connection h2 { margin: 0; font-size: 1rem; font-weight: 700; }
-.setup-connection label { padding: 0; min-width: 0; font-size: .8125rem; }
+.setup-connection label { padding: 0; min-width: 0; font-size: .875rem; }
 .setup-field { display: grid; gap: 7px; min-width: 0; }
-.setup-connection input { font-weight: 500; }
+.setup-connection input { font-weight: 400; }
 .setup-connection :is(input:focus, input:focus-visible) {
   border-color: #9783d8;
   outline: none;
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
-.setup-submit { min-height: 46px; border-radius: 12px; font-size: .875rem; }
+.setup-submit { min-height: 46px; border-radius: 12px; font-size: .9375rem; }
 .setup-option, .setup-data-action, .setup-lan-toggle {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -869,6 +868,11 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .setup-lan:has(.setup-lan-toggle[aria-expanded=false]) { background: transparent; }
 .setup-lan-toggle { grid-template-columns: minmax(0, 1fr) auto auto; padding: 0 10px; border: 0; background: transparent;
   border-radius: 10px; font-size: .8125rem; font-weight: 600; }
+.setup-layout[data-paired=true] .setup-card { box-shadow: none; }
+.setup-layout[data-paired=true] .setup-option { min-height: 54px; gap: 12px; font-size: .9375rem; }
+.setup-layout[data-paired=true] .setup-option-icon { background: transparent; width: 20px; height: 20px; }
+.setup-layout[data-paired=true] .setup-option strong { font-weight: 500; }
+.setup-lan-toggle[aria-expanded=false] { padding-inline: 0; }
 .setup-lan-toggle:active, .setup-options .setup-option:active, .setup-data-action:active { background: var(--surface-pressed); }
 .setup-lan-panel { display: grid; grid-template-rows: 1fr; opacity: 1; }
 .setup-lan-panel[inert] { grid-template-rows: 0fr; opacity: 0; }

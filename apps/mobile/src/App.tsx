@@ -584,7 +584,7 @@ export function App() {
 
   if (!config || showSettings) {
     return (
-      <Suspense fallback={screenLoading}><SetupScreen routeLog={routeLog}
+      <Suspense fallback={screenLoading}><SetupScreen
         initialConfig={config}
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {

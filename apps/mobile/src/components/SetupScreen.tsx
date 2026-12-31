@@ -7,11 +7,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_SERVER_URL, normalizeLocalUrl, normalizeServerUrl, saveRemoteConfig, storageDescription, toWebSocketUrl, type RemoteConfig } from '../lib/configStore';
 import { ArrowLeftIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, EditIcon, EyeIcon, QrCodeIcon, ShieldIcon, TrashIcon, UpdateIcon } from './Icons';
 
-import type { RoutePoint } from '../lib/sessionTools';
-import { RouteTimeline } from './SessionTools';
-
 interface SetupScreenProps {
-  routeLog?: RoutePoint[];
   initialConfig?: RemoteConfig | null;
   onSaved: (config: RemoteConfig) => void;
   onCancel?: () => void;
@@ -33,7 +29,7 @@ export function backupErrorField(reason: unknown, serverUrl: string, localUrl: s
   if (reason.message.includes('EMQX')) return 'emqx';
 }
 
-export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
+export function SetupScreen({ initialConfig, onSaved, onCancel, onOpenTraining, onOpenNotes, onForget, onFullRefresh, onClearRemoteData }: SetupScreenProps) {
   const [serverUrl, setServerUrl] = useState(initialConfig?.serverUrl ?? DEFAULT_SERVER_URL);
   const [localUrl, setLocalUrl] = useState(initialConfig?.localUrl ?? '');
   const [backupUrl, setBackupUrl] = useState(initialConfig?.backupUrl ?? '');
@@ -52,7 +48,6 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const lanId = useId();
   const maintenanceId = useId();
-  const manualHeadingId = useId();
   const tokenId = useId();
   const address = useRef<HTMLInputElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -110,13 +105,15 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
   const pairingAction = <button className={initialConfig ? 'setup-option' : 'setup-option setup-pairing-button'} type="button" aria-haspopup="dialog" aria-label="扫码配对"
     disabled={saving} onClick={() => setShowPairing(true)}>
     <span className="setup-option-icon"><QrCodeIcon /></span>
-    <span className="setup-row-copy"><strong>扫码配对</strong><small>打开电脑「设备配对」，扫码或从相册选择</small></span>
+    <span className="setup-row-copy"><strong>扫码配对</strong>
+      {!initialConfig && <small>打开电脑「设备配对」，扫码或从相册选择</small>}
+    </span>
     <ChevronRightIcon />
   </button>;
 
   return (
     <main className="setup-screen" data-entry-draft={edited || saving || showPairing || undefined}>
-      <div className="setup-layout">
+      <div className="setup-layout" data-paired={!!initialConfig}>
         <header className="setup-header">
           {onCancel
             ? <button className="nav-icon-button setup-back" type="button" onClick={onCancel} aria-label="返回"><ArrowLeftIcon /></button>
@@ -130,8 +127,7 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
           {manualOpen ? '收起手动连接' : '手动连接'} <ChevronRightIcon />
         </button>}
         <DisclosurePanel id="setup-manual" className="setup-manual-panel" open={manualOpen}>
-          <form inert={saving} onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-labelledby={manualHeadingId}>
-            <h2 id={manualHeadingId}>{initialConfig ? '连接参数' : '手动连接'}</h2>
+          <form inert={saving} onSubmit={handleSubmit} className="setup-form setup-card setup-connection" aria-label={initialConfig ? '连接参数' : '手动连接'}>
             <label>
               <span>服务器地址</span>
               <input
@@ -150,7 +146,7 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
                 enterKeyHint="next"
                 required
               />
-              <small>跨网连接使用固定 HTTPS 或 WSS 地址。</small>
+              <small>跨网连接需固定 HTTPS 或 WSS 地址</small>
             </label>
             <div className="setup-field">
               <label htmlFor={tokenId}>配对令牌</label>
@@ -221,7 +217,7 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
           {initialConfig && pairingAction}
           {android && <button className="setup-option" type="button" aria-haspopup="dialog" onClick={() => setShowNotifications(true)}>
             <span className="setup-option-icon"><BellIcon /></span>
-            <span className="setup-row-copy"><strong>通知设置</strong><small>横幅、声音与静默提醒</small></span>
+            <span className="setup-row-copy"><strong>通知设置</strong>{!initialConfig && <small>横幅、声音与静默提醒</small>}</span>
             <ChevronRightIcon />
           </button>}
           {onOpenTraining && <button className="setup-option" type="button" disabled={saving} onClick={onOpenTraining}>
@@ -234,12 +230,11 @@ export function SetupScreen({ routeLog, initialConfig, onSaved, onCancel, onOpen
             <span className="setup-row-copy"><strong>打开备忘录</strong><small>可离线写笔记和查看密码箱</small></span>
             <ChevronRightIcon />
           </button>}
-          {!!routeLog?.length && <RouteTimeline rows={routeLog} />}
           {hasMaintenance && <div className="setup-maintenance">
             <button className="setup-option" type="button" aria-expanded={maintenanceOpen} aria-controls={maintenanceId}
               onClick={() => setMaintenanceOpen(open => !open)}>
               <span className="setup-option-icon"><ShieldIcon /></span>
-              <span className="setup-row-copy"><strong>本机数据</strong><small>管理连接信息和缓存</small></span>
+              <span className="setup-row-copy"><strong>本机数据</strong></span>
               <ChevronDownIcon />
             </button>
             <DisclosurePanel id={maintenanceId} open={maintenanceOpen}>

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExperimentRequest, ExperimentSource } from "@codex-mobile/protocol";
 import { asRecord } from "./gateway-values.js";
+import { desktopProjects } from "./desktop-projects.js";
 
 type Observed = { id: string; source: "local" | "remote"; project: string; label: string; members: { pid: number; birth: string }[] };
 export type Sources = {
@@ -83,6 +84,29 @@ function invoke(bin: string, args: string[], input: string, cwd?: string) {
   });
 }
 
+// Local projects are already visible to the owner. Resolve relative Windows
+// module invocations against these exact roots only. Never send them over SSH.
+export function experimentRoots(value: unknown) {
+  const roots = new Map<string, { path: string; name: string }>();
+  for (const project of desktopProjects(asRecord(value) ?? {}).catalog ?? []) {
+    for (const path of project.rootPaths) {
+      if (localFile(path) && path.length <= 512 && !roots.has(path) && roots.size < 64)
+        roots.set(path, { path, name: project.name.slice(0, 42) });
+    }
+  }
+  return [...roots.values()];
+}
+
+async function localProjects() {
+  try {
+    const file = join(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), ".codex-global-state.json");
+    const info = await lstat(file);
+    if (info.isFile() && !info.isSymbolicLink() && info.size <= 8 * 1024 * 1024)
+      return experimentRoots(JSON.parse((await readFile(file, "utf8")).replace(/^\uFEFF/, "")));
+  } catch { /* Process discovery still works without desktop project metadata. */ }
+  return [];
+}
+
 export const experimentSources = {
   configured: process.platform === "win32" && !!process.env.LOCALAPPDATA,
   readConfig,
@@ -97,7 +121,8 @@ export const experimentSources = {
       return invoke(exe, ["-I", "-B", "-X", "utf8", entry, "fleet", "--json"], "", config.fleet.folder);
     }
     const payload = JSON.stringify(request.op === "list" ? {
-      op: "list", observed: config.observed.filter(g => g.source === source).map(({ id, label, project, members }) => ({ id, label, project, members })),
+      op: "list", discover: true, roots: source === "local" ? await localProjects() : undefined,
+      observed: config.observed.filter(g => g.source === source).map(({ id, label, project, members }) => ({ id, label, project, members })),
     } : { op: request.op, id: request.id, target: request.target, confirmed: true });
     if (source === "local") return invoke(python, ["-I", "-B", "-X", "utf8", helper, "--bridge"], payload);
     if (!config.remote) return reject();

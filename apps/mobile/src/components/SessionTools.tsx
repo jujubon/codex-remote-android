@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { writePhoneClipboard } from '../lib/deviceTools';
 import { keepClip, type LocalClip, type RoutePoint } from '../lib/sessionTools';
+import { ChevronDownIcon } from './Icons';
 import './session-tools.css';
 
 export function RouteTimeline({ rows }: { rows: RoutePoint[] }) {
-  const disconnected = rows.find(r => r.name === '未连接' && r.note);
   const changes = rows.filter((item, i) => rows[i + 1] && item.name !== rows[i + 1].name).length;
   return <details className="session-tools">
-    <summary>近期线路变化 · {changes} 次状态切换
-      {disconnected && <small>最近断开 · {disconnected.note}</small>}
-    </summary>
-    <small>本机最多保留近 7 天的 24 条记录。相同线路合并显示最近延迟。</small>
+    <summary>线路记录<ChevronDownIcon aria-hidden="true" /></summary>
     {rows.map((item, i) => <div className="route-event" key={i}>
+      <span>{item.name}{item.rtt != null && <small>{item.rtt === 'timeout' ? '超时' : Math.round(item.rtt) + ' ms'}</small>}</span>
       <time>{new Date(item.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
-      <span>{item.name}{item.note && <><br /><small>{item.note}</small></>}</span>
-      <strong>{typeof item.rtt === 'number' ? Math.round(item.rtt) + ' ms' : item.rtt === 'timeout' ? '超时' : '—'}</strong>
+      {item.note && <small>{item.note}</small>}
     </div>)}
+    <small>共切换 {changes} 次 · 本机仅保留近 7 天内最多 24 条记录</small>
   </details>;
 }
 

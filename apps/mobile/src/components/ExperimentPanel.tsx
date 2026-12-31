@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ExperimentInventory, ExperimentReceipt, ExperimentSource } from '@codex-mobile/protocol';
+import type { ExperimentItem, ExperimentInventory, ExperimentReceipt, ExperimentSource } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { canSelect, confirmedExperiment, effects, labels, origins, submissionStatus, type Selection, type Submitted } from '../lib/experimentControl';
@@ -33,7 +33,9 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
   const generation = useRef(0);
   const submitting = useRef(false);
   const reading = useRef(false);
-  const delay = warning || (data && !data.available) ? 60 : intervals[source];
+  const live = source !== 'fleet' && data?.rows.some(row =>
+    (row.kind === 'detected' && row.state === 'observed') || (row.kind === 'cooperative' && row.state === 'running'));
+  const delay = warning || (data && !data.available) ? 60 : live ? (source === 'local' ? 5 : 10) : intervals[source];
   const refresh = useCallback(async () => {
     if (reading.current) return;
     reading.current = true;
@@ -107,38 +109,29 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
     }
   }
 
+  const count = data?.rows.filter(row => row.kind !== 'observed').length ?? 0;
+  const paused = data?.rows.some(row => ['externalPaused', 'paused'].includes(row.state));
   return <>
-    <p className="experiment-note">{source === 'fleet'
-      ? '这里列出科研计划的安排。想知道训练是否还在跑，请查看本机或远端。'
-      : '这里只显示已登记的实验。停止对话后，独立训练仍可能继续。'}</p>
     <div className="experiment-head">
-      <div><span role="status">{loading ? (submitting.current ? '正在提交…' : '正在核对' + origins[source] + '…')
-        : data?.available ? data.rows.length + ' 项 · 上次核对 ' + time(data.checkedAt) : '状态未知'}</span>
+      <div>
+        <span role="status">{submitting.current ? '正在提交…' : data?.available
+          ? (count ? count + ' 项 · ' : '') + '上次核对 ' + time(data.checkedAt)
+          : loading ? '正在核对' + origins[source] + '…' : '状态未知'}</span>
         <small>{pick ? '确认操作期间暂停刷新' : '前台每 ' + delay + ' 秒自动核对'}</small>
       </div>
-      <button type="button" className="secondary-button" disabled={loading} onClick={() => void refresh()}>刷新</button>
+      <button type="button" disabled={loading} onClick={() => void refresh()}>{loading ? '刷新中' : '刷新'}</button>
     </div>
     {(warning || data?.message) && <p className="computer-feedback" role="status">{warning || data?.message}</p>}
     {sent && <p className="computer-feedback" role="status">{submissionStatus(loading ? undefined : data, sent)}</p>}
-    {data?.available && !data.incomplete && !data.rows.length && <section className="computer-utility experiment-entry">
-      <h2>暂无{origins[source]}登记</h2>
-      <p>{source === 'fleet' ? '科研调度有记录时会在这里显示。' : '只显示已接入安全点或在电脑上单独登记的实验。'}</p>
-    </section>}
-    {data?.rows.map(row => <section key={row.id} className="computer-utility experiment-entry" aria-label={row.title}>
-      <div className="experiment-label"><span>{row.project}</span><strong data-state={row.state}>{row.badge}</strong></div>
-      <h2>{row.title}</h2>
-      <div>{row.detail}</div>
-      {row.resources && <small>{row.resources}</small>}
-      {row.checkpointAt && <small>最近核验的文件检查点 {new Date(row.checkpointAt * 1000).toLocaleString()}</small>}
-      {row.kind === 'cooperative' && row.total > 0 && <progress aria-label="实验进度" value={row.current} max={row.total} />}
-      {['externalPaused', 'paused'].includes(row.state) && <div>实验已暂停，训练进度和 CPU 时间通常不会变化。</div>}
-      <p>{row.advice}</p>
-      {row.at && <small>实验记录时间 {new Date(row.at * 1000).toLocaleString()}</small>}
-      {canSelect(data, row) && !!row.actions.length && <div className="experiment-actions">
-        {row.actions.map(op => <button type="button" key={op} className="secondary-button" disabled={loading}
-          data-end={op === 'end'} aria-haspopup="dialog" onClick={() => { setTyped(''); setPick({ row, op }); }}>{labels[op]}</button>)}
-      </div>}
-    </section>)}
+    {data?.available && <ExperimentRows data={data} loading={loading} choose={choice => {
+      setTyped('');
+      setPick(choice);
+    }} />}
+    {data?.available && <p className="experiment-note">{source === 'fleet'
+      ? '这里显示调度记录。查看实际进程请切换到本机或远端。'
+      : data.discovery ? '自动识别的实验仅可查看。' + (paused ? '暂停期间进度通常不变。' : '') +
+        '未写入可核实进度的实验只显示进程状态。'
+        : '当前电脑仅提供已登记的实验。更新电脑后可自动识别。'}</p>}
     {pick && <ConfirmationDialog title={labels[pick.op]} icon={<ExperimentIcon />} confirmLabel={labels[pick.op]}
       pendingLabel="正在提交…" tone={pick.op === 'end' ? 'danger' : 'normal'}
       disabled={loading || (pick.op === 'end' && typed !== '结束')} onConfirm={confirm} onClose={() => setPick(undefined)}>
@@ -148,5 +141,63 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
         <input value={typed} maxLength={12} autoComplete="off" onChange={e => setTyped(e.target.value)} />
       </label>}
     </ConfirmationDialog>}
+  </>;
+}
+
+function recordTime(at: number) {
+  const date = new Date(at * 1000);
+  return date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+type RowProps = { data: ExperimentInventory; loading: boolean; choose: (selection: Selection) => void };
+
+export function ExperimentRows({ data, loading, choose }: RowProps) {
+  const groups = new Map<string, ExperimentItem[]>();
+  const registered: ExperimentItem[] = [];
+  for (const row of data.rows) {
+    if (row.kind === 'observed') { registered.push(row); continue; }
+    const group = groups.get(row.project);
+    if (group) group.push(row);
+    else groups.set(row.project, [row]);
+  }
+  return <>
+    {!data.incomplete && !groups.size && !registered.length && data.discovery !== 'unavailable' &&
+      <p className="experiment-empty">{data.source === 'fleet' ? '暂无调度记录' : data.discovery
+        ? '暂未识别到实验' : '暂无实验登记'}</p>}
+    {[...groups].map(([project, rows]) => <section className="experiment-project" key={project}>
+      <h2>{project}</h2>
+      <div className="experiment-rows">{rows.map(row => {
+        const detected = row.kind === 'detected';
+        const measured = detected && row.progressUnit;
+        const bar = row.total > 0 && (row.kind === 'cooperative' || measured);
+        const detail = measured ? row.progressUnit === '%' ? row.current + '%'
+          : row.current + (row.total ? ' / ' + row.total : '') + ' ' + row.progressUnit : row.detail;
+        return <section key={row.id} className="experiment-entry" aria-label={row.title}>
+          <div className="experiment-label"><h3>{row.title}</h3><strong data-state={row.state}>{row.badge}</strong></div>
+          <div className="experiment-figures"><span>{detail}</span>{row.progressNote && <small>{row.progressNote}</small>}</div>
+          {bar && <progress aria-label="实验进度" aria-valuetext={detail} value={row.current} max={row.total} />}
+          {row.checkpointAt && <small>最近核验文件检查点 {recordTime(row.checkpointAt)}</small>}
+          {!detected && row.kind !== 'fleet' && <p>{row.advice}</p>}
+          {row.resources ? <details className="experiment-metrics">
+            <summary>{row.at ? '记录于 ' + recordTime(row.at) : '进程详情'}</summary>
+            <small>{row.resources}</small>
+          </details> : row.at ? <small>记录于 {recordTime(row.at)}</small> : null}
+          {canSelect(data, row) && !!row.actions.length && <div className="experiment-actions">
+            {row.actions.map(op => <button type="button" key={op} className="secondary-button" disabled={loading}
+              data-end={op === 'end'} aria-haspopup="dialog" onClick={() => choose({ row, op })}>{labels[op]}</button>)}
+          </div>}
+        </section>;
+      })}</div>
+    </section>)}
+    {!!registered.length && <section className="experiment-project">
+      <h2>原登记进程</h2>
+      <div className="experiment-rows">{registered.map(row =>
+        <section className="experiment-entry" key={row.id} aria-label={row.title}>
+          <div className="experiment-label"><h3>{row.title}</h3><strong data-state={row.state}>{row.badge}</strong></div>
+          <div>{row.detail}</div>
+          {row.resources && <small>{row.resources}</small>}
+          <p>{row.advice}</p>
+        </section>)}</div>
+    </section>}
   </>;
 }

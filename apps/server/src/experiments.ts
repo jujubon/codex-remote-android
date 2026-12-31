@@ -42,8 +42,44 @@ export function parseExperimentRequest(body: unknown): ExperimentRequest | undef
   return { source: r.source, op: r.op, id: r.id, target: r.target, confirmed: true };
 }
 
+const units: Record<string, string> = {
+  step: "步", epoch: "轮", episode: "回合", round: "轮", trial: "次", batch: "批",
+  sample: "个样本", frame: "帧", update: "次更新", percent: "%", task: "项",
+};
+
+function detectedItem(r: Record<string, unknown>, source: "local" | "remote"): ExperimentItem | undefined {
+  if (!valid(r.id) || typeof r.state !== "string" || !observed.includes(r.state) || r.state === "gone") return;
+  const counter = asRecord(r.counter);
+  const unit = typeof counter?.unit === "string" && Object.hasOwn(units, counter.unit) ? units[counter.unit] : undefined;
+  const current = count(counter?.value), total = count(counter?.total), at = count(counter?.at);
+  const measured = unit && current === counter?.value && total === counter?.total &&
+    (!total || current <= total) && (unit !== "%" || total === 100) && at > 0 && at < 4e9;
+  const steps = measured ? unit === "%" ? current + "%" : current + (total ? " / " + total : "") + " " + unit
+    : "暂无进度记录";
+  const phases: Record<string, string> = {
+    collect: "采集", committed: "已写入", post_check: "复核", drain: "等待收尾", combine: "汇总", train: "训练", eval: "评估",
+  };
+  const phase = typeof counter?.phase === "string" && Object.hasOwn(phases, counter.phase) ? phases[counter.phase] : "";
+  const verified = count(counter?.verified);
+  const progressNote = measured ? [phase, unit === "步" && verified === counter?.verified && verified <= current
+    ? "已核验 " + verified + " 步" : ""].filter(Boolean).join(" · ") || undefined : undefined;
+  const processes = count(r.present);
+  const recent = measured && at * 1000 <= Date.now() && at * 1000 > Date.now() - 120_000;
+  const badge = r.state === "observed" ? (recent ? "进度更新中" : "已启动")
+    : r.state === "externalPaused" ? "已暂停" : states[r.state];
+  return {
+    id: r.id, source, kind: "detected", title: clean(r.label, 70) || "实验", project: clean(r.project, 42) || "自动识别",
+    state: r.state, badge, active: true, held: false, actions: [],
+    progressUnit: measured ? unit : undefined, progressNote, current: measured ? current : 0, total: measured ? total : 0,
+    at: measured ? at : undefined, detail: progressNote ? steps + " · " + progressNote : steps,
+    resources: [processes ? processes + " 个进程" : "", resources(r, true)].filter(Boolean).join("  ·  "),
+    advice: measured ? "自动识别，只读。进度来自最近写入的记录。" : "自动识别，只读。没有可核实的进度记录。",
+  };
+}
+
 function mapItem(value: unknown, source: "local" | "remote"): ExperimentItem | undefined {
   const r = asRecord(value);
+  if (r?.kind === "detected") return detectedItem(r, source);
   if (!r || !valid(r.id) || typeof r.state !== "string" || !Object.hasOwn(states, r.state)
       || (r.kind !== "observed" && r.kind !== "cooperative")) return;
   const external = r.kind === "observed";
@@ -161,9 +197,24 @@ export class Experiments {
         rows.push(item);
         seen.add(item.id);
       }
+      // Keep independent runs distinguishable even when the launcher reuses a label.
+      const titles = new Map<string, ExperimentItem[]>();
+      for (const row of rows) if (row.kind === "detected") {
+        const key = JSON.stringify([row.project, row.title]);
+        const group = titles.get(key) ?? [];
+        group.push(row);
+        titles.set(key, group);
+      }
+      for (const group of titles.values()) if (group.length > 1)
+        for (const item of group) item.title += " · " + item.id.slice(0, 6);
       if (incomplete) for (const item of rows) { item.actions = []; delete item.target; }
-      return { ok: true, source, rows, checkedAt: Date.now(), available: true, incomplete,
+      const discovery = source !== "fleet" &&
+        (data.discovery === "ok" || data.discovery === "partial" || data.discovery === "unavailable")
+        ? data.discovery : undefined;
+      return { ok: true, source, rows, checkedAt: Date.now(), available: true, incomplete, discovery,
         message: incomplete ? "部分记录无法核实，暂不提供操作。"
+          : discovery === "unavailable" ? "暂时无法自动识别实验，仅显示已有登记。"
+          : discovery === "partial" ? "部分实验无法识别，列表可能不完整。"
           : count(data.omitted) ? "已省略 " + count(data.omitted) + " 条较早的结束记录。" : "" };
     } catch {
       return unavailable(source === "fleet" ? "科研登记暂不可用，请检查本机入口及版本。"

@@ -4,7 +4,10 @@ export type ExperimentOperation = "pause" | "resume" | "hold" | "allow" | "end";
 export interface ExperimentItem {
   id: string;
   source: ExperimentSource;
-  kind: "cooperative" | "observed" | "fleet";
+  kind: "cooperative" | "observed" | "detected" | "fleet";
+  /** Present only for a measured counter, never for process counts. */
+  progressUnit?: string;
+  progressNote?: string;
   title: string;
   project: string;
   state: string;
@@ -32,6 +35,7 @@ export interface ExperimentInventory {
   available: boolean;
   incomplete: boolean;
   message: string;
+  discovery?: "ok" | "partial" | "unavailable";
   rows: ExperimentItem[];
 }
 

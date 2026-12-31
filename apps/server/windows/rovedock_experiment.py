@@ -261,6 +261,204 @@ class Experiment:
             time.sleep(0.4)
 
 
+_EXPERIMENT_RUNNER = re.compile(
+    r"(?:pythonw?|pypy)(?:\d+(?:\.\d+)?t?)?|torchrun|accelerate(?:-launch)?|deepspeed|mpiexec|mpirun|julia|Rscript"
+    r"|sumo(?:-gui)?",
+    re.IGNORECASE)
+
+
+def _process_snapshot():
+    """Ephemeral local inputs for grouping only. Never serialize argv or cwd."""
+    if os.name == "nt":
+        return _windows_candidates()
+    if sys.platform.startswith("linux"):
+        return _linux_candidates()
+    raise OSError("process inventory unsupported")
+
+
+def _parent_pid(pid):
+    """Look through a wrapper without ever reading its arguments."""
+    if not _number(pid) or pid > 0x7fffffff:
+        return 0
+    try:
+        if os.name == "nt":
+            return _windows_candidates(parent_of=pid)
+        if sys.platform.startswith("linux"):
+            fd = os.open("/proc/" + str(pid), os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            try:
+                return _linux_candidate(fd, os.getuid(), "", pid, parent_only=True) or 0
+            finally:
+                os.close(fd)
+    except OSError:
+        pass
+    return 0
+
+
+def _windows_candidates(parent_of=None):
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    sec = ctypes.WinDLL("advapi32")
+    nt = ctypes.WinDLL("ntdll")
+    shell = ctypes.WinDLL("shell32")
+
+    class Process(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("base", w.LONG),
+                    ("flags", w.DWORD), ("exe", w.WCHAR * 260)]
+
+    class Command(ctypes.Structure):
+        _fields_ = [("length", w.USHORT), ("maximum", w.USHORT), ("buffer", w.LPVOID)]
+
+    k.CreateToolhelp32Snapshot.restype = w.HANDLE
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = (w.HANDLE, ctypes.POINTER(Process))
+    k.OpenProcess.argtypes = (w.DWORD, w.BOOL, w.DWORD)
+    k.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
+    k.OpenProcess.restype = k.GetCurrentProcess.restype = w.HANDLE
+    k.CloseHandle.argtypes = (w.HANDLE,)
+    sec.OpenProcessToken.argtypes = (w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE))
+    sec.GetTokenInformation.argtypes = (w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD))
+    sec.EqualSid.argtypes = (w.LPVOID, w.LPVOID)
+    nt.NtQueryInformationProcess.argtypes = (w.HANDLE, w.DWORD, w.LPVOID, w.ULONG, w.LPVOID)
+    shell.CommandLineToArgvW.argtypes = (w.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+    shell.CommandLineToArgvW.restype = ctypes.POINTER(w.LPWSTR)
+    k.LocalFree.argtypes = (w.LPVOID,)
+
+    def user(handle):
+        token = w.HANDLE()
+        if not sec.OpenProcessToken(handle, 8, ctypes.byref(token)):  # TOKEN_QUERY
+            return None
+        try:
+            buf = ctypes.create_string_buffer(256)  # TOKEN_USER and SID within this allocation
+            size = w.DWORD()
+            if sec.GetTokenInformation(token, 1, buf, len(buf), ctypes.byref(size)):
+                return buf
+        finally:
+            k.CloseHandle(token)
+
+    owner = user(k.GetCurrentProcess())
+    if owner is None:
+        raise OSError("process owner unavailable")
+
+    def same_owner(handle):
+        other = user(handle)
+        return other is not None and sec.EqualSid(w.LPVOID.from_buffer(owner), w.LPVOID.from_buffer(other))
+
+    def arguments(handle, expected):
+        # A PID from the snapshot could already belong to a different executable.
+        path = ctypes.create_unicode_buffer(32768)
+        length = w.DWORD(len(path))
+        if not k.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(length)) or (
+                os.path.basename(path.value).casefold() != expected.casefold()):
+            return []
+        # ProcessCommandLineInformation returns a counted Unicode string into
+        # our buffer. No process memory access or debugger permissions.
+        buf = ctypes.create_string_buffer(65536 + ctypes.sizeof(Command))
+        status = nt.NtQueryInformationProcess(handle, 60, buf, len(buf), None)
+        if (status & 0xffffffff) in (0xc0000002, 0xc0000003):  # not implemented / invalid class
+            raise OSError("command line query unsupported")
+        cmd = Command.from_buffer(buf)
+        if status or not cmd.length or not cmd.buffer or cmd.length % 2:
+            return []
+        start = cmd.buffer - ctypes.addressof(buf)
+        if start < ctypes.sizeof(Command) or start + cmd.length > len(buf):
+            return []
+        line = buf[start:start + cmd.length].decode("utf-16-le", "replace")
+        if "\0" in line:
+            return []
+        count = ctypes.c_int()
+        values = shell.CommandLineToArgvW(line, ctypes.byref(count))
+        if not values:
+            return []
+        try:
+            return values[:count.value]
+        finally:
+            k.LocalFree(values)
+
+    snapshot = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == w.HANDLE(-1).value:
+        raise OSError("process snapshot unavailable")
+    rows = []
+    try:
+        proc = Process()
+        proc.size = ctypes.sizeof(proc)
+        more = k.Process32FirstW(snapshot, ctypes.byref(proc))
+        while more:
+            candidate = (proc.pid != os.getpid() and proc.exe.lower().endswith(".exe")
+                         and _EXPERIMENT_RUNNER.fullmatch(proc.exe[:-4]))
+            if (proc.pid == parent_of if parent_of else candidate):
+                handle = k.OpenProcess(0x1000, False, proc.pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                if handle:
+                    try:
+                        owned = same_owner(handle)
+                        if parent_of:
+                            return proc.parent if owned else 0
+                        args = arguments(handle, proc.exe) if owned else []
+                        if args:
+                            birth = _win_birth(proc.pid)
+                            if birth and birth != "gone":
+                                rows.append(dict(pid=proc.pid, ppid=proc.parent, birth=birth, argv=args, cwd=None))
+                    finally:
+                        k.CloseHandle(handle)
+            more = k.Process32NextW(snapshot, ctypes.byref(proc))
+        if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+            raise OSError("incomplete process snapshot")
+    finally:
+        k.CloseHandle(snapshot)
+    return 0 if parent_of else rows
+
+
+def _linux_candidates():
+    uid = os.getuid()
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    rows = []
+    with os.scandir("/proc") as processes:
+        for proc in processes:
+            if not proc.name.isdecimal() or int(proc.name) == os.getpid():
+                continue
+            try:
+                # Pin /proc/<pid> before ownership checks to avoid following a recycled PID.
+                fd = os.open(proc.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+                try:
+                    row = _linux_candidate(fd, uid, boot, int(proc.name))
+                    if row:
+                        rows.append(row)
+                finally:
+                    os.close(fd)
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
+                continue
+    return rows
+
+
+def _linux_candidate(fd, uid, boot, pid, parent_only=False):
+    def read(name, limit):
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
+            return stream.read(limit)
+
+    if os.fstat(fd).st_uid != uid:
+        return
+    if not parent_only and not _EXPERIMENT_RUNNER.fullmatch(os.path.basename(os.readlink("exe", dir_fd=fd))):
+        return
+    # Non-dumpable processes may have root-owned proc entries. Check the
+    # actual real and effective UID as well, even for the root account.
+    users = re.search(rb"^Uid:\s+(\d+)\s+(\d+)", read("status", 4096), re.M)
+    if not users or int(users[1]) != uid or int(users[2]) != uid:
+        return
+    fields = read("stat", 4096).rsplit(b")", 1)[-1].split()
+    if len(fields) < 20 or fields[0] in (b"X", b"Z") or not fields[1].isdigit() or not fields[19].isdigit():
+        return
+    if parent_only:
+        return int(fields[1])
+    raw = read("cmdline", 65537)
+    if len(raw) > 65536 or not raw.endswith(b"\0"):
+        return
+    args = raw[:-1].decode("utf8", "replace").split("\0")
+    try:
+        cwd = os.readlink("cwd", dir_fd=fd)
+    except OSError:
+        cwd = None
+    return dict(pid=pid, ppid=int(fields[1]), birth=boot + "." + fields[19].decode(), argv=args, cwd=cwd)
+
+
 def _win_threads(pids):
     """Read suspension counts. No suspend, resume or termination handles."""
     from ctypes import wintypes as w
@@ -412,7 +610,429 @@ def _observed(groups):
     return rows
 
 
-def _session(root, now):
+# Detection never creates an Experiment or publishes a status/command file.
+# Keep paths and argv inside the host-side helper, including on remote hosts.
+def _run_name(value):
+    if (not isinstance(value, str) or not re.fullmatch(r"[\w][\w .+-]{0,63}", value)
+            or value.endswith((".", " ")) or re.search(
+                r"(?i)(?:secret|token|password|api[_-]?key|^sk[-_]|^gh[pousr]_|^github_pat_|[A-Za-z0-9]{28})", value)):
+        return ""
+    return value
+
+
+def _run_spec(proc):
+    args = proc["argv"]
+    if not args or "--multiprocessing-fork" in args:
+        return
+    exe = Path(args[0]).stem.lower()
+    if exe.startswith("sumo"):
+        return
+    launch = exe in ("torchrun", "accelerate", "accelerate-launch", "deepspeed", "mpiexec", "mpirun")
+    module = False
+    i = 1
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-c", "-", "--command", "--eval", "-e"):
+            return
+        if not launch and Path(arg).name.lower() in ("torchrun", "accelerate", "accelerate-launch", "deepspeed"):
+            launch = True
+        elif arg in ("-m", "--module"):
+            i += 1
+            if i >= len(args):
+                return
+            if args[i] not in ("torch.distributed.run", "torch.distributed.launch", "accelerate.commands.launch"):
+                module = True
+                break
+            launch = True
+        elif launch and arg.endswith((".py", ".jl", ".R")):
+            break
+        elif not launch and not arg.startswith("-"):
+            break
+        elif arg in ("-X", "-W"):
+            i += 1
+        i += 1
+    if i >= len(args):
+        return
+    target = args[i]
+    if module:
+        if not re.fullmatch(r"\w+(?:\.\w+){0,14}", target):
+            return
+        script = Path(*target.split(".")).with_suffix(".py")
+    else:
+        script = Path(target)
+        if script.suffix.lower() not in (".py", ".jl", ".r", ".pyw"):
+            return
+    family = _run_name(script.stem)
+    if not family or family.lower() in ("pytest", "unittest", "setup", "pip", "ipykernel_launcher"):
+        return
+    # Helper workers contribute to their parent's resource totals but do not
+    # get independent titles or step counts.
+    if re.search(r"(?i)(?:^|[_-])(?:worker|resource_tracker|forkserver)$", family):
+        return
+    opts = {}
+    trailing = args[i+1:]
+    for j, flag in enumerate(trailing):
+        if not flag.startswith("--"):
+            continue
+        key, sep, value = flag[2:].partition("=")
+        if not sep and j + 1 < len(trailing) and not trailing[j+1].startswith("-"):
+            value = trailing[j+1]
+        if value:
+            opts[key.replace("-", "_")] = value
+    def first(keys):
+        return next((opts[k] for k in keys if k in opts), "")
+    output = first(("output_dir", "run_dir", "log_dir", "save_dir", "out_dir", "work_dir", "output", "out", "logdir"))
+    name = _run_name(first(("run_name", "experiment_name", "exp_name", "trial_name", "run_id", "tag", "name", "run")))
+    experiment = any(part.lower() in ("experiments", "training", "benchmarks", "trials") for part in script.parts[:-1])
+    series = None
+    if (len(script.parts) >= 4 and script.parts[-4].lower() == "scripts"
+            and re.fullmatch(r"\w{1,32}", script.parts[-3]) and re.fullmatch(r"[a-zA-Z]\w*\d", script.parts[-2])
+            and re.search(r"\d$", family)):
+        series = "_".join(script.parts[-3:-1])
+    if series and re.fullmatch(r"(?i)(package|pack|archive|cleanup|download|upload|export)\d+", family):
+        return
+    numbered = re.fullmatch(r"(?i)run\d{1,6}", family) and trailing and _run_name(trailing[0])
+    if not (launch or experiment or series or numbered or
+            re.search(r"(?i)(^|[-_.])(train(?:ing)?|finetune|pretrain|experiment|benchmark|eval(?:uate)?|rollout|sweep|trial|simulate|simulation|batch|tune|grid\d*)(?:$|[-_.\d])", family)
+            or {"epochs", "max_steps", "total_timesteps", "max_epochs", "num_train_epochs", "total_steps",
+                "num_episodes", "experiment_name", "exp_name"}.intersection(opts)
+            or (output and (name or {"steps", "seed", "episodes", "trials"}.intersection(opts)))):
+        return
+    alternate = ""
+    if not name and (experiment or numbered) and trailing:
+        name = _run_name(trailing[0])
+        if name and len(trailing) > 1:
+            alternate = _run_name(trailing[1])
+    if not name and output:
+        tail = _run_name(Path(output).name)
+        if tail.lower() not in ("out", "output", "outputs", "results", "runs", "logs", "checkpoints"):
+            name = tail
+    seed = opts.get("seed", "")
+    # Display human-readable variant names, never keys, hosts or raw flags.
+    variant = _run_name(first(("arm", "variant", "trial_name")))
+    title = name or family
+    if variant and variant != name:
+        title += " · " + variant
+    if "--review" in trailing:
+        title += " · 复核"
+    if re.fullmatch(r"[0-9]{1,10}", seed):
+        title += " · seed " + seed
+    if name and name != family:
+        title += " · " + family
+    location = Path(proc["cwd"]) / script if proc.get("cwd") else script
+    return dict(label=title[:70], name=name, alternate=alternate, target=script, location=location,
+                family=family, series=series, output=output, opts=opts, variant=variant, review="--review" in trailing)
+
+
+def _safe_path(path):
+    # No traversal, reparse points, device paths or network drives. Linux
+    # parent directories need not be user-owned, but the file itself must be.
+    if not path.is_absolute() or ".." in path.parts or len(path.parts) > 32 or len(str(path)) > 1024:
+        return False
+    if os.name == "nt":
+        if not re.fullmatch(r"[a-zA-Z]:", path.drive) or ":" in str(path)[2:]:
+            return False
+        if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path.anchor)) != 3:
+            return False
+    elif path.anchor != "/" or path.parts[1:2] in (("sys",), ("proc",), ("dev",)):
+        return False
+    for part in list(reversed(path.parents)) + [path]:
+        info = part.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+            return False
+    return True
+
+
+def _run_locations(proc, spec, roots):
+    # No recursive search: only the invoked module, known workspace roots,
+    # an explicit output directory and conventional runs/<name> directories.
+    script, name = spec["target"], spec["name"]
+    base = Path(proc["cwd"]) if proc["cwd"] else None
+    directories = []
+    if base and base.is_absolute():
+        directories.append(base)
+    if script.is_absolute():
+        directories.append(script.parent)
+    if not directories:
+        exe = Path(proc["argv"][0])
+        if exe.is_absolute() and exe.parent.name.lower() == "scripts" and len(exe.parents) >= 3:
+            directories.append(exe.parents[2])
+        directories.extend(roots)
+    paths = {}
+    project = ""
+    output = Path(spec["output"]) if spec["output"] else None
+    if output and output.is_absolute():
+        paths[output] = (True, "")
+    for root in dict.fromkeys(directories):
+        src = script if script.is_absolute() else root / script
+        try:
+            if not _safe_path(src) or not src.is_file():
+                continue
+        except (OSError, ValueError):
+            continue
+        label = roots.get(root) or ("" if root == Path.home() else _run_name(
+            root.parent.name if root.name.lower() == "src" else root.name))
+        if not project:
+            project = label
+        if output and not output.is_absolute():
+            paths.setdefault(root / output, (root == base, label))
+        if spec["series"]:
+            # Versioned script suites with an output subdirectory per run.
+            # Check only this script's immediate output, with PID proof.
+            lane = "local" if os.name == "nt" else "remote"
+            folder = src.parents[3] / "runs" / spec["series"] / lane / spec["family"] / "output"
+            try:
+                if _safe_path(folder):
+                    with os.scandir(folder) as entries:
+                        for index, entry in enumerate(entries):
+                            if index >= 32:
+                                break
+                            if _run_name(entry.name) and entry.is_dir(follow_symlinks=False):
+                                paths[Path(entry.path)] = (False, label)
+            except (OSError, ValueError):
+                pass
+        if name:
+            # Some launchers still write results via a previous version
+            # of their module. Never accept a guessed path absent PID proof.
+            parents = [src.parent, root]
+            if src.parent.name.lower() == "src":
+                parents.append(src.parent.parent)
+            version = re.fullmatch(r"([A-Za-z_]+)([1-9]\d{0,3})", src.parent.name)
+            if version and src.parent != root:
+                latest = int(version[2])
+                parents.extend(src.parent.with_name(version[1] + str(n))
+                               for n in range(latest - 1, max(0, latest - 9), -1))
+            for directory in parents:
+                for run in filter(None, (name, spec["alternate"])):
+                    paths.setdefault(directory / "runs" / run, (False, label))
+                    paths.setdefault(directory / "outputs" / run, (False, label))
+                    paths.setdefault(directory / "output" / run, (False, label))
+    return project, paths
+
+
+def _record_tail(path, born, jsonl, accept=None):
+    if not _safe_path(path) or not _plain(path):
+        return
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mtime < born - 2 or info.st_mtime > time.time() + 60:
+        return
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as f:
+        actual = os.fstat(f.fileno())
+        if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(info, actual):
+            return
+        if actual.st_size > 65536:
+            if not jsonl:
+                return
+            f.seek(-65536, 2)
+        buf = f.read(65536)
+    for raw in reversed(buf.splitlines()[-16:] if jsonl else [buf]):
+        try:
+            item = json.loads(raw)
+            if isinstance(item, dict):
+                stamp = item.get("at", item.get("timestamp", item.get("time")))
+                if isinstance(stamp, str):
+                    from datetime import datetime
+                    dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                    stamp = dt.timestamp() if dt.tzinfo else None
+                if type(stamp) in (int, float):
+                    stamp = stamp / 1000 if stamp > 10**12 else stamp
+                    if not born - 2 <= stamp <= time.time() + 60:
+                        return
+                else:
+                    stamp = info.st_mtime
+                if accept is not None and not accept(item):
+                    continue
+                return item, int(stamp)
+        except (UnicodeError, ValueError, OverflowError, RecursionError):
+            if not jsonl:
+                return
+
+
+_COUNTERS = (
+    ("step", ("global_step", "step", "steps", "timesteps_total", "num_timesteps", "timesteps"),
+     ("max_steps", "total_steps", "num_steps", "total_timesteps", "steps")),
+    ("epoch", ("epoch", "current_epoch", "epochs_done"), ("total_epochs", "max_epochs", "epochs", "num_train_epochs")),
+    ("episode", ("episode", "episodes", "episodes_done"), ("num_episodes", "total_episodes", "episodes")),
+    ("round", ("round", "iteration", "iterations"), ("total_rounds", "rounds", "max_iterations", "iterations")),
+    ("batch", ("batch", "batch_idx"), ("total_batches", "num_batches")),
+    ("trial", ("trial", "trials_done"), ("total_trials", "n_trials", "trials")),
+    ("task", ("done", "completed", "current"), ("goal", "total", "target")),
+)
+
+
+def _counter(data, start, opts, at):
+    def number(value):
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,15}", value):
+            return int(value)
+        return value if type(value) is int and value == _number(value) else None
+    params = start.get("args") if isinstance(start.get("args"), dict) else {}
+    fallback = None
+    for unit, keys, totals in _COUNTERS:
+        value = next((number(data[k]) for k in keys if number(data.get(k)) is not None), None)
+        if value is None:
+            continue
+        expected = start.get("expected") if unit == "step" and "origin" in start else None
+        total = next((number(data[k]) for k in totals if k not in keys and number(data.get(k))), None)
+        if unit == "step" and "step" in data and "steps" in data:
+            total = total or number(data["steps"])
+        total = total or number(expected) or number(data.get("total")) or number(data.get("goal")) or next(
+            (number(src[k]) for src in (params, opts) for k in totals if number(src.get(k))), 0)
+        result = dict(unit=unit, value=value, total=total if total >= value else 0, at=at)
+        if unit == "step" and number(data.get("verified")) is not None and number(data["verified"]) <= value:
+            result["verified"] = number(data["verified"])
+        phase = data.get("phase", data.get("stage"))
+        if phase in ("collect", "committed", "post_check", "drain", "combine", "train", "eval"):
+            result["phase"] = phase
+        if result["total"]:
+            return result
+        fallback = fallback or result
+    if fallback:
+        return fallback
+    pct = number(data.get("progress_percent", data.get("percent")))
+    if pct is not None and pct <= 100:
+        return dict(unit="percent", value=pct, total=100, at=at)
+
+
+def _progress(proc, spec, paths, owners, shared):
+    # A reused run directory cannot lend old results to a different PID.
+    born = owners[proc["pid"]]
+    matches = []
+    for directory, (explicit, project) in paths.items():
+        try:
+            if not _safe_path(directory):
+                continue
+        except (OSError, ValueError):
+            continue
+        try:
+            start = (_record_tail(directory / "start.json", born, False) or ({},))[0]
+        except (OSError, ValueError):
+            start = {}
+        origin = start.get("origin", start.get("pid"))
+        if origin is not None and (type(origin) is not int or origin not in owners):
+            continue
+        newest = None
+        for filename in ("progress.jsonl", "progress.json", "trainer_state.json", "metrics.jsonl", "status.json"):
+            try:
+                entry = _record_tail(directory / filename, born, filename.endswith(".jsonl"),
+                                     lambda d: _counter(d, start, spec["opts"], 1) is not None)
+            except (OSError, ValueError):
+                continue
+            if not entry:
+                continue
+            data, at = entry
+            pid = data.get("pid", origin)
+            if pid is None:
+                if not explicit or directory in shared or "pid" in data:
+                    continue
+            elif type(pid) is not int or pid not in owners or at < owners[pid] - 2:
+                continue
+            counter = _counter(data, start, spec["opts"], at)
+            if counter and (newest is None or at > newest["at"]):
+                newest = counter
+        if newest:
+            matches.append((newest, project, directory.name))
+    if len(matches) == 1:
+        return matches[0]
+    return None, "", ""
+
+
+def _experiment_groups(processes, attached):
+    # A launcher and its worker copies should count once. An independent
+    # run with the same name remains distinct, even on the same machine.
+    by_pid = {p["pid"]: p for p in processes}
+    specs = {p["pid"]: spec for p in processes if (spec := _run_spec(p))}
+    known = {p["pid"] for p in processes if (p["pid"], p["birth"]) in attached}
+    parents = {}
+    groups = {}
+    for p in processes:
+        leader = None
+        cursor = p
+        seen = set()
+        while cursor and cursor["pid"] not in seen and len(seen) < 32:
+            pid = cursor["pid"]
+            seen.add(pid)
+            if pid in known:
+                leader = None
+                break
+            if pid in specs:
+                if leader is not None:
+                    inner, outer = specs[leader], specs[pid]
+                    if (any(inner[k] != outer[k] for k in ("location", "name", "alternate", "output", "variant", "review")) or
+                            inner["opts"].get("seed") != outer["opts"].get("seed")):
+                        break
+                leader = pid
+            parent = cursor["ppid"]
+            if parent not in by_pid and parent > 1 and leader is None and len(parents) < 64:
+                # Some workers have a single shell wrapper between them and
+                # the parent. Query only its parent PID, never shell text.
+                if parent not in parents:
+                    parents[parent] = _parent_pid(parent)
+                parent = parents[parent]
+            cursor = by_pid.get(parent)
+            if cursor and int(cursor["birth"].rsplit(".", 1)[-1]) > int(p["birth"].rsplit(".", 1)[-1]):
+                break
+        if leader is not None:
+            groups.setdefault(leader, []).append(dict(pid=p["pid"], birth=p["birth"]))
+    return [(by_pid[leader], specs[leader], members, [m for m in members if m["pid"] in specs])
+            for leader, members in sorted(groups.items())]
+
+
+def _discovered(roots, attached):
+    candidates = _experiment_groups(_process_snapshot(), attached)
+    projects = {Path(r["path"]): _run_name(r["name"]) for r in roots}
+    metadata = {}
+    groups = []
+    deadline = time.monotonic() + 8
+    partial = len(candidates) > 150
+    seen, shared = set(), set()
+    for proc, spec, members, owners in candidates[:150]:
+        pid, birth = proc["pid"], proc["birth"]
+        key = hashlib.sha256(("detected:" + str(pid) + ":" + birth).encode()).hexdigest()[:32]
+        groups.append(dict(id=key, members=members, label=spec["label"], project="自动识别"))
+        project, paths = "", {}
+        if time.monotonic() < deadline:
+            try:
+                project, paths = _run_locations(proc, spec, projects)
+                shared.update(seen.intersection(paths))
+                seen.update(paths)
+            except (ValueError, OSError, TypeError, OverflowError):
+                partial = True
+        metadata[key] = (proc, spec, owners, project, paths)
+    rows = []
+    for row in _observed(groups):
+        proc, spec, owners, project, paths = metadata[row["id"]]
+        pid, birth = proc["pid"], proc["birth"]
+        if row["state"] == "gone" or _identity(pid)[0] != birth:
+            continue
+        if time.monotonic() < deadline:
+            try:
+                starts = {}
+                for owner in owners:
+                    sample = _usage(owner["pid"], owner["birth"])
+                    if sample:
+                        starts[owner["pid"]] = time.time() - sample[0]
+                if pid in starts:
+                    counter, matched, name = _progress(proc, spec, paths, starts, shared)
+                    if counter:
+                        row["counter"] = counter
+                        if name and name == spec["alternate"]:
+                            row["label"] = (name + spec["label"][len(spec["name"]):])[:70]
+                    project = matched or project
+                row["project"] = project or "自动识别"
+            except (ValueError, OSError, TypeError, OverflowError):
+                partial = True
+        else:
+            partial = True
+        if _identity(pid)[0] == birth:
+            row.update(kind="detected", actions=[])
+            for key in ("current", "total"):
+                row.pop(key, None)
+            rows.append(row)
+    return rows, "partial" if partial else "ok"
+
+
+def _session(root, now, attached=None):
     if not _plain(root) or not root.is_dir() or not _ID.fullmatch(root.name):
         raise ValueError("untrusted session")
     s = _load(root / "status.json")
@@ -430,6 +1050,8 @@ def _session(root, now):
         elif os_state in ("T", "t") or not -10 <= now - _number(s["at"]) <= 600:
             state = "stale"
         if state not in {"lost", "unverified"}:
+            if attached is not None:
+                attached.add((s["pid"], birth))
             metrics = _metrics([_usage(s["pid"], birth)])
     if _number(s.get("started")) and state not in {"lost", "unverified"}:
         metrics["elapsed"] = max(0, int((s["at"] if state in _FINAL else now) - s["started"]))
@@ -457,21 +1079,33 @@ def _bridge(data, folder=None):
     if root.exists() and (not _plain(root) or not root.is_dir()):
         raise ValueError("untrusted directory")
     if data.get("op") == "list":
-        rows = _observed(data.get("observed", []))
+        registered = _observed(data.get("observed", []))
+        rows = []
+        attached = set()
+        scan = {}
         incomplete = False
         if root.exists():
             dirs = [p for p in root.iterdir() if _ID.fullmatch(p.name)]
             now = time.time()
             for path in dirs:
                 try:
-                    row = _session(path, now)
+                    row = _session(path, now, attached)
                     rows.append(row)
                 except (OSError, KeyError, TypeError, ValueError, AttributeError):
                     incomplete = True
-        rows.sort(key=lambda r: (r["state"] in _FINAL | {"lost", "gone"}, -r.get("at", 0)))
+        if data.get("discover") is True:
+            try:
+                detected, scan["discovery"] = _discovered(data.get("roots", []), attached)
+                rows.extend(detected)
+            except Exception:
+                # An unsupported OS must not hide previous registrations.
+                scan["discovery"] = "unavailable"
+        rows.extend(registered)
+        rows.sort(key=lambda r: (r["state"] in _FINAL | {"lost", "gone"},
+                                 r["kind"] == "observed", r["state"] == "externalPaused", -r.get("at", 0)))
         overflow = rows[150:]
         incomplete = incomplete or any(r["state"] not in _FINAL | {"lost", "gone"} for r in overflow)
-        return dict(ok=True, rows=rows[:150], incomplete=incomplete, omitted=len(overflow))
+        return dict(ok=True, rows=rows[:150], incomplete=incomplete, omitted=len(overflow), **scan)
     if (data.get("op") not in _OPERATIONS or not _ID.fullmatch(str(data.get("id")))
             or not _TOKEN.fullmatch(str(data.get("target"))) or data.get("confirmed") is not True):
         return dict(ok=False, code="invalid")
