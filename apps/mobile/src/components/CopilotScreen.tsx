@@ -622,9 +622,11 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   }
 
   const featuredQuota = copilotQuotaSummary(quotas);
+  const waitingForThreads = canChat && !threads && !error;
   const listEmpty = <div className="copilot-list-state">
       {pairedDevice ? <div className="copilot-card"><h2>使用主设备连接</h2><p>GitHub 授权和 Copilot 对话当前仅向电脑的主配对设备开放。</p></div>
         : !account && !statusError ? <p role="status">{online ? '正在读取 Copilot 状态…' : '等待电脑连接…'}</p>
+        : waitingForThreads ? <p role="status">正在读取对话…</p>
         : account?.state === 'unconfigured' ? <div className="copilot-card"><h2>等待电脑配置</h2><p>请在 Windows 配套服务上设置 GitHub OAuth Client ID。</p></div>
         : account?.state === 'pending' && account.authorization ? <section className="copilot-card">
           <h2>在 GitHub 授权</h2>
@@ -662,6 +664,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
       quota={hasAccount && <CopilotUsage login={account.login} quotas={quotas} status={quotaStatus}
         canChat={canChat} refresh={() => void refreshQuotas()} disconnect={() => setDisconnecting(true)} />}
       quotaPercent={featuredQuota.percent} quotaUnlimited={featuredQuota.unlimited} quotaLabel={featuredQuota.label && `${featuredQuota.label}，`}
+      listPending={waitingForThreads || (!pairedDevice && online && !account && !statusError)}
       listEmpty={hasAccount && threads ? undefined : listEmpty}
       listNotice={issue && <div className="copilot-list-notice">
         <p className="usage-note" role="alert">{issue}</p>{retryStatus}

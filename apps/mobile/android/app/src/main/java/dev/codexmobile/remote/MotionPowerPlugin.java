@@ -54,6 +54,26 @@ public class MotionPowerPlugin extends Plugin {
         catch (RuntimeException ignored) { /* The WebView may have closed while the call was queued. */ }
     }
 
+    @PluginMethod public void setLaunchAppearance(PluginCall call) {
+        // Read WebView state on the main thread. No generic JS interface,
+        // arbitrary preference key or method for reading stored data.
+        getBridge().executeOnMainThread(() -> {
+            try {
+                var view = getBridge().getWebView();
+                if (!LaunchAppearance.localPage(getBridge().getLocalUrl(), view.getUrl())) {
+                    call.reject("Unavailable for this document.");
+                    return;
+                }
+                LaunchAppearance next = LaunchAppearance.remember(getContext(), call.getString("theme"),
+                    call.getString("mode"), call.getString("sunrise"), call.getString("sunset"), call.getString("color"));
+                next.paint(getActivity(), view);
+                call.resolve();
+            } catch (RuntimeException ignored) {
+                call.reject("Launch appearance unavailable.");
+            }
+        });
+    }
+
     private void publish(Intent battery) {
         JSObject state = snapshot(battery);
         if (last != null && last.optBoolean("saver") == state.optBoolean("saver")

@@ -1,5 +1,5 @@
 # RoveDock update gate v1
-# RoveDock rollback 2.22.2 to 2.22.1
+# RoveDock rollback 2.22.3 to 2.22.2
 $ErrorActionPreference = 'Stop'
 $stateDir = Join-Path $env:LOCALAPPDATA 'CodexMobileRemote'
 $root = Join-Path $stateDir 'DesktopLifecycle'
@@ -200,12 +200,12 @@ try {
         $name = "Codex-Remote-Windows-$($marker.version).zip"
         if ($null -ne $marker.rollbackFrom) {
             $source = Join-Path $PSScriptRoot 'apps\server\dist\config.js'
-            if (!$gate -or $marker.rollbackFrom -cne '2.22.2' -or $marker.version -cne '2.22.1' -or
-                !(Select-String -LiteralPath $source -SimpleMatch 'HOST_VERSION = "2.22.2"' -Quiet)) {
+            if (!$gate -or $marker.rollbackFrom -cne '2.22.3' -or $marker.version -cne '2.22.2' -or
+                !(Select-String -LiteralPath $source -SimpleMatch 'HOST_VERSION = "2.22.3"' -Quiet)) {
                 throw 'Unexpected rollback request.'
             }
             # Previous verified Windows asset. Never accept a URL, hash or size from the client.
-            $asset = @{ size = 100066649; digest = 'sha256:bc0b2a1a11cd9bbc90dc38e906d3e6e03c91bbdf8434d2c1b8eba32786ae4bb0' }
+            $asset = @{ size = 100066649; digest = 'sha256:6c48734001a32628b26403c6f43a25ffc53366c8b8908f6a756c74a78989c9db' }
         } else {
             $api = "https://api.github.com/repos/$repository/releases/latest"
             try {

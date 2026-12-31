@@ -1,7 +1,7 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#F7F6FA" />
+            <solid android:color="@color/rovedock_launch_surface" />
         </shape>
     </item>
     <item android:drawable="@drawable/ic_rovedock_mark"

@@ -293,7 +293,7 @@ namespace RoveDock {
             Button("Copy").IsEnabled = !stale && !busy;
             Button("Export").IsEnabled = !stale && !busy && !dialog && !IsLab;
             Button("Rollback").IsEnabled = !stale && !busy && !dialog && !IsLab && snapshot != null
-                && snapshot.version == "2.22.2" && !snapshot.incomplete && snapshot.running == 0;
+                && snapshot.version == "2.22.3" && !snapshot.incomplete && snapshot.running == 0;
             foreach (string name in new[] { "Stop", "Release", "Reconnect", "OpenThread", "Steer" }) Button(name).IsEnabled = !busy && !stale;
         }
 
@@ -336,18 +336,18 @@ namespace RoveDock {
             dialog = true;
             try {
                 var file = new Microsoft.Win32.OpenFileDialog {
-                    Title = "选择官方 Windows 2.22.1 安装包", Filter = "随行台 2.22.1|Codex-Remote-Windows-2.22.1.zip",
+                    Title = "选择官方 Windows 2.22.2 安装包", Filter = "随行台 2.22.2|Codex-Remote-Windows-2.22.2.zip",
                     CheckFileExists = true, Multiselect = false
                 };
-                if (file.ShowDialog(View) != true || Path.GetFileName(file.FileName) != "Codex-Remote-Windows-2.22.1.zip") return;
-                if (MessageBox.Show(View, "确认将 Windows 配套服务从 2.22.2 回退至 2.22.1？\n\n" +
+                if (file.ShowDialog(View) != true || Path.GetFileName(file.FileName) != "Codex-Remote-Windows-2.22.2.zip") return;
+                if (MessageBox.Show(View, "确认将 Windows 配套服务从 2.22.3 回退至 2.22.2？\n\n" +
                     "校验通过后配套服务会短暂重启。手机应用和 Codex 保持原版本，部分新功能将暂时受限。",
                     "确认回退", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 busy = true;
                 Enabled();
                 Label("Status").Text = "正在核对任务和安装包…";
                 var check = await Request("list", null);
-                if (check == null || !check.ok || check.incomplete || check.running != 0 || check.version != "2.22.2")
+                if (check == null || !check.ok || check.incomplete || check.running != 0 || check.version != "2.22.3")
                     throw new InvalidOperationException();
                 string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                 var result = await Launch(ps, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" +

@@ -4,7 +4,43 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#f7f6fa" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Set the canvas before the first stylesheet and the module graph finish loading.
+      // Only use known palette values. appearance.ts owns all subsequent changes.
+      (() => {
+        let p = {};
+        try { p = JSON.parse(localStorage.getItem('rovedock.appearance.v2')) || {}; } catch {}
+        const pref = ['light', 'dark', 'system'].includes(p.theme) ? p.theme : 'clock';
+        const v = p.visuals && typeof p.visuals === 'object' ? p.visuals : null;
+        const valid = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+        const clock = valid(v?.sunrise) && valid(v?.sunset) && v.sunrise !== v.sunset;
+        const start = clock ? v.sunrise : '07:00', end = clock ? v.sunset : '19:00';
+        const now = new Date().toTimeString().slice(0, 5);
+        const day = start < end ? now >= start && now < end : now >= start || now < end;
+        const dark = pref === 'clock' ? !day : pref === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : pref === 'dark';
+        const mode = dark ? 'dark' : 'light';
+        const chosen = v?.[mode]?.name;
+        const scene = ['classic','forest','lake','night','custom'].includes(chosen) ? chosen
+          : dark ? 'night' : pref === 'clock' ? 'forest' : 'lake';
+        const accent = ['blue','teal','ink'].includes(p.accent) ? p.accent : 'violet';
+        const auto = v ? v.autoColor !== false : accent === 'violet';
+        const root = document.documentElement;
+        root.style.colorScheme = mode;
+        root.dataset.theme = mode;
+        root.dataset.scene = scene;
+        root.dataset.tone = auto ? 'auto' : 'manual';
+        root.dataset.accent = auto ? (scene === 'forest' ? 'teal' : 'violet') : accent;
+        if (dark) document.querySelector('meta[name=theme-color]').content = scene === 'night' && auto ? '#141324' : '#101218';
+        if (['forest','lake','night'].includes(scene)) {
+          const link = document.createElement('link');
+          link.rel = 'preload';
+          link.as = 'image';
+          link.href = '/themes/' + scene + '.webp';
+          document.head.appendChild(link);
+        }
+      })();
+    </script>
     <title>RoveDock · 随行台</title>
   </head>
   <body>

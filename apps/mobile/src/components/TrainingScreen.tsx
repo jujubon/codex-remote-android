@@ -229,7 +229,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
       </div>
       {error && <div className="training-error" role="alert"><span>{error}</span>
         {!data && <button type="button" className="secondary-button" onClick={() => void read()}>重新读取</button>}</div>}
-      {loading && <div className="training-card"><p className="training-muted" role="status">正在读取训练记录…</p></div>}
+      {loading && !data && <div className="training-card initial-read"><p className="training-muted" role="status">正在读取训练记录…</p></div>}
       {view === 'today' && data && (data.active ? <>
         <WorkoutSession workout={data.active} previous={latest} onChange={saveChange} onPatchSet={patchSet}
           templates={data.templates} records={records} onReplace={persistChange}

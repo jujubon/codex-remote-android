@@ -3,12 +3,6 @@ import { configureAppViewport } from './lib/appViewport';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import './styles.css';
-import './mobile-theme.css';
-import './workbench.css';
-import './appearance.css';
-import './interaction-feedback.css';
-import './landscape.css';
 import { initAppearance } from './lib/appearance';
 
 configureAppViewport(Capacitor.getPlatform());

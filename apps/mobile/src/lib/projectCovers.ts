@@ -5,6 +5,34 @@ type CoverOwner = [string, AssistantPage, string];
 const storeName = 'covers';
 const maxEncodedLength = 64 * 1024;
 
+// First paint only. IndexedDB still supplies the full current set before edits are enabled.
+const recent = new Map<string, { scope: string; covers: ReadonlyMap<string, string> }>();
+const maxOwners = 4;
+const maxCovers = 32;
+const clearListeners = new Set<(scope?: string) => void>();
+
+export function warmProjectCovers(owner: CoverOwner | undefined) {
+  return owner ? recent.get(JSON.stringify(owner))?.covers : undefined;
+}
+
+function remember(owner: CoverOwner, covers: ReadonlyMap<string, string>) {
+  const key = JSON.stringify(owner);
+  const snapshot = new Map<string, string>();
+  for (const [id, image] of covers) {
+    snapshot.set(id, image);
+    if (snapshot.size === maxCovers) break;
+  }
+  recent.delete(key);
+  if (!snapshot.size) return;
+  recent.set(key, { scope: owner[0], covers: snapshot });
+  if (recent.size > maxOwners) recent.delete(recent.keys().next().value!);
+}
+
+export function onProjectCoversCleared(listener: (scope?: string) => void) {
+  clearListeners.add(listener);
+  return () => { clearListeners.delete(listener); };
+}
+
 export function projectCoverOwner(scope: string | undefined, assistant: AssistantPage, markScope?: string): CoverOwner | undefined {
   const account = assistant === 'copilot' ? markScope : '';
   if (!scope || (assistant === 'copilot' && !account)) return;
@@ -60,9 +88,21 @@ async function transaction(mode: IDBTransactionMode, run: (store: IDBObjectStore
 // Array keys sort after strings, so this range matches a whole prefix without string delimiters.
 const prefix = (keys: string[]) => IDBKeyRange.bound(keys, [...keys, []]);
 
+// A read or save started before a disconnect must never restore the cleared preview.
+async function ownerTransaction(owner: CoverOwner, mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) {
+  let valid = true;
+  const unsubscribe = onProjectCoversCleared(scope => {
+    if (scope === undefined || scope === owner[0]) valid = false;
+  });
+  try {
+    await transaction(mode, run);
+    return valid;
+  } finally { unsubscribe(); }
+}
+
 export async function readProjectCovers(owner: CoverOwner) {
   const covers = new Map<string, string>();
-  await transaction('readonly', store => {
+  const valid = await ownerTransaction(owner, 'readonly', store => {
     const request = store.openCursor(prefix(owner));
     request.onsuccess = () => {
       const cursor = request.result;
@@ -72,19 +112,33 @@ export async function readProjectCovers(owner: CoverOwner) {
       cursor.continue();
     };
   });
+  if (valid) remember(owner, covers);
+  else covers.clear();
   return covers;
 }
 
 export async function saveProjectCover(owner: CoverOwner, id: string, thumbnail: string | null) {
   if (!id || (thumbnail !== null && !isCoverImage(thumbnail))) throw new Error('无效的项目封面。');
-  await transaction('readwrite', store => {
+  const valid = await ownerTransaction(owner, 'readwrite', store => {
     if (thumbnail === null) store.delete([...owner, id]);
     else store.put(thumbnail, [...owner, id]);
   });
+  if (!valid) return;
+  const updated = new Map<string, string>();
+  if (thumbnail !== null) updated.set(id, thumbnail);
+  for (const [key, image] of warmProjectCovers(owner) ?? []) {
+    if (key !== id) updated.set(key, image);
+  }
+  remember(owner, updated);
 }
 
 export async function clearProjectCovers(scope?: string) {
   if (scope === '') return;
+  // Invalidate synchronously before waiting for IndexedDB.
+  for (const [key, entry] of recent) {
+    if (scope === undefined || scope === entry.scope) recent.delete(key);
+  }
+  for (const listener of clearListeners) listener(scope);
   await transaction('readwrite', store => {
     if (scope === undefined) store.clear();
     else store.delete(prefix([scope]));

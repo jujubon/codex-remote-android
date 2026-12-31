@@ -180,11 +180,11 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
-      {!!quota.checkedAt && !unavailable && <time className="dock-checked">
+      {!!quota.checkedAt && !unavailable ? <time className="dock-checked">
         {new Date(epochMs(quota.checkedAt)).toDateString() === now.toDateString()
           ? new Date(epochMs(quota.checkedAt)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' 更新'
           : elapsed(quota.checkedAt, now.getTime()) + '前更新'}
-      </time>}
+      </time> : <span className="dock-check-space" aria-hidden="true" />}
     </button>;
   }
 
@@ -399,18 +399,18 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       })}
       {layoutFailed && <p className="dock-empty" role="alert">暂时无法保留本次布局，更改仅本次有效。</p>}
     </div>
-    {editingLayout && <Suspense fallback={<p role="status">正在打开布局…</p>}>
+    {editingLayout && <Suspense fallback={null}>
       <LayoutSheet dialog={layoutDialog} layout={layout} onChange={changeLayout} failed={layoutFailed} mail={Boolean(onMail)} notes={Boolean(onNotes)}
         onClose={() => setEditingLayout(false)} />
     </Suspense>}
-    {backup && <Suspense fallback={<p role="status">正在打开备份…</p>}><Backup onClose={() => setBackup(false)}
+    {backup && <Suspense fallback={null}><Backup onClose={() => setBackup(false)}
       onImported={() => {
         void loadPersonalTodos().then(setPersonalTodos).catch(() => undefined);
         void loadTraining().then(setTraining).catch(() => undefined);
       }} /></Suspense>}
-    <AssistantSettingsSheet dialogRef={quotaSheet} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
+    <AssistantSettingsSheet className="dock-quota-sheet" dialogRef={quotaSheet} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
       onClosed={() => setQuotaOpen(false)}>
-      {checked && <p className="utility-muted">上次更新 {new Date(checked).toLocaleString()}{now.getTime() - checked > 300_000 ? ' · 数据可能已过期' : ''}</p>}
+      {!!checked && <p className="utility-muted">上次更新 {new Date(epochMs(checked)).toLocaleString()}{now.getTime() - epochMs(checked) > 300_000 ? ' · 数据可能已过期' : ''}</p>}
       {quotaOpen && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
   </main>;
 }

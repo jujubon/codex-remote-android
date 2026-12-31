@@ -58,12 +58,14 @@ export function CodexResetNotice() {
       <button type="button" className="nav-icon-button usage-icon-button" aria-label="刷新重置公告"
         disabled={busy} onClick={() => setAttempt(current => current + 1)}><UpdateIcon /></button>
     </div>
-    <div role="status">
-      {failed ? '公告暂时无法读取，可打开网站查看。' : !data ? '正在查询公告…'
-        : planned ? <><strong>计划 {localTime.format(planned)}</strong><span>{planCountdown(planned, now)}</span></>
-        : data.scheduled ? '已公布重置计划，时间待定' : '暂无新的重置安排'}
+    <div className="reset-announcement">
+      <div role="status">
+        {failed ? '公告暂时无法读取，可打开网站查看。' : !data ? '正在查询公告…'
+          : planned ? <><strong>计划 {localTime.format(planned)}</strong><span>{planCountdown(planned, now)}</span></>
+          : data.scheduled ? '已公布重置计划，时间待定' : '暂无新的重置安排'}
+      </div>
+      {data?.latestAt && <small>上次公告 {localTime.format(data.latestAt)}</small>}
     </div>
-    {data?.latestAt && <small>上次公告 {localTime.format(data.latestAt)}</small>}
     <div className="reset-source">
       <small>手机当地时间 · 个人额度见上方</small>
       <a href={resetSite} target="_blank" rel="noopener noreferrer" onClick={event => {

@@ -1,5 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { prepareProjectCover, projectCoverId, projectCoverOwner, readProjectCovers, saveProjectCover } from '../lib/projectCovers';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  onProjectCoversCleared, prepareProjectCover, projectCoverId, projectCoverOwner,
+  readProjectCovers, saveProjectCover, warmProjectCovers,
+} from '../lib/projectCovers';
 import { closeDialogForHandoff } from '../lib/dialogMotion';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import type { AssistantPage } from './AssistantSwitcher';
@@ -37,20 +40,29 @@ export function ProjectArt({ id, cover, pin }: { id: string; cover?: string; pin
 
 // The containing list is keyed by pairing, assistant and Copilot login.
 export function useProjectArt(scope: string | undefined, assistant: AssistantPage, markScope?: string) {
-  const [covers, setCovers] = useState<Map<string, string>>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const owner = projectCoverOwner(scope, assistant, markScope);
+  const owner = useMemo(() => projectCoverOwner(scope, assistant, markScope), [scope, assistant, markScope]);
+  const [state, setState] = useState<{ owner: NonNullable<typeof owner>; covers?: Map<string, string>; error?: boolean }>();
+  const current = state?.owner === owner ? state : undefined;
+  const covers = current?.covers;
+  const preview = current ? covers : warmProjectCovers(owner);
+  useLayoutEffect(() => {
     if (!owner) return;
     let active = true;
-    void readProjectCovers(owner).then(data => { if (active) setCovers(data); }, () => { if (active) setError(true); });
-    return () => { active = false; };
-  }, [scope, assistant, markScope]);
-  const owner = projectCoverOwner(scope, assistant, markScope);
+    const unsubscribe = onProjectCoversCleared(target => {
+      if (target !== undefined && owner[0] !== target) return;
+      active = false;
+      setState({ owner });
+    });
+    void readProjectCovers(owner).then(
+      data => { if (active) setState({ owner, covers: data }); },
+      () => { if (active) setState({ owner, error: true }); },
+    );
+    return () => { active = false; unsubscribe(); };
+  }, [owner]);
   return {
     id: (key: string) => projectCoverId(assistant, key),
-    get: (key: string) => covers?.get(projectCoverId(assistant, key)),
-    unavailable: !owner ? '连接并确认账号后可设置封面。' : error ? '无法读取本机封面，请稍后重试。' : !covers ? '正在读取本机封面…' : '',
+    get: (key: string) => preview?.get(projectCoverId(assistant, key)),
+    unavailable: !owner ? '连接并确认账号后可设置封面。' : current?.error ? '无法读取本机封面，请稍后重试。' : !covers ? '正在读取本机封面…' : '',
     async save(key: string, value: string | null) {
       if (!owner || !covers) throw new Error('封面尚未就绪');
       const id = projectCoverId(assistant, key);
@@ -58,7 +70,7 @@ export function useProjectArt(scope: string | undefined, assistant: AssistantPag
       const next = new Map(covers);
       if (value === null) next.delete(id);
       else next.set(id, value);
-      setCovers(next);
+      setState(previous => previous?.owner === owner && previous.covers ? { owner, covers: next } : previous);
     },
   };
 }

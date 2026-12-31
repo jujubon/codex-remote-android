@@ -191,6 +191,7 @@ interface ThreadListProps {
   quotaLabel?: string;
   quotaUnlimited?: boolean;
   onOpenQuota?: () => void;
+  listPending?: boolean;
   listEmpty?: React.ReactNode;
   listNotice?: React.ReactNode;
   onArchive?: (thread: RemoteThread) => void;
@@ -414,7 +415,19 @@ export function anchoredListScroll(top: number, before: number, after: number, r
 export function ThreadList(props: ThreadListProps) {
   const { assistant, onChangeAssistant, returningFromThread, canCreate, onCreate, phase, phaseDetail, onReconnect } = props;
   const [swipe, setSwipe] = useState<string | null>(null);
-  return <main className="app-screen thread-screen" data-returning-from-thread={returningFromThread || undefined} onPointerDownCapture={event => {
+  // Reset the list on account verification, but don't replay the page entrance
+  // when the user has stayed on the same assistant throughout that check.
+  const screen = useRef<HTMLElement>(null);
+  const contentKey = JSON.stringify([assistant, props.markScope, props.accountKey, props.messageScope]);
+  const previous = useRef({ assistant, contentKey });
+  useLayoutEffect(() => {
+    const last = previous.current;
+    if (screen.current && last.contentKey !== contentKey) {
+      screen.current.toggleAttribute('data-account-refresh', last.assistant === assistant);
+    }
+    previous.current = { assistant, contentKey };
+  }, [assistant, contentKey]);
+  return <main ref={screen} className="app-screen thread-screen" data-returning-from-thread={returningFromThread || undefined} onPointerDownCapture={event => {
     if (swipe && (!(event.target instanceof Element) || event.target.closest<HTMLElement>('[data-swipe-id]')?.dataset.swipeId !== swipe)) setSwipe(null);
   }}>
     <header className="top-bar main-top-bar thread-top-bar">
@@ -434,12 +447,12 @@ export function ThreadList(props: ThreadListProps) {
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
     <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
-    <ThreadListContent key={JSON.stringify([assistant, props.markScope, props.accountKey, props.messageScope])} {...props} swipe={swipe} setSwipe={setSwipe} />
+    <ThreadListContent key={contentKey} {...props} swipe={swipe} setSwipe={setSwipe} />
   </main>;
 }
 
 function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onConversationSearch, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
-  quotaLabel, quotaUnlimited, onOpenQuota, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
+  quotaLabel, quotaUnlimited, onOpenQuota, listPending, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
@@ -697,7 +710,8 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
           {narrowed || special ? <button type="button" className="codex-clear-filter" aria-label={`清除筛选，${summary}，${filtered.length} 个对话`}
             onClick={() => { changePreferences(clearFilters); if (special) updateFilter('全部项目'); }}>
             <span>{summary}</span> · {filtered.length} <CloseIcon />
-          </button> : <div className="project-counts">
+          </button> : listPending ? <div className="project-counts" aria-busy="true"><span>正在读取…</span></div>
+            : <div className="project-counts">
             {!flatList && <span>{groups.filter(group => group.cwd !== NO_PROJECT).length} 个项目</span>}
             <span>{filtered.length} 个对话</span>
           </div>}

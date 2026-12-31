@@ -6,6 +6,7 @@ import { GaugeIcon, UpdateIcon } from './Icons';
 import { CodexResetNotice } from './CodexResetNotice';
 import { UsageResetCards } from './UsageResetCards';
 import { CockpitAccountSwitch } from './CockpitAccountSwitch';
+import './account-usage.css';
 
 const groupLabels: Record<string, string> = { 'Gemini Models': 'Gemini', 'Claude and GPT models': 'Claude / GPT' };
 
@@ -16,9 +17,11 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
   usage: AccountUsage | null; status: string; refresh: () => void;
   resetConfig?: RemoteConfig; onReset?: () => void;
 }) {
+  const reading = status.startsWith('正在');
+  const loading = reading && !usage;
   const windows = usage ? visibleQuotaWindows(usage, assistant) : [];
   const pro = assistant === 'codex' && isCodexPro(usage?.plan);
-  return <section className="account-usage" aria-label="账号与额度">
+  return <section className="account-usage" aria-label="账号与额度" aria-busy={loading || undefined}>
     <div className="usage-card">
       <div className="usage-heading">
         <div className="usage-title">
@@ -27,9 +30,13 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
           {usage?.plan && <span className="usage-plan">{usage.plan.toUpperCase()}</span>}
         </div>
         <button type="button" className="nav-icon-button usage-icon-button" aria-label="刷新额度"
-          disabled={status.startsWith('正在')} onClick={refresh}><UpdateIcon aria-hidden="true" /></button>
+          disabled={reading} onClick={refresh}><UpdateIcon aria-hidden="true" /></button>
       </div>
-      {status && <p role="status" className="usage-note">{status}</p>}
+      {loading && <div className="usage-groups" aria-hidden="true">
+        <div className="usage-group usage-loading"><i /><i /></div>
+        {assistant === 'antigravity' && <div className="usage-group usage-loading"><i /><i /></div>}
+      </div>}
+      {status && !reading && <p role="status" className="usage-note">{status}</p>}
       {pro && <p className="usage-note">Pro 无 5 小时限制。{codexWeeklyPercent(usage) === undefined && '电脑暂未提供周额度。'}</p>}
       {!!windows.length && <div className="usage-groups">{usageWindowGroups(windows).map(group => {
         const title = Object.hasOwn(groupLabels, group.name) ? groupLabels[group.name] : group.name;
@@ -46,9 +53,13 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
         </section>;
       })}</div>}
       {usage && !pro && !windows.length && <p className="usage-note">电脑未提供额度窗口。</p>}
-      {usage && <small className="usage-note">更新于 {formatQuotaTime(usage.checkedAt)}</small>}
+      {(usage || reading) && <div className="usage-update">
+        {usage && <small className="usage-note">更新于 {formatQuotaTime(usage.checkedAt)}</small>}
+        {reading && <small role="status" className="usage-note">{status}</small>}
+      </div>}
     </div>
     {assistant === 'codex' && <CodexResetNotice />}
+    {resetConfig && loading && <div className="usage-reset-slot" aria-hidden="true" />}
     {resetConfig && usage?.resetCredits && <UsageResetCards resets={usage.resetCredits} config={resetConfig} refresh={onReset ?? refresh} />}
     {resetConfig && usage && !usage.resetCredits && <p className="usage-note">未获取到重置卡信息。</p>}
     {resetConfig && <CockpitAccountSwitch switchThreads={switchThreads} switchAttention={switchAttention} key={resetConfig.serverUrl} config={resetConfig} onVerified={onReset ?? refresh} />}

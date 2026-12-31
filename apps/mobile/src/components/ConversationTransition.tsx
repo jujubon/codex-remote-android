@@ -160,8 +160,7 @@ export function useConversationTransition(scope: string) {
   return journey;
 }
 
-// Mounted inside the matching Suspense boundary, after the actual screen
-// has restored its own scroll position. Loading fallbacks never consume it.
+// Run after the destination screen restores its own scroll position.
 export function CardArrival({ journey, thread, list, account, awaitingAccount }: {
   journey: CardJourney; thread?: string; list?: CardList; account?: string; awaitingAccount?: boolean;
 }) {

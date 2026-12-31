@@ -118,6 +118,9 @@ it('checks the encrypted set manifest, accepts legacy single files, and identifi
 });
 
 it('accepts only the offered prior companion and requires an exact live activation receipt', () => {
+  expect(verifiedRollbackTarget('2.22.3', '2.22.2')).toBe('2.22.2');
+  expect(verifiedRollbackTarget('2.22.3', '2.22.1')).toBeUndefined();
+  expect(hostCompatibility('2.22.3', '2.22.3', true)).toContain('满足');
   expect(verifiedRollbackTarget('2.22.2', '2.22.1')).toBe('2.22.1');
   expect(verifiedRollbackTarget('2.22.2', '2.22.0')).toBeUndefined();
   expect(hostCompatibility('2.22.2', '2.22.2', true)).toContain('满足');

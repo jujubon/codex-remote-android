@@ -1,3 +1,4 @@
+import { useInitialSceneReady } from './lib/appearance';
 import { withUnread } from './lib/unread';
 import { TransferContext, useTransferDesk } from './hooks/useTransferDesk';
 import { clearReceipts } from './lib/fileCenter';
@@ -7,7 +8,6 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { MailTodo } from '@codex-mobile/protocol';
 import { ArchiveDialog, type ArchiveTarget } from './components/ArchiveDialog';
 import { AntigravityDeleteDialog, type AntigravityDeleteTarget } from './components/AntigravityDeleteDialog';
-import type { ComputerSection } from './components/ComputerScreen';
 import { stopCrossNetworkReader } from './lib/phoneReader';
 import { HomeNav, type HomePage } from './components/HomeNav';
 import { requestSheetClose } from './lib/sheetClose';
@@ -27,9 +27,7 @@ import { CardArrival, useConversationTransition } from './components/Conversatio
 import { conversationCardKey, type CardList } from './lib/conversationCard';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import { RenameThreadDialog, type RenameThreadTarget } from './components/RenameThreadDialog';
-import type { ThreadListPosition } from './components/ThreadList';
 import { AssistantSwitchOrigin, type AssistantPage } from './components/AssistantSwitcher';
-import type { CopilotOverview } from './components/CopilotScreen';
 import { CopilotUsage, copilotQuotaSummary } from './components/CopilotUsage';
 import { projectOwners, copilotVisibilityScope, readThreadVisibility, useHiddenProjects, useHiddenThreads, useRemovedProjects } from './lib/hiddenProjects';
 import { displayThreadProjects } from './lib/threadProjects';
@@ -58,35 +56,34 @@ import { assistantQuotaLabel, assistantQuotaPercent, codexWeeklyPercent, homeQuo
 import { privateJournal, supportsPrivateNotes } from './lib/privateNotes';
 import { openWorkbenchMail, selectHomePage, workbenchMailBackPage, type WorkbenchRoute } from './lib/workbenchNavigation';
 
+// Keep the existing cascade: shared chrome, theme, then screen-specific styles.
+// Primary routes mount on the first commit, without an interim Suspense layout.
+import './styles.css';
+import './mobile-theme.css';
+import './workbench.css';
+import './appearance.css';
+import './interaction-feedback.css';
+import './landscape.css';
+import { SetupScreen } from './components/SetupScreen';
+import { ThreadList, type ThreadListPosition } from './components/ThreadList';
+import { CopilotScreen, type CopilotOverview } from './components/CopilotScreen';
+import { TrainingScreen } from './components/TrainingScreen';
+import { TodoScreen } from './components/TodoScreen';
+import { ConversationScreen } from './components/ConversationScreen';
+import { NotesScreen } from './components/NotesScreen';
+import { ComputerScreen, type ComputerSection } from './components/ComputerScreen';
+import { TaskCenter } from './components/TaskCenter';
+import { CampusMailScreen } from './components/CampusMailScreen';
+import { AccountUsagePanel } from './components/AccountUsagePanel';
+import { AssistantDesktopAction } from './components/AssistantDesktopAction';
+import { DevicePowerDialog } from './components/DeviceTools';
+
 const assistantPageKey = 'codex-mobile.assistant-page.v1';
 type HubPage = 'workbench' | AssistantPage;
-const loadingView = (section = '') => <main data-loading={section} className="app-screen load-placeholders" role="status" aria-label="正在打开">
-  <span /><div /><div /><div />
-</main>;
-const screenLoading = loadingView();
-const UsageDetails = lazy(() => import('./components/AccountUsagePanel').then(module => ({ default: module.AccountUsagePanel })));
-const AssistantDesktopAction = lazy(() => import('./components/AssistantDesktopAction').then(module => ({ default: module.AssistantDesktopAction })));
 
-function AccountUsagePanel(props: React.ComponentProps<typeof UsageDetails>) {
-  return <Suspense fallback={<p className="usage-note" role="status">正在打开额度详情…</p>}>
-    <UsageDetails {...props} />
-  </Suspense>;
-}
-
-const SetupScreen = lazy(() => import('./components/SetupScreen').then(module => ({ default: module.SetupScreen })));
-const ThreadList = lazy(() => import('./components/ThreadList').then(module => ({ default: module.ThreadList })));
-const CopilotScreen = lazy(() => import('./components/CopilotScreen').then(module => ({ default: module.CopilotScreen })));
-const DevicePowerDialog = lazy(() => import('./components/DeviceTools').then(module => ({ default: module.DevicePowerDialog })));
 const NewThreadSheet = lazy(() => import('./components/NewThreadSheet').then(module => ({ default: module.NewThreadSheet })));
-const TrainingScreen = lazy(() => import('./components/TrainingScreen').then(module => ({ default: module.TrainingScreen })));
-const TodoScreen = lazy(() => import('./components/TodoScreen').then(module => ({ default: module.TodoScreen })));
-const ConversationScreen = lazy(() => import('./components/ConversationScreen').then(module => ({ default: module.ConversationScreen })));
-const NotesScreen = lazy(() => import('./components/NotesScreen').then(module => ({ default: module.NotesScreen })));
-const ComputerScreen = lazy(() => import('./components/ComputerScreen').then(module => ({ default: module.ComputerScreen })));
-const TaskCenter = lazy(() => import('./components/TaskCenter').then(m => ({ default: m.TaskCenter })));
 const ConversationHub = lazy(() => import('./components/ConversationHub').then(m => ({ default: m.ConversationHub })));
 const NotificationCenterSheet = lazy(() => import('./components/NotificationCenterSheet').then(m => ({ default: m.NotificationCenterSheet })));
-const CampusMailScreen = lazy(() => import('./components/CampusMailScreen').then(module => ({ default: module.CampusMailScreen })));
 function savedAssistantPage(): AssistantPage {
   try {
     const page = localStorage.getItem(assistantPageKey);
@@ -529,11 +526,12 @@ export function App() {
     return () => { current = false; };
   }, [trainingScope, localNotes, homePage, pairedDevice]);
 
-  if (config === undefined || (config && !remote.ready && !showSettings)) {
+  const sceneReady = useInitialSceneReady();
+  if (!sceneReady || config === undefined || (config && !remote.ready && !showSettings)) {
     return (
       <main className="loading-screen">
         <img src="/logo.svg?v=5" alt="" className="brand-mark" />
-        <p>正在读取安全配置…</p>
+        <p role="status">正在打开随行台…</p>
       </main>
     );
   }
@@ -565,26 +563,26 @@ export function App() {
       ? (deviceConfig?.serverUrl.startsWith('https://') ? deviceConfig : config) : undefined} />;
 
   if (!config && homePage === 'notes' && !showSettings) {
-    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>{notesScreen}</Suspense></div>;
+    return <div className="home-shell training-offline-shell">{notesScreen}</div>;
   }
 
   if (!config && homePage === 'training' && !showSettings) {
-    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>
+    return <div className="home-shell training-offline-shell">
       <TrainingScreen onBack={() => goToPage('workbench')} onBodyRecords={showBodyRecords} startInAnalysis={startTrainingInAnalysis} />
-    </Suspense></div>;
+    </div>;
   }
 
   if (!config && homePage === 'todos' && !showSettings) {
-    return <div className="home-shell training-offline-shell"><Suspense fallback={screenLoading}>
+    return <div className="home-shell training-offline-shell">
       <TodoScreen onOpenNote={localNotes ? id => openNotes('todos', id) : undefined} canLoadMail={false} mailRevision={0} target={todoTarget} filter={todoFilter} onFilter={setTodoFilter}
         onBack={() => goToPage('workbench')} onOpenMail={openMail} />
-    </Suspense></div>;
+    </div>;
   }
 
 
   if (!config || showSettings) {
     return (
-      <Suspense fallback={screenLoading}><SetupScreen
+      <SetupScreen
         initialConfig={config}
         onSaved={(saved) => {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
@@ -622,7 +620,7 @@ export function App() {
         } : undefined}
         onForget={config ? forgetConnection : undefined}
         onClearRemoteData={clearLocalRemoteData}
-      /></Suspense>
+      />
     );
   }
 
@@ -739,7 +737,7 @@ export function App() {
   return (
     <>
       {remote.selectedThread ? (
-        <Suspense fallback={loadingView('chat')}><ConversationScreen
+        <><ConversationScreen
           key={draftKey}
           draftKey={draftKey}
           messageScope={messageScope}
@@ -815,11 +813,10 @@ export function App() {
           onDiscardLocalMessage={remote.discardLocalMessage}
         />
         <CardArrival journey={cards} thread={conversationCardKey(remote.selectedThread.assistant ?? 'codex', remote.selectedThread.id)} />
-        </Suspense>
+        </>
       ) : <div className="home-shell" data-page={visiblePage} data-from-tab={tabDestination === visiblePage || undefined}>
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
-        <Suspense fallback={loadingView(visiblePage)}>
         {visiblePage === 'workbench' ? (
           <WorkbenchScreen messageScope={messageScope} providerScope={providerScope} phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
@@ -869,13 +866,10 @@ export function App() {
             onOpenSource={source => { if (canOpenSource(source)) openResult({ id: source.threadId, assistant: source.assistant, messageId: source.messageId }); }}
             onOpenMail={id => openMail(id, 'todos')} />
         ) : visiblePage === 'mail' ? (
-          <Suspense fallback={<main className="app-screen computer-screen"><div className="computer-scroll">
-            <p className="computer-feedback" role="status">正在打开邮件…</p></div></main>}>
-            <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
+          <CampusMailScreen config={config} connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'}
               revision={remote.mailRevision} target={mailRoute?.id} onTargetClosed={() => {
                 if (mailRoute?.id) closeMail();
               }} onBack={closeMail} />
-          </Suspense>
         ) : visiblePage === 'computer' ? (
           <TransferContext.Provider value={transfers}><ComputerScreen config={config}
             codexCompatibility={remote.compatibility}
@@ -935,10 +929,8 @@ export function App() {
             onConversationSearch={openConversationSearch}
             returningFromThread={returningToList}
             canCreate={canWriteChat && remote.phase === 'connected' && (visiblePage === 'codex' || remote.antigravityAvailable)}
-            desktopAction={config && canControl && <Suspense fallback={null}>
-              <AssistantDesktopAction assistant={visiblePage} config={config}
-                connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />
-            </Suspense>}
+            desktopAction={config && canControl && <AssistantDesktopAction assistant={visiblePage} config={config}
+              connectionUrl={remote.connectionUrl} connected={remote.phase === 'connected'} />}
             attention={remote.threadAttention}
             position={visiblePage === 'codex' ? codexPosition : antigravityPosition}
             onArchives={visiblePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}
@@ -964,7 +956,6 @@ export function App() {
           awaitingAccount={connected && !pairedDevice && !workbenchActivity.copilotThreads} />}
         {visiblePage === 'copilot' && copilotConversation !== undefined && <CardArrival journey={cards}
           thread={conversationCardKey('copilot', copilotConversation)} />}
-        </Suspense>
         </AssistantSwitchOrigin.Provider>
         </HomeNoticeStack>
         {!(homePage === 'copilot' && copilotConversation !== undefined) && <HomeNav canMail={!pairedDevice} canNotes={localNotes}
@@ -1007,7 +998,7 @@ export function App() {
           setUpdatesExpanded(true);
         }} />}
       {taskPowerThreadId && taskPowerThreadId === remote.selectedThreadId &&
-        <Suspense fallback={null}><DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} /></Suspense>}
+        <DevicePowerDialog config={config} phase={remote.phase} threadId={taskPowerThreadId} onClose={() => setTaskPowerThreadId(null)} />}
       {inboxSelection && !inboxSelection.threadId && inboxSelection.scope === messageScope && canTransfer && canWriteChat &&
         <InboxDestination files={inboxSelection.files} threads={workbenchThreads} connected={connected}
           allowAntigravity={remote.antigravityAttachments} onClose={() => setInboxSelection(current => current?.threadId ? current : undefined)}

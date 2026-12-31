@@ -10,7 +10,7 @@ import { CompanionUpdates } from "../src/companion-updates.js";
 import { canAccessHttp } from "../src/device-permissions.js";
 import { HostUpdateWork, startsDeviceWork } from "../src/host-update-work.js";
 
-vi.mock("../src/config.js", () => ({ HOST_VERSION: "2.22.2" }));
+vi.mock("../src/config.js", () => ({ HOST_VERSION: "2.22.3" }));
 
 const script = new URL("../../../windows/Update-Companion.ps1", import.meta.url);
 const version = "99.0.0";
@@ -39,30 +39,30 @@ describe("Windows companion update cancellation", () => {
   });
 
   it("limits rollback to the verified pair, requires explicit confirmation and will not adopt a duplicate", async () => {
-    expect(updates.rollbackTarget).toBe("2.22.1");
-    await expect(updates.start("2.22.1", true)).rejects.toMatchObject({ httpStatus: 409 });
-    await expect(updates.rollback("2.22.2", "2.22.1", "yes")).rejects.toMatchObject({ httpStatus: 409 });
-    await expect(updates.rollback("2.18.1", "2.22.1", true)).rejects.toMatchObject({ httpStatus: 409 });
-    await expect(updates.rollback("2.22.2", "2.14.1", true)).rejects.toMatchObject({ httpStatus: 409 });
+    expect(updates.rollbackTarget).toBe("2.22.2");
+    await expect(updates.start("2.22.2", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.22.3", "2.22.2", "yes")).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.18.1", "2.22.2", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.22.3", "2.14.1", true)).rejects.toMatchObject({ httpStatus: 409 });
     expect(await updates.status()).toBeUndefined();
-    const receipt = await updates.rollback("2.22.2", "2.22.1", true);
-    expect(receipt).toMatchObject({ version: "2.22.1", rollbackFrom: "2.22.2", stage: "pending" });
+    const receipt = await updates.rollback("2.22.3", "2.22.2", true);
+    expect(receipt).toMatchObject({ version: "2.22.2", rollbackFrom: "2.22.3", stage: "pending" });
     expect(receipt.attemptId).toMatch(/^[a-f0-9]{32}$/);
-    await expect(updates.rollback("2.22.2", "2.22.1", true)).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(updates.rollback("2.22.3", "2.22.2", true)).rejects.toMatchObject({ httpStatus: 409 });
     await expect(updates.start(version, true)).rejects.toMatchObject({ httpStatus: 409 });
-    expect(await updates.cancel(receipt.attemptId)).toEqual({ version: "2.22.1", stage: "cancelled" });
+    expect(await updates.cancel(receipt.attemptId)).toEqual({ version: "2.22.2", stage: "cancelled" });
     expect(resume).toHaveBeenCalledOnce();
   });
 
   it("refuses to rollback during active work or with an old updater", async () => {
     const pause = vi.fn(() => true);
     const unknown = new CompanionUpdates(pause, resume, marker, async () => { throw new Error("offline"); });
-    await expect(unknown.rollback("2.22.2", "2.22.1", true)).rejects.toThrow("状态未核实");
+    await expect(unknown.rollback("2.22.3", "2.22.2", true)).rejects.toThrow("状态未核实");
     expect(pause).not.toHaveBeenCalled();
     const occupied = new CompanionUpdates(() => false, resume, marker);
-    await expect(occupied.rollback("2.22.2", "2.22.1", true)).rejects.toThrow("任务正在运行");
+    await expect(occupied.rollback("2.22.3", "2.22.2", true)).rejects.toThrow("任务正在运行");
     await writeFile(updater, "# RoveDock update gate v1");
-    await expect(updates.rollback("2.22.2", "2.22.1", true)).rejects.toThrow("不支持安全回退");
+    await expect(updates.rollback("2.22.3", "2.22.2", true)).rejects.toThrow("不支持安全回退");
     expect(await updates.status()).toBeUndefined();
     expect(resume).not.toHaveBeenCalled();
   });
@@ -217,11 +217,11 @@ function Read-Health { throw 'Unexpected activation' }
 
   it.skipIf(process.platform !== "win32")("checks the locally pinned prior asset instead of accepting the mocked latest version", async () => {
     await mkdir(join(home, "apps/server/dist"), { recursive: true });
-    await writeFile(join(home, "apps/server/dist/config.js"), 'export const HOST_VERSION = "2.22.2";');
-    await updates.rollback("2.22.2", "2.22.1", true);
+    await writeFile(join(home, "apps/server/dist/config.js"), 'export const HOST_VERSION = "2.22.3";');
+    await updates.rollback("2.22.3", "2.22.2", true);
     await worker("corrupt");
     await expect(access(join(home, "install"))).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await updates.status()).toEqual({ version: "2.22.1", stage: "failed", failure: "integrity" });
+    expect(await updates.status()).toEqual({ version: "2.22.2", stage: "failed", failure: "integrity" });
   }, 20000);
 
   it.skipIf(process.platform !== "win32")("rejects a same-size corrupted archive before claiming installation", async () => {

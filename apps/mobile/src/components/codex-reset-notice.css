@@ -1,7 +1,17 @@
-.account-usage .reset-notice { gap: 4px; padding-block: 4px; }
+.account-usage .reset-notice { gap: 4px; padding-block: 4px; container-type: inline-size; }
 .reset-notice [role="status"], .reset-source {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
   font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+/* Keep the source link in place while the public schedule resolves. */
+.reset-announcement {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: calc(2.59rem + 4px);
+}
+@container (max-width: 20rem) {
+  .reset-announcement { min-height: calc(3.82rem + 8px); }
 }
 .reset-notice strong { color: var(--ink); font-size: 1rem; font-variant-numeric: tabular-nums; }
 .reset-notice [role="status"] span { color: var(--accent); font-weight: 600; }

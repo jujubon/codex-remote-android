@@ -1,0 +1,24 @@
+/* Keep the existing sheet at its usual height while the first list is in flight. */
+.assistant-sheet-frame:has(> .assistant-sheet-body > .account-usage:last-child .cockpit-accounts-body[data-loading]) {
+  height: var(--assistant-sheet-height);
+}
+.account-usage .usage-update {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+/* Approximate two quota windows without displaying an old plan or a made-up percentage. */
+.account-usage .usage-loading {
+  min-height: calc(71px + 6rem);
+  align-items: center;
+}
+.usage-loading i {
+  display: block;
+  height: 6px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+}
+.usage-reset-slot { min-height: 1.0875rem; }
+.cockpit-accounts-body > .usage-note[aria-hidden],
+.cockpit-account-list .cockpit-suggestion[aria-hidden] { visibility: hidden; }

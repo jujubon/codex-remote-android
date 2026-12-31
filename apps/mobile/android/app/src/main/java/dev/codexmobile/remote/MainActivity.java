@@ -26,6 +26,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TodayWidgetPlugin.class);
         super.onCreate(savedInstanceState);
         var webView = getBridge().getWebView();
+        LaunchAppearance launch = LaunchAppearance.load(this);
+        launch.paint(this, webView);
+        // Capacitor posts its default SystemBars style during super.onCreate.
+        getBridge().executeOnMainThread(() -> launch.paint(this, webView));
         // Keep app chrome in the viewport. Android's accessibility magnification is independent.
         webView.getSettings().setSupportZoom(false);
         webView.setWebChromeClient(new MultiFileChromeClient(getBridge()));

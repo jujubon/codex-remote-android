@@ -27,7 +27,7 @@ export function copilotQuotaSummary(quotas?: Quota[]) {
 export function CopilotUsage({ login, quotas, status, canChat, refresh, disconnect }: {
   login?: string; quotas?: Quota[]; status: string; canChat: boolean; refresh: () => void; disconnect?: () => void;
 }) {
-  return <section className="account-usage" aria-label="账号与额度">
+  return <section className="account-usage" aria-label="账号与额度" aria-busy={!quotas && status.startsWith('正在') || undefined}>
     <div className="usage-card">
       <div className="usage-heading">
         <div className="usage-title"><GaugeIcon aria-hidden="true" /><h3>账号与额度</h3></div>

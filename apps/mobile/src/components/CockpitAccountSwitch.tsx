@@ -303,7 +303,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
         </button>
       </div>
     </div>
-    <DisclosurePanel id={panelId} open={expanded}><div className="cockpit-accounts-body">
+    <DisclosurePanel id={panelId} open={expanded}><div className="cockpit-accounts-body" data-loading={busy && !accounts || undefined}>
       {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
       {status && <p className="computer-feedback" data-tone={job?.stage === 'failed' ? 'error' : undefined} role="status">{status}</p>}
       {job?.stage === 'unverified' && canRecheck && <button className="secondary-button" type="button"
@@ -321,14 +321,15 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
             {Object.entries(quotaSortOptions).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select>
         </label>}
-        {ordered && ordered.length > 1 && !recommendation && !controlsDisabled &&
-          <p className="usage-note">暂无推荐。请刷新额度，确认订阅有效且近 1 小时内各项剩余均高于 {lowQuota}%。</p>}
+        {ordered && ordered.length > 1 && !recommendation &&
+          <p className="usage-note" aria-hidden={controlsDisabled || undefined}>暂无推荐。请刷新额度，确认订阅有效且近 1 小时内各项剩余均高于 {lowQuota}%。</p>}
         {ordered?.length && !matches?.length ? <button type="button" className="secondary-button"
           onClick={() => filterAccounts('')}>没有匹配账号，清除筛选</button> :
           matches?.length ? <ul className="cockpit-account-list">{matches.map(account => {
           const subscription = subscriptionInfo(account, now);
           const plan = account.plan ?? account.quota?.plan;
-          const recommended = !controlsDisabled && recommendation && recommendation.key === account.key;
+          const suggested = recommendation && recommendation.key === account.key;
+          const recommended = !controlsDisabled && suggested;
           return <li key={account.key} data-current={account.current || undefined} data-recommended={recommended || undefined}>
             <div className="cockpit-account-heading">
               <div className="cockpit-account-identity"><strong>{account.label}</strong>
@@ -346,7 +347,7 @@ export function CockpitAccountSwitch({ config: { serverUrl, pairingToken }, onVe
                   }}>选用</button>}
               </div>
             </div>
-            {recommended && <p className="cockpit-suggestion"><strong>{account.current ? '建议保留' : '推荐'}</strong>{recommendation.reason}</p>}
+            {suggested && <p className="cockpit-suggestion" aria-hidden={controlsDisabled || undefined}><strong>{account.current ? '建议保留' : '推荐'}</strong>{recommendation.reason}</p>}
             <AccountQuota account={account} error={quotaError?.key === account.key ? quotaError.message : undefined} loading={quotaReading === account.key} now={now} />
           </li>;
         })}</ul> : !error && <p className="usage-note" role="status">{connecting ? '正在连接电脑上的 Cockpit Tools…'

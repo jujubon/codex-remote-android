@@ -1,6 +1,6 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
-import { beginDaylightFade, observeEffectLimit, reflectEffects, stopThemeEffect, type EffectLimit } from './appearanceEffects';
+import { beginDaylightFade, observeEffectLimit, reflectEffects, rememberLaunchAppearance, stopThemeEffect, type EffectLimit } from './appearanceEffects';
 import { clockMode, createView, defaultVisuals, pageBackground, parseVisuals, photoColors, sceneVariables, type Mode, type Visuals } from './scenes';
 import { loadWallpapers, storePhotos, wallpaperState, type PhotoChanges } from './wallpaper';
 
@@ -60,8 +60,34 @@ function resolveMode() {
   return themeMode(current.theme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
     new Date(), visualsFor(current));
 }
+// Decode only the active background. Keep the normal startup surface while
+// configuration and artwork load in parallel, with a deadline for blocked storage.
+let preparingScene = false;
+let readingPhotos = false;
+let paintRevision = 0;
+export function useInitialSceneReady() {
+  return useSyncExternalStore(subscribe, () => !preparingScene, () => true);
+}
+
+async function warmScene(mode: Mode, view: Visuals[Mode], photos: Promise<void>) {
+  if (view.name === 'classic' || !view.opacity) return;
+  if (view.name === 'custom') await photos;
+  const url = view.name === 'custom' ? wallpaperState().urls[mode] : '/themes/' + view.name + '.webp';
+  if (!url) return;
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+}
+
+export function launchColor(rgb: string, mode: Mode) {
+  const channels = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(rgb);
+  return channels ? '#' + channels.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('')
+    : mode === 'dark' ? '#101218' : '#f7f6fa';
+}
+
 let painted: string[] = [];
 function apply() {
+  const revision = ++paintRevision;
   const root = document.documentElement;
   const mode = resolveMode();
   display = mode;
@@ -69,7 +95,7 @@ function apply() {
   const photo = wallpaperState();
   const requested = visual[mode];
   const missing = requested.name === 'custom' && !photo.urls[mode];
-  const view = missing ? createView('classic') : requested;
+  const view = missing && !readingPhotos ? createView('classic') : requested;
   root.dataset.theme = mode;
   root.dataset.scene = view.name;
   root.dataset.accent = visual.autoColor ? (view.name === 'forest' ? 'teal' : 'violet') : current.accent;
@@ -84,14 +110,22 @@ function apply() {
   root.dataset.chatWallpaper = String(visual.chat && view.name !== 'classic' && view.opacity > 0);
   root.style.colorScheme = mode;
   const props = sceneVariables(view, photo.urls[mode]);
-  if (view.name === 'custom' && visual.autoColor) Object.assign(props, photoColors(photo.photos[mode]!.hue, mode));
+  if (view.name === 'custom' && !missing && visual.autoColor) Object.assign(props, photoColors(photo.photos[mode]!.hue, mode));
   for (const key of painted) if (!(key in props)) root.style.removeProperty(key);
   for (const [key, value] of Object.entries(props)) root.style.setProperty(key, value);
   painted = Object.keys(props);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim() || '#f7f6fa');
-  if (Capacitor.isNativePlatform()) void SystemBars.setStyle({
-    style: mode === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
-  }).catch(() => undefined);
+  const color = launchColor(getComputedStyle(document.body).backgroundColor, mode);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+  if (Capacitor.isNativePlatform()) {
+    const theme = current.theme;
+    void SystemBars.setStyle({
+      style: mode === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    }).catch(() => undefined).then(() => {
+      if (revision === paintRevision && !(missing && readingPhotos)) {
+        return rememberLaunchAppearance(theme, visual, mode, color);
+      }
+    }).catch(() => undefined);
+  }
   subscribers.forEach(fn => fn());
 }
 export function initAppearance() {
@@ -117,13 +151,37 @@ export function initAppearance() {
   media?.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('focus', refresh);
+  const mode = resolveMode();
+  const view = visualsFor(current)[mode];
+  readingPhotos = true;
+  preparingScene = view.name !== 'classic' && view.opacity > 0;
   apply();
   refresh();
-  void loadWallpapers().then(() => {
-    if (!stopped && visualsFor(current)[display].name === 'custom') apply();
+  const photos = loadWallpapers();
+  function reveal() {
+    if (stopped || !preparingScene) return;
+    preparingScene = false;
+    subscribers.forEach(fn => fn());
+  }
+  const deadline = window.setTimeout(reveal, view.name === 'custom' ? 1000 : 350);
+  void warmScene(mode, view, photos).catch(() => undefined).then(() => {
+    window.clearTimeout(deadline);
+    if (!stopped && view.name === 'custom' && view.opacity && visualsFor(current)[display].name === 'custom') apply();
+    reveal();
+  });
+  void photos.then(() => {
+    if (stopped) return;
+    readingPhotos = false;
+    // The active custom scene is applied after decode above. For a system
+    // theme change during startup, also cover the newly selected scene.
+    if ((mode !== display || view.name !== 'custom' || !view.opacity) && visualsFor(current)[display].name === 'custom') apply();
   });
   return () => {
     stopped = true;
+    ++paintRevision;
+    readingPhotos = false;
+    window.clearTimeout(deadline);
+    preparingScene = false;
     stopLimits();
     stopThemeEffect();
     window.clearTimeout(timer);

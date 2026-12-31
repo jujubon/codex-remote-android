@@ -324,15 +324,6 @@ html[data-theme="dark"] :is(.computer-control-error, .computer-utility .computer
   .todo-screen .todo-date-group[data-overdue], .message-row.is-failed .message-bubble, .compaction-failed .compaction-symbol,
   .compaction-failed .compaction-copy strong) { color: var(--red); }
 
-.load-placeholders { display:flex; align-items:stretch; flex-direction:column; gap:14px; padding:calc(20px + env(safe-area-inset-top)) 16px 16px; background:var(--bg); }
-.load-placeholders span,.load-placeholders div { border-radius:var(--surface-radius); background:var(--surface-pressed); height:78px; }
-.load-placeholders span { width:36%; height:27px; margin:8px 0 14px; }
-.load-placeholders div:nth-child(3) { height:146px; }
-@media (prefers-reduced-motion:no-preference) {
-  .load-placeholders > * { animation:rove-loading 1050ms ease-in-out infinite alternate; }
-  @keyframes rove-loading { from {opacity:.46} to {opacity:.9} }
-}
-
 /* Ink uses neutral surfaces and reserves saturated colour for actions and status. */
 html[data-accent="ink"] {
   --bg: #f2f6f7;
@@ -377,12 +368,6 @@ html[data-accent] .hub-layout { grid-template-columns: minmax(0,1fr); }
   .conversation-hub .hub-scroll { overflow: visible; }
 }
 
-.load-placeholders[data-loading=chat] div { width: 70%; height: 58px; align-self: flex-end; }
-.load-placeholders[data-loading=chat] div:nth-child(3) { width: 94%; align-self: flex-start; height: 130px; }
-.load-placeholders[data-loading=chat] div:last-child { width: 100%; margin-top: auto; }
-.load-placeholders:is([data-loading=codex],[data-loading=antigravity],[data-loading=copilot]) div { height: 62px; }
-.load-placeholders[data-loading=computer] div:nth-child(2) { height: 152px; }
-.load-placeholders[data-loading=computer] div:nth-child(3) { height: 58px; }
 
 /* The input follows system text size. Keep only its empty hint on one line. */
 .composer .composer-input::placeholder {

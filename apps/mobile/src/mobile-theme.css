@@ -958,7 +958,8 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   .main-top-bar ~ :is(.dock-scroll, .thread-provider-bar, .thread-browser, .thread-list, .training-scroll, .computer-scroll) {
     animation: home-tab-enter 160ms var(--ease-out) backwards;
   }
-  .main-top-bar ~ .thread-provider-bar:has([data-switching]) { animation: none; }
+  .main-top-bar ~ .thread-provider-bar:has([data-switching]),
+  .thread-screen[data-account-refresh] > :is(.thread-browser, .thread-list) { animation: none; }
   .thread-screen[data-returning-from-thread], .computer-screen[data-computer-transition=pop] {
     animation: thread-list-return 225ms var(--ease-settle) backwards;
   }

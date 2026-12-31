@@ -9,10 +9,15 @@ type Battery = EventTarget & { level: number; charging: boolean };
 type PowerSource = { getBattery?: () => Promise<Battery> };
 type Hint = { low: boolean; saver: boolean };
 type PowerBridge = {
+  setLaunchAppearance(options: { theme: string; sunrise: string; sunset: string; mode: string; color: string }): Promise<void>;
   getState(): Promise<Hint>;
   addListener(name: 'change', cb: (hint: Hint) => void): Promise<PluginListenerHandle>;
 };
 const nativePower = registerPlugin<PowerBridge>('MotionPower');
+
+export function rememberLaunchAppearance(theme: string, { sunrise, sunset }: Visuals, mode: string, color: string) {
+  return nativePower.setLaunchAppearance({ theme, sunrise, sunset, mode, color });
+}
 
 export function effectLevel(visual: Pick<Visuals, 'motion' | 'immersive'>, limit: EffectLimit = null): EffectLevel {
   return !visual.motion || limit ? 'quiet' : visual.immersive ? 'immersive' : 'live';
@@ -22,7 +27,7 @@ export function effectLevel(visual: Pick<Visuals, 'motion' | 'immersive'>, limit
 export function observeEffectLimit(onChange: (limit: EffectLimit) => void,
   reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)'),
   source: PowerSource = navigator as PowerSource,
-  native: PowerBridge | undefined = Capacitor.isPluginAvailable('MotionPower') ? nativePower : undefined) {
+  native: Pick<PowerBridge, 'getState' | 'addListener'> | undefined = Capacitor.isPluginAvailable('MotionPower') ? nativePower : undefined) {
   let stopped = false;
   let battery: Battery | undefined;
   let hint: Hint | undefined;
