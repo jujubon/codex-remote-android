@@ -263,7 +263,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
           </div>
           {part && plan && <div className="training-card training-plan">
             <div className="training-section-heading training-plan-heading">
-              <div><h3>训练计划</h3><p>{plan.length} 个动作 · {plan.reduce((sum, item) => sum + item.sets, 0)} 组</p></div>
+              <div><h3>{trainingPartLabel[part]}日动作</h3><p>{plan.length} 个动作，共 {plan.reduce((sum, item) => sum + item.sets, 0)} 组</p></div>
               <button className="training-text-button" type="button" onClick={() => setEditing(part)}><EditIcon />编辑模板</button>
             </div>
             <ol className="training-exercise-preview">{plan.map(item => <li key={item.id}>

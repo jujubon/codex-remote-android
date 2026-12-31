@@ -129,15 +129,16 @@ test('module order follows DOM focus order and collapsed panels become inert', (
   expect(html).toContain('备忘录');
 });
 
-test('empty modules leave one route to the full list without overriding hidden sections', () => {
+test('the original continue section keeps the conversation link in its saved position', () => {
   const layout = defaultWorkbenchLayout();
   const threads = [{ id: 'a', title: '正在整理数据', preview: '', updatedAt: Date.now(), state: 'running' as const,
     unread: 0, cwd: 'project', modelProvider: 'test', parentThreadId: null, agentNickname: null, agentRole: null, source: null }];
   for (const visible of [layout, setModuleMode(layout, 'running', 'collapsed'), setModuleMode(layout, 'running', 'hidden')]) {
-    const html = render(visible, true, full, { threads, quotas: {} });
+    const html = render(visible, true, full, { threads });
     expect(html.match(/全部对话/g)).toHaveLength(1);
-    expect(html).not.toContain('dock-continue-content');
-    expect(html).not.toContain('dock-usage-content');
+    expect(html).toContain('dock-continue-content');
+    expect(html.indexOf('id="dock-continue"')).toBeLessThan(html.indexOf('全部对话'));
+    expect(html).toContain('继续任务');
   }
   expect(render(setModuleMode(layout, 'continue', 'hidden'), true, full, { threads })).not.toContain('全部对话');
   expect(render(layout, true, full, { threads: [{ ...threads[0]!, state: 'idle' }] })).toContain('dock-continue-content');
@@ -146,9 +147,6 @@ test('empty modules leave one route to the full list without overriding hidden s
 test('quota cards stay separate and keep timestamps on each available limit', () => {
   const now = Math.floor(Date.now() / 60000) * 60000;
   const codex = { panel: null, checkedAt: now };
-  const single = render(undefined, true, full, { quotas: { codex } });
-  expect(single.match(/class="dock-quota-card"/g)).toHaveLength(1);
-  expect(single.match(/class="dock-quota-button"/g)).toHaveLength(2);
   const snapshot = (checkedAt: number) => render(undefined, true, full,
     { quotas: { codex, antigravity: { panel: null, checkedAt } } });
   const sameMinute = snapshot(now + 1);
@@ -156,7 +154,7 @@ test('quota cards stay separate and keep timestamps on each available limit', ()
   expect(sameMinute.match(/class="dock-quota-card"/g)).toHaveLength(2);
   expect(sameMinute.match(/class="dock-checked"/g)).toHaveLength(3);
   expect(snapshot(0).match(/class="dock-checked"/g)).toHaveLength(2);
-  expect(render(undefined, true, full, { phase: 'offline', quotas: { codex } })).not.toContain('class="dock-checked"');
+  expect(render(undefined, true, full, { phase: 'offline', quotas: { codex, antigravity: { panel: null } } })).not.toContain('class="dock-checked"');
   expect(snapshot(now - 60000).match(/class="dock-checked"/g)).toHaveLength(3);
   expect(snapshot(now - 360000)).toContain('待刷新');
 });

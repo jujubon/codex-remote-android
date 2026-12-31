@@ -236,7 +236,7 @@ public final class VaultActivity extends AppCompatActivity {
         addWithTopGap(root, tools, 4);
         rows = new ListView(this);
         rows.setDivider(new android.graphics.drawable.ColorDrawable(LINE));
-        rows.setDividerHeight(1); // One physical pixel, matching the thin separators in grouped lists.
+        rows.setDividerHeight(dp(1));
         rows.setBackground(surface(Color.WHITE));
         rows.setClipToOutline(true);
         rows.setSaveEnabled(false);
@@ -309,8 +309,8 @@ public final class VaultActivity extends AppCompatActivity {
             super(VaultActivity.this);
             setGravity(android.view.Gravity.CENTER_VERTICAL);
             setMinimumHeight(dp(68));
-            setPadding(dp(2), dp(7), dp(6), dp(7));
-            star.setTextSize(20);
+            setPadding(0, dp(6), dp(4), dp(6));
+            star.setTextSize(22);
             star.setPadding(0, 0, 0, 0);
             addView(star, new LayoutParams(dp(48), dp(48)));
             LinearLayout label = column();
@@ -664,8 +664,6 @@ public final class VaultActivity extends AppCompatActivity {
         button.setTextSize(14);
         button.setTextColor(primary ? Color.WHITE : ACCENT);
         button.setAllCaps(false);
-        button.setStateListAnimator(null);
-        button.setElevation(0);
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x33ffffff : 0x24513ab2),
                 surface(primary ? ACCENT : TINT), null));
         button.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -677,8 +675,8 @@ public final class VaultActivity extends AppCompatActivity {
     private GradientDrawable surface(int color) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(color == Color.WHITE ? 14 : color == BG ? 10 : 12));
-        if (color == Color.WHITE || color == BG) shape.setStroke(1, LINE);
+        shape.setCornerRadius(dp(18));
+        if (color == Color.WHITE || color == BG) shape.setStroke(dp(1), LINE);
         return shape;
     }
 }

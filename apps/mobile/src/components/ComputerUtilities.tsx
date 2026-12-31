@@ -457,7 +457,7 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
     <p className="utility-muted version-compatibility">{hostCompatibility(hostVersion, mobileVersion, connected, release)}</p>
-    {canRollback && <button type="button" className="secondary-button update-check-button rollback-button"
+    {canRollback && <button type="button" className="secondary-button update-check-button"
       onClick={() => setRollback({ from: hostVersion, version: canRollback })}>回退电脑服务至 {canRollback}…</button>}
     {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
       onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}

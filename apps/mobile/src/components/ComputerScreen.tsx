@@ -129,7 +129,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
       </div>}
       {!section && <>
         <div className="computer-utility computer-summary">
-          <ComputerCardHeading title="连接状态" icon={<GaugeIcon />}>
+          <ComputerCardHeading title="连接状态" icon={<MonitorIcon />}>
             <div className="computer-connection-actions">
               <ConnectionStatus phase={phase} detail={detail} onReconnect={onReconnect} compact showReconnect
                 onDetails={() => onSection('connection')} />
@@ -139,9 +139,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
             <div>
               <p className="utility-muted" role="status">{connected ? routeLabel : detail || (phase === 'reconnecting' ? '正在重新连接电脑…'
                 : phase === 'offline' ? '电脑连接已断开' : phase === 'error' ? '未能连接电脑' : '正在等待电脑连接')}</p>
-              {lastConnectedAt && <p className="utility-muted">最近连通 <time title={new Date(lastConnectedAt).toLocaleString()}>{new Date(lastConnectedAt).toLocaleString('zh-CN', {
-                month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-              })}</time></p>}
+              {lastConnectedAt && <p className="utility-muted">最近连通 {new Date(lastConnectedAt).toLocaleString()}</p>}
             </div>
             <ConnectionBeacon key={scope} phase={phase} />
           </div>
@@ -164,7 +162,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           </button>}
           {canControl && <button type="button" className="dock-list-row" onClick={() => onSection('clash')}>
             <span className="dock-row-icon"><ShieldIcon /></span>
-            <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge · 系统代理与 TUN</small></span>
+            <span className="dock-row-copy"><strong>代理控制</strong><small>Clash Verge、系统代理和 TUN</small></span>
             <ChevronRightIcon />
           </button>}
           <button type="button" className="dock-list-row computer-updates-toggle" aria-expanded={updatesExpanded}

@@ -10,7 +10,7 @@ import { useDeviceStatus } from '../hooks/useDeviceStatus';
 import { deviceRequest, QUICK_SHARE_KEY, readPhoneClipboard, writePhoneClipboard, type DeviceStatus, type HoldDuration } from '../lib/deviceTools';
 import { UploadFiles } from './FileBatch';
 import { cacheScope } from '../lib/remoteCache';
-import { ChevronDownIcon, ClipboardIcon, CloseIcon, MonitorOffIcon, PowerIcon, SettingsIcon, ShieldIcon, UpdateIcon, UploadIcon, VolumeOffIcon } from './Icons';
+import { ChevronDownIcon, ClipboardIcon, CloseIcon, MonitorIcon, MonitorOffIcon, PowerIcon, ShieldIcon, UploadIcon, VolumeOffIcon } from './Icons';
 import { ComputerCardHeading } from './ComputerCardHeading';
 import { SheetGrip } from './SheetGrip';
 
@@ -144,16 +144,14 @@ export function DeviceTools({ config, status, updateStatus, checkedAt, live, ref
         {clips.panel}
       </section>}
       {section === 'controls' && <section className={runningThreadId ? undefined : 'computer-utility'} aria-busy={activeTool === 'screen'}>
-        {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<SettingsIcon />}>
+        {!runningThreadId && <ComputerCardHeading title="电脑控制" icon={<MonitorIcon />}>
           {status?.awakeUntil && !outdated && <span className="computer-status-pill" data-tone="success">挂机中</span>}
-          {checkedAt !== undefined && <div className="device-freshness">
-            <small>{checkedAt ? (outdated ? '上次读取 ' : '更新于 ') + new Date(checkedAt).toLocaleTimeString('zh-CN')
-              : connected ? '正在读取设备状态' : '离线 · 状态未知'}</small>
-            {refreshStatus && <button type="button" className="nav-icon-button" aria-label="刷新状态" onClick={refreshStatus}>
-              <UpdateIcon aria-hidden="true" />
-            </button>}
-          </div>}
         </ComputerCardHeading>}
+        {!runningThreadId && checkedAt !== undefined && <div className="device-freshness">
+          <small>{checkedAt ? (outdated ? '上次读取 · ' : '在线读取 · ') + new Date(checkedAt).toLocaleTimeString('zh-CN')
+            : connected ? '正在读取设备状态' : '离线 · 状态未知'}</small>
+          {refreshStatus && <button type="button" className="dock-link" onClick={refreshStatus}>刷新状态</button>}
+        </div>}
         {!runningThreadId ? <div className="computer-control-grid">
           <div className="computer-control-row" role="group" aria-label="屏幕与声音">
             <ComputerControlSwitch label="熄屏挂机" icon={<MonitorOffIcon />} checked={connected ? displayOff : undefined}
