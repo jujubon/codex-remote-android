@@ -61,6 +61,7 @@ export function hostActivationConfirmed(connected: boolean, current: string, tar
 }
 
 export function verifiedRollbackTarget(host: string, offered: unknown) {
+  if (host === '2.22.1' && offered === '2.22.0') return '2.22.0';
   if (host === '2.22.0' && offered === '2.21.0') return '2.21.0';
   if (host === '2.21.0' && offered === '2.20.0') return '2.20.0';
   if (host === '2.20.0' && offered === '2.19.0') return '2.19.0';
@@ -133,7 +134,7 @@ async function readRelease(url: string, fallback: boolean): Promise<RemoteReleas
 
 export function hostCompatibility(host: string, mobile: string, connected: boolean, release?: RemoteRelease) {
   if (!connected || !versionPattern.test(host)) return '连接电脑后可核对两端版本。';
-  const required = release?.minimumHost ?? (['2.14.0', '2.14.1', '2.15.0', '2.15.1', '2.16.0', '2.17.0', '2.18.0', '2.19.0', '2.20.0', '2.21.0', '2.22.0'].includes(mobile) ? mobile : undefined);
+  const required = release?.minimumHost ?? (['2.14.0', '2.14.1', '2.15.0', '2.15.1', '2.16.0', '2.17.0', '2.18.0', '2.19.0', '2.20.0', '2.21.0', '2.22.0', '2.22.1'].includes(mobile) ? mobile : undefined);
   if (!required) return compareReleaseVersions(host, mobile) === 0
     ? '两端版本一致。' : '检查更新后可核对新版所需的电脑版本。';
   const prefix = release?.minimumHost && release.version !== mobile ? '手机 ' + release.version : '当前手机版本';
@@ -146,6 +147,7 @@ export function hostCompatibility(host: string, mobile: string, connected: boole
     : required === '2.15.1' ? '请先更新电脑，让切号与断线恢复使用新版校验。'
     : required === '2.16.0' ? '请更新电脑，使用图形任务中心和指定服务重连。'
     : required === '2.17.0' ? '请先更新电脑，以支持本机、远端实验和科研调度核对。'
+    : required === '2.22.1' ? '更新电脑后可在版本与更新中回退至 2.22.0。'
     : required === '2.22.0' ? '更新电脑后可在版本与更新中回退至 2.21.0。'
     : required === '2.21.0' ? '请先更新电脑，以支持自动识别实验和读取进度。'
     : required === '2.20.0' ? '请先更新电脑，以便完整显示较长的历史回答。'

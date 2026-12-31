@@ -143,7 +143,7 @@ test('empty modules leave one route to the full list without overriding hidden s
   expect(render(layout, true, full, { threads: [{ ...threads[0]!, state: 'idle' }] })).toContain('dock-continue-content');
 });
 
-test('quota groups use available providers and share only matching fresh timestamps', () => {
+test('quota cards stay separate and keep timestamps on each available limit', () => {
   const now = Math.floor(Date.now() / 60000) * 60000;
   const codex = { panel: null, checkedAt: now };
   const single = render(undefined, true, full, { quotas: { codex } });
@@ -151,7 +151,12 @@ test('quota groups use available providers and share only matching fresh timesta
   expect(single.match(/class="dock-quota-button"/g)).toHaveLength(2);
   const snapshot = (checkedAt: number) => render(undefined, true, full,
     { quotas: { codex, antigravity: { panel: null, checkedAt } } });
-  expect(snapshot(now + 1).match(/class="dock-checked"/g)).toHaveLength(1);
+  const sameMinute = snapshot(now + 1);
+  expect(sameMinute).toContain('class="dock-quota-grid"');
+  expect(sameMinute.match(/class="dock-quota-card"/g)).toHaveLength(2);
+  expect(sameMinute.match(/class="dock-checked"/g)).toHaveLength(3);
+  expect(snapshot(0).match(/class="dock-checked"/g)).toHaveLength(2);
+  expect(render(undefined, true, full, { phase: 'offline', quotas: { codex } })).not.toContain('class="dock-checked"');
   expect(snapshot(now - 60000).match(/class="dock-checked"/g)).toHaveLength(3);
   expect(snapshot(now - 360000)).toContain('待刷新');
 });

@@ -168,13 +168,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     const at = quotas[key]?.checkedAt;
     return at && now.getTime() - epochMs(at) > 300_000;
   });
-  const checkedTimes = quotaProviders.map(key =>
-    key === 'codex' && !codexReady ? undefined : quotas[key]?.checkedAt);
-  const firstCheck = checkedTimes[0];
-  // A single timestamp in the heading is unambiguous only if every provider
-  // was checked in that minute. The sheet always shows the exact timestamp.
-  const sharedCheck = phase === 'connected' && !stale.length && firstCheck && checkedTimes.every(at =>
-    !!at && Math.floor(epochMs(at) / 60000) === Math.floor(epochMs(firstCheck) / 60000)) ? firstCheck : undefined;
+
   function checkedTime(at: number) {
     const date = new Date(epochMs(at));
     return date.toDateString() === now.toDateString()
@@ -199,7 +193,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
-      {!!quota.checkedAt && !unavailable && !sharedCheck && <time className="dock-checked">
+      {!!quota.checkedAt && !unavailable && <time className="dock-checked">
         {checkedTime(quota.checkedAt)}
       </time>}
     </button>;
@@ -315,10 +309,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       content: <div className="dock-list">{recentRows}</div>,
     },
     usage: {
-      action: phase === 'connected' && stale.length > 0 ? <small className="dock-usage-age">
+      action: phase === 'connected' && stale.length > 0 && <small className="dock-usage-age">
             {stale.length === 1 ? assistants[stale[0]!] : stale.length + ' 项'} 待刷新
-          </small> : sharedCheck && <time className="dock-checked">{checkedTime(sharedCheck)}</time>,
-      content: <div className="dock-quota-grid dock-list" data-layout={layout.quotaLayout}>
+          </small>,
+      content: <div className="dock-quota-grid" data-layout={layout.quotaLayout}>
           {quotas.codex && <div className="dock-quota-card">
             {quotaButton('codex')}
             {quotaButton('codex', true)}

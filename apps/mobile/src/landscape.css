@@ -212,16 +212,16 @@ html[data-scene=night][data-tone=auto] .dock-identity .top-logo { filter:brightn
 html[data-scene=forest][data-tone=auto] .dock-identity .top-logo { filter:hue-rotate(-119deg) saturate(.78) brightness(1.45); }
 html[data-material=soft] { --panel-tint:color-mix(in srgb,var(--surface) 79%,transparent); }
 html[data-material=glass] { --panel-tint:color-mix(in srgb,var(--surface) 70%,transparent); }
-html[data-material] :is(.dock-list,.task-card,.computer-utility,.computer-summary,.training-card) {
+html[data-material] :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary,.training-card) {
   background:var(--panel-tint);
 }
-html[data-scene]:not([data-scene=classic]) .home-page :is(.dock-list,.computer-utility,.training-card) {
+html[data-scene]:not([data-scene=classic]) .home-page :is(.dock-list,.dock-quota-card,.computer-utility,.training-card) {
   border-color:color-mix(in srgb,var(--surface) 64%,var(--line));
   box-shadow:0 3px 14px color-mix(in srgb,var(--ink) 4%,transparent);
 }
 html[data-material=solid] .home-nav { background:var(--surface) !important; backdrop-filter:none; }
 @supports (backdrop-filter:blur(4px)) {
-  html[data-material=glass][data-effect-limited=false] :is(.dock-list,.task-card,.computer-utility,.computer-summary,.training-card,.home-nav) {
+  html[data-material=glass][data-effect-limited=false] :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary,.training-card,.home-nav) {
     backdrop-filter:blur(12px) saturate(1.08);
   }
 }
@@ -230,7 +230,7 @@ html[data-effect-limited=true] :is(.home-shell .home-nav,.studio-sample[data-mat
 @media (prefers-reduced-transparency:reduce),(forced-colors:active) {
   html[data-scene] .home-shell::before { display:none; }
   html[data-material] { --panel-tint:var(--surface); }
-  html[data-material] .home-shell :is(.dock-list,.task-card,.computer-utility,.computer-summary,.training-card,.home-nav) {
+  html[data-material] .home-shell :is(.dock-list,.dock-quota-card,.task-card,.computer-utility,.computer-summary,.training-card,.home-nav) {
     background:var(--surface) !important; backdrop-filter:none !important;
   }
 }
