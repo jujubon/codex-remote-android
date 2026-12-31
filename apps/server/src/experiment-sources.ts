@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExperimentRequest, ExperimentSource } from "@codex-mobile/protocol";
 import { asRecord } from "./gateway-values.js";
+import { readCatalog } from "./experiment-catalog.js";
 import { desktopProjects } from "./desktop-projects.js";
 
 type Observed = { id: string; source: "local" | "remote"; project: string; label: string; members: { pid: number; birth: string }[] };
@@ -108,6 +109,7 @@ async function localProjects() {
 }
 
 export const experimentSources = {
+  readCatalog,
   configured: process.platform === "win32" && !!process.env.LOCALAPPDATA,
   readConfig,
   async request(source: ExperimentSource, request: ExperimentRequest, config: Sources) {

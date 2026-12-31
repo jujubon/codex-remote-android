@@ -10,6 +10,12 @@ export interface ExperimentItem {
   progressNote?: string;
   title: string;
   project: string;
+  /** Display only. Never used to identify a run or authorize an action. */
+  projectTitle?: string;
+  displayTitle?: string;
+  purpose?: string;
+  helper?: boolean;
+  parentTitle?: string;
   state: string;
   badge: string;
   detail: string;

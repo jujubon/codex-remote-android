@@ -1,141 +1,85 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ExperimentItem, ExperimentInventory, ExperimentReceipt, ExperimentSource } from '@codex-mobile/protocol';
+import { useId, useRef, useState } from 'react';
+import type { ExperimentItem, ExperimentInventory } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
-import { deviceRequest } from '../lib/deviceTools';
-import { canSelect, confirmedExperiment, effects, labels, origins, submissionStatus, type Selection, type Submitted } from '../lib/experimentControl';
+import { canSelect, effects, labels, origins, submissionStatus, type Selection } from '../lib/experimentControl';
+import { useExperimentSource, type ExperimentFeed } from '../hooks/useExperimentSource';
+import { useInitialSectionWait } from './usePersonalRead';
 import { ConfirmationDialog } from './ConfirmationDialog';
-import { ExperimentIcon } from './Icons';
+import { AssistantSettingsSheet } from './AssistantSettingsSheet';
+import { ChevronRightIcon, ExperimentIcon, MoreIcon } from './Icons';
 import './experiments.css';
 
-const intervals = { local: 15, remote: 30, fleet: 60 };
-const sources = Object.keys(origins) as ExperimentSource[];
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 export function ExperimentPanel({ config, connected }: { config: RemoteConfig; connected: boolean }) {
-  const [source, setSource] = useState<ExperimentSource>('local');
+  return connected ? <ExperimentList config={config} />
+    : <p className="computer-feedback" role="status">电脑未连接，实验状态未知。连接后请核对上次操作。</p>;
+}
+
+function FeedNotice({ feed }: { feed: ExperimentFeed }) {
+  const { source, data, warning, loading, sent } = feed;
+  const message = warning || data?.message;
   return <>
-    <div role="group" aria-label="实验来源" className="experiment-tabs">
-      {sources.map(value => <button type="button" key={value} aria-pressed={value === source}
-        onClick={() => setSource(value)}>{origins[value]}</button>)}
-    </div>
-    {connected ? <ExperimentList key={source} source={source} config={config} />
-      : <p className="computer-feedback" role="status">电脑未连接，实验状态未知。连接后请核对上次操作。</p>}
+    {message && <p className="computer-feedback" role="status">
+      {origins[source]} · {message}{warning && data && ' 正在显示上次记录，状态待核实。'}
+    </p>}
+    {sent && <p className="computer-feedback" role="status">
+      {origins[source]} · {submissionStatus(loading || warning ? undefined : data, sent)}
+    </p>}
   </>;
 }
 
-function ExperimentList({ config, source }: { config: RemoteConfig; source: ExperimentSource }) {
-  const [data, setData] = useState<ExperimentInventory>();
-  const [loading, setLoading] = useState(true);
-  const [warning, setWarning] = useState('');
+function FeedTime({ feed }: { feed: ExperimentFeed }) {
+  const { source, data, slow, warning } = feed;
+  return <small>{origins[source]} · {slow ? '仍在核对…' : data ? time(data.checkedAt) : warning ? '状态未知' : '正在核对…'}</small>;
+}
+
+function ExperimentList({ config }: { config: RemoteConfig }) {
+  const moreRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [more, setMore] = useState<'menu' | 'fleet'>();
   const [pick, setPick] = useState<Selection>();
   const [typed, setTyped] = useState('');
-  const [sent, setSent] = useState<Submitted>();
-  const generation = useRef(0);
-  const submitting = useRef(false);
-  const reading = useRef(false);
-  const live = source !== 'fleet' && data?.rows.some(row =>
-    (row.kind === 'detected' && row.state === 'observed') || (row.kind === 'cooperative' && row.state === 'running'));
-  const delay = warning || (data && !data.available) ? 60 : live ? (source === 'local' ? 5 : 10) : intervals[source];
-  const refresh = useCallback(async () => {
-    if (reading.current) return;
-    reading.current = true;
-    const ticket = ++generation.current;
-    setLoading(true);
-    setWarning('');
-    try {
-      const reply = await deviceRequest<ExperimentInventory>(config, 'experiments', { source, op: 'list' });
-      if (ticket !== generation.current) return;
-      if (!reply.ok || reply.source !== source || !Array.isArray(reply.rows)) throw new Error();
-      setData(reply);
-    } catch {
-      if (ticket !== generation.current) return;
-      setData(undefined);
-      setWarning('未能核实实验状态，请检查电脑连接后刷新。');
-    } finally {
-      if (ticket === generation.current) {
-        reading.current = false;
-        setLoading(false);
-      }
-    }
-  }, [config, source]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { if (!document.hidden) void refresh(); }, 0);
-    return () => {
-      ++generation.current;
-      reading.current = false;
-      clearTimeout(timer);
-    };
-  }, [refresh]);
-
-  // Poll only the open source. No operation is replayed on focus or retry.
-  useEffect(() => {
-    if (pick) return;
-    const check = () => {
-      if (!document.hidden && !submitting.current) void refresh();
-    };
-    document.addEventListener('visibilitychange', check);
-    const timer = !loading && !document.hidden ? window.setTimeout(check, delay * 1000) : undefined;
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
-  }, [refresh, loading, pick, delay, data]);
-
-  async function confirm() {
-    if (loading || reading.current || submitting.current || !pick || !data) return;
-    const req = confirmedExperiment(data, source, pick, typed);
-    if (!req || req.op === 'list') throw new Error('目标已变化，请重新选择。');
-    submitting.current = true;
-    const ticket = ++generation.current;
-    setSent(undefined);
-    setLoading(true);
-    try {
-      const reply = await deviceRequest<ExperimentReceipt>(config, 'experiments', req);
-      if (ticket !== generation.current) return;
-      if (!reply.ok || !reply.receipt) {
-        setWarning(reply.message || '没有收到操作回执，请刷新后核对。');
-        setData(undefined);
-        return;
-      }
-      setSent({ id: req.id, op: req.op, receipt: reply.receipt, message: reply.message });
-      void refresh();
-    } catch {
-      if (ticket !== generation.current) return;
-      setData(undefined);
-      setWarning('未收到提交回执。请刷新原实验核实，不会自动重试。');
-    } finally {
-      submitting.current = false;
-      if (ticket === generation.current) setLoading(false);
-    }
-  }
-
-  const count = data?.rows.filter(row => row.kind !== 'observed').length ?? 0;
-  const paused = data?.rows.some(row => ['externalPaused', 'paused'].includes(row.state));
+  const frozen = !!pick || !!more;
+  const local = useExperimentSource(config, 'local', frozen);
+  const remote = useExperimentSource(config, 'remote', frozen);
+  const feeds = [local, remote];
+  const sources = feeds.flatMap(feed => feed.data ? [{ data: feed.data, loading: feed.loading, stale: !!feed.warning }] : []);
+  const selected = feeds.find(feed => feed.source === pick?.row.source);
+  const canConfirm = !!pick && selected?.data && !selected.warning && !selected.loading && canSelect(selected.data, pick.row);
+  const waiting = feeds.some(feed => !feed.data && feed.loading);
+  const defer = useInitialSectionWait(waiting && feeds.every(feed => !feed.warning && !feed.data?.incomplete));
+  const showRows = sources.some(view => view.data.rows.length) || (!waiting && feeds.every(feed => !feed.warning));
   return <>
     <div className="experiment-head">
-      <div>
-        <span role="status">{submitting.current ? '正在提交…' : data?.available
-          ? (count ? count + ' 项 · ' : '') + '上次核对 ' + time(data.checkedAt)
-          : loading ? '正在核对' + origins[source] + '…' : '状态未知'}</span>
-        <small>{pick ? '确认操作期间暂停刷新' : '前台每 ' + delay + ' 秒自动核对'}</small>
-      </div>
-      <button type="button" disabled={loading} onClick={() => void refresh()}>{loading ? '刷新中' : '刷新'}</button>
+      <div><FeedTime feed={local} /><FeedTime feed={remote} /></div>
+      <button type="button" disabled={local.loading && remote.loading}
+        onClick={() => { void local.refresh(); void remote.refresh(); }}>刷新</button>
+      <button type="button" className="nav-icon-button" aria-label="更多" aria-haspopup="dialog"
+        onClick={() => { setMore('menu'); moreRef.current?.showModal(); }}><MoreIcon /></button>
     </div>
-    {(warning || data?.message) && <p className="computer-feedback" role="status">{warning || data?.message}</p>}
-    {sent && <p className="computer-feedback" role="status">{submissionStatus(loading ? undefined : data, sent)}</p>}
-    {data?.available && <ExperimentRows data={data} loading={loading} choose={choice => {
+    {feeds.map(feed => <FeedNotice key={feed.source} feed={feed} />)}
+    {!defer && showRows && <ExperimentRows sources={sources} choose={choice => {
       setTyped('');
       setPick(choice);
     }} />}
-    {data?.available && <p className="experiment-note">{source === 'fleet'
-      ? '这里显示调度记录。查看实际进程请切换到本机或远端。'
-      : data.discovery ? '自动识别的实验仅可查看。' + (paused ? '暂停期间进度通常不变。' : '') +
-        '未写入可核实进度的实验只显示进程状态。'
-        : '当前电脑仅提供已登记的实验。更新电脑后可自动识别。'}</p>}
+    <AssistantSettingsSheet dialogRef={moreRef} titleId={titleId} title={more === 'fleet' ? '科研调度记录' : '更多'}
+      closeLabel="关闭" className={more === 'fleet' ? 'experiment-schedule' : undefined} onClosed={() => setMore(undefined)}>
+      {more === 'menu' && <>
+        <button type="button" className="experiment-more" onClick={() => setMore('fleet')}>
+          科研调度记录<ChevronRightIcon aria-hidden="true" />
+        </button>
+        <p className="experiment-note">上方时间是最近核对时间。卡片内的时间来自实验记录。只有实验写入进度时才显示计数。</p>
+        <p className="experiment-note">自动识别的实验只读。进程仍在场时也可能正在等待，挂起期间进度通常不变。</p>
+      </>}
+      {more === 'fleet' && <Schedule config={config} />}
+    </AssistantSettingsSheet>
     {pick && <ConfirmationDialog title={labels[pick.op]} icon={<ExperimentIcon />} confirmLabel={labels[pick.op]}
       pendingLabel="正在提交…" tone={pick.op === 'end' ? 'danger' : 'normal'}
-      disabled={loading || (pick.op === 'end' && typed !== '结束')} onConfirm={confirm} onClose={() => setPick(undefined)}>
-      <strong>{origins[source]} · {pick.row.project} · {pick.row.title}</strong>
+      disabled={!canConfirm || (pick.op === 'end' && typed !== '结束')}
+      onConfirm={() => selected!.submit(pick, typed)} onClose={() => setPick(undefined)}>
+      <strong>{origins[pick.row.source]} · {pick.row.project} · {pick.row.title}</strong>
+      <p>{pick.row.displayTitle && pick.row.displayTitle + ' · '}编号 {pick.row.id.slice(0, 8)}</p>
       <p>{effects[pick.op]}</p>
       {pick.op === 'end' && <label className="experiment-challenge">输入「结束」确认
         <input value={typed} maxLength={12} autoComplete="off" onChange={e => setTyped(e.target.value)} />
@@ -144,60 +88,154 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
   </>;
 }
 
-function recordTime(at: number) {
-  const date = new Date(at * 1000);
-  return date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function Schedule({ config }: { config: RemoteConfig }) {
+  const feed = useExperimentSource(config, 'fleet');
+  const { data, warning, slow, loading, delay } = feed;
+  return <>
+    <div className="experiment-head">
+      <div>
+        <span role="status">{data ? '上次核对 ' + time(data.checkedAt) : loading ? '正在读取调度记录…' : '状态未知'}</span>
+        <small>{slow ? '查询较慢，可关闭后再查看' : loading ? '正在查询科研系统' : delay ? '每 60 秒自动核对' : '仅手动刷新'}</small>
+      </div>
+      <button type="button" disabled={loading} onClick={() => void feed.refresh()}>刷新</button>
+    </div>
+    <FeedNotice feed={feed} />
+    <p className="experiment-note">这里记录科研系统安排的轮次和已收结果。实际运行情况请看实验管理。</p>
+    {data && <ExperimentRows sources={[{ data, loading, stale: !!warning }]} choose={() => {}} />}
+  </>;
 }
 
-type RowProps = { data: ExperimentInventory; loading: boolean; choose: (selection: Selection) => void };
+function recordTime(at: number) {
+  return new Date(at * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
 
-export function ExperimentRows({ data, loading, choose }: RowProps) {
-  const groups = new Map<string, ExperimentItem[]>();
-  const registered: ExperimentItem[] = [];
-  for (const row of data.rows) {
-    if (row.kind === 'observed') { registered.push(row); continue; }
-    const group = groups.get(row.project);
-    if (group) group.push(row);
-    else groups.set(row.project, [row]);
+type Snapshot = { data: ExperimentInventory; loading: boolean; stale?: boolean };
+type Entry = { item: ExperimentItem; view: Snapshot; helpers: ExperimentItem[] };
+type Choose = (choice: Selection) => void;
+
+function groupOf({ item }: Entry) {
+  // An unavailable source keeps its last snapshot in place, without actions.
+  if (item.pending || ['failed', 'lost', 'unverified', 'stale', 'mixed', 'blocked', 'pending'].includes(item.state)) return 0;
+  if (['paused', 'externalPaused', 'waiting'].includes(item.state)) return 2;
+  if (!item.active || ['completed', 'ended', 'finished', 'closed', 'cancelled'].includes(item.state)) return 3;
+  return 1;
+}
+
+function projectsFor(sources: Snapshot[]) {
+  const projects = new Map<string, Entry[]>();
+  const registered: Entry[] = [];
+  for (const view of sources) {
+    for (const item of view.data.rows) {
+      const entry: Entry = { item, view, helpers: [] };
+      if (item.kind === 'observed') { registered.push(entry); continue; }
+      const title = item.projectTitle || item.project;
+      let project = projects.get(title);
+      if (!project) { project = []; projects.set(title, project); }
+      project.push(entry);
+    }
   }
+  const groups = [...projects].map(([title, list]) => {
+    const main = list.filter(({ item }) => !item.helper || item.kind !== 'detected');
+    const extra: Entry[] = [];
+    for (const entry of list) {
+      const { item } = entry;
+      if (!item.helper || item.kind !== 'detected') continue;
+      // Never guess an owner across machines, projects, or same-name runs.
+      const match = main.filter(({ item: parent }) => parent.source === item.source && parent.project === item.project &&
+        item.parentTitle && (parent.title === item.parentTitle || parent.title.startsWith(item.parentTitle + ' · ')));
+      if (match.length === 1) match[0].helpers.push(item);
+      else extra.push(entry);
+    }
+    const buckets: Entry[][] = [[], [], [], []];
+    for (const entry of main) buckets[groupOf(entry)].push(entry);
+    const first = buckets.findIndex(bucket => bucket.length);
+    return { title, buckets, extra, priority: first < 0 ? 4 : first };
+  });
+  groups.sort((a, b) => a.priority - b.priority);
+  return { groups, registered };
+}
+
+export function ExperimentRows({ sources, choose }: { sources: Snapshot[]; choose: Choose }) {
+  const { groups, registered } = projectsFor(sources);
+  const fleet = sources[0]?.data.source === 'fleet';
+  if (!groups.length && !registered.length) {
+    if (!sources.length || sources.some(({ data, stale }) => stale || !data.available || data.incomplete || data.discovery === 'unavailable')) return null;
+    return <p className="experiment-empty">{fleet ? '暂无调度记录' : sources.some(({ data }) => data.discovery)
+      ? '暂未识别到实验' : '暂无实验登记'}</p>;
+  }
+  const render = (entry: Entry) => <ExperimentCard key={entry.item.source + entry.item.id} entry={entry} choose={choose} />;
+  const fold = (title: string, entries: Entry[]) => entries.length > 0 && <details className="experiment-fold">
+    <summary>{title} · {entries.length}{entries.some(entry => entry.view.stale) ? ' · 待核实' : ''}</summary>
+    {entries.map(render)}
+  </details>;
   return <>
-    {!data.incomplete && !groups.size && !registered.length && data.discovery !== 'unavailable' &&
-      <p className="experiment-empty">{data.source === 'fleet' ? '暂无调度记录' : data.discovery
-        ? '暂未识别到实验' : '暂无实验登记'}</p>}
-    {[...groups].map(([project, rows]) => <section className="experiment-project" key={project}>
-      <h2>{project}</h2>
-      <div className="experiment-rows">{rows.map(row => {
-        const detected = row.kind === 'detected';
-        const measured = detected && row.progressUnit;
-        const bar = row.total > 0 && (row.kind === 'cooperative' || measured);
-        const detail = measured ? row.progressUnit === '%' ? row.current + '%'
-          : row.current + (row.total ? ' / ' + row.total : '') + ' ' + row.progressUnit : row.detail;
-        return <section key={row.id} className="experiment-entry" aria-label={row.title}>
-          <div className="experiment-label"><h3>{row.title}</h3><strong data-state={row.state}>{row.badge}</strong></div>
-          <div className="experiment-figures"><span>{detail}</span>{row.progressNote && <small>{row.progressNote}</small>}</div>
-          {bar && <progress aria-label="实验进度" aria-valuetext={detail} value={row.current} max={row.total} />}
-          {row.checkpointAt && <small>最近核验文件检查点 {recordTime(row.checkpointAt)}</small>}
-          {!detected && row.kind !== 'fleet' && <p>{row.advice}</p>}
-          {row.resources ? <details className="experiment-metrics">
-            <summary>{row.at ? '记录于 ' + recordTime(row.at) : '进程详情'}</summary>
-            <small>{row.resources}</small>
-          </details> : row.at ? <small>记录于 {recordTime(row.at)}</small> : null}
-          {canSelect(data, row) && !!row.actions.length && <div className="experiment-actions">
-            {row.actions.map(op => <button type="button" key={op} className="secondary-button" disabled={loading}
-              data-end={op === 'end'} aria-haspopup="dialog" onClick={() => choose({ row, op })}>{labels[op]}</button>)}
-          </div>}
-        </section>;
-      })}</div>
+    {groups.map(({ title, buckets: [issues, running, paused, finished], extra }) => <section className="experiment-project" key={title}>
+      <h2>{title}</h2>
+      <div className="experiment-rows">
+        {issues.map(render)}
+        {running.map(render)}
+        {fleet ? [...paused, ...finished].map(render) : <>
+          {fold('已暂停', paused)}
+          {fold('已结束', finished)}
+          {fold('辅助程序', extra)}
+        </>}
+      </div>
     </section>)}
-    {!!registered.length && <section className="experiment-project">
-      <h2>原登记进程</h2>
-      <div className="experiment-rows">{registered.map(row =>
-        <section className="experiment-entry" key={row.id} aria-label={row.title}>
-          <div className="experiment-label"><h3>{row.title}</h3><strong data-state={row.state}>{row.badge}</strong></div>
-          <div>{row.detail}</div>
-          {row.resources && <small>{row.resources}</small>}
-          <p>{row.advice}</p>
-        </section>)}</div>
-    </section>}
+    {!!registered.length && <details className="experiment-fold experiment-original">
+      <summary><h2>原登记进程 · 核验详情</h2></summary>
+      <p className="experiment-note">这里按进程核对，可能包含上方实验的子进程，不计入实验数量。</p>
+      <div className="experiment-rows">{registered.map(render)}</div>
+    </details>}
   </>;
+}
+
+function percentage(current: number, total: number) {
+  if (current === 0 || current === total) return current ? '100%' : '0%';
+  const ratio = current / total * 100;
+  if (ratio < 0.1) return '< 0.1%';
+  return Math.min(ratio, 99.9).toFixed(1) + '%';
+}
+
+function ExperimentCard({ entry: { view, item: row, helpers }, choose }: { entry: Entry; choose: Choose }) {
+  const { data, loading, stale } = view;
+  const detected = row.kind === 'detected';
+  const measured = detected && row.progressUnit;
+  const bar = row.total > 0 && row.current >= 0 && row.current <= row.total && (row.kind === 'cooperative' || measured);
+  const detail = measured ? row.progressUnit === '%' ? row.current + '%'
+    : row.current + (row.total ? ' / ' + row.total : '') + ' ' + row.progressUnit : row.detail;
+  const title = row.displayTitle || row.title;
+  const meta = row.at ? '记录于 ' + recordTime(row.at) : '进程详情';
+  const fleet = row.kind === 'fleet';
+  return <section className="experiment-entry" aria-label={origins[row.source] + ' · ' + title}>
+    <div className="experiment-label"><h3>{title}</h3>
+      <strong data-state={stale ? 'unverified' : row.state}>
+        {!fleet && origins[row.source] + ' · '}{stale ? '待核实' : row.badge}
+      </strong>
+    </div>
+    {row.kind !== 'observed' && !fleet && <p>{row.purpose || '用途待识别'}</p>}
+    <div className="experiment-figures">
+      <span>{detail}</span>
+      {bar && row.progressUnit !== '%' && <span className="experiment-percent">{percentage(row.current, row.total)}</span>}
+      {row.progressNote && <small>{row.progressNote}</small>}
+    </div>
+    {bar && <progress aria-label="实验进度" aria-valuetext={detail} value={row.current} max={row.total} />}
+    {row.checkpointAt && <small>最近核验文件检查点 {recordTime(row.checkpointAt)}</small>}
+    {!detected && !fleet && <p>{row.advice}</p>}
+    {fleet ? row.at && <small>{meta}</small> : <details className="experiment-metrics">
+      <summary>{meta}{helpers.length > 0 ? ' · 辅助 ' + helpers.length : ''}</summary>
+      <small>{row.project} · {row.title} · {row.id.slice(0, 8)}</small>
+      {row.resources && <small>{row.resources}</small>}
+      {helpers.map(helper => <div className="experiment-helper" key={helper.id}>
+        <p>{helper.displayTitle || helper.title} · {stale ? '待核实' : helper.badge}</p>
+        {helper.displayTitle && <small>{helper.title}</small>}
+        <small>{helper.purpose || '用途待识别'} · {helper.detail}</small>
+        {helper.at && <small>记录于 {recordTime(helper.at)}</small>}
+        {helper.resources && <small>{helper.resources}</small>}
+      </div>)}
+    </details>}
+    {!stale && canSelect(data, row) && !!row.actions.length && <div className="experiment-actions">
+      {row.actions.map(op => <button type="button" key={op} className="secondary-button" disabled={loading}
+        data-end={op === 'end'} aria-haspopup="dialog" onClick={() => choose({ row, op })}>{labels[op]}</button>)}
+    </div>}
+  </section>;
 }

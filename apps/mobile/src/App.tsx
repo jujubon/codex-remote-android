@@ -66,7 +66,8 @@ import './interaction-feedback.css';
 import './landscape.css';
 import { SetupScreen } from './components/SetupScreen';
 import { ThreadList, type ThreadListPosition } from './components/ThreadList';
-import { CopilotScreen, type CopilotOverview } from './components/CopilotScreen';
+import { useCopilotSession } from './hooks/useCopilotSession';
+import { CopilotScreen } from './components/CopilotScreen';
 import { TrainingScreen } from './components/TrainingScreen';
 import { TodoScreen } from './components/TodoScreen';
 import { ConversationScreen } from './components/ConversationScreen';
@@ -149,7 +150,6 @@ export function App() {
   const switchOrigin = useRef<string | null>(null);
   const [copilotConversation, setCopilotConversation] = useState<string>();
   const [copilotProject, setCopilotProject] = useState<{ scope: string; login: string; name: string }>();
-  const [copilotOverview, setCopilotOverview] = useState<CopilotOverview>();
   const copilotFromWorkbench = useRef(false);
   const [taskPowerThreadId, setTaskPowerThreadId] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
@@ -177,9 +177,11 @@ export function App() {
   const activityConfig = !pairedDevice && remote.phase === 'connected' && visiblePage === 'workbench' && !remote.selectedThreadId ? deviceConfig : undefined;
   const copilotSupported = !pairedDevice && (compareReleaseVersions(remote.hostVersion, '1.19.0') ?? -1) >= 0;
   const needsCopilotThreads = visiblePage === 'todos' || (hubPage !== undefined && hubPage !== 'workbench');
+  const copilotSession = useCopilotSession(copilotSupported && remote.phase === 'connected'
+    ? deviceConfig ?? undefined : undefined, remote.lastConnectedAt);
   const workbenchActivity = useWorkbenchActivity(activityConfig, config ? cacheScope(config.serverUrl, config.pairingToken) : '',
-    remote.mailRevision, copilotSupported, !pairedDevice && remote.phase === 'connected'
-      && (needsCopilotThreads || remote.selectedThreadId) ? deviceConfig : undefined, needsCopilotThreads);
+    remote.mailRevision, activityConfig || needsCopilotThreads || remote.selectedThreadId ? copilotSession : undefined,
+    needsCopilotThreads);
   const { copilotUsage, refreshCopilot, copilotLogin } = workbenchActivity;
   const messageScope = config ? cacheScope(config.serverUrl, config.pairingToken) : '';
   const transfers = useTransferDesk(canTransfer ? messageScope : '', deviceConfig,
@@ -444,7 +446,6 @@ export function App() {
     antigravityPosition.current = emptyListPosition();
     setShowSettings(false);
     setConfig(null);
-    setCopilotOverview(undefined);
     setInboxSelection(undefined);
     setAttention(undefined);
     workbenchScroll.current = 0;
@@ -597,7 +598,6 @@ export function App() {
           if (config?.serverUrl !== saved.serverUrl || config?.pairingToken !== saved.pairingToken) {
             setTrainingPhotoEvidence(undefined);
             void stopCrossNetworkReader();
-            setCopilotOverview(undefined);
             setCopilotProject(undefined);
             setCopilotConversation(undefined);
             setShowNewThread(false);
@@ -928,7 +928,7 @@ export function App() {
             focusMessageId={messageFocus?.assistant === 'copilot' && messageFocus.threadId === copilotConversation
               ? messageFocus.messageId : undefined}
             reviewTargets={reviewTargets} onReviewDraft={beginReview} reviewDraft={copilotReview}
-            initialOverview={copilotOverview} onOverviewChange={setCopilotOverview}
+            session={copilotSession}
             projects={copilotProjects} initialProject={copilotProject}
             returningFromThread={returningToList} conversationId={copilotConversation} onConversation={id => {
               setCopilotProject(undefined);

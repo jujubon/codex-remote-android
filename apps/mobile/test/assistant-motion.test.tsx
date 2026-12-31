@@ -26,7 +26,7 @@ describe('assistant browsing', () => {
     const props = {
       config: { serverUrl: 'https://example.test', pairingToken: 'fixture' }, phase: 'connected' as const, phaseDetail: '',
       pairedDevice: false, projects: [], onChangeAssistant: vi.fn(), onReconnect: vi.fn(), onConversation: vi.fn(),
-      onOverviewChange: vi.fn(), manageConversations: true, allowAttachments: true,
+      manageConversations: true, allowAttachments: true,
     };
     expect(renderToStaticMarkup(<CopilotScreen {...props} />)).not.toContain('data-returning-from-thread');
     expect(renderToStaticMarkup(<CopilotScreen {...props} returningFromThread />)).toContain('data-returning-from-thread="true"');

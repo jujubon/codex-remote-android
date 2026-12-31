@@ -2,21 +2,17 @@ import { loadPersonalTodos, type PersonalTodo } from '../lib/personalTodos';
 import { loadTraining } from '../lib/trainingStore';
 import { useEffect, useMemo, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
-import type { CopilotOverview } from '../components/CopilotScreen';
+import { useCopilotSnapshot, type CopilotSession } from './useCopilotSession';
 import type { RemoteConfig } from '../lib/configStore';
 import { deviceRequest } from '../lib/deviceTools';
 import { cacheScope } from '../lib/remoteCache';
 import { copilotVisibilityScope, readThreadVisibility } from '../lib/hiddenProjects';
 
 type MailSummary = { configured: boolean; recent: number; pending: number };
-type CopilotThreads = NonNullable<CopilotOverview['threads']>;
 
-export function useWorkbenchActivity(config: RemoteConfig | null | undefined, scope: string, mailRevision: number, copilotAvailable: boolean,
-  targetConfig?: RemoteConfig | null, todoSources = false) {
+export function useWorkbenchActivity(config: RemoteConfig | null | undefined, scope: string, mailRevision: number,
+  session?: CopilotSession, todoSources = false) {
   const [mail, setMail] = useState<{ scope: string; summary?: MailSummary; tasks?: MailTodo[] }>();
-  const [copilot, setCopilot] = useState<{ session: object; login?: string; threads?: CopilotThreads }>();
-  const [usage, setUsage] = useState<{ session: object; login?: string; checkedAt?: number; quotas?: CopilotOverview['quotas']; status: string }>();
-  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     if (!config) return;
@@ -31,72 +27,25 @@ export function useWorkbenchActivity(config: RemoteConfig | null | undefined, sc
     return () => { active = false; };
   }, [config, scope, mailRevision]);
 
-  // Returning from a conversation, reconnecting, or changing routes requires a fresh account check.
-  const session = useMemo(() => ({ device: config ?? targetConfig, loadUsage: !!config, loadThreads: !!config || todoSources }),
-    [config, targetConfig, todoSources, scope, copilotAvailable, revision]);
-  useEffect(() => {
-    const device = session.device;
-    if (!device || !copilotAvailable) return;
-    let active = true;
-    let poll = 0;
-    const refresh = () => { if (active && !document.hidden) setRevision(value => value + 1); };
-    document.addEventListener('visibilitychange', refresh);
-    const unavailable = '额度暂不可用，可点击刷新重试。';
-    const status = () => deviceRequest<CopilotOverview['account']>(device, 'copilot/status');
-    const failed = () => {
-      if (!active) return;
-      setCopilot({ session, threads: [] });
-      setUsage({ session, status: unavailable });
-      window.clearTimeout(poll);
-      poll = window.setTimeout(refresh, 20_000);
-    };
-    const load = async (includeUsage: boolean) => {
-      if (!active || document.hidden) return;
-      const account = await status();
-      if (!active) return;
-      const login = account.login;
-      if (account.state !== 'connected' || !login) {
-        setCopilot({ session, threads: [] });
-        setUsage({ session, status: account.state === 'unconfigured' ? '请先在电脑配置 Copilot。' : '请在助手页连接 GitHub Copilot。' });
-        return;
-      }
-      setCopilot(old => old?.session === session && old.login === login ? old : { session, login });
-      if (!session.loadThreads) return;
-      setUsage(old => old?.session === session && old.login === login ? old : { session, login, status: '正在读取额度…' });
-      const loadUsage = includeUsage && session.loadUsage;
-      const [listed, quota] = await Promise.allSettled([
-        deviceRequest<{ threads: CopilotThreads }>(device, 'copilot/threads'),
-        loadUsage ? deviceRequest<{ quotas: NonNullable<CopilotOverview['quotas']> }>(device, 'copilot/usage') : undefined,
-      ]);
-      if (!active) return;
-      const check = await status();
-      if (!active) return;
-      if (check.state !== 'connected' || check.login !== login) { refresh(); return; }
-      if (loadUsage) {
-        const quotas = quota.status === 'fulfilled' ? quota.value?.quotas : undefined;
-        setUsage({ session, login, checkedAt: quotas ? Date.now() : undefined, quotas,
-          status: !quotas ? unavailable : quotas.length ? '' : 'GitHub 暂未提供额度数据。' });
-      }
-      const visibility = readThreadVisibility(copilotVisibilityScope(scope, cacheScope(device.serverUrl, device.pairingToken), login));
-      const threads = listed.status === 'fulfilled' ? listed.value.threads : [];
-      setCopilot(previous => listed.status === 'rejected' && previous?.session === session && previous.login === login
-        ? { session, login, threads: previous.threads?.filter(t => visibility('copilot:' + t.id, t.project))
-          .map(t => ({ ...t, state: undefined, startedAt: undefined, saveFailed: undefined })) }
-        : { session, login, threads: threads.filter(t => visibility('copilot:' + t.id, t.project)) });
-      if (listed.status === 'rejected' || threads.some(t => t.state === 'running')) {
-        poll = window.setTimeout(() => { void load(false).catch(failed); }, listed.status === 'rejected' ? 20_000 : 6000);
-      }
-    };
-    void load(true).catch(failed);
-    return () => { active = false; window.clearTimeout(poll); document.removeEventListener('visibilitychange', refresh); };
-  }, [session, scope, copilotAvailable]);
+  const snapshot = useCopilotSnapshot(session, config ? 'overview' : todoSources ? 'threads' : 'status');
+  const { account, threads, quotas } = snapshot.overview ?? {};
+  const login = account?.state === 'connected' ? account.login : undefined;
+  // Keep the full list in the shared session. Hidden projects and chats
+  // belong to each view's current host and account preferences.
+  const visible = useMemo(() => {
+    if (!session || !login || !threads) return;
+    const { device } = session;
+    const visibility = readThreadVisibility(copilotVisibilityScope(scope, cacheScope(device.serverUrl, device.pairingToken), login));
+    return threads.filter(t => visibility('copilot:' + t.id, t.project));
+  }, [scope, session, threads, login]);
 
   return {
     mail: mail?.scope === scope ? mail : undefined,
-    copilotLogin: copilot?.session === session ? copilot.login : undefined,
-    copilotUsage: usage?.session === session ? usage : undefined,
-    refreshCopilot: () => setRevision(value => value + 1),
-    copilotThreads: copilot?.session === session ? copilot.threads : undefined,
+    copilotLogin: login,
+    copilotUsage: account || snapshot.statusError ? { login, quotas, checkedAt: snapshot.checkedAt,
+      status: snapshot.quotaStatus ?? '正在读取额度…' } : undefined,
+    refreshCopilot: () => void session?.read('overview'),
+    copilotThreads: visible ?? (account && !login || snapshot.statusError || snapshot.listError ? [] : undefined),
   };
 }
 

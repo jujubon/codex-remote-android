@@ -11,7 +11,6 @@ describe('Copilot workbench project handoff', () => {
     const html = renderToStaticMarkup(<CopilotScreen config={{ serverUrl: 'https://fixture.test', pairingToken: 'test' }}
       phase="connected" phaseDetail="" pairedDevice={false} projects={visible} draftScope="first" initialProject={initial}
       conversationId="new" onConversation={vi.fn()} onChangeAssistant={vi.fn()} onReconnect={vi.fn()}
-      initialOverview={{ account: { state: 'connected', login: 'alice' } }} onOverviewChange={vi.fn()}
       manageConversations allowAttachments />);
     expect(html).toContain('正在核对 Copilot 账号');
     expect(html).not.toMatch(/Research|composer-input/);

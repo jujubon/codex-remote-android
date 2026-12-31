@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExperimentInventory, ExperimentItem, ExperimentOperation, ExperimentReceipt, ExperimentRequest, ExperimentSource } from "@codex-mobile/protocol";
 import { asRecord } from "./gateway-values.js";
+import { describeRun } from "./experiment-catalog.js";
 import { experimentSources } from "./experiment-sources.js";
 
 const verbs = { hold: "暂停后续", allow: "允许后续", pause: "暂停实验", resume: "继续实验", end: "结束实验" };
@@ -188,12 +189,14 @@ export class Experiments {
       const data = asRecord(await this.platform.request(source, { source, op: "list" }, config));
       const raw = source === "fleet" ? data?.slots : data?.rows;
       if (!data || !Array.isArray(raw) || (source !== "fleet" && data.ok !== true)) return unavailable("未收到有效状态，请稍后重试。");
+      const catalog = source === "fleet" ? undefined : await this.platform.readCatalog();
       const rows: ExperimentItem[] = [];
       const seen = new Set<string>();
       let incomplete = data.incomplete === true || raw.length > 150 || !!(Array.isArray(data.issues) && data.issues.length);
       for (const value of raw.slice(0, 150)) {
         const item = source === "fleet" ? fleetItem(value) : mapItem(value, source);
         if (!item || seen.has(item.id)) { incomplete = true; continue; }
+        describeRun(item, catalog);
         rows.push(item);
         seen.add(item.id);
       }
@@ -206,7 +209,11 @@ export class Experiments {
         titles.set(key, group);
       }
       for (const group of titles.values()) if (group.length > 1)
-        for (const item of group) item.title += " · " + item.id.slice(0, 6);
+        for (const item of group) {
+          const suffix = " · " + item.id.slice(0, 6);
+          item.title += suffix;
+          if (item.displayTitle) item.displayTitle += suffix;
+        }
       if (incomplete) for (const item of rows) { item.actions = []; delete item.target; }
       const discovery = source !== "fleet" &&
         (data.discovery === "ok" || data.discovery === "partial" || data.discovery === "unavailable")

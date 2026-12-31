@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { catalogFrom } from "../src/experiment-catalog.js";
 import { Experiments, parseExperimentRequest } from "../src/experiments.js";
 import { experimentRoots, sourcesFrom, type Sources } from "../src/experiment-sources.js";
 import { canAccessHttp } from "../src/device-permissions.js";
@@ -11,11 +12,60 @@ const row = { id, target, kind: "cooperative", label: "Test\nRun", project: "Fix
 const response = { ok: true, rows: [row] };
 const config = sourcesFrom({ version: 1, remote: { alias: "lab", config: "D:\\fixed\\ssh" },
   fleet: { folder: "D:\\scheduler", digest: "a".repeat(64) } });
-function mock(settings: Sources = config) {
+function mock(settings: Sources = config, catalog?: ReturnType<typeof catalogFrom>) {
   const request = vi.fn(async (): Promise<unknown> => response);
-  const manager = new Experiments({ configured: true, readConfig: async () => settings, request });
+  const manager = new Experiments({ configured: true, readCatalog: async () => catalog, readConfig: async () => settings, request });
   return { manager, request };
 }
+
+describe("local experiment descriptions", () => {
+  const run = { title: "branch · trial", displayTitle: "试跑", purpose: "比较两个方案", helper: true, parentTitle: "worker" };
+  const project = { source: "local", project: "Fixture", projectTitle: "试验项目", runs: [run] };
+  const catalog = catalogFrom({ version: 1, projects: [project] });
+  const sample = { ...row, label: run.title, kind: "detected", state: "observed", displayTitle: "spoof", helper: true };
+
+  it("only maps the exact source, project and run; always retains technical names and read-only controls", async () => {
+    const { request, manager } = mock(config, catalog);
+    request.mockResolvedValue({ ok: true, rows: [sample, { ...sample, id: "3".repeat(32), label: "branch · other" },
+      { ...sample, id: "4".repeat(32), project: "Other" }] });
+    const result = await manager.handle({ op: "list", source: "local" });
+    expect(result).toMatchObject({ rows: [
+      { ...run, projectTitle: "试验项目", actions: [], state: "observed" },
+      { title: "branch · other", projectTitle: "试验项目" }, { project: "Other" },
+    ] });
+    if (!("rows" in result)) throw Error();
+    for (const item of result.rows.slice(1)) {
+      expect(item.displayTitle).toBeUndefined();
+      expect(item.helper).toBeUndefined();
+    }
+    const remote = JSON.stringify(await manager.handle({ op: "list", source: "remote" }));
+    expect(remote).not.toMatch(/试验项目|试跑|spoof|helper|parentTitle/);
+  });
+
+  it("never copies controls from catalog entries or renames controllable tasks", async () => {
+    const untrusted = catalogFrom({ version: 1, projects: [{ ...project, runs: [{ ...run, target, actions: ["end"], state: "failed" }] }] });
+    const { request, manager } = mock(config, untrusted);
+    request.mockResolvedValue({ ok: true, rows: [sample, { ...row, label: run.title, id: "3".repeat(32) }] });
+    const result = await manager.handle({ op: "list", source: "local" });
+    if (!("rows" in result)) throw Error();
+    expect(result.rows[0]).toMatchObject({ state: "observed", actions: [], displayTitle: run.displayTitle });
+    expect(result.rows[0].target).toBeUndefined();
+    expect(result.rows[1].displayTitle).toBeUndefined();
+    expect(result.rows[1].actions).toContain("pause");
+  });
+
+  it("keeps separate instances distinct and discards ambiguous or invalid catalogs", async () => {
+    const { request, manager } = mock(config, catalog);
+    request.mockResolvedValue({ ok: true, rows: [sample, { ...sample, id: "3".repeat(32) }] });
+    expect(await manager.handle({ op: "list", source: "local" })).toMatchObject({ rows: [
+      { displayTitle: "试跑 · 111111" }, { displayTitle: "试跑 · 333333" },
+    ] });
+    for (const projects of [[project, project], [{ ...project, runs: [run, run] }], [{ ...project, source: "fleet" }],
+      [{ ...project, runs: [{ ...run, purpose: "x\ny" }] }], [{ ...project, runs: [{ ...run, helper: false }] }]]) {
+      expect(catalogFrom({ version: 1, projects })).toBeUndefined();
+    }
+  });
+});
 
 describe("owner experiment controls", () => {
   it("limits access to the owner even for a fully paired device and guards replacement", () => {

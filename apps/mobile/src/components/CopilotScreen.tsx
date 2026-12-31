@@ -1,3 +1,4 @@
+import { useCopilotSnapshot, type CopilotSession } from '../hooks/useCopilotSession';
 import { CopilotUsage, copilotQuotaSummary, type Quota } from './CopilotUsage';
 export { CopilotUsage, copilotQuotaSummary };
 import { Capacitor } from '@capacitor/core';
@@ -71,7 +72,7 @@ export function copilotProjectChoice(current: ProjectChoice | null | undefined, 
 }
 
 export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projects, onChangeAssistant, onConversationSearch, onReconnect, conversationId, onConversation,
-  returningFromThread, initialOverview, onOverviewChange, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft, listPosition }: {
+  returningFromThread, session, manageConversations, allowAttachments, draftScope, initialProject, reviewDraft, focusScope, focusMessageId, reviewTargets, onReviewDraft, listPosition }: {
   listPosition?: RefObject<ThreadListPosition>;
   returningFromThread?: boolean;
   initialProject?: ProjectTarget;
@@ -91,21 +92,17 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   onReconnect: () => void;
   conversationId?: string;
   onConversation: (id?: string) => void;
-  initialOverview?: CopilotOverview;
-  onOverviewChange: (overview: CopilotOverview) => void;
+  session?: CopilotSession;
   manageConversations: boolean;
   allowAttachments: boolean;
 }) {
-  const [overview, setOverview] = useState(() => initialOverview);
   const [readIssue, setReadIssue] = useState('');
   const [conversation, setConversation] = useState<Conversation>();
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [statusError, setStatusError] = useState('');
   const [error, setError] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [quotaStatus, setQuotaStatus] = useState('');
   const [projectChoice, setProjectChoice] = useState<ProjectChoice | null>();
   const [draftModel, setDraftModel] = useState('auto');
   const [modelsBusy, setModelsBusy] = useState(false);
@@ -119,17 +116,16 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const follow = useRef(true);
   const modelSheet = useRef<HTMLDialogElement>(null);
   const actionSheet = useRef<HTMLDialogElement>(null);
-  const listRevision = useRef(0);
   const deletedConversation = useRef<string>(undefined);
   const online = phase === 'connected' && !pairedDevice;
-  // A delayed status reply from a previous connection must not unlock a new
-  // one, even when the app reconnects to exactly the same URL.
-  const connection = useMemo(() => ({ online, config }), [online, config]);
+  const connection = online && session?.device === config ? session : undefined;
+  const snapshot = useCopilotSnapshot(connection, conversationId === undefined ? 'overview' : 'entry');
   const activeConnection = useRef(connection);
   useLayoutEffect(() => { activeConnection.current = connection; }, [connection]);
-  const [verifiedConnection, setVerifiedConnection] = useState<typeof connection>();
-  const statusChecked = online && verifiedConnection === connection;
-  const { account, threads, quotas, models } = (statusChecked ? overview : undefined) ?? {};
+  const { overview, statusError } = snapshot;
+  const statusChecked = !!overview;
+  const { account, threads, quotas, models } = overview ?? {};
+  const quotaStatus = snapshot.quotaStatus ?? '正在读取额度…';
   const login = account?.state === 'connected' ? account.login : undefined;
   const routeScope = cacheScope(config.serverUrl, config.pairingToken);
   const hostScope = draftScope ?? routeScope;
@@ -184,13 +180,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   const model = conversationId === 'new' ? draftModel : selected?.model ?? 'auto';
   const modelLabel = models?.find(option => option.id === model)?.name ?? (model === 'auto' ? '自动' : model);
 
-  const setAccount = useCallback((next: Account) => {
-    if (activeConnection.current !== connection) return;
-    setOverview(current => next.state === 'connected' && current?.account.state === 'connected' && next.login === current.account.login
-      ? { ...current, account: next } : { account: next });
-    setVerifiedConnection(connection);
-    setStatusError('');
-  }, [connection]);
+  const setAccount = (next: Account) => {
+    if (activeConnection.current === connection) connection?.reset(next);
+  };
 
   useLayoutEffect(() => {
     setConversation(undefined);
@@ -206,76 +198,15 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     setSearchOpen(false);
   }, [conversationId, connection, login]);
 
-  useEffect(() => {
-    if (statusChecked && overview && overview.account.state !== 'pending') onOverviewChange(overview);
-  }, [statusChecked, overview, onOverviewChange]);
-
-  const refreshStatus = useCallback(async () => {
-    const current = await request<Account>('status');
-    setAccount(current);
-    return current;
-  }, [request, setAccount]);
-
-  // These endpoints historically return unlabelled data. Verify ownership
-  // again after reading so a concurrent GitHub switch cannot mix two logins.
-  const sameLogin = useCallback(async (stillCurrent: () => boolean) => {
-    const current = await request<Account>('status');
-    if (!stillCurrent() || activeConnection.current !== connection) return false;
-    if (login && current.state === 'connected' && current.login === login) return true;
-    setAccount(current);
-    return false;
-  }, [connection, login, request, setAccount]);
-
-  const retryStatus = statusError && online && <button className="secondary-button" type="button" onClick={() => {
-    setStatusError('');
-    void refreshStatus().catch(error => setStatusError(failure(error)));
-  }}>重试</button>;
+  const refreshStatus = () => connection?.read(conversationId === undefined ? 'overview' : 'status');
+  const retryStatus = statusError && online && <button className="secondary-button" type="button"
+    onClick={() => void refreshStatus()}>重试</button>;
 
   useEffect(() => {
-    if (!online) return;
-    let live = true;
-    async function load() {
-      try {
-        const current = await request<Account>('status');
-        if (live) setAccount(current);
-      } catch (error) {
-        if (live) setStatusError(failure(error));
-      }
-    }
-    void load();
-    return () => { live = false; };
-  }, [online, request, setAccount]);
-
-  useEffect(() => {
-    if (!online || account?.state !== 'pending') return;
-    let timer: number;
-    let live = true;
-    async function check() {
-      try {
-        const current = await request<Account>('status');
-        if (!live) return;
-        setAccount(current);
-        setError('');
-        if (current.state !== 'pending') return;
-      } catch (error) { if (live) setError(failure(error)); }
-      if (live) timer = window.setTimeout(check, 1900);
-    }
-    timer = window.setTimeout(check, 1900);
-    return () => { live = false; clearTimeout(timer); };
-  }, [online, request, account?.state, setAccount]);
-
-  useEffect(() => {
-    if (!canChat || conversationId !== undefined) return;
-    let live = true;
-    const revision = listRevision.current;
-    const currentList = () => live && revision === listRevision.current;
-    void request<{ threads: Thread[] }>('threads').then(async data => {
-      if (!currentList() || !await sameLogin(currentList)) return;
-      setOverview(current => current?.account.state === 'connected' && current.account.login === login
-        ? { ...current, threads: data.threads } : current);
-    }).catch(error => { if (live) setError(failure(error)); });
-    return () => { live = false; };
-  }, [canChat, request, conversationId, login, sameLogin]);
+    if (!connection || account?.state !== 'pending') return;
+    const timer = window.setTimeout(() => void connection.read('overview'), 1900);
+    return () => window.clearTimeout(timer);
+  }, [connection, account]);
 
   useEffect(() => {
     if (!canChat || !conversationId || conversationId === 'new') return;
@@ -319,27 +250,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     return () => { live = false; clearTimeout(timer); };
   }, [canChat, conversationId, running, request, account?.login]);
 
-  const quotaRequest = useRef(0);
-  const refreshQuotas = useCallback(async () => {
-    if (!canChat) return;
-    const sequence = ++quotaRequest.current;
-    setQuotaStatus('正在读取额度…');
-    try {
-      const { quotas } = await request<{ quotas: Quota[] }>('usage');
-      if (sequence !== quotaRequest.current || !await sameLogin(() => sequence === quotaRequest.current)) return;
-      setOverview(current => current?.account.state === 'connected' && current.account.login === login
-        ? { ...current, quotas } : current);
-      setQuotaStatus(quotas.length ? '' : 'GitHub 暂未提供额度数据。');
-    } catch {
-      if (sequence === quotaRequest.current) setQuotaStatus('额度暂不可用，可点击刷新重试。');
-    }
-  }, [login, canChat, request, sameLogin]);
-
-  useEffect(() => {
-    if (conversationId !== undefined) return;
-    void refreshQuotas();
-    return () => { quotaRequest.current++; };
-  }, [conversationId, refreshQuotas]);
+  const refreshQuotas = () => canChat && connection?.read('overview');
 
   useLayoutEffect(() => {
     const element = feed.current;
@@ -412,8 +323,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     const login = account?.login;
     try {
       const result = await request<{ models: Model[] }>('models', { refresh });
-      setOverview(current => current?.account.state === 'connected' && current.account.login === login
-        ? { ...current, models: result.models } : current);
+      connection?.update(login, current => ({ ...current, models: result.models }));
     } catch (error) { setModelError(failure(error)); }
     finally { setModelsBusy(false); }
   }
@@ -433,16 +343,14 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
 
   async function renameChat(id: string, title: string) {
     const updated = await request<Conversation>('rename', { threadId: id, title, paged: true });
-    listRevision.current++;
     setConversation(current => current?.id === id ? { ...current, title: updated.title } : current);
-    setOverview(current => current && { ...current, threads: current.threads?.map(thread =>
-      thread.id === id ? { ...thread, title: updated.title } : thread) });
+    connection?.update(login, current => ({ ...current, threads: current.threads?.map(thread =>
+      thread.id === id ? { ...thread, title: updated.title } : thread) }));
   }
 
   async function deleteChat(id: string) {
     await request('delete', { threadId: id, confirm: true });
-    listRevision.current++;
-    setOverview(current => current && { ...current, threads: current.threads?.filter(thread => thread.id !== id) });
+    connection?.update(login, current => ({ ...current, threads: current.threads?.filter(thread => thread.id !== id) }));
     setConversation(current => current?.id === id ? undefined : current);
     if (conversationId === id) deletedConversation.current = id;
   }
@@ -502,7 +410,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
     } catch (error) {
       if (activeDraft.current !== draftKey || activeConnection.current !== connection) return false;
       setError(failure(error));
-      void refreshStatus().catch(() => {});
+      void refreshStatus();
       return false;
     }
   }
@@ -529,8 +437,9 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
         </header>
         <div className="copilot-list-state"><p role="status">{issue}</p>{retryStatus}
           {online && !statusError && (readIssue || entry.mismatch) && <button type="button" className="secondary-button" onClick={() => {
-            setVerifiedConnection(undefined);
-            void refreshStatus().catch(reason => setStatusError(failure(reason)));
+            connection?.reset();
+            setReadIssue('');
+            void refreshStatus();
           }}>重新核对账号</button>}
         </div>
       </main>;
@@ -622,7 +531,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
   }
 
   const featuredQuota = copilotQuotaSummary(quotas);
-  const waitingForThreads = !pairedDevice && !error && !statusError &&
+  const waitingForThreads = !pairedDevice && !error && !statusError && !snapshot.listError &&
     ((!account && (online || phase === 'connecting')) || (canChat && !threads));
   const listEmpty = <div className="copilot-list-state">
       {pairedDevice ? <div className="copilot-card"><h2>使用主设备连接</h2><p>GitHub 授权和 Copilot 对话当前仅向电脑的主配对设备开放。</p></div>
@@ -649,7 +558,7 @@ export function CopilotScreen({ config, phase, phaseDetail, pairedDevice, projec
             {accountBusy ? '正在获取设备码…' : '连接 GitHub'}</button>
         </section> : null}
     </div>;
-  const issue = error || statusError || account?.message;
+  const issue = error || statusError || snapshot.listError || account?.message;
   return <>
     <ThreadList accountKey={account?.login ?? 'copilot'} assistant="copilot" onChangeAssistant={onChangeAssistant}
       onConversationSearch={onConversationSearch}

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Composer, type ReviewDraftMemory } from '../src/components/Composer';
 import { CopilotScreen, copilotEntry, retryCopilotRead } from '../src/components/CopilotScreen';
+import { CopilotSession } from '../src/hooks/useCopilotSession';
 import { copilotBookmarkScope } from '../src/lib/messageBookmarks';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -11,10 +12,13 @@ const cached = {
   threads: [{ id: 'old', title: 'previous-title', updatedAt: 1 }],
   quotas: [{ id: 'chat', remaining: 72, unlimited: false }],
 };
+const oldRoute = new CopilotSession({ serverUrl: 'https://old.test', pairingToken: 'old' });
+oldRoute.reset(cached.account);
+oldRoute.update(cached.account.login, () => cached);
 const props = {
   config: { serverUrl: 'https://example.test', pairingToken: 'fixture' }, phase: 'connected' as const, phaseDetail: '',
   pairedDevice: false, projects: [], onChangeAssistant: vi.fn(), onReconnect: vi.fn(), onConversation: vi.fn(),
-  initialOverview: cached, onOverviewChange: vi.fn(), manageConversations: true, allowAttachments: true,
+  session: oldRoute, manageConversations: true, allowAttachments: true,
 };
 
 describe('Copilot connection and message scope', () => {
@@ -22,6 +26,16 @@ describe('Copilot connection and message scope', () => {
     const html = renderToStaticMarkup(<CopilotScreen {...props} />);
     expect(html).toContain('正在读取 Copilot 状态');
     expect(html).not.toMatch(/previous-user|previous-title|72%/);
+  });
+
+  it('blocks a local snapshot while reconnecting or paired as a secondary device', () => {
+    const current = new CopilotSession(props.config);
+    current.reset(cached.account);
+    current.update(cached.account.login, () => cached);
+    const offline = renderToStaticMarkup(<CopilotScreen {...props} session={current} phase="connecting" />);
+    expect(offline).not.toMatch(/previous-user|previous-title|72%/);
+    const secondary = renderToStaticMarkup(<CopilotScreen {...props} session={current} pairedDevice />);
+    expect(secondary).not.toMatch(/previous-user|previous-title|72%/);
   });
 
   it('never falls back to the old ordinary draft while a review is awaiting login confirmation', () => {
