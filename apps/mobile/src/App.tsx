@@ -45,7 +45,7 @@ import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
 import { useAntigravityModels } from './hooks/useAntigravityModels';
 import { useStartupUpdate } from './hooks/useStartupUpdate';
-import { useWorkbenchActivity } from './hooks/useWorkbenchActivity';
+import { useWorkbenchActivity, useWorkbenchStartup } from './hooks/useWorkbenchActivity';
 import { useAndroidEntryNavigation } from './hooks/useAndroidEntryNavigation';
 import { publishWidgetTraining } from './lib/todayWidget';
 import { loadTraining } from './lib/trainingStore';
@@ -527,7 +527,12 @@ export function App() {
   }, [trainingScope, localNotes, homePage, pairedDevice]);
 
   const sceneReady = useInitialSceneReady();
-  if (!sceneReady || config === undefined || (config && !remote.ready && !showSettings)) {
+  const openingWorkbench = useWorkbenchStartup(remote.ready ? messageScope : '',
+    visiblePage === 'workbench' && !showSettings && !remote.selectedThreadId && !hubPage && !notificationTarget &&
+    (remote.phase === 'idle' || remote.phase === 'connecting' || remote.phase === 'connected') &&
+    (!remote.threadIndexReady ? !remote.threads.length
+      : copilotSupported && workbenchActivity.copilotThreads === undefined));
+  if (openingWorkbench || !sceneReady || config === undefined || (config && !remote.ready && !showSettings)) {
     return (
       <main className="loading-screen">
         <img src="/logo.svg?v=5" alt="" className="brand-mark" />
@@ -822,13 +827,16 @@ export function App() {
             quotas={{
               copilot: copilotSupported ? {
                 ...copilotQuotaSummary(copilotUsage?.quotas), checkedAt: copilotUsage?.checkedAt,
-                refresh: copilotUsage?.status.startsWith('正在') ? undefined : refreshCopilot,
+                pending: !copilotUsage || copilotUsage.status.startsWith('正在'),
+                refresh: refreshCopilot,
                 panel: <CopilotUsage login={copilotUsage?.login} quotas={copilotUsage?.quotas} canChat={connected}
                   status={connected ? copilotUsage?.status ?? '正在读取额度…' : '请先连接电脑。'} refresh={refreshCopilot} />,
-              } : undefined,
+              } : !pairedDevice && !remote.hostVersion ? { panel: null, disabled: true } : undefined,
               codex: { pro: isCodexPro(codexUsage.usage?.plan), checkedAt: codexUsage.usage?.checkedAt, percent: homeQuotaPercent(codexUsage.usage, 'codex'), weeklyPercent: codexWeeklyPercent(codexUsage.usage),
                 panel: <AccountUsagePanel {...codexUsage} assistant="codex" />, refresh: codexUsage.refresh },
-              antigravity: { checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
+              antigravity: { pending: remote.antigravityAvailable && !antigravityUsage.usage &&
+                  (!antigravityUsage.status || antigravityUsage.status.startsWith('正在')),
+                checkedAt: antigravityUsage.usage?.checkedAt, percent: homeQuotaPercent(antigravityUsage.usage, 'antigravity'),
                 panel: <AccountUsagePanel {...antigravityUsage} assistant="antigravity" />, refresh: antigravityUsage.refresh },
             }}
             canCreate={canCreate} mail={connected ? workbenchActivity.mail?.summary : undefined}

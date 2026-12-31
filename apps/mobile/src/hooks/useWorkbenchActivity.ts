@@ -97,3 +97,19 @@ export function useWorkbenchActivity(config: RemoteConfig | null | undefined, sc
     copilotThreads: copilot?.session === session ? copilot.threads : undefined,
   };
 }
+
+// Keep the existing launch view only on a cold start. Never return to it for a refresh,
+// an account check, a tab change or a reconnect after the workbench has been shown.
+export function useWorkbenchStartup(scope: string, pending: boolean) {
+  const [shown, setShown] = useState('');
+  const waiting = !!scope && shown !== scope && pending;
+  useEffect(() => {
+    if (!waiting) {
+      setShown(scope);
+      return;
+    }
+    const timer = window.setTimeout(() => setShown(scope), 1100);
+    return () => window.clearTimeout(timer);
+  }, [scope, waiting]);
+  return waiting;
+}

@@ -158,3 +158,39 @@ test('quota cards stay separate and keep timestamps on each available limit', ()
   expect(snapshot(now - 60000).match(/class="dock-checked"/g)).toHaveLength(3);
   expect(snapshot(now - 360000)).toContain('待刷新');
 });
+
+test('a connecting workbench reserves the Copilot row without enabling it or showing prior data', () => {
+  const stale = { panel: null, percent: 73, checkedAt: Date.now() };
+  const quotas = { codex: stale, antigravity: stale, copilot: { ...stale, disabled: true } };
+  for (const phase of ['connecting', 'reconnecting', 'offline'] as const) {
+    const html = render(undefined, false, full, { phase, quotas });
+    expect(html.match(/class="dock-quota-button"/g)).toHaveLength(4);
+    expect(html).toMatch(/disabled=""[^>]*aria-label="Copilot，暂时无法读取"/);
+    expect(html.match(/class="dock-check-space"/g)).toHaveLength(4);
+    expect(html).not.toMatch(/73%|dock-checked|scaleX\(0.73/);
+  }
+});
+
+test('the two provider readings fill the same rows together, keeping zero and unlimited distinct', () => {
+  const now = Date.now();
+  const codex = { panel: null, percent: 42, checkedAt: now };
+  const antigravity = { panel: null, percent: 0, checkedAt: now };
+  const copilot = { panel: null, unlimited: true, checkedAt: now };
+  for (const loading of ['antigravity', 'copilot'] as const) {
+    const html = render(undefined, true, full, { quotas: {
+      codex, antigravity: { ...antigravity, pending: loading === 'antigravity' },
+      copilot: { ...copilot, pending: loading === 'copilot' },
+    } });
+    expect(html).toContain('42%');
+    expect(html.match(/aria-busy="true" aria-label="(?:Copilot|Antigravity)，正在读取额度"/g)).toHaveLength(2);
+    expect(html).not.toMatch(/>0%<|不限额/);
+    expect(html.match(/class="dock-checked"/g)).toHaveLength(2);
+  }
+  const loaded = render(undefined, true, full, { quotas: { codex, antigravity, copilot } });
+  expect(loaded).toContain('>0%<');
+  expect(loaded).toContain('>不限额<');
+  expect(loaded.match(/class="dock-checked"/g)).toHaveLength(4);
+  const unavailable = render(undefined, true, full, { quotas: { codex, antigravity } });
+  expect(unavailable).not.toContain('aria-label="Copilot，');
+  expect(unavailable).toContain('>0%<');
+});

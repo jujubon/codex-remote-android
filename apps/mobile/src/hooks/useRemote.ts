@@ -207,6 +207,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
   const permissionModeOverridesRef = useRef<Record<string, { requestId: string; mode: PermissionMode; expiresAt: number }>>({});
   const [hydratedConfig, setHydratedConfig] = useState<RemoteConfig | null>(null);
   const [threads, setThreads] = useState<RemoteThread[]>([]);
+  const [threadIndexReady, setThreadIndexReady] = useState(false);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [messagesByThread, setMessagesByThread] = useState<Record<string, RemoteMessage[]>>({});
   const [todoByThread, setTodoByThread] = useState<Record<string, RemoteMessage>>({});
@@ -970,6 +971,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         case 'threads':
         case 'threads.snapshot': {
           syncChecks.settle(message.requestId, true);
+          setThreadIndexReady(true);
           if (message.type === 'threads.snapshot') threadIndexVersionRef.current = message.version;
           if (Array.isArray(message.desktopProjectMap)) setProjectMapTime(Date.now());
           setDesktopProjectMap(previous => nextDesktopProjectMap(previous, message.desktopProjectMap));
@@ -980,7 +982,9 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
         }
         case 'threads.delta': {
           const action = deltaAction(threadIndexVersionRef.current, message.baseVersion, message.version);
-          syncChecks.settle(message.requestId, action === 'apply' || action === 'duplicate');
+          const accepted = action === 'apply' || action === 'duplicate';
+          if (accepted) setThreadIndexReady(true);
+          syncChecks.settle(message.requestId, accepted);
           if (action === 'ignore') break;
           if (action === 'resync') {
             const resync = indexSync.recoverGap(message.requestId);
@@ -1506,6 +1510,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
       olderHistoryRequests.current.clear();
       setHistoryLoadingByThread({});
       markCacheHydrated(cached?.desktopProjectMap);
+      setThreadIndexReady(false);
       setHydratedConfig(config);
 
       closeSession = openSession(config, {
@@ -2224,7 +2229,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
 
   const ready = config != null && hydratedConfig === config;
   return {
-    ready,
+    ready, threadIndexReady,
     phase: ready ? phase : 'idle' as const,
     phaseDetail,
     mailRevision,

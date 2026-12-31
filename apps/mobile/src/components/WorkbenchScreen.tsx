@@ -29,7 +29,11 @@ import type { CopilotOverview } from './CopilotScreen';
 const LayoutSheet = lazy(() => import('./WorkbenchLayoutSheet').then(m => ({ default: m.WorkbenchLayoutSheet })));
 const Backup = lazy(() => import('./PersonalBackupSheet').then(m => ({ default: m.PersonalBackupSheet })));
 
-type Quota = { pro?: boolean; checkedAt?: number; percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean; panel: ReactNode; refresh?: () => void };
+type Quota = {
+  pending?: boolean; disabled?: boolean; pro?: boolean; checkedAt?: number;
+  percent?: number; weeklyPercent?: number; label?: string; unlimited?: boolean;
+  panel: ReactNode; refresh?: () => void;
+};
 type MailSummary = { configured: boolean; recent: number; pending: number };
 
 const assistants = { codex: 'Codex', antigravity: 'Antigravity', copilot: 'Copilot' };
@@ -163,20 +167,48 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     mailPending ? `邮件 ${mailPending} 项待处理` : '',
   ].filter(Boolean).join(' · ') || '暂无待处理';
 
+  // Batch the first two readings in the shared card, with a hard limit if either service stalls.
+  // Keep the actual panels usable while only the summary values are held back.
+  const [pairShown, setPairShown] = useState(false);
+  const connected = phase === 'connected';
+  const waitingForPair = connected && !pairShown && !!quotas.copilot &&
+    !!(quotas.copilot.pending || quotas.antigravity.pending);
+  useEffect(() => {
+    if (!connected) {
+      setPairShown(false);
+      return;
+    }
+    if (pairShown) return;
+    if (!waitingForPair) {
+      setPairShown(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setPairShown(true), 800);
+    return () => window.clearTimeout(timer);
+  }, [connected, pairShown, waitingForPair]);
+
   function quotaButton(assistant: keyof typeof assistants, weekly = false) {
     const quota = quotas[assistant];
     if (!quota) return null;
-    const unavailable = phase !== 'connected' || (assistant === 'codex' && !codexReady);
+    const reading = assistant !== 'codex' && waitingForPair;
+    const unavailable = !connected || quota.disabled || reading || (assistant === 'codex' && !codexReady);
     const percent = unavailable ? undefined : weekly ? quota.weeklyPercent : quota.percent;
     const noShortWindow = !unavailable && assistant === 'codex' && quota.pro && !weekly;
     const unlimited = !unavailable && (quota.unlimited || noShortWindow);
     const value = noShortWindow ? '不限' : unlimited ? '不限额' : percent === undefined ? '—' : `${percent}%`;
-    const label = unavailable ? '暂时无法读取' : assistant === 'copilot' ? quota.label ?? '查看详情'
+    const label = reading || quota.pending ? '正在读取额度' : unavailable ? '暂时无法读取'
+      : assistant === 'copilot' ? quota.label ?? '查看详情'
       : assistant === 'antigravity' ? 'Gemini · 周额度' : weekly ? '周额度' : '5 小时';
     const summary = noShortWindow ? 'Pro 无五小时限制' : unlimited ? value : percent === undefined ? '额度暂不可用' : '剩余 ' + value;
-    return <button type="button" className="dock-quota-button" aria-haspopup="dialog"
-      aria-label={`${assistants[assistant]}，${unavailable ? label : label + '，' + summary}`}
-      onClick={() => { setQuotaAssistant(assistant); setQuotaOpen(true); quotaSheet.current?.showModal(); quota.refresh?.(); }}>
+    return <button type="button" className="dock-quota-button" disabled={quota.disabled}
+      aria-haspopup={quota.disabled ? undefined : 'dialog'} aria-busy={reading || quota.pending || undefined}
+      aria-label={`${assistants[assistant]}，${unavailable || quota.pending ? label : label + '，' + summary}`}
+      onClick={() => {
+        setQuotaAssistant(assistant);
+        setQuotaOpen(true);
+        quotaSheet.current?.showModal();
+        if (!quota.pending && !reading) quota.refresh?.();
+      }}>
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>

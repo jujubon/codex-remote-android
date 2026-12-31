@@ -13,8 +13,8 @@ if ($package.PSIsContainer -or $package.Length -gt 150MB -or $package.Name -cnot
 }
 $version = $Matches[1]
 if ($Rollback) {
-    if ($version -cne '2.22.2' -or $package.Length -ne 100066649) { throw 'Select the verified Windows 2.22.2 package.' }
-    $Sha256 = '6c48734001a32628b26403c6f43a25ffc53366c8b8908f6a756c74a78989c9db'
+    if ($version -cne '2.22.3' -or $package.Length -ne 100066649) { throw 'Select the verified Windows 2.22.3 package.' }
+    $Sha256 = 'c0d15be5a0733c3cab337e58ed043d5ae470fa66af59b6e191bf065345f696e7'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Deny concurrent changes between hashing and extraction.
@@ -83,8 +83,8 @@ try {
     } finally { $response.Dispose() }
     if ($health.service -cne 'codex-mobile-remote' -or $health.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected companion.' }
     if ($Rollback) {
-        if ($health.version -cne '2.22.3' -or $config.companion -ne (Join-Path $PSScriptRoot 'Start-CodexMobile.ps1')) {
-            throw 'Open the task center of the active Windows 2.22.3 installation.'
+        if ($health.version -cne '2.22.4' -or $config.companion -ne (Join-Path $PSScriptRoot 'Start-CodexMobile.ps1')) {
+            throw 'Open the task center of the active Windows 2.22.4 installation.'
         }
     } elseif ([version]$health.version -ge [version]$version) { throw 'Expected an older local companion.' }
     $secret = Get-Content -LiteralPath (Join-Path $state 'pairing.dpapi') | ConvertTo-SecureString
@@ -110,7 +110,7 @@ try {
         $request.ContentType = 'application/json'
         $request.Headers['Authorization'] = 'Bearer ' + [Net.NetworkCredential]::new('', $secret).Password
         $payload = @{version=$version}
-        if ($Rollback) { $payload.from='2.22.3'; $payload.confirm=$true }
+        if ($Rollback) { $payload.from='2.22.4'; $payload.confirm=$true }
         $body = [Text.Encoding]::UTF8.GetBytes(($payload|ConvertTo-Json -Compress))
         $request.ContentLength = $body.Length
         $writer = $request.GetRequestStream()
@@ -129,7 +129,7 @@ try {
         $marker = Read-UpdateMarker
         if ($marker.stage -ne 'pending' -or $marker.version -ne $version) { throw 'Update request changed.' }
         if ($Rollback) {
-            if ($marker.rollbackFrom -cne '2.22.3' -or $marker.attemptId -cnotmatch '^[a-f0-9]{32}$' -or
+            if ($marker.rollbackFrom -cne '2.22.4' -or $marker.attemptId -cnotmatch '^[a-f0-9]{32}$' -or
                 $marker.attemptId -cne $accepted.attemptId) { throw 'Rollback request changed.' }
             $pending.attemptId = $marker.attemptId
             $pending.rollbackFrom = $marker.rollbackFrom

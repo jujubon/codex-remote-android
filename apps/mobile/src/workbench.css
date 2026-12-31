@@ -121,10 +121,12 @@
   .dock-quota-button { padding-inline: 8px; }
 }
 .dock-quota-button:not(:only-child) small { display: none; }
-.dock-quota-button:active { background: var(--surface-pressed); }
+/* A pending Copilot row should not flash from dim to bright at the handshake. */
+.dock-quota-button:disabled { opacity: 1; }
+.dock-quota-button:not(:disabled):active { background: var(--surface-pressed); }
 .dock-quota-button:focus-visible { outline-offset: -3px; }
 .dock-quota-title { flex-wrap: wrap; gap: 2px 5px; font-size: clamp(.75rem, 3.7vw, .8125rem); overflow-wrap: anywhere; }
-.dock-quota-title b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dock-quota-title b { min-width: 3em; text-align: end; color: var(--accent); font-variant-numeric: tabular-nums; }
 .dock-meter { display: block; height: 5px; border-radius: 9px; background: var(--surface-pressed); overflow: hidden; }
 .dock-meter > span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 .computer-summary .utility-muted { margin: 0; overflow-wrap: anywhere; }
