@@ -7,6 +7,7 @@ import { ConfirmationDialog } from './ConfirmationDialog';
 import { ExperimentIcon } from './Icons';
 import './experiments.css';
 
+const intervals = { local: 15, remote: 30, fleet: 60 };
 const sources = Object.keys(origins) as ExperimentSource[];
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -31,7 +32,11 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
   const [sent, setSent] = useState<Submitted>();
   const generation = useRef(0);
   const submitting = useRef(false);
+  const reading = useRef(false);
+  const delay = warning || (data && !data.available) ? 60 : intervals[source];
   const refresh = useCallback(async () => {
+    if (reading.current) return;
+    reading.current = true;
     const ticket = ++generation.current;
     setLoading(true);
     setWarning('');
@@ -45,16 +50,37 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
       setData(undefined);
       setWarning('未能核实实验状态，请检查电脑连接后刷新。');
     } finally {
-      if (ticket === generation.current) setLoading(false);
+      if (ticket === generation.current) {
+        reading.current = false;
+        setLoading(false);
+      }
     }
   }, [config, source]);
   useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0);
-    return () => { ++generation.current; clearTimeout(timer); };
+    const timer = window.setTimeout(() => { if (!document.hidden) void refresh(); }, 0);
+    return () => {
+      ++generation.current;
+      reading.current = false;
+      clearTimeout(timer);
+    };
   }, [refresh]);
 
+  // Poll only the open source. No operation is replayed on focus or retry.
+  useEffect(() => {
+    if (pick) return;
+    const check = () => {
+      if (!document.hidden && !submitting.current) void refresh();
+    };
+    document.addEventListener('visibilitychange', check);
+    const timer = !loading && !document.hidden ? window.setTimeout(check, delay * 1000) : undefined;
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [refresh, loading, pick, delay, data]);
+
   async function confirm() {
-    if (loading || submitting.current || !pick || !data) return;
+    if (loading || reading.current || submitting.current || !pick || !data) return;
     const req = confirmedExperiment(data, source, pick, typed);
     if (!req || req.op === 'list') throw new Error('目标已变化，请重新选择。');
     submitting.current = true;
@@ -84,10 +110,12 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
   return <>
     <p className="experiment-note">{source === 'fleet'
       ? '这里列出科研计划的安排。想知道训练是否还在跑，请查看本机或远端。'
-      : '在这里查看训练是否还在跑、用了多少内存。停止对话后，独立训练可能继续。只有带操作按钮的实验才能在这里暂停或继续。'}</p>
+      : '这里只显示已登记的实验。停止对话后，独立训练仍可能继续。'}</p>
     <div className="experiment-head">
-      <span role="status">{loading ? (submitting.current ? '正在提交…' : '正在核对' + origins[source] + '…')
-        : data?.available ? data.rows.length + ' 项 · ' + time(data.checkedAt) + ' 核对' : '状态未知'}</span>
+      <div><span role="status">{loading ? (submitting.current ? '正在提交…' : '正在核对' + origins[source] + '…')
+        : data?.available ? data.rows.length + ' 项 · 上次核对 ' + time(data.checkedAt) : '状态未知'}</span>
+        <small>{pick ? '确认操作期间暂停刷新' : '前台每 ' + delay + ' 秒自动核对'}</small>
+      </div>
       <button type="button" className="secondary-button" disabled={loading} onClick={() => void refresh()}>刷新</button>
     </div>
     {(warning || data?.message) && <p className="computer-feedback" role="status">{warning || data?.message}</p>}
@@ -103,8 +131,9 @@ function ExperimentList({ config, source }: { config: RemoteConfig; source: Expe
       {row.resources && <small>{row.resources}</small>}
       {row.checkpointAt && <small>最近核验的文件检查点 {new Date(row.checkpointAt * 1000).toLocaleString()}</small>}
       {row.kind === 'cooperative' && row.total > 0 && <progress aria-label="实验进度" value={row.current} max={row.total} />}
+      {['externalPaused', 'paused'].includes(row.state) && <div>实验已暂停，训练进度和 CPU 时间通常不会变化。</div>}
       <p>{row.advice}</p>
-      {row.at && <small>最近记录 {new Date(row.at * 1000).toLocaleString()}</small>}
+      {row.at && <small>实验记录时间 {new Date(row.at * 1000).toLocaleString()}</small>}
       {canSelect(data, row) && !!row.actions.length && <div className="experiment-actions">
         {row.actions.map(op => <button type="button" key={op} className="secondary-button" disabled={loading}
           data-end={op === 'end'} aria-haspopup="dialog" onClick={() => { setTyped(''); setPick({ row, op }); }}>{labels[op]}</button>)}

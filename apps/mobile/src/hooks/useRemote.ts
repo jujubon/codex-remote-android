@@ -1147,6 +1147,7 @@ export function useRemote(config: RemoteConfig | null, deleteAttachmentsAfterTur
           }
           if (selectedThreadRef.current === normalized.thread.id) {
             const threadId = normalized.thread.id;
+            if (message.requestId) historyReader.opened(threadId);
             if (activatesThread) {
               setNotificationVisit({ threadId, requestId: message.requestId ?? '', enteredAt: 0, ready: true, store: notificationStore });
             } else if (message.requestId) {

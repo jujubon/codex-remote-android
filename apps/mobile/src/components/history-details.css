@@ -19,3 +19,4 @@
 }
 .history-page { display: flex; justify-content: space-between; align-items: center; }
 .history-page button:disabled { opacity: .5; }
+.answer-plain { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }

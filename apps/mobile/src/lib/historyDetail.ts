@@ -19,6 +19,18 @@ let active: HistoryReader | undefined;
 export class HistoryReader {
   private readonly waiting = new Map<string, (part?: Part) => void>();
   private generation = 0;
+  private busy = 0;
+  private readonly queue = new Set<(cancel?: boolean) => void>();
+  private readonly listeners = new Set<(threadId: string) => void>();
+
+  opened(threadId: string) {
+    for (const listener of this.listeners) listener(threadId);
+  }
+
+  subscribe(listener: (threadId: string) => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
   constructor(private readonly send: (message: ReadPart) => boolean) {}
 
   attach() {
@@ -28,6 +40,7 @@ export class HistoryReader {
 
   disconnect() {
     this.generation++;
+    for (const resume of this.queue) resume(true);
     for (const finish of this.waiting.values()) finish();
   }
 
@@ -66,8 +79,33 @@ export class HistoryReader {
   // Pull one part at a time. A cancelled view cannot start another request or
   // resume against a different socket after a reconnect.
   async read(threadId: string, key: string, signal: AbortSignal): Promise<Record<string, unknown>> {
-    if (!threadId || !/^[a-f0-9]{64}$/.test(key) || this.waiting.size >= 3) throw unavailable();
+    if (!threadId || !/^[a-f0-9]{64}$/.test(key) || signal.aborted) throw unavailable();
     const generation = this.generation;
+    // Reserve the slot for the entire item, including gaps between chunks.
+    // Multiple long replies can mount together on opening or scrolling.
+    if (this.busy >= 3) {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => resume(true);
+        const resume = (cancel = false) => {
+          this.queue.delete(resume);
+          signal.removeEventListener('abort', abort);
+          if (cancel) reject(unavailable());
+          else { this.busy++; resolve(); }
+        };
+        this.queue.add(resume);
+        signal.addEventListener('abort', abort, { once: true });
+      });
+    } else this.busy++;
+    try {
+      if (generation !== this.generation || signal.aborted) throw unavailable();
+      return await this.readParts(threadId, key, signal, generation);
+    } finally {
+      this.busy--;
+      this.queue.values().next().value?.();
+    }
+  }
+
+  private async readParts(threadId: string, key: string, signal: AbortSignal, generation: number) {
     let body: Uint8Array | undefined;
     let offset = 0;
     do {
@@ -84,6 +122,12 @@ export class HistoryReader {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw unavailable();
     return item;
   }
+}
+
+// A cached preview can mount before the host has reopened its thread.
+// A fresh snapshot may retry that read, but never reuse bytes across sockets.
+export function onHistoryOpened(listener: (threadId: string) => void) {
+  return active?.subscribe(listener);
 }
 
 export async function loadHistoryItem(threadId: string, key: string, signal: AbortSignal) {

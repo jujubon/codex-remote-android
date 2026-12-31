@@ -3,6 +3,7 @@ import type { AccountUsage, Assistant, RemoteThread } from '../types/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { codexWeeklyPercent, formatQuotaTime, isCodexPro, usageWindowGroups, usageWindowName, visibleQuotaWindows } from '../lib/usageDisplay';
 import { GaugeIcon, UpdateIcon } from './Icons';
+import { CodexResetNotice } from './CodexResetNotice';
 import { UsageResetCards } from './UsageResetCards';
 import { CockpitAccountSwitch } from './CockpitAccountSwitch';
 
@@ -47,6 +48,7 @@ export function AccountUsagePanel({ usage, status, refresh, resetConfig, onReset
       {usage && !pro && !windows.length && <p className="usage-note">电脑未提供额度窗口。</p>}
       {usage && <small className="usage-note">更新于 {formatQuotaTime(usage.checkedAt)}</small>}
     </div>
+    {assistant === 'codex' && <CodexResetNotice />}
     {resetConfig && usage?.resetCredits && <UsageResetCards resets={usage.resetCredits} config={resetConfig} refresh={onReset ?? refresh} />}
     {resetConfig && usage && !usage.resetCredits && <p className="usage-note">当前额度接口未返回重置卡信息。</p>}
     {resetConfig && <CockpitAccountSwitch switchThreads={switchThreads} switchAttention={switchAttention} key={resetConfig.serverUrl} config={resetConfig} onVerified={onReset ?? refresh} />}

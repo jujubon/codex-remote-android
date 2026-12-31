@@ -82,3 +82,16 @@ describe("wire history", () => {
     expect(JSON.parse(historyPayload({ turns: wire.turns("A", [turns[5]]) })).turns[0].items[0].roveDetail).toBeTruthy();
   });
 });
+
+it("retains long replies inline unless the item or page exceeds its budget", () => {
+  const wire = new HistoryWire();
+  const item = { id: "a", type: "agentMessage", text: "答".repeat(30000) + "末尾" };
+  expect(wire.event("A", { item })).toEqual({ item });
+  const huge = { ...item, text: item.text.repeat(4) };
+  const ref = (wire.event("A", { item: huge }) as any).item.roveDetail;
+  expect(ref.bytes).toBe(Buffer.byteLength(JSON.stringify(huge)));
+  const page = wire.turns("A", [{ items: Array(16).fill(item) }]) as any[];
+  expect(page[0].items[0].roveDetail.bytes).toBe(Buffer.byteLength(JSON.stringify(item)));
+  const limited = new HistoryWire(1024);
+  expect((limited.event("A", { item: huge }) as any).item.text).toContain("电脑端");
+});

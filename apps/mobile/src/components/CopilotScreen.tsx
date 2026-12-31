@@ -1,6 +1,7 @@
 import { CopilotUsage, copilotQuotaSummary, type Quota } from './CopilotUsage';
 export { CopilotUsage, copilotQuotaSummary };
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
+import { nativeBrowser } from '../lib/nativeBrowser';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AssistantSelect } from './AssistantSelect';
 import type { AssistantPage } from './AssistantSwitcher';
@@ -28,7 +29,6 @@ import type { ConnectionPhase, RemoteThread } from '../types/protocol';
 import './copilot.css';
 
 const githubDevice = 'https://github.com/login/device';
-const nativeBrowser = registerPlugin<{ openGitHubAuthorization(): Promise<void> }>('AntigravityRemote');
 interface Authorization { code: string; expiresAt: number }
 interface Account { state: 'connected' | 'pending' | 'signedOut' | 'unconfigured'; login?: string; message?: string; authorization?: Authorization; supportsReceipts?: boolean }
 interface Thread { id: string; title: string; project?: string; updatedAt: number; state?: Turn['state']; startedAt?: number; saveFailed?: boolean }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { loadHistoryItem } from '../lib/historyDetail';
+import { loadHistoryItem, onHistoryOpened } from '../lib/historyDetail';
 import { itemToMessage } from '../hooks/remote-message-items';
 import { record, stringValue } from '../hooks/remote-values';
 import type { RemoteMessage } from '../types/protocol';
@@ -60,6 +60,15 @@ export function HistoryDetails({ message, reference, autoLoad, children }: {
   const [failed, setFailed] = useState(false);
   const { threadId } = message;
   const { key, bytes } = reference;
+  const answer = message.role === 'assistant' && autoLoad;
+  useEffect(() => {
+    if (!answer || !failed) return;
+    return onHistoryOpened(id => {
+      if (id !== threadId) return;
+      setFailed(false);
+      setRequest(n => n + 1);
+    });
+  }, [threadId, failed, answer]);
   useEffect(() => {
     if (!request) return;
     const controller = new AbortController();
@@ -90,7 +99,7 @@ export function HistoryDetails({ message, reference, autoLoad, children }: {
         : loaded ? loaded.urls.map((url, i) => <figure key={url} className="message-attachment message-image-attachment">
           <PreviewImage src={url} alt={`图片 ${i + 1}`} onError={() => setFailed(true)} />
         </figure>) : request ? <span role="status">正在加载 · {size}</span> : null}
-      {(failed || !loaded || !autoLoad) && <button type="button" className="dock-link" onClick={toggle}>
+      {(failed || (!answer && (!loaded || !autoLoad))) && <button type="button" className="dock-link" onClick={toggle}>
         {failed ? '重试' : loaded ? '收起全文' : request ? '取消加载' : '加载完整内容 · ' + size}
       </button>}
     </div>);

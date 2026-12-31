@@ -239,11 +239,12 @@ export const MessageBubble = memo(function MessageBubble({ message, executing, r
   const isProgress = message.role === 'assistant' && message.assistantPhase === 'commentary';
   const author = isProgress ? '进度说明' : isUser ? '你' : isTool ? message.toolName || '工具' : message.role === 'system' ? message.toolName || '系统' : assistantName;
   const duration = formatDuration(message.durationMs);
-  const isDiff = message.toolName === '本轮 Diff' || /^diff --git /m.test(message.content);
+  const answer = message.role === 'assistant';
+  const isDiff = !answer && (message.toolName === '本轮 Diff' || /^diff --git /m.test(message.content));
   const isFileChange = isTool && (message.toolName === '文件修改' || normalizedType.includes('file'));
   const eventKind = isSubagent ? 'Agent' : isFileChange ? '文件' : isDiff ? '变更'
     : !isTool || author === '计划' || author === '命令' ? author : '工具';
-  const inspectable = message.collapsible || isTool || isSubagent;
+  const inspectable = !answer && (message.collapsible || isTool || isSubagent);
   const reference = historyReference(message.detail);
   const rawPreview = inspectable && !isSubagent ? firstLine(message.content) : '';
   const eventPreview = isSubagent
@@ -254,7 +255,11 @@ export const MessageBubble = memo(function MessageBubble({ message, executing, r
       ? <MessageMenuButton bookmarked={bookmarked} onClick={() => onMessageActions(display)} /> : null;
     const heartbeat = display.role === 'assistant' ? heartbeatSummary(display.content, display.status === 'streaming') : undefined;
     const text = display.role === 'assistant' ? stripDesktopDirectives(heartbeat?.text ?? display.content) : display.content;
-    const body = reference && text.length > 32768 ? <PagedHistoryText text={text} /> : heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
+    // For extreme output, keep the complete text in normal scroll flow
+    // without building tens of thousands of Markdown elements in WebView.
+    const body = answer && (text.length > 262144 || (text.length > 32768 && text.split('\n').some(line => line.length > 32768)))
+      ? <div className="answer-plain">{text}</div>
+      : !answer && reference && text.length > 32768 ? <PagedHistoryText text={text} /> : heartbeat ? <section className="heartbeat-summary" data-notify={heartbeat.notify}>
       <header>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
@@ -282,7 +287,7 @@ export const MessageBubble = memo(function MessageBubble({ message, executing, r
   };
   const content = () => reference
     ? <HistoryDetails key={JSON.stringify([message.threadId, message.turnId, message.id, reference.key])}
-        message={message} reference={reference} autoLoad={inspectable && !focused}>{renderContent}</HistoryDetails>
+        message={message} reference={reference} autoLoad={answer || (inspectable && !focused)}>{renderContent}</HistoryDetails>
     : renderContent(message);
 
   return (

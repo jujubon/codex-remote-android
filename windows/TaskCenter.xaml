@@ -183,7 +183,7 @@
       <TextBlock x:Name="Status" Style="{StaticResource Muted}" LineHeight="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
         <Button x:Name="Rollback" Margin="0,0,8,0" Padding="12,6" FontSize="13" Content="回退电脑服务…" Visibility="Collapsed"
-          ToolTip="全部空闲时，可选择官方 2.18.0 Windows ZIP 回退。手机应用与 Codex 保持原版本。"/>
+          ToolTip="全部空闲时，可选择官方 2.19.0 Windows ZIP 回退。手机应用与 Codex 保持原版本。"/>
         <Button x:Name="Export" Margin="0,0,8,0" Padding="12,6" FontSize="13" Content="导出脱敏诊断…" Visibility="Collapsed"/>
         <Button x:Name="Copy" Padding="12,6" FontSize="13" Content="复制诊断摘要" ToolTip="仅复制版本、连接状态和数量，不含对话或账号"/>
       </StackPanel>

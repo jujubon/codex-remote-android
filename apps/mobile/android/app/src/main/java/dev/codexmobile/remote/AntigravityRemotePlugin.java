@@ -26,6 +26,11 @@ public class AntigravityRemotePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openCodexResets(PluginCall call) {
+        openPage(call, Uri.parse("https://codex-resets.com/zh-CN"));
+    }
+
+    @PluginMethod
     public void openGitHubAuthorization(PluginCall call) {
         openPage(call, Uri.parse("https://github.com/login/device"));
     }

@@ -140,3 +140,29 @@ describe('history detail display and cache', () => {
     expect(historyReference(updated[0]!.detail)).toEqual(next);
   });
 });
+
+describe('automatic history reads', () => {
+  it('queues multiple answers, skips cancelled views and frees a slot for each next read', async () => {
+    const { reader, read, sent } = fixture();
+    const first = [read(), read(), read()];
+    const cancel = new AbortController();
+    const skipped = expect(reader.read('skip', key, cancel.signal)).rejects.toThrow();
+    const next = ['fourth', 'fifth'].map(id => reader.read(id, key, new AbortController().signal));
+    cancel.abort();
+    await skipped;
+    expect(sent).toHaveLength(3);
+    for (const [i, result] of [...first, ...next].entries()) {
+      reader.receive({ ...sent[i]!, bytes: 2, data: 'e30=' });
+      await expect(result).resolves.toEqual({});
+    }
+    expect(sent.slice(3).map(item => item.threadId)).toEqual(['fourth', 'fifth']);
+  });
+
+  it('never sends queued reads to another socket', async () => {
+    const { reader, read, sent } = fixture();
+    const results = Promise.allSettled(Array.from({ length: 6 }, read));
+    reader.disconnect();
+    expect((await results).every(item => item.status === 'rejected')).toBe(true);
+    expect(sent).toHaveLength(3);
+  });
+});

@@ -122,10 +122,13 @@ input:focus, textarea:focus { border-color: #71716c; box-shadow: 0 0 0 2px rgba(
 .state-label-error { color: var(--red); background: #fff1ef; }
 .thread-meta code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #969690; font-family: "SFMono-Regular", Consolas, monospace; font-size: 8.5px; }
 .unread-badge {
-  display: inline-flex; flex: none; align-items: center; justify-content: center;
-  min-width: 1.7em; height: 1.7em; padding-inline: .42em; border-radius: 1em;
-  background: #ce233d; color: white; font: 700 .72rem/1 system-ui;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-inline-size: 1.62em; block-size: 1.62em; padding-inline: .46em;
+  margin-inline-start: 2px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: clamp(11px, .72rem, 15px); line-height: 1; font-weight: 700;
   white-space: nowrap; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .dock-unread-title { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .dock-task-row .dock-unread-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

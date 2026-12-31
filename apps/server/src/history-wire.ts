@@ -94,7 +94,10 @@ export class HistoryWire {
     const command = kind.includes("command");
     const json = JSON.stringify(item);
     const bytes = Buffer.byteLength(json);
-    if (!image && bytes <= (compact ? 1536 : command ? 8192 : 65536)) return raw;
+    // Keep ordinary long answers inline. Oversized pages still get the
+    // compact pass, and the phone reads those answers in bounded chunks.
+    const answer = kind === "agentmessage" || kind === "assistantmessage";
+    if (!image && bytes <= (compact ? 1536 : command ? 8192 : answer ? 256 * 1024 : 65536)) return raw;
     // Never replace a pending question with a tool preview.
     if (Array.isArray(item.questions) && item.questions.length) return raw;
     const stub: Row = {};
@@ -112,6 +115,7 @@ export class HistoryWire {
     if (bytes > Math.min(detailLimit, this.budget)) {
       stub.content = "单条内容过大，请在电脑端查看。";
       if (command) stub.aggregatedOutput = stub.content;
+      if (typeof item.text === "string") stub.text = stub.content;
       return stub;
     }
     const key = createHash("sha256").update(threadId).update("\0").update(json).digest("hex");

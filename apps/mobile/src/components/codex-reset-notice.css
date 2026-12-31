@@ -1,0 +1,14 @@
+.account-usage .reset-notice { gap: 4px; padding-block: 4px; }
+.reset-notice [role="status"], .reset-source {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
+  font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.reset-notice strong { color: var(--ink); font-size: 1rem; font-variant-numeric: tabular-nums; }
+.reset-notice [role="status"] span { color: var(--accent); font-weight: 600; }
+.reset-source { justify-content: space-between; }
+.reset-source a {
+  min-height: 44px; display: inline-flex; align-items: center; gap: 4px;
+  color: var(--accent); text-decoration: none; font-weight: 650; touch-action: manipulation;
+}
+.reset-source a:active { text-decoration: underline; }
+.reset-source svg { width: 15px; height: 15px; }

@@ -1,6 +1,6 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
+import { nativeBrowser } from './nativeBrowser';
 
-const antigravityRemote = registerPlugin<{ open(): Promise<void> }>('AntigravityRemote');
 
 export async function openAntigravityPortal() {
   if (Capacitor.getPlatform() !== 'android') {
@@ -8,7 +8,7 @@ export async function openAntigravityPortal() {
     return;
   }
   try {
-    await antigravityRemote.open();
+    await nativeBrowser.open();
   } catch (error) {
     throw new Error((error as { code?: string } | null)?.code === 'no_compatible_browser'
       ? '请启用 Chrome，或将支持应用内标签页的浏览器设为默认浏览器。'
