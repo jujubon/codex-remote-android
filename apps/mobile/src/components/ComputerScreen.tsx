@@ -173,7 +173,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           </button>
           <DisclosurePanel id={updatesId} open={updatesExpanded}>
             <UpdatePanel hostVersion={hostVersion} config={deviceConfig} connected={connected} open={updatesExpanded}
-              hostUpdateSupported={status?.hostUpdateSupported} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} />
+              hostUpdateSupported={status || failed ? !!status?.hostUpdateSupported : undefined} requestedUpdate={requestedUpdate} onUpdateStarted={onUpdateStarted} />
           </DisclosurePanel>
         </div>
       </>}
@@ -196,7 +196,7 @@ export function ComputerScreen({ config, connectionUrl, usingEmqx, lastConnected
           routeLabel={routeLabel} phase={phase} onReconnect={onReconnect} />
         <ConnectionSettings onSettings={onSettings} />
       </section>}
-      {section === 'experiments' && owner && ((compareReleaseVersions(hostVersion, '2.17.0') ?? 0) < 0
+      {section === 'experiments' && owner && (connected && (compareReleaseVersions(hostVersion, '2.17.0') ?? 0) < 0
         ? <p className="computer-feedback" role="status">请先将电脑配套服务更新到 2.17.0 或以上版本。</p>
         : <ExperimentPanel key={scope + route} config={deviceConfig} connected={connected} />)}
       {section === 'reader' && canControl && <PhoneReader config={config} deviceConfig={deviceConfig} desktop={status?.reader} supported={status?.supported} />}

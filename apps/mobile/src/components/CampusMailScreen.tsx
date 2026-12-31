@@ -83,10 +83,10 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const [syncRequested, setSyncRequested] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState('');
-  const [notificationMode, setNotificationMode] = useState<NotificationMode>('all');
+  const [notificationMode, setNotificationMode] = useState<NotificationMode>();
   const [notificationSaving, setNotificationSaving] = useState(false);
   const [notificationError, setNotificationError] = useState('');
-  const [senders, setSenders] = useState('');
+  const [editedSenders, setSenders] = useState<string>();
   const [replyDirty, setReplyDirty] = useState(false);
   const [reminderDirty, setReminderDirty] = useState(false);
   const [reminderSaving, setReminderSaving] = useState(false);
@@ -107,8 +107,8 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   useEffect(() => {
     let active = true;
     void Preferences.get({ key: notificationModeKey }).then(({ value }) => {
-      if (active && (value === 'important' || value === 'off')) setNotificationMode(value);
-    }).catch(() => undefined);
+      if (active) setNotificationMode(value === 'important' || value === 'off' ? value : 'all');
+    }).catch(() => { if (active) setNotificationMode('all'); });
     return () => { active = false; };
   }, []);
 
@@ -234,7 +234,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
 
   function openSettings() {
     setSettingsError('');
-    setSenders((inbox?.prioritySenders ?? []).join('\n'));
+    setSenders(undefined);
     settingsSheet.current?.showModal();
   }
 
@@ -287,6 +287,7 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
   const account = accounts.find(item => item.id === inbox?.mailboxId);
   const provider = inbox?.provider ?? (inbox?.model ? 'ollama' : 'off');
   const allowSettings = connected && !settingsBusy;
+  const senders = editedSenders ?? (inbox?.prioritySenders ?? []).join('\n');
   const senderList = [...new Set(senders.trim().toLowerCase().split(/[\s,，;；]+/).filter(Boolean))];
   const savedSenders = inbox?.prioritySenders ?? [];
   const sendersChanged = senderList.length !== savedSenders.length || senderList.some(address => !savedSenders.includes(address));
@@ -441,21 +442,23 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
           </div>
         </details>}
         {actionError && <p className="computer-feedback" role="alert" data-tone="error">{actionError}</p>}
-      </article> : <p className="computer-feedback" role="status">{detailError || (!connected ? '电脑未连接，等待重连。' : '正在读取邮件…')}</p>}
+      </article> : <p className={connected && !detailError ? 'computer-feedback mail-detail-reading' : 'computer-feedback'}
+        role="status">{detailError || (!connected ? '电脑未连接，等待重连。' : '正在读取邮件…')}</p>}
     </AssistantSettingsSheet>
     <AssistantSettingsSheet className="mail-sheet" dialogRef={settingsSheet} title="邮箱设置" titleId="mail-settings-title"
       closeLabel="关闭邮箱设置" dirty={sendersChanged} locked={settingsBusy || notificationSaving} onClosed={openPending}>
       <section className="mail-settings-card">
         <section className="mail-settings-panel">
           <label className="mail-importance-control"><span>手机邮件提醒</span>
-            <AssistantSelect aria-label="手机邮件提醒" value={notificationMode} disabled={notificationSaving}
+            <AssistantSelect aria-label="手机邮件提醒" value={notificationMode ?? ''} disabled={!notificationMode || notificationSaving}
               onValueChange={value => void saveNotificationMode(value as NotificationMode)}>
+              {!notificationMode && <option value="">读取中…</option>}
               <option value="all">全部 · 普通邮件静音</option>
               <option value="important">仅重要邮件与待办提醒</option>
               <option value="off">关闭提醒</option>
             </AssistantSelect>
           </label>
-          {Capacitor.getPlatform() === 'android' && notificationMode !== 'off' &&
+          {Capacitor.getPlatform() === 'android' && notificationMode && notificationMode !== 'off' &&
             <button type="button" className="dock-link" onClick={() => {
               setNotificationError('');
               void CodexBackground.openNotificationSettings({ kind: 'mail' })
@@ -463,7 +466,8 @@ export function CampusMailScreen({ config, connectionUrl, connected, revision, t
             }}>重要邮件横幅设置<ChevronRightIcon aria-hidden="true" /></button>}
           {notificationError && <p className="computer-feedback" role="alert" data-tone="error">{notificationError}</p>}
         </section>
-        {inbox?.smartMail && inbox.configured ? <>
+        {connected && !inbox && !error ? <p className="computer-feedback" role="status">正在读取邮箱设置…</p>
+          : inbox?.smartMail && inbox.configured ? <>
           <header className="mail-settings-account">
             <span className="mail-symbol"><MailIcon /></span>
             <div><h3>{mailboxLabel}</h3>{account && <p>{account.address}</p>}</div>

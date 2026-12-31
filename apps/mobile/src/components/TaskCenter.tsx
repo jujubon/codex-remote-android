@@ -14,7 +14,8 @@ import './task-center.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function TaskCenter({ scope, providerScope, threads, attention, messages, connected, copilot, position, events, onOpen, onClose }: {
+export function TaskCenter({ indexPending, copilotPending, scope, providerScope, threads, attention, messages, connected, copilot, position, events, onOpen, onClose }: {
+  indexPending?: boolean; copilotPending?: boolean;
   scope: string; providerScope: string; threads: RemoteThread[]; attention: Record<string, AttentionTarget>;
   messages: Record<string, RemoteMessage[]>; connected: boolean; copilot?: CopilotOverview['threads'];
   events: AlertEvent[]; position: RefObject<HubPosition>; onOpen: (row: HubResult) => void; onClose: () => void;
@@ -22,6 +23,8 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(position.current);
+  const reading = (view.assistant !== 'copilot' && indexPending) ||
+    ((view.assistant === 'all' || view.assistant === 'copilot') && copilotPending);
   const observe = useMemo(() => createTaskObservations(), [scope, providerScope, connected, view.task, view.assistant]);
   const [now, setNow] = useState(Date.now);
   const saved = useThreadMarks(scope);
@@ -97,7 +100,7 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
         </div>
         <div className="task-filters" role="group" aria-label="按任务状态筛选">
           {taskFilters.map(([id, title]) => <button type="button" key={id} data-kind={id} aria-pressed={view.task === id}
-            onClick={() => change({ reason: '', task: view.task === id ? undefined : id })}><TaskGlyph kind={id} />{title}<b>{rows.filter(r => matches(r, id)).length}</b></button>)}
+            onClick={() => change({ reason: '', task: view.task === id ? undefined : id })}><TaskGlyph kind={id} />{title}<b>{reading && !rows.length ? '–' : rows.filter(r => matches(r, id)).length}</b></button>)}
         </div>
         {view.task === 'issue' && (reasons.length > 0 || view.reason) && <div className="route-filters">
           <select aria-label="按异常原因筛选" value={view.reason || ''} onChange={e => change({ reason: e.target.value })}>
@@ -106,7 +109,7 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
             {reasons.map(reason => <option key={reason}>{reason}</option>)}
           </select>
         </div>}
-        <div className="task-summary"><span role="status">{!connected ? '离线快照 · ' : ''}{view.pinnedOnly ? '固定任务' : view.task || view.project ? '筛选结果' : '全部任务'} · {visible.length}</span>
+        <div className="task-summary"><span role="status">{!connected ? '离线快照 · ' : ''}{view.pinnedOnly ? '固定任务' : view.task || view.project ? '筛选结果' : '全部任务'} · {reading && !visible.length ? '正在读取…' : visible.length}</span>
           <button type="button" className="dock-link" onClick={() => change({ pinnedOnly: false, task: undefined, assistant: 'all', project: '', sort: 'priority', reason: '' })}>查看全部</button>
         </div>
         {(saved.error || github.error) && <small role="alert">{saved.error || github.error}</small>}
@@ -140,7 +143,7 @@ export function TaskCenter({ scope, providerScope, threads, attention, messages,
           </article>;
         })}
         </div>
-        {!visible.length && <p className="dock-empty">{view.task === 'star' || view.task === 'later'
+        {!reading && !visible.length && <p className="dock-empty">{view.task === 'star' || view.task === 'later'
           ? '长按助手列表中的对话，即可添加到这里。' : '暂无符合条件的任务'}</p>}
         {visible.length > view.visible && <button type="button" className="secondary-button"
           onClick={() => change({ visible: view.visible + 40, scroll: position.current.scroll })}>显示更多</button>}

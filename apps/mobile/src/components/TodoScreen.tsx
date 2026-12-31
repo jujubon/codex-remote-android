@@ -1,4 +1,5 @@
 import { personalMotionAllowed } from '../lib/personalMotion';
+import { useInitialSectionWait } from './usePersonalRead';
 import { TodoWeek } from './TodoWeek';
 import { PersonalArt } from './PersonalArt';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -303,6 +304,8 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
     || (filter === 'pending' && todo.id === finishing)) ?? [];
   const groups = filter === 'pending' ? todoAgenda(personalRows, day)
     : personalRows.length ? [{ key: 'done', label: '已完成', todos: personalRows }] : [];
+  const waitingForLocal = useInitialSectionWait(!local && !localError && filter !== 'review');
+  const waitingForMail = !!mailConfig && canLoadMail && !mail && !mailError;
   const mailRows = mail?.filter(todo => todo.state === filter) ?? [];
   const reviewCount = mail?.filter(todo => todo.state === 'review').length ?? 0;
   return <main className="app-screen computer-screen todo-screen" data-computer-transition="push">
@@ -388,13 +391,14 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
           })}
         </ul>
       </section>)}
-      {mailConfig && <section className="dock-group" aria-label="邮件待办">
+      {waitingForLocal && <p className="dock-empty" role="status">正在读取本机待办…</p>}
+      {mailConfig && !waitingForLocal && <section className="dock-group" aria-label="邮件待办">
         <div className="dock-section-heading"><h2>邮件待办</h2>
           {canLoadMail && mailError && <button className="dock-link" type="button" onClick={() => void loadMail()}>重试</button>}
         </div>
         {!canLoadMail && <p role="status" className="dock-empty">连接电脑后同步邮件待办。</p>}
         {canLoadMail && mailError && <p role="alert" className="computer-feedback" data-tone="error">{mailError}</p>}
-        {canLoadMail && !mail && !mailError && <p role="status" className="dock-empty">正在读取邮件待办…</p>}
+        {waitingForMail && <p role="status" className="dock-empty">正在读取邮件待办…</p>}
         {mailRows.length > 0 && <ul className="dock-list todo-list">
           {mailRows.map(todo => row(todo.id, canLoadMail && !mailBusy ? { kind: 'mail', todo } : undefined,
             <div className="todo-row" data-done={todo.state === 'done'}>
@@ -413,7 +417,7 @@ export function TodoScreen({ mailConfig, canLoadMail, mailRevision, target, filt
         {canLoadMail && mail && !mailError && !mailRows.length && <p className="dock-empty todo-mail-empty">
           {(filter === 'review' || !!personalRows.length) && <PersonalArt kind="mail" />}这里还没有邮件待办</p>}
       </section>}
-      {local && !personalRows.length && !mailRows.length && filter !== 'review' && <div className="todo-empty">
+      {local && !waitingForMail && !personalRows.length && !mailRows.length && filter !== 'review' && <div className="todo-empty">
         <PersonalArt kind="checklist" />
         <span className="dock-row-icon"><ClipboardIcon aria-hidden="true" /></span>
         <h2>{filter === 'done' ? '还没有已完成的待办' : '还没有个人待办'}</h2>

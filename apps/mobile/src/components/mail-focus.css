@@ -16,6 +16,19 @@
   color: var(--accent); font-size: .875rem; font-weight: 600;
 }
 .mail-digest summary span { font-size: .75rem; color: var(--muted); font-weight: 400; margin-inline-start: auto; }
+.mail-digest-status { display: flex; align-items: center; min-height: 44px; color: var(--muted); font-size: .875rem; }
+.mail-reader-sheet .assistant-sheet-frame:has(.mail-detail-reading) { height: var(--assistant-sheet-height); }
+.mail-detail-reading { align-self: start; }
+/* A short message can fit below the maximum reader height. Keep the original
+   content-sized sheet and ease the one-time change when the first read ends. */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    .mail-reader-sheet .assistant-sheet-frame:has(.mail-detail) {
+      interpolate-size: allow-keywords;
+      transition: height var(--motion-fade) var(--ease-out);
+    }
+  }
+}
 .mail-digest p, .mail-reminder-fields small, .mail-digest button small { font-size: .77rem; line-height: 1.5; color: var(--muted); }
 .mail-digest p { margin: 0 0 10px; }
 .mail-digest button {

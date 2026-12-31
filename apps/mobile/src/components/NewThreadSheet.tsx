@@ -54,6 +54,8 @@ export function NewThreadSheet({
   projectListState, onRefresh, canCreate, copilot, models, defaultModel, onClose, onStart,
 }: NewThreadSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const locationBox = useRef<HTMLDivElement>(null);
+  const [refreshHeight, setRefreshHeight] = useState(0);
   const [prompts, setPrompts] = useState(false);
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
   const usingAntigravity = assistant === 'antigravity';
@@ -70,6 +72,10 @@ export function NewThreadSheet({
   const project = selectedProject(directories, location);
   const loading = projectListState === 'loading' || projectListState === 'idle';
   const verified = !projectMenus || projectListState === 'ready';
+  const refreshing = projectMenus && projectListState === 'loading';
+  useLayoutEffect(() => {
+    if (!refreshing) setRefreshHeight(0);
+  }, [refreshing]);
   const missing = location.kind === 'project' && (!verified || !project);
   const [searching, setSearching] = useState(false);
   const [search, setSearch] = useState('');
@@ -239,14 +245,19 @@ export function NewThreadSheet({
               {!categoryValid && <button type="button" className="template-entry" onClick={() => setCategory(undefined)}>账号或项目已变更，重新选择</button>}
             </div> : <p className="utility-muted">连接 GitHub Copilot 后可选择归属项目。</p>
           ) : <>
-            <div className="chat-location">
+            <div className="chat-location" ref={locationBox} aria-busy={refreshing || undefined}
+              style={refreshing && refreshHeight ? { minHeight: refreshHeight, alignContent: 'start' } : undefined}>
               <div className="chat-location-heading">
                 <label htmlFor="chat-location"><FolderIcon />新建位置</label>
                 {verified && !!directories.length && <button type="button" className="nav-icon-button" aria-label="搜索项目"
                   aria-expanded={searching} disabled={sending} onClick={() => { setSearching(!searching); setSearch(''); }}>
                   <SearchIcon /></button>}
                 {projectMenus && <button type="button" aria-label="刷新电脑项目" className="nav-icon-button"
-                  onClick={onRefresh} disabled={sending || loading || !canCreate}><UpdateIcon /></button>}
+                  onClick={() => {
+                    // Preserve the space for suggestions without rendering unverified paths.
+                    setRefreshHeight(locationBox.current?.offsetHeight ?? 0);
+                    onRefresh();
+                  }} disabled={sending || loading || !canCreate}><UpdateIcon /></button>}
               </div>
               <AssistantSelect id="chat-location" aria-label="新建位置" disabled={sending}
                 value={location.kind === 'project' ? missing ? '' : project?.path ?? '' : location.kind} onValueChange={chooseLocation}>

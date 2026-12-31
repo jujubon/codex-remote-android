@@ -473,6 +473,7 @@ html[data-scene]:not([data-scene=classic],[data-scene=custom]) .training-screen 
 }
 .training-review-overview > .training-review-period { --segments: 3; }
 .training-profile-heading {
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;

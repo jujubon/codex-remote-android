@@ -107,6 +107,7 @@
   box-shadow: 0 3px 9px rgb(60 39 143 / 17%);
 }
 .new-thread-button:disabled { box-shadow: none; }
+.thread-screen .home-title .connection-connecting .status-copy { display: inline; white-space: nowrap; }
 .thread-screen .status-row { margin: 0 0 4px; border-block: 1px solid #f0e5cd; background: #fff8e9; }
 
 .thread-screen { --project-gutter: clamp(12px, 4vw, 20px); }
@@ -1126,6 +1127,7 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
   .project-counts span + span::before { content: none; }
 }
 .project-list-actions > button { min-height: 44px; padding-inline: 8px; }
+.project-list-actions > span.quota-button { display: grid; place-items: center; height: 44px; }
 .project-list-actions .quota-button { width: 44px; padding-inline: 0; color: var(--accent); }
 .quota-ring {
   display: grid;
@@ -1392,6 +1394,20 @@ html[data-android-app] .swipe-shell { touch-action: pan-y; }
 .management-item-copy small { color: var(--muted); font-size: 11px; }
 .management-restore { min-height: 44px; padding-inline: 10px; border: 0; border-radius: 9px; background: var(--surface-subtle); color: var(--accent); font-size: 12px; font-weight: 600; }
 .management-row:active, .management-restore:active { background: var(--surface-pressed); }
+.archive-opening {
+  position: fixed;
+  z-index: 40;
+  bottom: calc(80px + var(--app-safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .875rem;
+  pointer-events: none;
+}
+.archive-browser .list-management:has(.archive-browser-body[aria-busy=true] .archive-empty) { height: calc(85dvh - 46px); }
 .archive-browser { background: var(--surface-subtle); }
 .archive-title { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .archive-browser-body { padding-block-start: 4px; gap: 10px; }

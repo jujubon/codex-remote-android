@@ -23,6 +23,8 @@
 @media (prefers-reduced-motion: no-preference) {
   html[data-motion=on] .notification-checks > button > svg:last-child { transition: transform var(--motion-fade) var(--ease-out); }
 }
+.notification-settings-sheet .assistant-sheet-body:has(> .notification-first-read) { overflow: hidden; }
+.notification-settings-sheet .notification-first-read ~ * { visibility: hidden; }
 .notification-checks .notification-diagnostics { padding: 4px 2px 10px; }
 .notification-checks .computer-check-results { border: 0; border-radius: 0; padding: 0; overflow-wrap: anywhere; }
 .notification-checks .computer-check-results > div { grid-template-columns: minmax(0,1fr) minmax(0,auto); }

@@ -8,7 +8,7 @@ import { TrainingMeasurementSheet } from './TrainingPersonalSheets';
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
 const pageSize = 5;
 
-export function BodyMeasurements() {
+export function BodyMeasurements({ onReady }: { onReady?: () => void }) {
   const [records, setRecords] = useState<BodyMeasurement[]>();
   const [visible, setVisible] = useState(pageSize);
   const [editing, setEditing] = useState<string>();
@@ -20,9 +20,10 @@ export function BodyMeasurements() {
     let active = true;
     void loadTrainingPersonalData().then(({ measurements }) => {
       if (active) setRecords(measurements);
-    }).catch(() => { if (active) setError(true); });
+    }).catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) onReady?.(); });
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, onReady]);
 
   return <section className="training-card body-measurements" aria-label="身体数据">
     <div className="training-section-heading">

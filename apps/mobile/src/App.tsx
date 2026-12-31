@@ -45,7 +45,7 @@ import { StartupUpdateDialog } from './components/StartupUpdateDialog';
 import { useAntigravityUsage } from './hooks/useAntigravityUsage';
 import { useAntigravityModels } from './hooks/useAntigravityModels';
 import { useStartupUpdate } from './hooks/useStartupUpdate';
-import { useWorkbenchActivity, useWorkbenchStartup } from './hooks/useWorkbenchActivity';
+import { useLocalWorkbench, useWorkbenchActivity, useWorkbenchStartup } from './hooks/useWorkbenchActivity';
 import { useAndroidEntryNavigation } from './hooks/useAndroidEntryNavigation';
 import { publishWidgetTraining } from './lib/todayWidget';
 import { loadTraining } from './lib/trainingStore';
@@ -527,11 +527,15 @@ export function App() {
   }, [trainingScope, localNotes, homePage, pairedDevice]);
 
   const sceneReady = useInitialSceneReady();
+  const localWorkbench = useLocalWorkbench(!!config && visiblePage === 'workbench' &&
+    !remote.selectedThreadId && !showSettings);
+  const awaitingMail = !pairedDevice && !workbenchActivity.mail && remote.phase === 'connected';
   const openingWorkbench = useWorkbenchStartup(remote.ready ? messageScope : '',
     visiblePage === 'workbench' && !showSettings && !remote.selectedThreadId && !hubPage && !notificationTarget &&
     (remote.phase === 'idle' || remote.phase === 'connecting' || remote.phase === 'connected') &&
-    (!remote.threadIndexReady ? !remote.threads.length
-      : copilotSupported && workbenchActivity.copilotThreads === undefined));
+    (localWorkbench.todos === undefined || remote.phase !== 'connected' || awaitingMail ||
+      (!remote.threadIndexReady && !remote.threads.length) || (copilotSupported && workbenchActivity.copilotThreads === undefined)),
+    remote.threads.length > 0 && remote.phase !== 'connected');
   if (openingWorkbench || !sceneReady || config === undefined || (config && !remote.ready && !showSettings)) {
     return (
       <main className="loading-screen">
@@ -647,6 +651,9 @@ export function App() {
       )}
   </>;
 
+  const indexPending = !remote.threadIndexReady && !remote.threads.length &&
+    (remote.phase === 'connecting' || remote.phase === 'connected');
+  const copilotPending = copilotSupported && workbenchActivity.copilotThreads === undefined;
   const phaseDetail = remote.phaseDetail || (homePage === 'codex' && remote.phase === 'connected'
     ? !remote.codexReady ? '已连接电脑，Codex App Server 尚未就绪'
       : remote.compatibility?.desktopIpc === 'incompatible'
@@ -823,7 +830,7 @@ export function App() {
         <HomeNoticeStack notice={notice}>
         <AssistantSwitchOrigin.Provider value={switchOrigin}>
         {visiblePage === 'workbench' ? (
-          <WorkbenchScreen messageScope={messageScope} providerScope={providerScope} phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
+          <WorkbenchScreen local={localWorkbench} awaitingMail={awaitingMail} messageScope={messageScope} providerScope={providerScope} phase={remote.phase} codexReady={remote.codexReady} detail={remote.phaseDetail} threads={workbenchThreads} attention={remote.threadAttention}
             quotas={{
               copilot: copilotSupported ? {
                 ...copilotQuotaSummary(copilotUsage?.quotas), checkedAt: copilotUsage?.checkedAt,
@@ -931,6 +938,7 @@ export function App() {
         ) : (
           <ThreadList projectSync={visiblePage === 'codex' && remote.desktopProjectMenus
             ? { time: remote.projectMapTime, check: remote.checkConversationSync } : undefined} desktopProjects={visiblePage === 'codex' ? remote.desktopProjectMap : undefined} messageScope={messageScope} markScope={messageScope}
+            listPending={indexPending}
             accountKey={visiblePage === 'codex' ? 'codex:' + cacheScope(config.serverUrl, config.pairingToken) : undefined}
             assistant={visiblePage}
             onChangeAssistant={assistant => { if (assistant !== visiblePage) goToPage(assistant); }}
@@ -943,6 +951,7 @@ export function App() {
             position={visiblePage === 'codex' ? codexPosition : antigravityPosition}
             onArchives={visiblePage === 'codex' && remote.archiveSupported ? () => setArchiveTarget('list') : undefined}
             quota={accountPanel}
+            quotaPending={visiblePage === 'antigravity' && !activeUsage.usage && activeUsage.status.startsWith('正在')}
             quotaPercent={quotaPercent}
             quotaLabel={assistantQuotaLabel(activeUsage.usage, activeAssistant)}
             onOpenQuota={activeUsage.refresh}
@@ -981,14 +990,14 @@ export function App() {
 
       {hubPage && visiblePage === hubPage && !remote.selectedThreadId && <Suspense fallback={null}>
         {hubPage === 'workbench' ? <>
-          <TaskCenter scope={messageScope} providerScope={providerScope} threads={workbenchThreads} attention={remote.threadAttention}
+          <TaskCenter indexPending={indexPending} copilotPending={copilotPending} scope={messageScope} providerScope={providerScope} threads={workbenchThreads} attention={remote.threadAttention}
           messages={remote.messagesByThread} connected={connected} position={hubPosition} events={remote.notificationCenter.events}
           copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
           onOpen={row => openResult(row, hubPage)} onClose={() => setHubPage(undefined)} />
           <CardArrival journey={cards} list="tasks" account={providerScope}
             awaitingAccount={connected && !pairedDevice && !workbenchActivity.copilotThreads} />
         </>
-        : <ConversationHub scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
+        : <ConversationHub indexPending={indexPending} copilotPending={copilotPending} scope={messageScope} threads={workbenchThreads} attention={remote.threadAttention}
           messages={remote.messagesByThread} connected={connected} position={hubPosition}
           login={copilotLogin} copilot={connected && !pairedDevice ? workbenchActivity.copilotThreads : undefined}
           onOpen={row => openResult(row, hubPage)} onClose={() => setHubPage(undefined)} />}

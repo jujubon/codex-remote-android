@@ -38,7 +38,7 @@ export function CopilotUsage({ login, quotas, status, canChat, refresh, disconne
         <span>{login ? '@' + login : 'GitHub Copilot'}</span>
         {disconnect && <button type="button" className="secondary-button" disabled={!canChat} onClick={disconnect}>断开</button>}
       </div>
-      {status && <p className="usage-note" role="status">{status}</p>}
+      {status && <p className={quotas?.length && status.startsWith('正在') ? 'visually-hidden' : 'usage-note'} role="status">{status}</p>}
       {!!quotas?.length && <div className="usage-group">
         <ul className="usage-windows">{quotas.map(quota => {
           const title = quotaLabels[quota.id] ?? quota.id.replaceAll('_', ' ');

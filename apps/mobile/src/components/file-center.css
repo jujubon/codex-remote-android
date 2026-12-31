@@ -6,6 +6,7 @@
   overflow-wrap: anywhere;
   font-size: .875rem;
 }
+.computer-inbox .file-find[inert] { pointer-events: none; opacity: .5; }
 .computer-inbox .inbox-body { grid-template-columns: minmax(0, 1fr); }
 .computer-inbox .inbox-clear-button { color: #8b3045; justify-self: end; }
 .file-batch ul {

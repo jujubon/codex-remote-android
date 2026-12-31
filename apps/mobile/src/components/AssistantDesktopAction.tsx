@@ -20,17 +20,20 @@ export function AssistantDesktopAction({ assistant, config, connectionUrl, conne
   const [error, setError] = useState('');
   const deviceConfig = useMemo(() => connectionUrl && connectionUrl !== config.serverUrl
     ? { ...config, serverUrl: connectionUrl } : config, [config, connectionUrl]);
-  const { status, updateCodexDesktop } = useDeviceStatus(deviceConfig, connected, true);
+  const { status, updateCodexDesktop, failed, retry } = useDeviceStatus(deviceConfig, connected, true);
   const codex = assistant === 'codex';
   const windowOpen = codex
     ? status?.codexDesktop === 'open' ? true : status?.codexDesktop === 'closed' ? false : undefined
     : status?.antigravityDesktopOpen;
+  const checking = connected && !status && !failed;
+  const unreadable = connected && !status && failed;
   const opened = connected && windowOpen === true;
   const available = connected && (codex ? status?.codexDesktop !== 'unavailable' : status?.antigravityDesktopInstalled !== false);
   const motion = request ?? pending ?? (connected && codex && status?.codexDesktop === 'starting' ? 'open' : undefined);
   const title = codex ? 'Codex 桌面' : 'Antigravity 桌面';
   const desktopState = !connected ? 'offline' : motion ? 'pending' : opened ? 'open' : available && windowOpen === false ? 'closed' : 'offline';
   const statusText = !connected ? '配套服务未连接'
+    : unreadable ? '暂时无法确认桌面状态'
     : !available ? '电脑上未找到桌面应用'
     : motion === 'close' ? '正在关闭桌面…'
     : motion === 'open' ? '正在启动桌面…'
@@ -110,7 +113,9 @@ export function AssistantDesktopAction({ assistant, config, connectionUrl, conne
         </div>
         {error && <p className="computer-feedback" data-tone="error" role="alert">{error}</p>}
         <div className="desktop-sheet-actions">
-          {available && !opened && <button className="primary-button" type="button"
+          {checking && <button type="button" className="secondary-button" disabled aria-hidden="true" style={{ visibility: 'hidden' }} />}
+          {unreadable && <button className="secondary-button" type="button" onClick={retry}>重试</button>}
+          {available && !opened && !checking && !unreadable && <button className="primary-button" type="button"
             disabled={Boolean(motion)} onClick={() => void start()}><PowerIcon aria-hidden="true" />启动</button>}
           {!codex && <button className={opened ? 'primary-button' : 'secondary-button'} type="button"
             disabled={motion === 'close'} onClick={() => void openPortal()}>进入桌面对话</button>}

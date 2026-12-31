@@ -11,7 +11,8 @@ import './conversationHub.css';
 const when = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const filters = [['all','全部'], ['running','进行中'], ['attention','待处理'], ['saved','收藏']] as const;
 
-export function ConversationHub({ scope, threads, messages, attention, connected, copilot, login, position, onOpen, onClose }: {
+export function ConversationHub({ indexPending, copilotPending, scope, threads, messages, attention, connected, copilot, login, position, onOpen, onClose }: {
+  indexPending?: boolean; copilotPending?: boolean;
   scope: string; threads: RemoteThread[]; messages: Record<string, RemoteMessage[]>; attention: Record<string, AttentionTarget>;
   connected: boolean; login?: string; copilot?: CopilotOverview['threads']; position: RefObject<HubPosition>;
   onOpen: (row: HubResult) => void; onClose: () => void;
@@ -36,6 +37,7 @@ export function ConversationHub({ scope, threads, messages, attention, connected
   // A keystroke, a new streamed token outside search, or expanding the visible window
   // must not synchronously re-scan all loaded messages.
   const { assistant, filter, period, project } = options;
+  const reading = (assistant !== 'copilot' && indexPending) || ((assistant === 'all' || assistant === 'copilot') && copilotPending);
   const searchable = query.trim() || filter === 'saved' ? messages : undefined;
   const results = useMemo(() => filterHub(items, { assistant, filter, period, project, query },
     searchable ?? {}, bookmarks, Date.now()), [items, assistant, filter, period, project, query, searchable, bookmarks]);
@@ -78,7 +80,7 @@ export function ConversationHub({ scope, threads, messages, attention, connected
         <div className="hub-selects">
           <select value={options.project} aria-label="按项目筛选" onChange={e => change({ project: e.target.value })}>
             <option value="">全部项目</option>
-            {options.project && !projects.has(options.project) && <option value={options.project}>项目暂不可用</option>}
+            {options.project && !projects.has(options.project) && <option value={options.project}>{reading ? '正在读取项目…' : '项目暂不可用'}</option>}
             {[...projects].map(([key, title]) => <option key={key} value={key}>{title}</option>)}
           </select>
           <select value={options.period} aria-label="按时间筛选" onChange={e => change({ period: Number(e.target.value) })}>
@@ -91,7 +93,8 @@ export function ConversationHub({ scope, threads, messages, attention, connected
         </div>
       </div>
       <div ref={list} className="hub-scroll" onPointerDown={() => { restore.current = 0; }} onScroll={event => { position.current = { ...position.current, scroll: event.currentTarget.scrollTop }; }}>
-        <p role="status" className="hub-summary">{results.length} {options.filter === 'saved' ? '条收藏' : '个对话'} · {options.filter === 'saved'
+        <p role="status" className="hub-summary">
+          {reading && !results.length ? '正在读取对话…' : results.length + (options.filter === 'saved' ? ' 条收藏' : ' 个对话')} · {options.filter === 'saved'
           ? '仅本机收藏，按收藏时间排列' : query ? '当前索引与已载入正文，Copilot 仅标题和项目' : connected ? '按最近更新排列' : '离线记录'}</p>
         {results.length ? <div className="dock-list">{results.slice(0, options.visible).map(t => (
           <button key={JSON.stringify([t.assistant,t.id,t.messageId])} type="button" className="dock-list-row hub-row"
@@ -103,7 +106,7 @@ export function ConversationHub({ scope, threads, messages, attention, connected
               <small>{when.format(t.at)}{t.status && <b> · {t.status}</b>}</small>
             </span><ChevronRightIcon />
           </button>))}</div> :
-          <p className="dock-empty">{options.filter === 'saved' ? '当前范围暂无收藏。可在对话中收藏消息。' : '当前范围没有匹配结果，可切换助手或重置筛选。'}</p>}
+          !reading && query === options.query && <p className="dock-empty">{options.filter === 'saved' ? '当前范围暂无收藏。可在对话中收藏消息。' : '当前范围没有匹配结果，可切换助手或重置筛选。'}</p>}
         {results.length > options.visible && <button type="button" className="secondary-button"
           onClick={() => change({ visible: options.visible + 40, scroll: list.current?.scrollTop ?? 0 })}>显示更多</button>}
       </div>

@@ -270,11 +270,12 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
       const result = await deviceRequest<{ update?: HostUpdate; rollbackTarget?: string }>(config, 'update/status').catch(() => undefined);
       if (!valid) return;
       if (revision !== hostRevision.current) {
-        if (watchingHost) timer = setTimeout(() => void refresh(), 900);
+        if (watchingHost || rollbackTarget === undefined) timer = setTimeout(() => void refresh(), 900);
         return;
       }
       const update = result?.update;
-      setRollbackTarget(verifiedRollbackTarget(hostVersion, result?.rollbackTarget));
+      // undefined means the first read is still outstanding, '' means no verified offer.
+      setRollbackTarget(verifiedRollbackTarget(hostVersion, result?.rollbackTarget) ?? '');
       if (watchingHost && hostUpdate && !hostUpdateRunning(update)
           && (update?.version !== hostUpdate.version || update.stage === 'completed')) {
         if (hostActivationConfirmed(connected, hostVersion, hostUpdate.version)) {
@@ -444,8 +445,10 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
   const showActions = available && !pending;
   const transient = !pending && !showActions && !phoneStatus && tone !== 'error';
   const canCheck = !busy && !pending;
-  const canRollback = canCheck && connected && hostUpdateSupported && !hostUnknown
+  const offeredRollback = connected && hostUpdateSupported && !hostUnknown
     && verifiedRollbackTarget(hostVersion, rollbackTarget);
+  const canRollback = canCheck && offeredRollback;
+  const awaitingOffer = connected && hostUpdateSupported !== false && !hostUnknown && rollbackTarget === undefined;
   return <section className="computer-update-content" aria-label="当前设备版本" aria-busy={busy || pending}>
     <dl className="computer-versions">
       <div className="computer-setting-row"><dt>手机</dt><dd>{mobileVersion || (native ? '待读取' : '浏览器预览')}
@@ -457,8 +460,9 @@ export function UpdatePanel({ hostVersion, config, connected, open, hostUpdateSu
           : hostComparison == null ? '' : computerUpdate ? '可更新至 ' + release?.version : '已是最新'}</small></dd></div>
     </dl>
     <p className="utility-muted version-compatibility">{hostCompatibility(hostVersion, mobileVersion, connected, release)}</p>
-    {canRollback && <button type="button" className="secondary-button update-check-button"
-      onClick={() => setRollback({ from: hostVersion, version: canRollback })}>回退电脑服务至 {canRollback}…</button>}
+    {awaitingOffer && <div aria-hidden="true" className="secondary-button update-check-button" style={{ visibility: 'hidden' }} />}
+    {offeredRollback && <button type="button" className="secondary-button update-check-button" disabled={!canRollback}
+      onClick={() => setRollback({ from: hostVersion, version: offeredRollback })}>回退电脑服务至 {offeredRollback}…</button>}
     {hostUnknown && !watchingHost && <button type="button" className="secondary-button update-check-button"
       onClick={() => retryStatus(n => n + 1)}>重新核对电脑更新状态</button>}
     <button className="secondary-button update-check-button" type="button" disabled={!canCheck} onClick={() => void check()}>

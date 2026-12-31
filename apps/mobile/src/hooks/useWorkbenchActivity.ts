@@ -1,3 +1,5 @@
+import { loadPersonalTodos, type PersonalTodo } from '../lib/personalTodos';
+import { loadTraining } from '../lib/trainingStore';
 import { useEffect, useMemo, useState } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
 import type { CopilotOverview } from '../components/CopilotScreen';
@@ -100,7 +102,7 @@ export function useWorkbenchActivity(config: RemoteConfig | null | undefined, sc
 
 // Keep the existing launch view only on a cold start. Never return to it for a refresh,
 // an account check, a tab change or a reconnect after the workbench has been shown.
-export function useWorkbenchStartup(scope: string, pending: boolean) {
+export function useWorkbenchStartup(scope: string, pending: boolean, waitingWithCache: boolean) {
   const [shown, setShown] = useState('');
   const waiting = !!scope && shown !== scope && pending;
   useEffect(() => {
@@ -111,5 +113,50 @@ export function useWorkbenchStartup(scope: string, pending: boolean) {
     const timer = window.setTimeout(() => setShown(scope), 1100);
     return () => window.clearTimeout(timer);
   }, [scope, waiting]);
+  // Slow connection discovery should not make an already cached workbench
+  // wait for the full first-sync budget. The original deadline remains active.
+  useEffect(() => {
+    if (!waiting || !waitingWithCache) return;
+    const timer = window.setTimeout(() => setShown(scope), 320);
+    return () => window.clearTimeout(timer);
+  }, [scope, waiting, waitingWithCache]);
   return waiting;
+}
+
+// Begin local reads alongside the connection, before the workbench first mounts.
+// A later refresh must never replace newer tasks with an earlier response.
+export function useLocalWorkbench(enabled: boolean) {
+  const [todos, setTodos] = useState<PersonalTodo[]>();
+  const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>> | null>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!enabled) {
+      setTodos(undefined);
+      setTraining(undefined);
+      return;
+    }
+    let active = true;
+    let request = 0;
+    function refreshTodos() {
+      if (document.hidden) return;
+      const id = ++request;
+      void loadPersonalTodos().then(rows => {
+        if (active && id === request) setTodos(rows);
+      }).catch(() => {
+        if (active && id === request) setTodos(previous => previous ?? []);
+      });
+    }
+    refreshTodos();
+    void loadTraining().then(data => {
+      if (active) setTraining(data);
+    }).catch(() => {
+      if (active) setTraining(previous => previous ?? null);
+    });
+    document.addEventListener('visibilitychange', refreshTodos);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', refreshTodos);
+    };
+  }, [enabled, revision]);
+  return { todos, training, reload: () => setRevision(value => value + 1) };
 }

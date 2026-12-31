@@ -477,6 +477,8 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
   const screenRef = useRef<HTMLElement>(null);
   const focusedAttention = useRef<AttentionTarget | undefined>(undefined);
   const streamRef = useRef<HTMLElement>(null);
+  const agentStrip = useRef<HTMLElement>(null);
+  const stripHeight = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const initializedRef = useRef(false);
@@ -714,6 +716,22 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     else if (!onLoadOlderHistory()) historyAnchorRef.current = null;
   }
 
+  // Browser anchoring covers images inside the stream. The agent strip is
+  // outside it and can arrive after the reader has scrolled back.
+  const hasAgents = subagents.length > 0;
+  useLayoutEffect(() => {
+    const height = agentStrip.current?.offsetHeight ?? 0;
+    const delta = height - stripHeight.current;
+    stripHeight.current = height;
+    const stream = streamRef.current;
+    if (!stream || !delta || followingRef.current || stream.scrollTop === 0) return;
+    const before = stream.scrollTop;
+    stream.scrollTop += delta;
+    scrollTopRef.current = stream.scrollTop;
+    const anchor = historyAnchorRef.current;
+    if (anchor?.offset !== undefined) anchor.offset -= stream.scrollTop - before;
+  }, [hasAgents]);
+
   const scheduleFollowScroll = () => {
     if (followScrollFrameRef.current != null) return;
     followScrollFrameRef.current = window.requestAnimationFrame(() => {
@@ -748,6 +766,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     }
 
     if (!initializedRef.current) {
+      if (historyLoading && conversationEntries.length === 0) return;
       const saved = restore.current;
       if (saved && !attention) {
         if (!conversationEntries.length) return;
@@ -787,7 +806,12 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
     if (!content || !stream || typeof ResizeObserver === 'undefined') return;
 
     const observer = new ResizeObserver(() => {
-      if (followingRef.current) scheduleFollowScroll();
+      // Follow image decode and composer changes before the next paint.
+      if (!followingRef.current || !initializedRef.current) return;
+      if (stream.scrollHeight - stream.scrollTop - stream.clientHeight > 1) {
+        stream.scrollTop = stream.scrollHeight;
+        scrollTopRef.current = stream.scrollTop;
+      }
     });
     observer.observe(content);
     observer.observe(stream);
@@ -937,8 +961,8 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
 
 
 
-      {subagents.length > 0 && (
-        <nav className="agent-strip" aria-label="协作 Subagent">
+      {hasAgents && (
+        <nav ref={agentStrip} className="agent-strip" aria-label="协作 Subagent">
           {displayedSubagents.map((agent, index) => {
             const presentation = agentStatePresentation(agent.state);
             return (
@@ -1039,7 +1063,7 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
                 显示更早的已载入记录（{Math.min(RENDERED_ENTRY_CHUNK, renderedWindow.hiddenCount)} 条）
               </button>
             )}
-            {(historyHasMore || historyLoading) && renderedWindow.hiddenCount === 0 && (
+            {historyHasMore && renderedWindow.hiddenCount === 0 && (
               <button
                 className="history-load-button"
                 type="button"
@@ -1049,7 +1073,8 @@ export function ConversationScreen({ notificationView, onAnswerQuestions, questi
                 {historyLoading ? '正在载入更早记录…' : '载入更早记录'}
               </button>
             )}
-            {visibleMessages.length === 0 && approvals.length === 0 && questions.length === 0 && (
+            {visibleMessages.length === 0 && approvals.length === 0 && questions.length === 0 && (historyLoading ?
+              <div className="conversation-empty"><p className="initial-read" role="status">正在读取对话…</p></div> :
               <div className="conversation-empty">
                 <AssistantIllustration assistant={assistant} />
                 <h2>{readOnly ? '暂无对话记录' : '开始对话'}</h2>

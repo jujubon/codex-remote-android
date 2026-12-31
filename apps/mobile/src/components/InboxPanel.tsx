@@ -147,6 +147,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
   const filtered = Boolean(query.trim() || folder || source);
   const refreshId = useRef(0);
   const current = connected && !loading && listing?.generation === refreshId.current;
+  const firstRead = loading && !listing;
   const canDelete = current && !desk?.batch.rows.some(r => r.file.direction === 'download' && r.state !== 'saved') && !downloads.rows.some(row => row.state !== 'saved');
   const clearSelection = () => { setVisibleCount(INBOX_PAGE_SIZE); setChosen([]); setSwiped(null); };
   const resetFilters = () => { setQuery(''); setSource(''); setFolder(''); clearSelection(); };
@@ -247,7 +248,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
           disabled={pendingSetting || deleteAfterTurn === undefined} onChange={event => void changeAttachmentCleanup(event.target.checked)} />
       </label>
       {settingError && <p className="inbox-feedback" role="alert">{settingError}</p>}
-      {!!files?.length && <div className="file-find">
+      {(firstRead || !!files?.length) && <div className="file-find" inert={firstRead}>
         <SearchField label="查找收件箱文件" placeholder="搜索文件名、扩展名或目录" value={query}
           onChange={term => { setQuery(term); clearSelection(); }} />
         <div className="file-filters">
@@ -273,7 +274,7 @@ export function InboxPanel({ config, onUse, deleteAfterTurn, onChangeAttachmentC
         <span className="utility-muted">{loading ? '正在读取…' : !current ? files ? '上次记录' : connected ? '暂无记录' : '等待连接'
           : files ? filtered ? `匹配 ${result.length}/${files.length} 项` : `最近 ${files.length} 项` : ''}</span>
         <div className="inbox-list-actions">
-          {!!files?.length && (ticketSupported || onUse || selecting) && <button className="secondary-button" type="button"
+          {(firstRead || !!files?.length) && (ticketSupported || onUse || selecting) && <button className="secondary-button" type="button"
             disabled={loading || transferring} onClick={() => { setSelecting(!selecting); setSwiped(null); setChosen([]); }}>{selecting ? '取消' : '多选'}</button>}
           <button className="secondary-button" type="button" disabled={!connected || loading} onClick={() => void refresh()}>刷新</button>
         </div>

@@ -2,8 +2,9 @@ import { CopyNote, JournalRecovery, JournalVersions, useJournalDraft, useJournal
 import type { NoteText } from '../lib/privateNotes';
 import { NoteStationery } from './NoteStationery';
 import { noteCoverImage } from '../lib/noteStationery';
+import { useInitialSectionWait } from './usePersonalRead';
 import { PersonalArt } from './PersonalArt';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { TrainingPhotoEvidence } from '@codex-mobile/protocol';
 import type { RemoteConfig } from '../lib/configStore';
 import { encodeNotePhoto, photoAngles, photoUrl, privateJournal, supportsPrivateNotes, type Note, type PhotoAngle } from '../lib/privateNotes';
@@ -45,6 +46,9 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
   const [loadAttempt, setLoadAttempt] = useState(0);
   const supported = supportsPrivateNotes();
   const shelf = useJournalShelf(!body && supported, loadAttempt);
+  const [measurementsReady, setMeasurementsReady] = useState(false);
+  const finishMeasurements = useCallback(() => setMeasurementsReady(true), []);
+  const waitingForHeader = useInitialSectionWait(body ? !measurementsReady : shelf.loading);
   function reload() { setLoadAttempt(value => value + 1); }
   function recover(text: NoteText) {
     const old = notes?.find(row => row.kind === 'note' && row.id === text.id);
@@ -106,7 +110,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
         disabled={!notes} onClick={add}><PlusIcon aria-hidden="true" />新建</button>}
     </header>
     <div className="computer-scroll private-notes-scroll">
-      {body && <BodyMeasurements />}
+      {body && <BodyMeasurements onReady={finishMeasurements} />}
       {!supported ? <p className="computer-feedback" role="status">请在 Android App 中{body ? '添加或对比身材照片' : '打开本机备忘录和密码箱'}。</p> : <>
         {error && <div className="computer-feedback" data-tone="error" role="alert">{error}
           {!notes && <button type="button" className="secondary-button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
@@ -125,7 +129,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
               <option value="">全部标签</option>{tags.map(t => <option value={t} key={t}>#{t}</option>)}
             </select>
           </div>}
-        </> : <div className="notes-body-heading">
+        </> : !waitingForHeader && <div className="notes-body-heading">
           <h2>照片记录</h2>
           <div className="notes-photo-heading-actions">
           {canCompare && <button type="button" className="dock-link" onClick={() => setCompare(true)}>对比照片</button>}
@@ -135,7 +139,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
           </div>
         </div>}
         {!body && notes && <JournalRecovery shelf={shelf} refresh={reload} recover={recover} />}
-        {notes ? visible.length ? <div className="dock-list notes-list" data-journal={!body || undefined}>
+        {notes && !waitingForHeader ? visible.length ? <div className="dock-list notes-list" data-journal={!body || undefined}>
           {visible.map(note => <div className="notes-record" key={note.id} data-paper={!body ? note.paper ?? 'theme' : undefined}>
             <button type="button" className="dock-list-row" disabled={shelf.loading} onClick={() => {
               setRecovery(!body ? shelf.drafts.find(d => d.id === note.id) : undefined);
@@ -169,7 +173,7 @@ export function NotesScreen({ body, onBack, backLabel, reviewConfig, onUseForTra
           {filtering ? <button type="button" className="secondary-button"
             onClick={() => { setSearch(''); setFolder(''); setTag(''); }}>清除搜索和筛选</button>
             : <p>{body ? '可以分别记录正面、侧面或背面。' : '点「新建」写备忘或拍照。'}</p>}
-        </section> : !error && <p className="utility-muted" role="status">正在读取{body ? '身材记录' : '本机备忘录'}…</p>}
+        </section> : !error && (!body || !waitingForHeader) && <p className="utility-muted" role="status">正在读取{body ? '身材记录' : '本机备忘录'}…</p>}
       </>}
     </div>
     {action && <NoteActions note={action} {...handoff} onClose={() => setAction(undefined)} />}

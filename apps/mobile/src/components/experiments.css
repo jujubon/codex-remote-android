@@ -22,11 +22,13 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.experiment-head > div { flex: 1; min-width: 0; }
 .experiment-head small { display: block; font-size: .8125rem; }
 .experiment-actions { justify-content: flex-start; margin-top: 4px; }
 .experiment-actions button { flex: 1 1 auto; }
 .experiment-actions [data-end=true] { color: var(--danger, #c64141); order: 1; }
 .experiment-head button {
+  min-width: calc(3em + 24px);
   border: 0; background: transparent; color: var(--accent); font-weight: 600;
 }
 .experiment-head button:disabled { color: var(--muted); }

@@ -1,3 +1,4 @@
+import { useContentSheet } from '../hooks/useContentSheet';
 import { UnreadBadge } from './UnreadBadge';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { MailTodo } from '@codex-mobile/protocol';
@@ -12,8 +13,8 @@ import { PullToSync } from './PullToSync';
 import { createTaskObservations, TaskSignal } from './TaskSignal';
 import { lastAlerts } from '../lib/taskCenter';
 import type { AlertEvent } from '../lib/notificationCenter';
-import { loadTraining } from '../lib/trainingStore';
-import { duePersonalTodo, loadPersonalTodos, localTodoDay, personalTodoDone, type PersonalTodo } from '../lib/personalTodos';
+import type { useLocalWorkbench } from '../hooks/useWorkbenchActivity';
+import { duePersonalTodo, localTodoDay, personalTodoDone } from '../lib/personalTodos';
 import { nextTrainingPart, trainingPartLabel } from '../lib/training';
 import { AssistantSettingsSheet } from './AssistantSettingsSheet';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -46,9 +47,11 @@ function taskTitle(thread: Pick<RemoteThread, 'title' | 'preview'>): string {
   return excerpt.length === title.length ? excerpt : `${excerpt.trimEnd()}…`;
 }
 
-export function WorkbenchScreen({ phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, expandedTasks, onRefresh, events, onSettings, onReconnect,
+export function WorkbenchScreen({ local, awaitingMail, phase, detail, threads, attention, quotas, canCreate, mail, mailTasks, copilotThreads, scrollPosition, expandedTasks, onRefresh, events, onSettings, onReconnect,
   onNew, onThread, onCopilot, onAssistant, onTasks, messageScope, providerScope, onTraining, onMail, onTodos, onNotes, onConnection, codexReady }: {
   phase: ConnectionPhase;
+  local?: ReturnType<typeof useLocalWorkbench>;
+  awaitingMail?: boolean;
   codexReady: boolean;
   detail: string;
   threads: RemoteThread[];
@@ -77,7 +80,6 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   onNotes?: () => void;
   onConnection?: () => void;
 }) {
-  const quotaSheet = useRef<HTMLDialogElement>(null);
   const quotaTitleId = useId();
   const [backup, setBackup] = useState(false);
   const [layout, setLayout] = useState(readWorkbenchLayout);
@@ -98,22 +100,21 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const runningId = useId();
   const pendingId = useId();
   const [quotaAssistant, setQuotaAssistant] = useState<keyof typeof assistants>('codex');
-  const [quotaOpen, setQuotaOpen] = useState(false);
+  const quotaSheet = useContentSheet(!!quotas[quotaAssistant]?.pending);
   const [showPending, setShowPending] = useState(expandedTasks?.current.pending ?? false);
   useLayoutEffect(() => {
     if (expandedTasks) expandedTasks.current = { running: showRunning, pending: showPending };
   }, [expandedTasks, showPending, showRunning]);
-  const [training, setTraining] = useState<Awaited<ReturnType<typeof loadTraining>>>();
+  const training = local?.training;
   const [now, setNow] = useState(() => new Date());
   const day = localTodoDay(now);
-  const [personalTodos, setPersonalTodos] = useState<PersonalTodo[]>([]);
+  const personalTodos = local?.todos ?? [];
   const scroll = useRef<HTMLDivElement>(null);
   const appearance = useAppearance();
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scrollPosition.current;
   }, [scrollPosition]);
   useEffect(() => {
-    let mounted = true;
     let timer = 0;
     function syncClock() {
       const now = new Date();
@@ -123,18 +124,9 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
     }
     syncClock();
     document.addEventListener('visibilitychange', syncClock);
-    void loadTraining().then(data => { if (mounted) setTraining(data); }).catch(() => undefined);
-    function refreshTodos() {
-      if (document.hidden) return;
-      void loadPersonalTodos().then(todos => { if (mounted) setPersonalTodos(todos); }).catch(() => undefined);
-    }
-    refreshTodos();
-    document.addEventListener('visibilitychange', refreshTodos);
     return () => {
-      mounted = false;
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', syncClock);
-      document.removeEventListener('visibilitychange', refreshTodos);
     };
   }, []);
 
@@ -157,7 +149,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const trainingTitle = training?.active ? '继续训练'
     : finished?.date === day ? `今天已练${trainingPartLabel[finished.part]}`
     : trainingPlan === 'rest' ? '今天休息' : trainingPlan ? `今天练${trainingPartLabel[trainingPlan]}` : '健身';
-  const mailLabel = mail?.configured
+  const mailLabel = awaitingMail ? '正在读取…' : mail?.configured
     ? mail.recent ? `近 24 小时 ${mail.recent} 封新邮件` : '近 24 小时无新邮件'
     : '收件箱';
   const personalPending = personalTodos.filter(todo => !personalTodoDone(todo, day)).length;
@@ -165,7 +157,7 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
   const todoSummary = [
     personalPending ? `个人 ${personalPending} 项待处理` : '',
     mailPending ? `邮件 ${mailPending} 项待处理` : '',
-  ].filter(Boolean).join(' · ') || '暂无待处理';
+  ].filter(Boolean).join(' · ') || ((local && !local.todos) || awaitingMail ? '正在读取…' : '暂无待处理');
 
   // Batch the first two readings in the shared card, with a hard limit if either service stalls.
   // Keep the actual panels usable while only the summary values are held back.
@@ -205,14 +197,14 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
       aria-label={`${assistants[assistant]}，${unavailable || quota.pending ? label : label + '，' + summary}`}
       onClick={() => {
         setQuotaAssistant(assistant);
-        setQuotaOpen(true);
-        quotaSheet.current?.showModal();
+        quotaSheet.request();
         if (!quota.pending && !reading) quota.refresh?.();
       }}>
       <span className="dock-quota-title"><strong>{assistants[assistant]}{assistant === 'codex' && (weekly ? ' 周额度' : ' 5 小时')}</strong><b>{value}</b></span>
       <span className="dock-meter" aria-hidden="true"><span style={{ transform: `scaleX(${unlimited ? 1 : (percent ?? 0) / 100})` }} /></span>
       <small>{label}</small>
-      {!!quota.checkedAt && !unavailable ? <time className="dock-checked">
+      {quotaSheet.waiting && assistant === quotaAssistant ? <span role="status" className="dock-checked">读取中…</span>
+        : !!quota.checkedAt && !unavailable ? <time className="dock-checked">
         {new Date(epochMs(quota.checkedAt)).toDateString() === now.toDateString()
           ? new Date(epochMs(quota.checkedAt)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' 更新'
           : elapsed(quota.checkedAt, now.getTime()) + '前更新'}
@@ -436,13 +428,10 @@ export function WorkbenchScreen({ phase, detail, threads, attention, quotas, can
         onClose={() => setEditingLayout(false)} />
     </Suspense>}
     {backup && <Suspense fallback={null}><Backup onClose={() => setBackup(false)}
-      onImported={() => {
-        void loadPersonalTodos().then(setPersonalTodos).catch(() => undefined);
-        void loadTraining().then(setTraining).catch(() => undefined);
-      }} /></Suspense>}
-    <AssistantSettingsSheet className="dock-quota-sheet" dialogRef={quotaSheet} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
-      onClosed={() => setQuotaOpen(false)}>
+      onImported={() => local?.reload()} /></Suspense>}
+    <AssistantSettingsSheet className="dock-quota-sheet" dialogRef={quotaSheet.dialog} titleId={quotaTitleId} title={`${assistants[quotaAssistant]} 额度`} closeLabel="关闭额度"
+      onClosed={quotaSheet.close}>
       {!!checked && <p className="utility-muted">上次更新 {new Date(epochMs(checked)).toLocaleString()}{now.getTime() - epochMs(checked) > 300_000 ? ' · 数据可能已过期' : ''}</p>}
-      {quotaOpen && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
+      {quotaSheet.visible && (quotas[quotaAssistant]?.panel ?? <p className="usage-note">当前连接暂不可用。</p>)}</AssistantSettingsSheet>
   </main>;
 }

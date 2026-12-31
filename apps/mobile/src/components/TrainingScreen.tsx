@@ -234,7 +234,7 @@ export function TrainingScreen({ onBack, onBodyRecords, startInAnalysis, reviewC
         <WorkoutSession workout={data.active} previous={latest} onChange={saveChange} onPatchSet={patchSet}
           templates={data.templates} records={records} onReplace={persistChange}
           onToggleSet={toggleSet} onFinish={() => setConfirming(true)} />
-        {notificationSupported && (!notificationStatus?.display || !notificationStatus.exact || notificationError) &&
+        {notificationSupported && (notificationError || (notificationStatus && (!notificationStatus.display || !notificationStatus.exact))) &&
           <div className="training-reminder">
             <p>{notificationError ? '组歇提醒暂未设置成功。' : !notificationStatus?.display ? '允许通知后，切出 App 也能收到组歇提醒。'
               : '允许精确定时后，锁屏提醒更准时。'}</p>

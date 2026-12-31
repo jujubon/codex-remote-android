@@ -21,8 +21,9 @@ export function MailReplyDigest({ endpoint, snapshot, now, onOpen }: {
     return () => { active = false; };
   }, [endpoint, snapshot]);
   const replies = useMemo(() => todayReplies(tasks ?? [], now), [tasks, now]);
-  if (failed) return <small className="utility-muted" role="status">今日待回复暂时无法汇总</small>;
-  if (!tasks) return null;
+  if (failed || !tasks) return <div className="mail-digest mail-digest-status" role="status">
+    {failed ? '今日待回复暂时无法汇总' : '今日待回复 · 读取中…'}
+  </div>;
   return <details className="mail-detail-disclosure mail-digest">
     <summary>今日待回复 · {replies.length} 封<span>全部邮箱</span><ChevronRightIcon aria-hidden="true" /></summary>
     <p>仅列出今天收到或提示今天截止、且写明回复的未完成待办。请在邮箱核对是否已回复。</p>

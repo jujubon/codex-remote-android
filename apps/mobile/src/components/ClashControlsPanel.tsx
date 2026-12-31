@@ -172,7 +172,7 @@ export function ClashControlsPanel({ config, connected }: { config: RemoteConfig
             onClick={() => void update('refresh')}><UpdateIcon /></button>
         </div>
       </ComputerCardHeading>
-      {!status?.ready && <button type="button" className="primary-button clash-launch" disabled={disabled || !status?.installed}
+      {status && !status.ready && <button type="button" className="primary-button clash-launch" disabled={disabled || !status.installed}
         onClick={() => void update('open')}><PowerIcon />{busy === 'open' ? '正在启动…' : '启动 Clash Verge'}</button>}
       <div className="computer-control-grid clash-toggle-grid">
         <ComputerControlSwitch label="系统代理" icon={<ShieldIcon />} checked={connected ? status?.system : undefined}

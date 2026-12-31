@@ -1,3 +1,4 @@
+import { useContentSheet } from '../hooks/useContentSheet';
 import { UnreadBadge } from './UnreadBadge';
 import { ThreadWindow } from './ThreadWindow';
 import { ConfirmationDialog } from './ConfirmationDialog';
@@ -190,6 +191,7 @@ interface ThreadListProps {
   quotaPercent?: number;
   quotaLabel?: string;
   quotaUnlimited?: boolean;
+  quotaPending?: boolean;
   onOpenQuota?: () => void;
   listPending?: boolean;
   listEmpty?: React.ReactNode;
@@ -417,6 +419,7 @@ export function ThreadList(props: ThreadListProps) {
   const [swipe, setSwipe] = useState<string | null>(null);
   // Reset the list on account verification, but don't replay the page entrance
   // when the user has stayed on the same assistant throughout that check.
+  const inlineConnection = phase === 'connecting' || (phase === 'connected' && !phaseDetail);
   const screen = useRef<HTMLElement>(null);
   const contentKey = JSON.stringify([assistant, props.markScope, props.accountKey, props.messageScope]);
   const previous = useRef({ assistant, contentKey });
@@ -434,7 +437,7 @@ export function ThreadList(props: ThreadListProps) {
       <div className="app-identity">
         <span className="project-symbol" aria-hidden="true"><ChatIcon /></span>
         <div className="home-title"><h1>助手</h1>
-          {phase === 'connected' && !phaseDetail && <ConnectionStatus phase={phase} onReconnect={onReconnect} />}
+          {inlineConnection && <ConnectionStatus phase={phase} detail={phaseDetail} compact onReconnect={onReconnect} />}
         </div>
       </div>
       <div className="top-actions">
@@ -443,7 +446,7 @@ export function ThreadList(props: ThreadListProps) {
         </button>
       </div>
     </header>
-    {(phase !== 'connected' || phaseDetail) && <div className="status-row">
+    {!inlineConnection && <div className="status-row">
       <ConnectionStatus phase={phase} detail={phaseDetail} onReconnect={onReconnect} />
     </div>}
     <AssistantSwitcher assistant={assistant} onChange={provider => { setSwipe(null); onChangeAssistant(provider); }} />
@@ -452,7 +455,7 @@ export function ThreadList(props: ThreadListProps) {
 }
 
 function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey, messageScope, markScope, canCreate, desktopAction, position, onConversationSearch, onArchives, onArchive, onRename, onDelete, quota, quotaPercent,
-  quotaLabel, quotaUnlimited, onOpenQuota, listPending, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
+  quotaLabel, quotaUnlimited, quotaPending, onOpenQuota, listPending, listEmpty, listNotice, threads, attention, phase, onSelect, onCreate, hidden, hiddenThreads, removed, swipe, setSwipe }: ThreadListProps & {
   swipe: string | null;
   setSwipe: (id: string | null) => void;
 }) {
@@ -519,8 +522,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
   const narrowed = Boolean(project || failed || period !== 'all');
   const start = periodStart(period);
   useEffect(() => { saveProjectPreferences(scope, preferences); }, [scope, preferences]);
-  const quotaRef = useRef<HTMLDialogElement>(null);
-  const [quotaOpen, setQuotaOpen] = useState(false);
+  const quotaSheet = useContentSheet(!!quotaPending);
   const [query, setQuery] = useState(position.current.query);
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const [hiddenAction, setHiddenAction] = useState<{ kind: 'project' | 'thread'; id: string }>();
@@ -710,7 +712,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
           {narrowed || special ? <button type="button" className="codex-clear-filter" aria-label={`清除筛选，${summary}，${filtered.length} 个对话`}
             onClick={() => { changePreferences(clearFilters); if (special) updateFilter('全部项目'); }}>
             <span>{summary}</span> · {filtered.length} <CloseIcon />
-          </button> : listPending ? <div className="project-counts" aria-busy="true"><span>正在读取…</span></div>
+          </button> : listPending ? <div className="project-counts" aria-busy="true"><span role="status">{assistant === 'copilot' ? '正在读取 Copilot 状态…' : '正在读取对话…'}</span></div>
             : <div className="project-counts">
             {!flatList && <span>{groups.filter(group => group.cwd !== NO_PROJECT).length} 个项目</span>}
             <span>{filtered.length} 个对话</span>
@@ -719,10 +721,14 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
             {compact && <button type="button" className="nav-icon-button show-thread-tools" aria-label="展开搜索与管理"
               onClick={() => revealTools(true)}><SearchIcon /></button>}
             {desktopAction}
+            {!quota && listPending && assistant === 'copilot' && <span className="nav-icon-button quota-button" aria-hidden="true">
+              <span className="quota-ring" data-known="false"><span>–</span></span>
+            </span>}
             {quota && <button type="button" className="nav-icon-button quota-button" title={quotaLabel ?? quotaTitle} aria-label={`查看 ${quotaTitle}，${quotaLabel ?? (assistant === 'copilot' ? '' : assistant === 'antigravity' ? 'Gemini 周额度' : '5 小时额度')}${quotaUnlimited ? '不限额' : quotaPercent === undefined ? '暂不可用' : `剩余 ${quotaPercent}%`}`}
-              aria-haspopup="dialog" onClick={() => { setQuotaOpen(true); quotaRef.current?.showModal(); onOpenQuota?.(); }}>
+              aria-haspopup="dialog" aria-busy={quotaSheet.waiting || undefined}
+              onClick={() => { quotaSheet.request(); if (!quotaPending) onOpenQuota?.(); }}>
               <span className="quota-ring" data-known={quotaPercent !== undefined} aria-hidden="true" style={{ '--quota-fill': `${quotaPercent ?? 0}%` } as CSSProperties}>
-                <span>{quotaUnlimited ? '∞' : quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>
+                <span>{quotaSheet.waiting ? '…' : quotaUnlimited ? '∞' : quotaPercent === undefined ? '–' : `${quotaPercent}%`}</span>
               </span>
             </button>}
           </div>
@@ -756,8 +762,8 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
           </div>
         </div>
       </AssistantSettingsSheet>}
-      {quota && <AssistantSettingsSheet dialogRef={quotaRef} titleId="project-quota-title" title={quotaTitle} closeLabel="关闭额度"
-        onClosed={() => setQuotaOpen(false)}>{quotaOpen && quota}</AssistantSettingsSheet>}
+      {quota && <AssistantSettingsSheet dialogRef={quotaSheet.dialog} titleId="project-quota-title" title={quotaTitle} closeLabel="关闭额度"
+        onClosed={quotaSheet.close}>{quotaSheet.visible && quota}</AssistantSettingsSheet>}
       <dialog className="session-dialog management-dialog" ref={manageRef} data-draggable-sheet aria-labelledby="project-management-title"
         onClick={event => { if (event.target === event.currentTarget) manageRef.current?.close(); }}>
         <SheetGrip dialogRef={manageRef} />
@@ -832,7 +838,7 @@ function ThreadListContent({ projectSync, desktopProjects, assistant, accountKey
             Boolean(query || searchTools.current?.contains(document.activeElement)));
           resizeTools(next, true);
         }}>
-        {threads.length === 0 ? listEmpty ?? (
+        {threads.length === 0 && listPending ? null : threads.length === 0 ? listEmpty ?? (
           <div className="empty-state">
             <AssistantIllustration assistant={assistant} />
             <h2>{phase === 'connected' ? '暂无对话' : `正在连接 ${assistantName}`}</h2>

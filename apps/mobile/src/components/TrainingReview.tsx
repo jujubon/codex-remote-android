@@ -1,3 +1,4 @@
+import { useInitialSectionWait } from './usePersonalRead';
 import { PersonalArt } from './PersonalArt';
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { TrainingBodyTrend, TrainingPhotoEvidence, TrainingReviewMovement, TrainingReviewPeriod, TrainingReviewWorkSet } from '@codex-mobile/protocol';
@@ -53,6 +54,7 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
   const [offset, setOffset] = useState(0);
   const [personal, setPersonal] = useState<TrainingPersonalData>();
   const [personalError, setPersonalError] = useState(false);
+  const waitingForProfile = useInitialSectionWait(!personal && !personalError);
   const [profileOpen, setProfileOpen] = useState(false);
   useEffect(() => {
     let current = true;
@@ -86,11 +88,13 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
   const trained = current.parts.filter(part => part.sessions > 0);
 
   return <div className="training-history training-review">
-    {personal && <div className="training-profile-heading">
-      <span>{profileLabel || '设置训练目标'}</span>
-      <button className="training-text-button" type="button" aria-haspopup="dialog" onClick={() => setProfileOpen(true)}>
-        <EditIcon aria-hidden="true" />训练档案
-      </button>
+    {!personalError && <div className="training-profile-heading">
+      {personal ? <>
+        <span>{profileLabel || '设置训练目标'}</span>
+        <button className="training-text-button" type="button" aria-haspopup="dialog" onClick={() => setProfileOpen(true)}>
+          <EditIcon aria-hidden="true" />训练档案
+        </button>
+      </> : <span role="status">正在读取训练档案…</span>}
     </div>}
     {personalError && <p className="training-review-error" role="alert">暂时无法读取本机训练档案。</p>}
     <section className="training-card training-review-overview" aria-label="训练统计">
@@ -147,9 +151,11 @@ export function TrainingReview({ history, today, config, scope, unavailable, cop
       input={input} config={config} scope={scope} unavailable={unavailable} copilotAvailable={copilotAvailable}
       photoEvidence={photoEvidence} onRemovePhotos={onRemovePhotoEvidence}
       onShowPhotoMonth={() => { setPeriod('month'); setOffset(photoMonth); }} />}
-    <TrainingCycle history={history} end={statistics.end > today ? today : statistics.end} />
-    <MuscleProgress key={'muscles:' + reportKey} history={history} end={statistics.end > today ? today : statistics.end} />
-    {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
+    {!waitingForProfile && <>
+      <TrainingCycle history={history} end={statistics.end > today ? today : statistics.end} />
+      <MuscleProgress key={'muscles:' + reportKey} history={history} end={statistics.end > today ? today : statistics.end} />
+      {featured.length > 0 && <MovementReview key={reportKey} movements={featured} daily={period === 'day'} />}
+    </>}
     {personal && profileOpen && <TrainingProfileSheet profile={personal.profile} today={today} onClose={() => setProfileOpen(false)}
       onSave={async profile => { await saveTrainingProfile(profile); setPersonal(current => current && { ...current, profile }); }} />}
   </div>;
